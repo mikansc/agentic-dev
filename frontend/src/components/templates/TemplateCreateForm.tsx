@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useGitHubRepoOptions } from '../../hooks/useGitHubOwners';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -11,6 +11,7 @@ import type {
   ProjectFromTemplateCreate,
   ProjectFromTemplateResult,
   RepoTemplate,
+  TemplateParameterSpec,
 } from '../../types/api';
 import { Button, EmptyState, Row, SectionHeader, Stack } from '../ui';
 import { CreationError } from './CreationError';
@@ -27,6 +28,9 @@ import {
 import { RepositoryFields } from './RepositoryFields';
 
 const REPO_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
+
+/** Stable fallback so the effect dependency does not change on every render without a template. */
+const EMPTY_PARAMETERS: TemplateParameterSpec[] = [];
 
 function validateRepoName(value: string): string | undefined {
   const name = value.trim();
@@ -67,15 +71,20 @@ export function TemplateCreateForm({ templates, owners }: Props) {
 
   const selectedTemplate =
     templates.find((template) => template.id === selectedTemplateId) ?? defaultTemplate(templates);
-  const parameters = selectedTemplate?.definition.parameters ?? [];
+  const parameters = selectedTemplate?.definition.parameters ?? EMPTY_PARAMETERS;
 
   // Switching templates — or receiving a refetched definition with the same id — replaces the
-  // parameter values with the current defaults (D13, D15).
+  // parameter values with the current defaults (D13, D15). The key tracks content, not identity,
+  // so a recreated array with the same definition keeps the typed values.
   const templateVersion = selectedTemplate?.updated_at;
-  useEffect(() => {
-    setParameterValues(defaultParameterValues(selectedTemplate?.definition.parameters ?? []));
+  const resetKey = `${selectedTemplate?.id ?? ''}:${templateVersion ?? ''}:${JSON.stringify(parameters)}`;
+  const resetParameterValues = useEffectEvent(() => {
+    setParameterValues(defaultParameterValues(parameters));
     setErrors({});
-  }, [selectedTemplate?.id, templateVersion]);
+  });
+  useEffect(() => {
+    resetParameterValues();
+  }, [resetKey]);
 
   const create = useMutation({
     mutationFn: (body: ProjectFromTemplateCreate) => api.createProjectFromTemplate(body),

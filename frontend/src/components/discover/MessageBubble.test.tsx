@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { makeIdeaMessage, renderWithProviders, setupUser } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
+import { makeIdeaMessage } from '../../test/factories';
 import { MessageBubble } from './MessageBubble';
 
 let user: ReturnType<typeof setupUser>;

@@ -3,7 +3,8 @@ import { Route, Routes } from 'react-router';
 import { useToast } from '../ui';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
+import { makeProject } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Project } from '../../types/api';
 import { ProjectLayout } from './ProjectLayout';
 

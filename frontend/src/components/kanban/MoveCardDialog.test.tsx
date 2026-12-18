@@ -2,7 +2,8 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Board, BoardColumn, BoardColumns, TaskCard } from '../../types/api';
 import { MoveCardDialog, preselectColumn, targetColumns } from './MoveCardDialog';
 

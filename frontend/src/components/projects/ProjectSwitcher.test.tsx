@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
 import { readRecent, touchRecent } from '../../services/preferences';
-import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
+import { makeProject } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectSwitcher } from './ProjectSwitcher';
 
 let user: ReturnType<typeof setupUser>;

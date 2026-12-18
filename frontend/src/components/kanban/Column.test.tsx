@@ -1,6 +1,7 @@
 import { DndContext } from '@dnd-kit/core';
 import { screen } from '@testing-library/react';
-import { makeBoardColumns, makeCard, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoardColumns, makeCard } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { PipelineStep } from '../../types/api';
 import { Column } from './Column';
 

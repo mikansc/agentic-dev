@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { makeModelUsage, renderWithProviders } from '../../test/utils';
+import { makeModelUsage } from '../../test/factories';
+import { renderWithProviders } from '../../test/utils';
 import { ModelUsageList } from './ModelUsageList';
 
 describe('ModelUsageList', () => {

@@ -2,7 +2,8 @@ import { screen } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { emptyPipeline, makeIdea, makeProject, renderWithProviders, withProject, setupUser } from '../test/utils';
+import { emptyPipeline, makeIdea, makeProject } from '../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { GitHubIssue, IdeaSummary, Pipeline } from '../types/api';
 import { DiscoverPage } from './DiscoverPage';
 

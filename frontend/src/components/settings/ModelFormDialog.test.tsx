@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeModel, makeModelUsage, makeProviderProfile, renderWithProviders, setupUser } from '../../test/utils';
+import { makeModel, makeModelUsage, makeProviderProfile } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CatalogModel, CatalogModelUsage } from '../../types/api';
 import { DEFAULT_HARNESSES } from './modelRules';
 import { ModelFormDialog } from './ModelFormDialog';

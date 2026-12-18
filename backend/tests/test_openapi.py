@@ -10,7 +10,7 @@ from app.core.config import get_settings
 from app.core.openapi import API_VERSION
 from app.main import create_app
 from app.services.sessions import SESSION_COOKIE
-from tests.conftest import bearer, issue, sign_in
+from tests.conftest import bearer, issue, other_client, sign_in
 
 
 def operations(schema: dict[str, Any], path: str) -> list[dict[str, Any]]:
@@ -159,7 +159,7 @@ def test_docs_can_require_login(client: TestClient, docs_locked: TestClient, pat
     assert response.status_code == 401
     assert response.json() == {"detail": "Authentication required", "code": "unauthenticated"}
     assert "www-authenticate" not in response.headers
-    signed_in = TestClient(docs_locked.app)
+    signed_in = other_client(docs_locked)
     sign_in(signed_in, client.cookies[SESSION_COOKIE])
     assert signed_in.get(path).status_code == 200
 

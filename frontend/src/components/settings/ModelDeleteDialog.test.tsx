@@ -1,7 +1,8 @@
 import { screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeModel, makeModelUsage, renderWithProviders, setupUser } from '../../test/utils';
+import { makeModel, makeModelUsage } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CatalogModel } from '../../types/api';
 import { ModelDeleteDialog } from './ModelDeleteDialog';
 

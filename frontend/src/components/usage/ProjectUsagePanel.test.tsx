@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
-import { makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import { makeEpicSummary } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeUsageSummary } from '../../test/usage';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 

@@ -1,7 +1,8 @@
 import { screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeProviderProfile, renderWithProviders, setupUser } from '../../test/utils';
+import { makeProviderProfile } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { ProviderProfile } from '../../types/api';
 import { ProviderProfileFormDialog } from './ProviderProfileFormDialog';
 

@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
 import { DEFAULT_HARNESSES } from '../components/settings/modelRules';
 import { api } from '../services/api';
-import { makeAppSettings, makeMe, makeProviderProfile, renderWithProviders } from '../test/utils';
+import { makeAppSettings, makeMe, makeProviderProfile } from '../test/factories';
+import { renderWithProviders } from '../test/utils';
 import { GlobalSettingsPage } from './GlobalSettingsPage';
 
 function renderPage(permissions: string[]) {

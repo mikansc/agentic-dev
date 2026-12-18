@@ -2,7 +2,8 @@ import { screen } from '@testing-library/react';
 import { TEMPLATES_CREATE_LABEL } from '../routes/paths';
 import { api } from '../services/api';
 import { touchRecent } from '../services/preferences';
-import { makeAppSettings, makeMe, makeOperationsSummary, makeProject, renderWithProviders } from '../test/utils';
+import { makeAppSettings, makeMe, makeOperationsSummary, makeProject } from '../test/factories';
+import { renderWithProviders } from '../test/utils';
 import type { OperationsSummary, Project } from '../types/api';
 import { HomePage } from './HomePage';
 

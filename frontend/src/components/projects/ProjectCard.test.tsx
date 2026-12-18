@@ -1,5 +1,6 @@
 import { screen } from '@testing-library/react';
-import { makeProject, renderWithProviders } from '../../test/utils';
+import { makeProject } from '../../test/factories';
+import { renderWithProviders } from '../../test/utils';
 import { ProjectCard } from './ProjectCard';
 
 describe('ProjectCard', () => {

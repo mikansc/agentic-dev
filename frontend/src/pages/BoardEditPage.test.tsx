@@ -2,7 +2,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PR_WRITER_OFFER } from '../components/boards/handoff';
 import { api } from '../services/api';
-import { makeAgent, makeBoard, makeBoardColumns, renderWithProviders, withProject, setupUser } from '../test/utils';
+import { makeAgent, makeBoard, makeBoardColumns } from '../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { AgentDetail, BoardColumns } from '../types/api';
 import { BoardEditPage } from './BoardEditPage';
 

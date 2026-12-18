@@ -8,7 +8,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.core.config import get_settings, normalize_database_url
 from app.main import create_app
 from app.services.sessions import SESSION_COOKIE
-from tests.conftest import make_project, sign_in
+from tests.conftest import make_project, other_client, sign_in
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def hosted(client: TestClient, tmp_path: Path) -> Iterator[TestClient]:
 @pytest.fixture
 def signed_in(client: TestClient, hosted: TestClient) -> TestClient:
     """The hosted app with the admin's session."""
-    other = TestClient(hosted.app)
+    other = other_client(hosted)
     sign_in(other, client.cookies[SESSION_COOKIE])
     return other
 

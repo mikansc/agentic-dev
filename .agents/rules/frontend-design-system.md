@@ -33,10 +33,12 @@ Sempre consuma o tema via `theme` (ou props de `styled-components` tipadas com `
 - `theme.breakpoints` (`xs: 520`, `sm: 640`, `md: 720`, `lg: 900`, `xl: 1100`) e os helpers `down(breakpoint)` / `up(breakpoint)` para `@media`.
 
 ## Gates determinísticos do ESLint (`frontend/eslint.config.js`)
-As 6 regras abaixo rodam em `npm run lint` com baseline zero:
+As 8 regras abaixo rodam em `npm run lint` com baseline zero:
 1. `design-system/no-ui-name-collision`: proíbe declarar fora de `components/ui/` componentes com o mesmo nome dos primitivos de `ui/`.
 2. `design-system/no-disallowed-css-effects`: bloqueia efeitos CSS não permitidos fora de `components/ui/`.
 3. `design-system/no-redundant-styled`: proíbe `styled-components` redundantes fora de `components/ui/` (e arquivos de teste).
 4. `design-system/no-static-inline-style`: proíbe objetos `style={{ ... }}` estáticos em JSX.
 5. `design-system/no-raw-css-tokens`: proíbe valores CSS brutos (cores, `px` literais, `@media` com largura literal) fora de `styles/theme.ts` e testes.
 6. `no-restricted-imports`: bloqueia imports legados (`styles/ui`, `components/layout/RouteTabs`, `components/layout/Modal`, `components/common/ConfirmDialog`).
+7. `react-hooks/rules-of-hooks`: bloqueia hooks chamados condicionalmente ou fora de componentes/hooks nomeados.
+8. `react-hooks/exhaustive-deps`: exige que `useEffect` e demais hooks de dependências listem todos os valores reativos lidos.

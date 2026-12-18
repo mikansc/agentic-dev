@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { api } from '../services/api';
-import { makeAppSettings, makeProject, renderWithProviders, withProject } from '../test/utils';
+import { makeAppSettings, makeProject } from '../test/factories';
+import { renderWithProviders, withProject } from '../test/utils';
 import { makeUsageSummary } from '../test/usage';
 import { SettingsPage } from './SettingsPage';
 

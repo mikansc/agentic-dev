@@ -1,8 +1,8 @@
 import { screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeNote } from '../../test/factories';
-import { emptyPipeline, makeProject, renderWithProviders, withProject, setupUser } from '../../test/utils';
+import { emptyPipeline, makeNote, makeProject } from '../../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../../test/utils';
 import { IdeaComposer } from './IdeaComposer';
 import type { IdeaSource, IdeaSourceScreenProps } from './ideaSources';
 import { ImportIdeasModal } from './ImportIdeasModal';

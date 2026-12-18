@@ -2,7 +2,8 @@ import { screen } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import { makeEpicSummary } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Epic } from '../../types/api';
 import { ArchiveDialog, BUSY_MESSAGE } from './ArchiveDialog';
 

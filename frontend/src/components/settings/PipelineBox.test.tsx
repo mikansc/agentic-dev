@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { makeAgent, renderWithProviders, setupUser } from '../../test/utils';
+import { makeAgent } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { StepList } from './PipelineBox';
 import type { StepDraft } from './StepEditor';
 

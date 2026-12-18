@@ -27,11 +27,13 @@ export default [
       'design-system': designSystem,
     },
     rules: {
-      // Regras gerais de TS e React Hooks iniciam desativadas para manter o baseline em zero (RNF-03).
+      // Regras gerais de TS permanecem desativadas para manter o baseline em zero (RNF-03).
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unused-vars': 'off',
-      'react-hooks/rules-of-hooks': 'off',
-      'react-hooks/exhaustive-deps': 'off',
+
+      // Gates de React Hooks com baseline zero (RNF-03).
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'error',
 
       // Gates de Design System com baseline zero (RF-03, RF-04, RF-05, RF-06, RF-07).
       'design-system/no-ui-name-collision': 'error',
@@ -102,6 +104,24 @@ export default [
     files: ['src/styles/theme.ts', 'src/**/*.test.{ts,tsx}'],
     rules: {
       'design-system/no-raw-css-tokens': 'off',
+    },
+  },
+  {
+    files: ['src/test/utils.tsx'],
+    rules: {
+      // Gate estrutural: test/utils só expõe os providers/helpers de renderização, nunca reexporta
+      // factories, errors ou location (importe direto de src/test/factories, src/test/errors e src/test/location).
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ExportAllDeclaration',
+          message: 'Não reexporte módulos em test/utils; importe diretamente de test/factories, test/errors ou test/location.',
+        },
+        {
+          selector: 'ExportNamedDeclaration[source]',
+          message: 'Não reexporte módulos em test/utils; importe diretamente de test/factories, test/errors ou test/location.',
+        },
+      ],
     },
   },
 ];

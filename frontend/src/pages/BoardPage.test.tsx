@@ -12,7 +12,8 @@ import {
 } from '../components/kanban/RunnerOfflineBanner';
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner, renderWithProviders, withProject, setupUser } from '../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner } from '../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Board, TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectContext';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
@@ -143,6 +144,15 @@ describe('BoardPage', () => {
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
     await user.click(screen.getByRole('button', { name: 'Fechar aviso' }));
     expect(screen.queryByText(BOARD_NOT_FOUND)).not.toBeInTheDocument();
+  });
+
+  it('keeps the epic filter when falling back from an unknown board', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([auth]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: 'Auth' }));
+    render('/projects/p1/board?board=XYZ&epic=e1');
+    expect(await screen.findByText(BOARD_NOT_FOUND)).toBeInTheDocument();
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
+    expect(screen.getByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
   });
 
   it('switches boards with a history entry; the default board drops the query', async () => {

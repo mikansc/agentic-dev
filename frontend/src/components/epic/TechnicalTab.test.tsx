@@ -3,7 +3,8 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeEpic, makeIdea, makeIdeaMessage, makeBoard, makeIdeaTurn, makeProject, renderWithProviders, withProject, setupUser } from '../../test/utils';
+import { makeBoard, makeEpic, makeIdea, makeIdeaMessage, makeIdeaTurn, makeProject } from '../../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../../test/utils';
 import type { Epic, Idea, TechDecision, TechRound } from '../../types/api';
 import { TechnicalTab } from './TechnicalTab';
 

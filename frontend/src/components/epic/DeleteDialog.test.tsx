@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import { makeEpicSummary } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { DeleteDialog } from './DeleteDialog';
 
 let user: ReturnType<typeof setupUser>;

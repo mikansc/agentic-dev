@@ -2,7 +2,8 @@ import { screen } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeAgent, makeModel, renderWithProviders, setupUser } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
+import { makeAgent, makeModel } from '../../test/factories';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
 

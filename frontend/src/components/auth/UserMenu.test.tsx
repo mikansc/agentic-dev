@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
 import { api } from '../../services/api';
 import { redirectTo } from '../../services/navigation';
-import { makeMe, renderWithProviders, setupUser } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
+import { makeMe } from '../../test/factories';
 import { UserMenu } from './UserMenu';
 
 // The vmThreads pool exposes jsdom's unforgeable `window.location`, so it cannot be

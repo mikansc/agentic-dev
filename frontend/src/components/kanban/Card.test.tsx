@@ -5,7 +5,8 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { theme } from '../../styles/theme';
 import { ProjectContext } from '../layout/ProjectContext';
-import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardType } from '../../types/api';
 import { Card, CardContent } from './Card';
 
