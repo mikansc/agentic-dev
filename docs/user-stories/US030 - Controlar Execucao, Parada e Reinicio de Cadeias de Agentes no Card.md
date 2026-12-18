@@ -4,12 +4,12 @@
 - **ID:** US030
 - **Épico / Domínio:** Quadros Kanban, Cards, Cadeias e Handoffs
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`LogViewer` + `CardChain` com **Parar** `■`, **Executar agente** `▶` e **Reiniciar** `↺`, histórico com rótulo "execução isolada do passo N"), API REST (`PATCH /api/v1/cards/{card_id}/agentic-execution`, `POST .../run`, `POST .../retry`, `POST .../cancel`, `POST .../steps/{step_index}/run`, `POST .../steps/{step_index}/restart`, `POST .../steps/{step_index}/stop`), MCP (`set_card_agentic_execution`, `run_card`, `retry_card`, `cancel_card`, `restart_card_agent`, `stop_card_agent`), WebSocket (`JOB_DISPATCH`, `JOB_CANCEL`, `CARD_UPDATED`, `AGENT_RUN_UPDATED`, `SLOT_QUEUE`; nenhum evento novo para o Play)
+- **Superfícies:** Interface Web (`LogViewer` + `CardChain` com **Parar** `■`, **Executar agente** `▶` e **Reiniciar** `↺`, histórico com rótulo "execução isolada do passo N"), API REST (`PATCH /api/v1/cards/{card_id}/agentic-execution`, `POST .../run`, `POST .../retry`, `POST .../cancel`, `POST .../steps/{step_index}/run`, `POST .../steps/{step_index}/restart`, `POST .../steps/{step_index}/stop`), MCP (`set_card_agentic_execution`, `run_card`, `run_card_agent`, `retry_card`, `cancel_card`, `restart_card_agent`, `stop_card_agent`), WebSocket (`JOB_DISPATCH`, `JOB_CANCEL`, `CARD_UPDATED`, `AGENT_RUN_UPDATED`, `SLOT_QUEUE`; nenhum evento novo para o Play)
 - **Casos de Uso Relacionados:** [UC028](../use-cases/UC028%20-%20Controlar%20Execucao%20de%20Card%20e%20Passos%20da%20Cadeia%20de%20Agentes.md)
 
 ## 2. História de Usuário
 > **Como** membro acompanhando ou ajustando a execução de um card,
-> **Quero** alternar `agentic_execution`, disparar cards parados (`run`), reexecutar toda a cadeia (`retry`), cancelar espera/execução (`cancel`), parar um agente em andamento (`stop_step`), executar um único agente isolado da cadeia (`run_step` / **Executar agente** `▶`) e reiniciar a cadeia a partir de um passo específico com a versão atual do agente (`restart_step`),
+> **Quero** alternar `agentic_execution`, disparar cards parados (`run`), reexecutar toda a cadeia (`retry`), cancelar espera/execução (`cancel`), parar um agente em andamento (`stop_step`), executar um único agente isolado da cadeia (`run_step` / **Executar agente** `▶`, `run_card_agent` no MCP) e reiniciar a cadeia a partir de um passo específico com a versão atual do agente (`restart_step`),
 > **Para que** eu não desperdice tokens repetindo passos anteriores já bem-sucedidos ou a cadeia inteira quando só preciso rodar ou ajustar um agente específico.
 
 ## 3. Contexto e Motivação
@@ -38,7 +38,7 @@
 
 ### CA05 - Executar um agente isolado da cadeia (Play) com fila e rótulo no histórico
 - **Dado** um card não arquivado e não Épico, sem execução ativa, cujo passo em `Não executado` (`not_run` ou `skipped`) ou `Cancelado` (`cancelled`) retorna `can_run = true` em `GET /cards/{id}/chain` (inclusive card `idle` com agentes `not_run`),
-- **Quando** o usuário aciona **Executar agente** (`▶`) na `CardChain` (`POST /cards/{id}/steps/{idx}/run` com `{agent_id}`),
+- **Quando** o usuário aciona **Executar agente** (`▶`) na `CardChain` (`POST /cards/{id}/steps/{idx}/run` com `{agent_id}`) ou `run_card_agent` no MCP (`card_id`, `step_index`, `agent_id`),
 - **Então** a `CardChain` mostra apenas o botão **Executar agente** (sem **Reiniciar**; precedência **Parar** `can_stop` → **Executar agente** `can_run` → **Reiniciar** `can_restart` com status `success`/`failed`); o backend grava runs `isolated = true` no passo original sem `retry_of_run_id`, despacha só aquele `StepSpec` (ou mantém em `queued`/`waiting_slot`/`waiting_clone`) e `CardChain` exibe "O agente {N} executa quando o runner conectar" nesses três status quando `isolated_step_index` está definido; ao concluir com sucesso o card fica `ready_for_review` na coluna atual, e o histórico (`AgentRunList`) rotula o job como "execução isolada do passo {N}" (inclusive no passo 1).
 
 ## 5. Regras e Restrições de Negócio
@@ -55,6 +55,6 @@
 - **CB05 - Ações inválidas no Play:** `409 card_busy`/`conflict` com execução ativa ou duplo clique, `409 card_not_restartable` em card arquivado, `422` para corpo sem `agent_id` ou UUID inválido; a `CardChain` exibe a mensagem do servidor e invalida a cadeia.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Flag `agentic_execution` na fila/em execução, CAS em `run`, `retry` completo, `stop_step`/`cancel`, `restart_step` preservando `0..idx-1` e versão mais recente, e Play isolado com precedência dos botões, mensagem de fila nos três status, rótulo de execução isolada no histórico e regressão de **Reiniciar** oculto em `cancelled`/`not_run`/`skipped` (`Cancelado`/`Não executado`) (verificação negativa).
+- **Critérios de Verificação:** Flag `agentic_execution` na fila/em execução, CAS em `run`, `retry` completo, `stop_step`/`cancel`, `restart_step` preservando `0..idx-1` e versão mais recente, e Play isolado (`run_step`/`run_card_agent`, inclusive os erros da API) com precedência dos botões, mensagem de fila nos três status, rótulo de execução isolada no histórico e regressão de **Reiniciar** oculto em `cancelled`/`not_run`/`skipped` (`Cancelado`/`Não executado`) (verificação negativa).
 - **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/orchestrator.py`, `backend/app/services/card_chain.py`, `backend/app/services/errors.py`, `backend/tests/test_card_chain.py`, `backend/tests/test_card_step_actions.py`, `frontend/src/components/runs/CardChain.tsx`, `frontend/src/components/runs/CardChain.test.tsx`, `frontend/src/components/runs/AgentRunList.tsx`, `frontend/src/components/runs/AgentRunList.test.tsx`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/services/api.ts`, `frontend/src/types/api.ts`.
 - **Specs e ADRs Associados:** `specs/016-agent-run-retry-stop/spec.md`, `specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`, `specs/016-agent-run-retry-stop/contracts/ui-card-chain.md`, `docs/adr/fefb9785-D3-bloqueio-total-de-agentes-automatico-e-m.md`, `docs/adr/76be5000-D2-contrato-rest-post-steps-i-run-e-campos.md`, `docs/adr/76be5000-D3-intencao-isolada-no-card-e-marca-imutave.md`, `docs/adr/76be5000-D7-play-cria-execucao-nova-sem-vinculo-de-retry.md`.

@@ -841,6 +841,108 @@ async def test_restart_and_stop_a_card_agent(env: Env) -> None:
     assert (failure.categoria, failure.payload["code"]) == ("conflito", "agent_not_running")
 
 
+# ---------- feature 016: Play one agent of the card through the MCP ----------
+
+
+async def _card_play_ready(env: Env) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Planner succeeded, Coder and Reviewer not run yet, card failed: both can be played on their own."""
+    project = await env.project()
+    agents = []
+    for name in ("Planner", "Coder", "Reviewer"):
+        response = await env.rest.post(f"/api/v1/projects/{project['id']}/agents", json={"name": name, "prompt": "Faça."})
+        assert response.status_code == 201, response.text
+        agents.append(response.json()["id"])
+    steps = [{"agent_id": agent, "chain_previous": i > 0} for i, agent in enumerate(agents)]
+    board = await _default_board(env, project["id"])
+    body = {"columns": {"doing": steps}}
+    assert (await env.rest.put(f"/api/v1/boards/{board['id']}/pipeline", json=body)).status_code == 200
+    card = (await env.rest.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Login"})).json()
+    async with db.session() as session:
+        stored = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert stored is not None
+        stored.column = "doing"
+        stored.status = CardStatus.FAILED
+        session.add(
+            AgentRun(
+                project_id=uuid.UUID(project["id"]),
+                job_id=uuid.uuid4(),
+                card_id=stored.id,
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                step_index=0,
+                agent_id=uuid.UUID(agents[0]),
+                output="plano",
+                status=AgentRunStatus.SUCCESS,
+            )
+        )
+        await session.commit()
+    return project, card, agents
+
+
+async def test_run_card_agent_plays_only_the_chosen_step(env: Env) -> None:
+    project, card, agents = await _card_play_ready(env)
+    chain = await env.read.call("get_card_chain", card_id=card["id"])
+    assert chain["isolated_step_index"] is None
+    assert [(s["can_run"], s["run_blocked_reason"]) for s in chain["steps"]] == [
+        (False, "step_not_runnable"),
+        (True, None),
+        (True, None),
+    ]
+
+    await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=False)
+    runner = await _connect_runner(project["id"])
+    played = await env.write.call("run_card_agent", card_id=card["id"], step_index=1, agent_id=agents[1])
+    assert (played["status"], played["agentic_execution"]) == ("running", False)
+    dispatch = next(m for m in runner.sent if m.get("type") == "JOB_DISPATCH")
+    assert [(s["step_index"], s["agent_id"]) for s in dispatch["steps"]] == [(1, agents[1])]
+    assert dispatch["previous_output"] == "plano"
+
+    chain = await env.read.call("get_card_chain", card_id=card["id"])
+    assert (chain["card_status"], chain["isolated_step_index"]) == ("running", 1)
+    assert [(s["can_run"], s["run_blocked_reason"]) for s in chain["steps"]] == [
+        (False, "card_busy"),
+        (False, "card_busy"),
+        (False, "card_busy"),
+    ]
+    runs = (await env.read.call("list_card_runs", card_id=card["id"]))["items"]
+    new_runs = [r for r in runs if r["job_id"] == played["current_job_id"]]
+    assert [(r["step_index"], r["status"]) for r in new_runs] == [(1, "pending")]
+
+    failure = await env.write.fail("run_card_agent", card_id=card["id"], step_index=2, agent_id=agents[2])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "card_busy")
+
+
+async def test_run_card_agent_without_runner_queues_and_keeps_the_isolated_step(env: Env) -> None:
+    _, card, agents = await _card_play_ready(env)
+    queued = await env.write.call("run_card_agent", card_id=card["id"], step_index=2, agent_id=agents[2])
+    assert queued["status"] == "queued"
+    chain = await env.read.call("get_card_chain", card_id=card["id"])
+    assert (chain["card_status"], chain["isolated_step_index"]) == ("queued", 2)
+
+
+async def test_run_card_agent_propagates_the_play_errors(env: Env) -> None:
+    project, card, agents = await _card_play_ready(env)
+    failure = await env.write.fail("run_card_agent", card_id=card["id"], step_index=0, agent_id=agents[0])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "step_not_runnable")
+    failure = await env.write.fail("run_card_agent", card_id=card["id"], step_index=1, agent_id=agents[2])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "chain_changed")
+    failure = await env.read.fail("run_card_agent", card_id=card["id"], step_index=1, agent_id=agents[1])
+    assert failure.categoria == "sem_permissao"
+
+    epic = await env.epic(project["id"])
+    failure = await env.write.fail(
+        "run_card_agent", card_id=epic["cards"][0]["id"], step_index=0, agent_id=agents[0]
+    )
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "epic_card_agent_forbidden")
+
+    async with db.session() as session:
+        stored = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert stored is not None
+        stored.is_archived = True
+        await session.commit()
+    failure = await env.write.fail("run_card_agent", card_id=card["id"], step_index=1, agent_id=agents[1])
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "card_not_restartable")
+
 
 # ---------- Discover: idea -> PRD -> epic (features 019 and 029, contracts/mcp-tools.md) ----------
 #

@@ -40,8 +40,10 @@ jobs simultâneos por runner é global nesta versão; com todas as vagas ocupada
 `waiting_slot` ("aguardando vaga") e começa sozinho quando uma vaga abre, enquanto `queued` continua \
 significando sem runner online. Com runner online sem o clone do repositório, o card fica em `waiting_clone` \
 ("aguardando clone") até o dono confirmar o clone na interface web e o clone terminar; recusar o clone leva o card \
-a `failed`, e `retry_card` pede o clone de novo. Para reexecutar ou parar um agente específico do card, consulte \
-`get_card_chain` e use `restart_card_agent` / `stop_card_agent`. Colunas podem produzir e consumir handoff \
+a `failed`, e `retry_card` pede o clone de novo. Para agir sobre a cadeia do card, consulte `get_card_chain`: \
+`run_card_agent` executa só um agente (Play, conforme `can_run`), `restart_card_agent` reinicia a partir de um \
+agente e segue até o fim, `stop_card_agent` para o agente em execução, e `run_card` / `retry_card` executam a \
+cadeia inteira desde o início. Colunas podem produzir e consumir handoff \
 (resumo, decisões, pendências, riscos) entre si: `set_column_handoff` liga ou desliga isso numa coluna, \
 `get_pipeline` mostra as flags e `get_card_handoff` / `update_card_handoff` leem e editam o handoff do card.
 Notas pessoais são privadas do usuário autenticado (opcionais por projeto, texto de até 20.000 caracteres): \
