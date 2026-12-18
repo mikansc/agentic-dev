@@ -1,6 +1,7 @@
 """Discover REST API (feature 019, contracts/discover-api.md): ideas, messages, answers, close / confirm, list, discard."""
 
 import uuid
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -585,15 +586,29 @@ def test_confirm_is_atomic(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
     assert run_db(count) == 0
 
 
-def test_confirm_inserts_the_epic_before_pointing_the_idea_at_it(client: TestClient) -> None:
-    """No relationship links the idea to the epic, so nothing orders the flush but confirm itself."""
+@pytest.fixture
+def foreign_keys(client: TestClient) -> Iterator[None]:
+    """Foreign keys enforced for the test: PostgreSQL always does; SQLite only on request.
+
+    The engine also serves the worker's next tests, so the listener goes away with this one."""
     assert db.engine is not None
-    if db.engine.dialect.name == "sqlite":  # PostgreSQL always enforces foreign keys; SQLite only on request.
+    if db.engine.dialect.name != "sqlite":
+        yield
+        return
+    engine = db.engine.sync_engine
 
-        @event.listens_for(db.engine.sync_engine, "connect")
-        def enforce_foreign_keys(connection: Any, _record: Any) -> None:
-            connection.cursor().execute("PRAGMA foreign_keys=ON")
+    def enforce_foreign_keys(connection: Any, _record: Any) -> None:
+        connection.cursor().execute("PRAGMA foreign_keys=ON")
 
+    event.listen(engine, "connect", enforce_foreign_keys)
+    try:
+        yield
+    finally:
+        event.remove(engine, "connect", enforce_foreign_keys)
+
+
+def test_confirm_inserts_the_epic_before_pointing_the_idea_at_it(client: TestClient, foreign_keys: None) -> None:
+    """No relationship links the idea to the epic, so nothing orders the flush but confirm itself."""
     project = make_project(client)
     with runner_online(client, project) as runner:
         idea = drafted_idea(client, project, runner)

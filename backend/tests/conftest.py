@@ -105,10 +105,17 @@ def _cached_alembic_upgrade(config: AlembicConfig, revision: str, sql: bool = Fa
 alembic_command.upgrade = _cached_alembic_upgrade
 
 
+@pytest.fixture(scope="session")
+def sqlite_database_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The SQLite file of every test of the worker: `reset_database` puts a new file at this path for each test,
+    so one engine, with the SQL it already compiled, serves all of them."""
+    return tmp_path_factory.mktemp("database") / "test.db"
+
+
 @pytest.fixture
-def database_url(tmp_path: Path) -> str:
+def database_url(sqlite_database_path: Path) -> str:
     # Set AGENTIC_TEST_DATABASE_URL (e.g. postgresql+asyncpg://.../agentic_test) to run against PostgreSQL.
-    return os.environ.get("AGENTIC_TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+    return os.environ.get("AGENTIC_TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{sqlite_database_path}"
 
 
 async def _stop_without_waiting(self: AsyncAdapt_aiosqlite_connection) -> None:
@@ -124,14 +131,30 @@ async def _stop_without_waiting(self: AsyncAdapt_aiosqlite_connection) -> None:
 AsyncAdapt_aiosqlite_connection._terminate_graceful_close = _stop_without_waiting  # type: ignore[method-assign]
 
 
+def _use_engine(database_url: str) -> None:
+    """Points the app at `database_url`, keeping the engine while the URL stays the same.
+
+    SQLAlchemy caches compiled SQL per engine; an engine per test compiled every statement of every test again,
+    about half the cost of a typical test. The worker's tests share the engine, so a test that attaches listeners
+    to it removes them before it ends.
+    """
+    if db.engine is None or db.engine.url.render_as_string(hide_password=False) != database_url:
+        # NullPool: the schema is created on a different event loop than the one TestClient runs the app on,
+        # and a pooled connection would outlive the file it was opened on.
+        db.configure(database_url, poolclass=NullPool)
+
+
 def reset_database(database_url: str) -> None:
-    # NullPool: the schema is created on a different event loop than the one TestClient runs the app on.
     db_path = _sqlite_file_path(database_url)
     if db_path is not None and database_url.startswith("sqlite+aiosqlite:///"):
-        db_path.write_bytes(_get_schema_template_bytes())
-        db.configure(database_url, poolclass=NullPool)
+        # A new file at the path rather than new contents in the old one: a connection a previous test left open
+        # keeps the file it was opened on, as when each test had a path of its own.
+        fresh = db_path.with_name(f"{db_path.name}.fresh")
+        fresh.write_bytes(_get_schema_template_bytes())
+        os.replace(fresh, db_path)
+        _use_engine(database_url)
     else:
-        db.configure(database_url, poolclass=NullPool)
+        _use_engine(database_url)
 
         async def create_schema() -> None:
             assert db.engine is not None
