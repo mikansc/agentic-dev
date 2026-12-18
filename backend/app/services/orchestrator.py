@@ -223,6 +223,18 @@ class Orchestrator:
         """Persists what is still queued and stops the writer before the database is disposed."""
         await self._log_writer.stop()
 
+    async def _flush_logs(self, reason: str) -> None:
+        """Barrier before a control event: a lost batch is logged and the event goes on (D12)."""
+        result = await self._log_writer.flush()
+        if not result.ok:
+            logger.error(
+                "Log flush before %s failed (pending=%d, failed_batches=%d, dropped=%d); continuing",
+                reason,
+                result.pending,
+                self._log_writer.failed_batches,
+                self._log_writer.dropped,
+            )
+
     @contextlib.asynccontextmanager
     async def _slot_lock(self, owner_id: uuid.UUID) -> AsyncIterator[None]:
         """Serializes slot decisions of an owner. A task that already holds it (the dispatches made by
@@ -1406,7 +1418,7 @@ class Orchestrator:
         D22, D23). `release_queue=False` leaves that queue drain to the caller, which a replaced session needs
         until its new socket finished registering (D24)."""
         # Logs accepted before the loss still belong to the job: persist them before it is failed.
-        await self._log_writer.flush()
+        await self._flush_logs("runner loss")
         async with db.session() as session:
             for job_id in conn.active_jobs:
                 self._log_meta.pop(job_id, None)
@@ -1605,7 +1617,7 @@ class Orchestrator:
 
     async def handle_agent_run_finished(self, conn: RunnerConnection, msg: AgentRunFinished) -> None:
         # The runner flushed its logs before this event: persist them before exposing the run's result.
-        await self._log_writer.flush()
+        await self._flush_logs("AGENT_RUN_FINISHED")
         async with db.session() as session:
             run = await self._get_run(session, conn, msg.job_id, msg.step_index)
             if run is None or run.status not in (AgentRunStatus.PENDING, AgentRunStatus.RUNNING):
@@ -1700,7 +1712,7 @@ class Orchestrator:
     async def handle_job_finished(self, conn: RunnerConnection, msg: JobFinished) -> None:
         # The runner's final flush precedes this event: everything the job logged is stored before the card
         # moves on and the job disappears from the runner's active set (issue #203).
-        await self._log_writer.flush()
+        await self._flush_logs("JOB_FINISHED")
         await self._finish_card_job(conn, msg)
         # After the auto-advance (which inherits the freed slot) and the produced handoff (R22).
         await self._drain_served(conn)
@@ -2046,8 +2058,7 @@ class Orchestrator:
 
     async def handle_epic_finished(self, conn: RunnerConnection, msg: EpicFinished) -> None:
         """Applies the outcome of an epic job (epic_execution) and gives its slot to the queue."""
-        # Barrier: the runner flushed its logs before this event (issue #203).
-        await self._log_writer.flush()
+        # No barrier here: epic logs are live-only and never enter the writer (D12).
         conn.active_jobs.pop(msg.job_id, None)
         await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         logger.info("EPIC_FINISHED %s for epic %s: %s", msg.action, msg.epic_id, msg.status)
@@ -2284,9 +2295,7 @@ class Orchestrator:
             await self._broadcast_conversation(session, idea)
 
     async def handle_discover_finished(self, conn: RunnerConnection, msg: DiscoverFinished) -> None:
-        # Barrier: the runner flushed its logs before this event. Discover logs are live-only, but the flush
-        # keeps any queued card log ahead of the turn's outcome (issue #203).
-        await self._log_writer.flush()
+        # No barrier here: discover activity is live-only and never enters the writer (D12).
         conn.active_jobs.pop(msg.job_id, None)
         async with db.session() as session:
             turn = await session.scalar(select(DiscoverTurn).where(DiscoverTurn.job_id == msg.job_id))
