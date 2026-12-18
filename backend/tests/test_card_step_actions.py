@@ -845,3 +845,69 @@ def test_clone_refused_fails_the_play_and_clears_the_mark(client: TestClient) ->
         assert (stored["status"], stored["last_error"]) == ("failed", "clone refused")
         chain = client.get(f"{API}/cards/{card['id']}/chain").json()
         assert chain["isolated_step_index"] is None
+
+
+def test_play_in_review_column_keeps_ensure_pull_request_and_never_merges(client: TestClient) -> None:
+    project = make_project(client)
+    (agent,) = make_chain(client, project["id"], ("Reviewer",), column="review")
+    card = chain_card(client, project["id"], "failed")
+    set_card(card["id"], column="review", branch_name="feature/fix-login")
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        response = _play(client, card["id"], 0, agent["id"])
+        assert response.status_code == 200, response.text
+        dispatch = runner.receive_json()
+        _sync(runner)
+    assert dispatch["type"] == "JOB_DISPATCH"
+    assert dispatch["actions"] == ["ensure_pull_request"]
+    assert "merge_pull_request" not in dispatch["actions"]
+
+
+def test_queued_play_uses_the_agent_version_at_dispatch(client: TestClient) -> None:
+    project, agents, card = _play_ready(client)
+    assert _play(client, card["id"], 1, agents[1]["id"]).json()["status"] == "queued"
+    _edit(client, project["id"], agents[1]["id"], "Edited while Play is queued")
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        dispatch = runner.receive_json()
+    assert [(s["step_index"], s["version"], s["prompt"]) for s in dispatch["steps"]] == [
+        (1, 2, "Edited while Play is queued")
+    ]
+
+
+def test_play_after_a_cancelled_run_leaves_retry_of_run_id_null(client: TestClient) -> None:
+    project = make_project(client)
+    agents = make_chain(client, project["id"])
+    card = chain_card(client, project["id"], "failed")
+    add_card_run(card, 0, agents[0]["id"], "success", output="the plan")
+    add_card_run(card, 1, agents[1]["id"], "cancelled")
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        played = _play(client, card["id"], 1, agents[1]["id"]).json()
+        runner.receive_json()
+        _sync(runner)
+    assert _retry_of(played["current_job_id"]) == {1: None}
+
+
+@pytest.mark.parametrize(("job_status", "card_status"), [("failed", "failed"), ("cancelled", "cancelled")])
+def test_ended_play_reports_clear_the_isolated_mark(
+    client: TestClient, job_status: str, card_status: str
+) -> None:
+    project, agents, card = _play_ready(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        assert _play(client, card["id"], 1, agents[1]["id"]).status_code == 200
+        dispatch = runner.receive_json()
+        runner.send_json(
+            {
+                "type": "JOB_FINISHED",
+                "task_id": card["id"],
+                "job_id": dispatch["job_id"],
+                "status": job_status,
+            }
+        )
+        _sync(runner)
+    stored = _card(client, card["id"])
+    assert stored["status"] == card_status
+    chain = client.get(f"{API}/cards/{card['id']}/chain").json()
+    assert chain["isolated_step_index"] is None

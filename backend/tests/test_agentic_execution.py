@@ -424,3 +424,63 @@ def test_disabling_the_flag_does_not_interrupt_a_running_job(client: TestClient)
         False,
     )
     assert sent == []
+
+
+# ---------- Play (isolated step) ----------
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_play_runs_with_the_flag_and_never_advances_or_changes_it(client: TestClient, flag: bool) -> None:
+    project = make_project(client)
+    _advancing_board(client, project)
+    card = _create(client, project["id"], agentic_execution=flag)
+    set_card(card["id"], column="doing", status="failed")
+    agent_id = client.get(f"{API}/cards/{card['id']}/chain").json()["steps"][0]["agent_id"]
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        played = client.post(f"{API}/cards/{card['id']}/steps/0/run", json={"agent_id": agent_id})
+        assert played.status_code == 200, played.text
+        assert played.json()["status"] == "running"
+        job = runner.receive_json()
+        assert (job["type"], job["column"]) == ("JOB_DISPATCH", "doing")
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"}
+        )
+        sent = _dispatches(sync_runner(runner))
+
+    assert sent == []
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"], stored["agentic_execution"]) == (
+        "doing",
+        "ready_for_review",
+        flag,
+    )
+    assert client.get(f"{API}/cards/{card['id']}/chain").json()["isolated_step_index"] is None
+
+
+def test_play_success_in_the_final_column_neither_archives_nor_advances(client: TestClient) -> None:
+    project = make_project(client)
+    (agent,) = make_chain(client, project["id"], ("Deployer",), column="production")
+    card = chain_card(client, project["id"], "failed")
+    set_card(card["id"], column="production", agentic_execution=True)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        played = client.post(
+            f"{API}/cards/{card['id']}/steps/0/run", json={"agent_id": agent["id"]}
+        )
+        assert played.status_code == 200, played.text
+        job = runner.receive_json()
+        runner.send_json(
+            {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"}
+        )
+        assert _dispatches(sync_runner(runner)) == []
+
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"], stored["is_archived"]) == (
+        "production",
+        "ready_for_review",
+        False,
+    )
+    assert client.get(f"{API}/cards/{card['id']}/chain").json()["isolated_step_index"] is None

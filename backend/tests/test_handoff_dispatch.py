@@ -902,3 +902,103 @@ def test_normalize_handoff_output_records_failed_usage_on_instructor_retry_exhau
     usages = _backend_usage_records(project["id"])
     assert len(usages) == 1
     assert usages[0].run_status == "failed"
+
+
+# ---------- Play (isolated step) ----------
+
+
+def _play(
+    client: TestClient, runner: Any, card: dict[str, Any], step_index: int
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    chain = client.get(f"/api/v1/cards/{card['id']}/chain").json()
+    agent_id = chain["steps"][step_index]["agent_id"]
+    response = client.post(
+        f"/api/v1/cards/{card['id']}/steps/{step_index}/run", json={"agent_id": agent_id}
+    )
+    assert response.status_code == 200, response.text
+    return response.json(), [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
+
+
+def test_play_step_zero_of_a_consumer_requires_and_receives_the_handoff(client: TestClient) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    set_card(card["id"], column="review", status="failed")
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 0)
+        assert (played["column"], played["status"]) == ("review", "failed")
+        assert played["last_error"] == handoff_service.HANDOFF_UNAVAILABLE
+        assert sent == []
+        assert client.get(f"/api/v1/cards/{card['id']}/chain").json()["isolated_step_index"] is None
+
+        _human_version(client, card, "doing", CONTENT)
+        played, sent = _play(client, runner, card, 0)
+        assert played["status"] == "running"
+        [dispatch] = sent
+    assert [s["step_index"] for s in dispatch["steps"]] == [0]
+    assert dispatch["handoff"]["version"] == 1
+    assert dispatch["handoff"]["content"]["summary"] == CONTENT["summary"]
+    assert dispatch["produce_handoff"] is False
+    assert _first_run(dispatch["job_id"]).consumed_handoff_id is not None
+
+
+@pytest.mark.parametrize("with_handoff", [False, True])
+def test_play_from_a_later_step_in_a_consumer_does_not_require_or_attach_handoff(
+    client: TestClient, with_handoff: bool
+) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    set_card(card["id"], column="review", status="failed")
+    if with_handoff:
+        _human_version(client, card, "doing", CONTENT)
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 1)
+    assert played["status"] == "running"
+    [dispatch] = sent
+    assert [s["step_index"] for s in dispatch["steps"]] == [1]
+    assert dispatch["handoff"] is None
+    assert _first_run(dispatch["job_id"]).consumed_handoff_id is None
+
+
+def test_play_of_a_middle_step_creates_no_handoff_version_and_does_not_fail(client: TestClient) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))
+    set_card(card["id"], column="doing", status="failed")
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 0)
+        assert played["status"] == "running"
+        [dispatch] = sent
+        assert dispatch["produce_handoff"] is False
+        sent = _finish(runner, card, dispatch, handoff=None, last_output="plain output")
+    assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
+    assert _versions(card["id"]) == []
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
+
+
+def test_play_of_the_last_step_produces_handoff_and_stays_ready_for_review(client: TestClient) -> None:
+    project, card = _setup(
+        client,
+        {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}},
+        auto_advance=("doing",),
+    )
+    set_card(card["id"], column="doing", status="failed")
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 1)
+        assert played["status"] == "running"
+        [dispatch] = sent
+        assert dispatch["produce_handoff"] is True
+        sent = _finish(runner, card, dispatch, handoff=CONTENT)
+    assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
+    assert _versions(card["id"]) == [("doing", 1, "agent")]
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
+
+
+def test_play_of_the_last_step_with_invalid_handoff_fails_the_card_and_clears_the_mark(client: TestClient) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))
+    set_card(card["id"], column="doing", status="failed")
+    with runner_online(client, project) as runner:
+        _, sent = _play(client, runner, card, 1)
+        [dispatch] = sent
+        _finish(runner, card, dispatch, handoff={**CONTENT, "summary": " "})
+    assert _versions(card["id"]) == []
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["status"] == "failed" and stored["last_error"].startswith("Invalid handoff:")
+    assert client.get(f"/api/v1/cards/{card['id']}/chain").json()["isolated_step_index"] is None

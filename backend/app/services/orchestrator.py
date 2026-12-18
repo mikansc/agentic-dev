@@ -2426,18 +2426,20 @@ class Orchestrator:
                 # Edge case: a failing agent never advances the card.
                 card.status = CardStatus.FAILED
                 card.last_error = msg.error or msg.summary or "Agent job failed"
+                _clear_pending_execution(card)
                 await session.commit()
                 await self.broadcast_card(card)
                 return
             if msg.status == "cancelled":
                 card.status = CardStatus.CANCELLED
+                _clear_pending_execution(card)
                 await session.commit()
                 await self.broadcast_card(card)
                 return
 
             column = await board_service.find_column(session, card.board_id, card.column)
-            if column is not None and column.handoff_produces and msg.job_id is not None:
-                # Before the auto-advance below, so the next column already finds it (feature 027, R4).
+            all_runs: list[AgentRun] = []
+            if msg.job_id is not None:
                 # Filtered in Python: an unset JSON column may hold JSON null rather than SQL NULL.
                 all_runs = list(
                     (
@@ -2449,13 +2451,23 @@ class Orchestrator:
                         )
                     ).all()
                 )
-                last_run = all_runs[0] if all_runs else None
+            last_run = all_runs[0] if all_runs else None
+            isolated = any(r.isolated for r in all_runs)
+            if column is not None and column.handoff_produces and msg.job_id is not None and (
+                not isolated
+                or (
+                    last_run is not None
+                    and last_run.step_index == len(await board_service.get_column_steps(session, card.board_id, card.column)) - 1
+                )
+            ):
+                # Before the auto-advance below, so the next column already finds it (feature 027, R4).
                 produced = next((r for r in all_runs if r.produced_handoff is not None), None)
                 normalized_run: AgentRun | None = None
                 if produced is None or produced.produced_handoff is None:
                     if last_run is None:
                         card.status = CardStatus.FAILED
                         card.last_error = f"Invalid handoff: {handoff_service.HANDOFF_MISSING}"
+                        _clear_pending_execution(card)
                         await session.commit()
                         await self.broadcast_card(card)
                         return
@@ -2487,6 +2499,7 @@ class Orchestrator:
                         last_run.error = error_msg
                         card.status = CardStatus.FAILED
                         card.last_error = last_run.error
+                        _clear_pending_execution(card)
                         await session.commit()
                         await self._broadcast_runs(card.project_id, [last_run])
                         await self.broadcast_card(card)
@@ -2513,7 +2526,16 @@ class Orchestrator:
                     await self._broadcast_runs(card.project_id, [normalized_run])
                 await handoff_service.broadcast(handoff)
 
+            if isolated:
+                # Play ends for review in the current column: no advance, no archive, regardless of flag.
+                card.status = CardStatus.READY_FOR_REVIEW
+                _clear_pending_execution(card)
+                await session.commit()
+                await self.broadcast_card(card)
+                return
+
             card.status = CardStatus.SUCCESS
+            _clear_pending_execution(card)
             if card.column == FINAL_KEY:
                 # Successful pipeline in the final column == deploy confirmed.
                 try:
@@ -2522,6 +2544,7 @@ class Orchestrator:
                     logger.warning("Epic completion blocked on final column for card %s: %s", card.id, exc.detail)
                     card.status = CardStatus.FAILED
                     card.last_error = exc.detail
+                    _clear_pending_execution(card)
                     await session.commit()
                     await self.broadcast_card(card)
                 return
