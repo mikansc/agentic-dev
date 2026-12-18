@@ -245,15 +245,29 @@ function parseParameterJson(item: unknown, index: number): ParameterParseResult 
   }
 
   const options = item.options === undefined || item.options === null ? null : (item.options as string[]);
+  let cleanedOptions: string[] | null = null;
   if (item.type === 'select') {
     if (!options || options.length === 0) {
       return { error: `O parâmetro "${item.name}" do tipo "select" precisa ter "options" com ao menos uma opção.` };
+    }
+    const seen = new Set<string>();
+    cleanedOptions = [];
+    for (const option of options) {
+      const trimmed = option.trim();
+      if (trimmed === '') {
+        return { error: `As "options" do parâmetro "${item.name}" não podem conter opções vazias.` };
+      }
+      if (seen.has(trimmed)) {
+        return { error: `A opção "${trimmed}" está repetida nas "options" do parâmetro "${item.name}".` };
+      }
+      seen.add(trimmed);
+      cleanedOptions.push(trimmed);
     }
     if (item.default !== undefined && item.default !== null) {
       if (typeof item.default !== 'string') {
         return { error: `O "default" do parâmetro "${item.name}" precisa ser texto ou null.` };
       }
-      if (!options.map((option) => option.trim()).includes(item.default)) {
+      if (!seen.has(item.default)) {
         return { error: `O "default" do parâmetro "${item.name}" precisa ser uma das "options".` };
       }
     }
@@ -276,7 +290,7 @@ function parseParameterJson(item: unknown, index: number): ParameterParseResult 
       description: (item.description as string | null | undefined) ?? null,
       required: (item.required as boolean | undefined) ?? false,
       default: (item.default as string | boolean | null | undefined) ?? null,
-      options: (item.options as string[] | null | undefined) ?? null,
+      options: cleanedOptions,
     },
   };
 }
