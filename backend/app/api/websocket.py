@@ -45,7 +45,7 @@ from app.services import clones as clone_service
 from app.services import personal_tokens
 from app.services import projects as project_service
 from app.services import runners as runner_service
-from app.services.connection_manager import RunnerConnection, manager
+from app.services.connection_manager import JOB_CLAIM_PROTOCOL_VERSION, RunnerConnection, manager
 from app.services.orchestrator import orchestrator
 
 logger = logging.getLogger(__name__)
@@ -104,8 +104,9 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
             max_parallel=runner.max_parallel,
             session_id=msg.session_id,
             # v15 (runner disconnections): card jobs the runner still has in flight; adopted below so a
-            # short disconnect or a backend restart does not fail the card.
-            claimed_jobs=list(msg.active_jobs),
+            # short disconnect or a backend restart does not fail the card. A v14 runner's `active_jobs`
+            # is ignored: only v15 defines the claim handshake, so an older client cannot adopt jobs.
+            claimed_jobs=list(msg.active_jobs) if msg.protocol_version >= JOB_CLAIM_PROTOCOL_VERSION else [],
         )
         return conn, runner.max_parallel
 

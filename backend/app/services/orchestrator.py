@@ -1633,7 +1633,8 @@ class Orchestrator:
             (
                 conn
                 for conn in candidates
-                if record.job_id in conn.claimed_jobs
+                if conn.supports_job_claim
+                and record.job_id in conn.claimed_jobs
                 and record.job_id not in conn.active_jobs
                 and self._claimable(record, conn)
             ),
@@ -1647,7 +1648,7 @@ class Orchestrator:
         still RUNNING on that very job is adopted: one cancelled (or moved) while its job was in flight has
         the job cancelled on the reconnected session instead. Epic and discover jobs are never adopted: their
         own failure path is unchanged (scoped to card jobs)."""
-        if not conn.claimed_jobs:
+        if not conn.supports_job_claim or not conn.claimed_jobs:
             return 0
         adopted = 0
         stale: list[tuple[uuid.UUID, uuid.UUID]] = []

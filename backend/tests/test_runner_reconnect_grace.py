@@ -249,3 +249,22 @@ def test_a_card_cancelled_during_the_grace_is_not_adopted_and_its_job_is_cancell
     assert job_id not in reconnected.active_jobs
     cancels = [msg for msg in socket.sent if msg["type"] == "JOB_CANCEL"]
     assert [(msg["task_id"], msg["job_id"]) for msg in cancels] == [(card["id"], str(job_id))]
+
+
+def test_a_v14_runner_never_adopts_a_lost_job_even_if_it_lists_it(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    runner_id = uuid.uuid4()
+    card, job_id = _running_card(client, project, owner)
+    lost = _connection(owner, project, runner_id=runner_id)
+    _lose(client, lost, job_id, card)
+
+    # A v14 session has no claim handshake: listing the job cannot bring it back to its active jobs.
+    old = _connection(owner, project, runner_id=runner_id, protocol_version=14, claimed_jobs=[job_id])
+    assert run_in_app(client, lambda _session: orchestrator.adopt_jobs(old)) == 0
+    assert job_id not in old.active_jobs
+
+    # Nor can a live v14 session rescue the job when the grace ends: it is failed as normal.
+    assert run_in_app(client, lambda _session: orchestrator.connections.add_runner(old)) is None
+    assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id)) == 1
+    assert _status(card) == CardStatus.RUNNER_DISCONNECTED
