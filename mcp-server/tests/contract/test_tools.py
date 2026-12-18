@@ -5,7 +5,9 @@ import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 from mcp import Client
@@ -1048,6 +1050,93 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
 
 async def test_catalog_has_66_operations(mcp: Client) -> None:
     assert len(await tools(mcp)) == 66
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+TOOLS_DIR = REPO_ROOT / "mcp-server" / "agentic_mcp" / "tools"
+# The modules whose tool functions make up the documented breakdown (UC037 and README).
+TOOL_MODULES = ("read", "boards", "discover", "epics", "kanban", "config", "notes", "templates")
+BREAKDOWN_RE = re.compile(r"`([a-z_]+)\.py`\s*\((\d+)\)")
+
+
+def _module_tool_counts() -> dict[str, int]:
+    return {
+        module: len(
+            re.findall(
+                r"^    @tool\(",
+                (TOOLS_DIR / f"{module}.py").read_text(encoding="utf-8"),
+                re.MULTILINE,
+            )
+        )
+        for module in TOOL_MODULES
+    }
+
+
+def _documented_breakdown(text: str, marker: str) -> dict[str, int]:
+    start = text.index(marker)
+    return {module: int(count) for module, count in BREAKDOWN_RE.findall(text[start : start + 600])}
+
+
+def _documented_count(text: str, pattern: str) -> int:
+    match = re.search(pattern, text)
+    assert match is not None, f"documented count not found with pattern {pattern}"
+    return int(match.group(1))
+
+
+async def test_documented_tool_count_and_breakdown_match_the_catalog(mcp: Client) -> None:
+    """README, PRODUCT, UC037 and US039 must agree with the number of tools the server exposes."""
+    catalog_size = len(await tools(mcp))
+    counts = _module_tool_counts()
+    assert sum(counts.values()) == catalog_size
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    product = (REPO_ROOT / "PRODUCT.md").read_text(encoding="utf-8")
+    uc037 = (
+        REPO_ROOT
+        / "docs/use-cases/UC037 - Integrar Assistentes Externos via Servidor MCP Local ou Remoto.md"
+    ).read_text(encoding="utf-8")
+    us039 = (
+        REPO_ROOT / "docs/user-stories/US039 - Operar Plataforma via Assistentes Externos com Servidor MCP.md"
+    ).read_text(encoding="utf-8")
+
+    documented = [
+        _documented_count(readme, r"\*\*Operações \((\d+)\)\.\*\*"),
+        _documented_count(product, r"(\d+) operações equivalentes"),
+        _documented_count(uc037, r"(\d+) tools"),
+        _documented_count(us039, r"(\d+) tools"),
+    ]
+    assert documented == [catalog_size] * len(documented)
+    assert _documented_breakdown(readme, "Distribuição por módulo:") == counts
+    assert _documented_breakdown(uc037, "tools em") == counts
+
+
+def _index_rows(index: Path, prefix: str) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    for line in index.read_text(encoding="utf-8").splitlines():
+        match = re.match(rf"^\| ({prefix}\d{{3}}) \|.*\]\(([^)]+)\) \|$", line)
+        if match is not None:
+            rows.append((match.group(1), match.group(2)))
+    return rows
+
+
+async def test_use_case_and_user_story_indexes_are_consistent() -> None:
+    """Every index link resolves, IDs do not collide and no document is left out of its index."""
+    for folder, prefix in (("use-cases", "UC"), ("user-stories", "US")):
+        directory = REPO_ROOT / "docs" / folder
+        index = directory / "README.md"
+        rows = _index_rows(index, prefix)
+        ids = [row_id for row_id, _ in rows]
+        assert len(ids) == len(set(ids)), f"duplicate IDs in {index}"
+        linked: set[str] = set()
+        for row_id, href in rows:
+            assert not href.startswith(("http://", "https://")), href
+            target = (directory / unquote(href.split("#", 1)[0])).resolve()
+            assert target.is_file(), f"{index} links to missing {href}"
+            assert target.name.startswith(f"{row_id} "), (row_id, target.name)
+            assert f"- **ID:** {row_id}" in target.read_text(encoding="utf-8"), target
+            linked.add(target.name)
+        documents = {path.name for path in directory.glob("*.md") if path.name != "README.md"}
+        assert documents == linked, f"{index} does not list every document"
 
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
