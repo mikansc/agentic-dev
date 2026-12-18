@@ -326,6 +326,12 @@ class CardNotRestartableError(ConflictError):
     code = "card_not_restartable"
 
 
+class StepNotRunnableError(ConflictError):
+    """Only a step that never ran, was skipped or was cancelled can run on its own (epic 76be5000, D1)."""
+
+    code = "step_not_runnable"
+
+
 # ---------- discover (feature 019, contracts/discover-api.md) ----------
 
 

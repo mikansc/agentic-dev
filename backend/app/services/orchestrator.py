@@ -88,6 +88,7 @@ from app.schemas.ws_messages import (
 from app.services import boards as board_service
 from app.services import card_chain
 from app.services import clones as clone_service
+from app.services.card_chain import ACTIVE_RUN_CARD_STATUSES
 from app.services import discover as discover_service
 from app.services import epic_execution
 from app.services import handoffs as handoff_service
@@ -132,13 +133,6 @@ COLUMN_ACTIONS: dict[str, list[str]] = {
 }
 
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
-# Card statuses with an active run or a pending dispatch: the manual run does not start over them.
-ACTIVE_RUN_CARD_STATUSES = (
-    CardStatus.RUNNING,
-    CardStatus.QUEUED,
-    CardStatus.WAITING_SLOT,
-    CardStatus.WAITING_CLONE,
-)
 # Card statuses of the project's queue: `queued` waits for a runner, `waiting_slot` for a free slot.
 QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 # Statuses of a card waiting to be dispatched, which keep `queued_at` and the restart's step (RF-03).

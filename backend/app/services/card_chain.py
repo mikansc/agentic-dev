@@ -26,6 +26,7 @@ from app.services.errors import (
     ConflictError,
     EpicCardAgentForbiddenError,
     PreviousStepNotDoneError,
+    StepNotRunnableError,
 )
 
 # A restart starts a new job: the card must have run (or tried to run) in this column and not run now.
@@ -37,6 +38,15 @@ RESTARTABLE = {
     CardStatus.SUCCESS,
     CardStatus.READY_FOR_REVIEW,
 }
+# Card statuses with an active run or a pending dispatch: the manual run does not start over them.
+ACTIVE_RUN_CARD_STATUSES = (
+    CardStatus.RUNNING,
+    CardStatus.QUEUED,
+    CardStatus.WAITING_SLOT,
+    CardStatus.WAITING_CLONE,
+)
+# Step statuses that can run on their own (Play); no valid run means `not_run`.
+RUNNABLE_STEP_STATUSES = {AgentRunStatus.SKIPPED, AgentRunStatus.CANCELLED}
 
 CHAIN_CHANGED = (
     'A cadeia da coluna mudou desde a última leitura. Atualize o card ou use "Tentar novamente" '
@@ -48,6 +58,7 @@ AGENT_NOT_RUNNING = "Este agente não está em execução."
 CARD_IDLE = "Nenhuma execução desta coluna para retomar."
 CARD_ARCHIVED = "Cards arquivados não podem ser executados."
 CARD_EPIC_FORBIDDEN = "Cards do tipo Épico não podem executar agentes."
+STEP_NOT_RUNNABLE = "Só é possível executar um agente que não rodou, foi pulado ou foi cancelado."
 
 # Latest run of each step index, whatever its agent.
 LatestRuns = dict[int, AgentRun]
@@ -94,6 +105,27 @@ def restart_blocker(card: TaskCard) -> ConflictError | None:
         return CardBusyError(CARD_BUSY)
     if card.status not in RESTARTABLE:
         return CardNotRestartableError(CARD_IDLE)
+    return None
+
+
+def run_blocker(card: TaskCard) -> ConflictError | None:
+    """Card-level reason why a step cannot run on its own (Play), if any."""
+    if card.type == CardType.EPIC:
+        return EpicCardAgentForbiddenError(CARD_EPIC_FORBIDDEN)
+    if card.is_archived:
+        return CardNotRestartableError(CARD_ARCHIVED)
+    if card.status in ACTIVE_RUN_CARD_STATUSES:
+        return CardBusyError(CARD_BUSY)
+    return None
+
+
+def run_blocked_reason(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, i: int) -> str | None:
+    """First reason why step `i` cannot run on its own (Play), or None when it can."""
+    if (blocker := run_blocker(card)) is not None:
+        return blocker.code
+    run = valid_run(steps, latest, i)
+    if run is not None and run.status not in RUNNABLE_STEP_STATUSES:
+        return StepNotRunnableError.code
     return None
 
 
@@ -179,6 +211,19 @@ async def validate_restart(
     if not previous_steps_done(steps, latest, step_index):
         raise PreviousStepNotDoneError(PREVIOUS_STEP_NOT_DONE)
     return steps, latest
+
+
+async def validate_run_step(
+    session: AsyncSession, card: TaskCard, step_index: int, agent_id: uuid.UUID
+) -> PipelineStep:
+    """Raises the contract's errors in order; returns the step to run on its own."""
+    if (blocker := run_blocker(card)) is not None:
+        raise blocker
+    steps, latest = await load_chain(session, card)
+    _ensure_step(steps, step_index, agent_id)
+    if run_blocked_reason(card, steps, latest, step_index) is not None:
+        raise StepNotRunnableError(STEP_NOT_RUNNABLE)
+    return steps[step_index]
 
 
 async def validate_stop(
