@@ -4,18 +4,16 @@ The unit tests drive `LogWriter` with an in-memory session factory; the integrat
 the runner WebSocket, where LOG_STREAM used to commit one row per frame and starve the receive loop.
 """
 
-import contextlib
+import asyncio
 import uuid
-from collections.abc import Iterator
 from typing import Any
 
 from fastapi.testclient import TestClient
-from starlette.testclient import WebSocketTestSession
 
 from app.models import AgentRunLog
 from app.models.enums import LogStream
-from app.services.log_writer import LogWriter, PendingLog
-from tests.conftest import AGENT, make_project, put_inline_pipeline, register_runner
+from app.services.log_writer import FlushResult, LogWriter, PendingLog
+from tests.conftest import running_card
 
 
 def pending(seq: int, chunk: str = "x") -> PendingLog:
@@ -36,7 +34,8 @@ class _Store:
     def __init__(self) -> None:
         self.rows: list[AgentRunLog] = []
         self.batches: list[list[AgentRunLog]] = []
-        self.fail_next = False
+        self.failures_left = 0
+        self.blocked: asyncio.Event | None = None
         self.commits = 0
 
     def __call__(self) -> "_Session":
@@ -58,8 +57,10 @@ class _Session:
         self._rows.extend(rows)
 
     async def commit(self) -> None:
-        if self._store.fail_next:
-            self._store.fail_next = False
+        if self._store.blocked is not None:
+            await self._store.blocked.wait()
+        if self._store.failures_left > 0:
+            self._store.failures_left -= 1
             raise RuntimeError("database unavailable")
         self._store.commits += 1
         self._store.batches.append(list(self._rows))
@@ -73,7 +74,8 @@ async def test_writer_commits_a_whole_batch_and_keeps_the_order() -> None:
     try:
         for seq in range(1, 6):
             assert writer.enqueue(pending(seq))
-        await writer.flush()
+        result = await writer.flush()
+        assert result == FlushResult(ok=True)
         assert [row.seq for row in store.rows] == [1, 2, 3, 4, 5]
         # The five chunks shared one INSERT/commit instead of one round trip each (D14).
         assert store.commits == 1
@@ -104,8 +106,63 @@ async def test_flush_waits_for_the_pending_rows() -> None:
     try:
         writer.enqueue(pending(1, "before finished"))
         assert store.rows == []
-        await writer.flush()
+        assert (await writer.flush()).ok
         assert [row.chunk for row in store.rows] == ["before finished"]
+    finally:
+        await writer.stop()
+
+
+async def test_a_flush_amid_a_batch_persists_everything_in_order() -> None:
+    """A barrier in the middle of a batch must not lose the rows after it (mixed-batch gap)."""
+
+    store = _Store()
+    writer = LogWriter(session_factory=store, batch_interval=60)
+    writer.start()
+    try:
+        writer.enqueue(pending(1))
+        writer.enqueue(pending(2))
+        barrier = asyncio.create_task(writer.flush())
+        await asyncio.sleep(0)  # the flush request enters the queue before the next row
+        writer.enqueue(pending(3))
+        assert (await barrier).ok
+        # The barrier saw the rows enqueued before it; the later row is persisted by the next flush.
+        assert [row.seq for row in store.rows][:2] == [1, 2]
+        assert (await writer.flush()).ok
+        assert [row.seq for row in store.rows] == [1, 2, 3]
+    finally:
+        await writer.stop()
+
+
+async def test_flush_with_an_empty_queue_returns_without_waiting() -> None:
+    """A control event with no logs pending must go on at once, not wait for the deadline (D10)."""
+
+    store = _Store()
+    writer = LogWriter(session_factory=store, batch_interval=60, flush_timeout=10)
+    writer.start()
+    try:
+        started = asyncio.get_running_loop().time()
+        result = await writer.flush()
+        elapsed = asyncio.get_running_loop().time() - started
+        assert result.ok
+        assert elapsed < 0.5, "an empty flush must not block the receive loop"
+    finally:
+        await writer.stop()
+
+
+async def test_flush_deadline_is_single_and_short() -> None:
+    """A database that never commits must not hold the barrier past its one deadline (D10)."""
+
+    store = _Store()
+    store.blocked = asyncio.Event()  # never set: the commit hangs
+    writer = LogWriter(session_factory=store, batch_interval=60, flush_timeout=0.05)
+    writer.start()
+    try:
+        writer.enqueue(pending(1))
+        started = asyncio.get_running_loop().time()
+        result = await writer.flush()
+        elapsed = asyncio.get_running_loop().time() - started
+        assert not result.ok and result.pending == 1
+        assert elapsed < 0.5, "the flush must expire at its single deadline"
     finally:
         await writer.stop()
 
@@ -123,37 +180,84 @@ async def test_full_queue_drops_chunks_instead_of_blocking() -> None:
     assert [row.seq for row in store.rows] == [1, 2]
 
 
-async def test_a_failed_batch_does_not_stop_the_writer() -> None:
+async def test_byte_budget_drops_before_the_count_limit() -> None:
+    """The queue is bounded by bytes too: one huge chunk must not blow past the memory budget (D13)."""
     store = _Store()
-    store.fail_next = True
-    writer = LogWriter(session_factory=store, batch_interval=60)
+    writer = LogWriter(session_factory=store, queue_max_bytes=10)
+    assert writer.enqueue(pending(1, "x" * 11)) is False
+    assert writer.dropped == 1
+    assert writer.enqueue(pending(2, "x" * 10))
+    await writer.flush()
+    assert [row.seq for row in store.rows] == [2]
+
+
+async def test_a_transient_failure_is_retried_and_committed() -> None:
+    """A failure of the batch is retried with a fresh session before the barrier reports success (D11)."""
+
+    store = _Store()
+    store.failures_left = 2
+    writer = LogWriter(session_factory=store, batch_interval=60, retry_backoff=0.001)
+    writer.start()
+    try:
+        writer.enqueue(pending(1, "retried"))
+        result = await writer.flush()
+        assert result.ok
+        assert [row.chunk for row in store.rows] == ["retried"]
+        assert writer.failed_batches == 0 and writer.dropped == 0
+    finally:
+        await writer.stop()
+
+
+async def test_a_failed_batch_does_not_stop_the_writer_and_fails_the_barrier() -> None:
+    """A batch lost after every retry is counted, and the barrier no longer claims success (D11, D12)."""
+
+    store = _Store()
+    store.failures_left = 3  # every attempt of the first batch fails
+    writer = LogWriter(session_factory=store, batch_interval=60, retry_backoff=0.001)
     writer.start()
     try:
         writer.enqueue(pending(1, "lost"))
-        await writer.flush()
-        assert writer.failed_batches == 1 and writer.written == 0
+        result = await writer.flush()
+        assert result == FlushResult(ok=False, pending=0)
+        assert writer.failed_batches == 1 and writer.dropped == 1 and writer.written == 0
         writer.enqueue(pending(2, "kept"))
-        await writer.flush()
+        assert (await writer.flush()).ok
         assert [row.chunk for row in store.rows] == ["kept"]
         assert writer.written == 1
     finally:
         await writer.stop()
 
 
+async def test_a_crashed_worker_is_replaced() -> None:
+    """The worker is supervised: a crash removes it and a replacement keeps draining the queue."""
+
+    store = _Store()
+    writer = LogWriter(session_factory=store, batch_interval=0.01)
+    writer.start()
+    loop = asyncio.get_running_loop()
+    original = writer._workers[loop]  # the test checks the supervision itself
+
+    async def crash(_batch: list[PendingLog]) -> bool:
+        raise RuntimeError("worker crashed")
+
+    writer._write = crash
+    try:
+        writer.enqueue(pending(1))
+        for _ in range(100):
+            replacement = writer._workers.get(loop)
+            if replacement is not None and replacement.task is not original.task:
+                break
+            await asyncio.sleep(0.01)
+        assert writer._workers[loop].task is not original.task
+    finally:
+        del writer._write
+        writer.enqueue(pending(2, "kept"))
+        await writer.flush()
+        await writer.stop()
+    assert [row.chunk for row in store.rows] == ["kept"]
+
+
 # ---------- through the runner WebSocket ----------
-
-
-@contextlib.contextmanager
-def running_card(client: TestClient) -> Iterator[tuple[dict[str, Any], dict[str, Any], WebSocketTestSession]]:
-    """A card dispatched to a connected runner; the socket is closed on exit so the API reflects the flush."""
-    project = make_project(client)
-    put_inline_pipeline(client, project["id"], columns={"doing": {"agents": [AGENT]}})
-    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
-    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
-    with client.websocket_connect("/ws/runners") as runner:
-        register_runner(runner, project["runner_token"])
-        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
-        yield project, card, runner
 
 
 def test_burst_of_logs_is_persisted_in_order_before_job_finished(client: TestClient) -> None:
