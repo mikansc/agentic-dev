@@ -1568,6 +1568,11 @@ async def test_instructions_mention_the_board_move_manual_run_and_the_flag() -> 
 
     for name in ("board_id", "run_card", "set_card_agentic_execution", "agentic_execution"):
         assert name in INSTRUCTIONS, name
+    # The manual-run summary matches the tool contract: works with the flag on or off, refuses active runs.
+    assert (
+        "`run_card` executa a cadeia da coluna na hora com a flag ligada ou desligada, "
+        "desde que o card não tenha execução ativa"
+    ) in INSTRUCTIONS
 
 
 # ---------- Discover (feature 019) ----------
