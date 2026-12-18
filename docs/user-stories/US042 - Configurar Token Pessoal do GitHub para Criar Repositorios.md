@@ -16,13 +16,13 @@
 - A criação de repositórios na conta pessoal usa um PAT do usuário, separado do OAuth do GitHub App e dos Tokens de Acesso Pessoais do Agentic Dev (`agd_pat_...`) (D2, UC005).
 - O token precisa ser write-only e cifrado em repouso, com validação de identidade e escopo no momento do cadastro, porque o mesmo token também pode ser usado por um GitHub App ou por outra conta (D2).
 - Tokens Fine-grained permitem validar a identidade na hora do cadastro, mas só têm as permissões aplicadas pelo GitHub no uso; por isso a UI orienta a permissão **Administration (Read and write)**.
-- O rollback de uma criação que falhou usa `DELETE /repos/{owner}/{repo}`, que no PAT Classic exige o escopo `delete_repo` além de `repo`. Sem ele, a compensação é best effort e a resposta original informa o repositório remanescente (`repository_leftover`), em vez de esconder o órfão.
+- O cadastro de um PAT Classic exige os escopos `repo` e `delete_repo`: o primeiro cria o repositório e o segundo permite que o rollback de uma criação que falhou execute `DELETE /repos/{owner}/{repo}`. Quando a compensação não é possível (por exemplo, PAT Fine-grained sem permissão de administração), ela é best effort e a resposta original informa o repositório remanescente (`repository_leftover`), em vez de esconder o órfão.
 
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Cadastrar um PAT Classic válido
-- **Dado** um usuário autenticado por sessão web e um PAT Classic com escopo `repo` da própria conta,
+- **Dado** um usuário autenticado por sessão web e um PAT Classic com os escopos `repo` e `delete_repo` da própria conta,
 - **Quando** cola o token na seção **Token pessoal do GitHub** e aciona **Salvar token**,
-- **Então** o backend valida o token em `GET /user`, confirma a identidade e o escopo, cifra o valor, persiste em `user_github_pats` e responde `200` com os metadados; a UI passa a exibir **Configurado**, tipo `Classic`, conta e escopos, e o campo é limpo.
+- **Então** o backend valida o token em `GET /user`, confirma a identidade e os escopos, cifra o valor, persiste em `user_github_pats` e responde `200` com os metadados; a UI passa a exibir **Configurado**, tipo `Classic`, conta e escopos, e o campo é limpo.
 
 ### CA02 - Cadastrar um PAT Fine-grained
 - **Dado** um PAT Fine-grained com permissão **Administration (Read and write)** nos repositórios desejados,
@@ -35,14 +35,14 @@
 - **Então** a substituição sobrescreve o valor anterior após as mesmas validações e a remoção executa `DELETE /api/v1/me/github-pat` (idempotente, `204`) e volta o status para **Não configurado**, deixando claro que a criação na conta pessoal deixa de funcionar até novo cadastro.
 
 ### CA04 - Recusar token inválido, de outra conta ou sem escopo
-- **Dado** um token inexistente/expirado, pertencente a outra conta GitHub ou Classic sem o escopo `repo`,
+- **Dado** um token inexistente/expirado, pertencente a outra conta GitHub ou Classic sem os escopos obrigatórios (`repo` e `delete_repo`),
 - **Quando** o usuário tenta salvá-lo,
 - **Então** o backend responde `422 github_pat_invalid` com mensagem acionável, não altera o PAT anterior e nunca repete o valor do token na resposta.
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** O PAT é write-only e cifrado em repouso com Fernet; a API retorna apenas `configured`, `token_type`, `github_login`, `scopes` e `updated_at`.
 - **RN02:** A gestão é session-only: `Authorization: Bearer` é recusado em `/api/v1/me/github-pat`; tokens `agd_pat_` e clientes MCP não leem nem alteram o PAT.
-- **RN03:** O token precisa pertencer à conta GitHub do usuário autenticado; PAT Classic exige o escopo `repo` (e `delete_repo` para a remoção automática de um repositório órfão) e Fine-grained é aceito sem escopos declarados.
+- **RN03:** O token precisa pertencer à conta GitHub do usuário autenticado; PAT Classic exige os escopos `repo` e `delete_repo` (criação e remoção automática de um repositório órfão) e Fine-grained é aceito sem escopos declarados.
 - **RN04:** A remoção é idempotente e a desativação do usuário limpa o PAT armazenado.
 - **RN05:** O PAT do GitHub é distinto dos Tokens de Acesso Pessoais do Agentic Dev (UC005); não compartilham tabela, rota ou escopo.
 
