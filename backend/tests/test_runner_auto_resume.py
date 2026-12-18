@@ -457,3 +457,96 @@ def test_a_resumed_play_fails_with_chain_changed_without_advancing(
     assert "A cadeia da coluna mudou" in state.last_error
     assert "Tentar novamente" in state.last_error
     assert (state.isolated_step_index, state.isolated_agent_id, state.resume_step_index) == (None, None, None)
+
+
+# ---------- Play limit, manual retry and agentic flag ----------
+
+
+def test_a_play_action_resets_the_auto_resume_limit(client: TestClient) -> None:
+    project, agents, card = _play_ready(client)
+    owner = get_user().id
+    _disconnect_play(
+        card,
+        agents,
+        owner,
+        auto_resume_attempts=3,
+        auto_resume_window_started_at=utcnow(),
+    )
+
+    response = client.post(
+        f"/api/v1/cards/{card['id']}/steps/1/run", json={"agent_id": agents[1]["id"]}
+    )
+    assert response.status_code == 200, response.text
+
+    state = _card_state(client, card)
+    assert (state.status, state.isolated_step_index, state.isolated_agent_id) == (
+        CardStatus.QUEUED,
+        1,
+        uuid.UUID(agents[1]["id"]),
+    )
+    assert state.resume_step_index is None
+    assert (state.auto_resume_attempts, state.auto_resume_window_started_at) == (0, None)
+
+
+def test_the_attempt_limit_stops_the_automatic_resume_of_a_play(client: TestClient) -> None:
+    project, agents, card = _play_ready(client)
+    owner = get_user().id
+    _disconnect_play(
+        card,
+        agents,
+        owner,
+        auto_resume_attempts=3,
+        auto_resume_window_started_at=utcnow(),
+    )
+
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(_connection(owner, project))) == 0
+
+    state = _card_state(client, card)
+    assert (state.status, state.auto_resume_attempts) == (CardStatus.RUNNER_DISCONNECTED, 3)
+    assert (state.isolated_step_index, state.isolated_agent_id) == (1, uuid.UUID(agents[1]["id"]))
+
+
+def test_a_manual_retry_after_the_disconnect_clears_the_play_mark_and_runs_the_chain(
+    client: TestClient,
+) -> None:
+    project, agents, card = _play_ready(client)
+    _disconnect_play(
+        card,
+        agents,
+        get_user().id,
+        auto_resume_attempts=3,
+        auto_resume_window_started_at=utcnow(),
+    )
+
+    response = client.post(f"/api/v1/cards/{card['id']}/retry")
+    assert response.status_code == 200, response.text
+
+    state = _card_state(client, card)
+    assert (state.status, state.isolated_step_index, state.isolated_agent_id) == (CardStatus.QUEUED, None, None)
+    assert state.resume_step_index is None
+    assert (state.auto_resume_attempts, state.auto_resume_window_started_at) == (0, None)
+
+    with runner_online(client, project) as runner:
+        dispatches = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
+        assert len(dispatches) == 1
+        dispatch = dispatches[0]
+        assert [(s["step_index"], s["name"]) for s in dispatch["steps"]] == [
+            (0, "Planner"),
+            (1, "Coder"),
+            (2, "Reviewer"),
+        ]
+        assert dispatch["previous_output"] is None
+        runs = [r for r in _runs(client, card) if r["job_id"] == dispatch["job_id"]]
+        assert [(r["step_index"], r["isolated"]) for r in runs] == [(0, False), (1, False), (2, False)]
+
+
+def test_a_play_with_the_agentic_flag_off_is_not_resumed_automatically(client: TestClient) -> None:
+    project, agents, card = _play_ready(client)
+    owner = get_user().id
+    _disconnect_play(card, agents, owner, agentic_execution=False)
+
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(_connection(owner, project))) == 0
+
+    state = _card_state(client, card)
+    assert (state.status, state.auto_resume_attempts) == (CardStatus.RUNNER_DISCONNECTED, 0)
+    assert (state.isolated_step_index, state.isolated_agent_id) == (1, uuid.UUID(agents[1]["id"]))
