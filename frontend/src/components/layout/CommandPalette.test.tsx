@@ -6,8 +6,9 @@ import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { TEMPLATES_CREATE_LABEL } from '../../routes/paths';
 import { api } from '../../services/api';
 import { theme } from '../../styles/theme';
+import { makeProject } from '../../test/factories';
 import { LocationProbe } from '../../test/location';
-import { makeProject, setupUser } from '../../test/utils';
+import { setupUser } from '../../test/utils';
 import { CommandPalette } from './CommandPalette';
 import { ShellContext, type ShellValue } from './ShellContext';
 

@@ -1,5 +1,6 @@
 import { screen, within } from '@testing-library/react';
-import { makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import { makeEpicSummary } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { EpicSummary } from '../../types/api';
 import { EpicFilterSelect } from './EpicFilterSelect';
 

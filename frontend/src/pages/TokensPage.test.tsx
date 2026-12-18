@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../services/api';
-import { makeAppSettings, renderWithProviders, setupUser } from '../test/utils';
+import { makeAppSettings } from '../test/factories';
+import { renderWithProviders, setupUser } from '../test/utils';
 import type { GitHubPatStatus, PersonalToken, PersonalTokenIssued } from '../types/api';
 import { TokensPage } from './TokensPage';
 

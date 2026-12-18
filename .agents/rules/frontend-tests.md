@@ -21,7 +21,7 @@ Aplicam-se a todo arquivo `*.test.ts` e `*.test.tsx` em `frontend/src/`.
 
 ## Imports
 - Testes de unidade não importam a app/routes inteiras nem libs pesadas (`styled-components`, `recharts`, `dnd-kit`, `react-markdown`): use `vi.mock` quando o componente as puxar.
-- Importe factories direto de `src/test/factories`; `src/test/utils` reexporta as factories, mas também carrega providers (react-query, styled-components, router).
+- Importe factories direto de `src/test/factories`; `src/test/utils` carrega providers (react-query, styled-components, router) e não reexporta factories.
 - Importe helpers pontuais (`LocationProbe`, `errors`) do módulo que os define, não do agregador.
 
 ## Escopo do teste

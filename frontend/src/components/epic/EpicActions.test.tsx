@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeEpicSummary, makeMe, renderWithProviders } from '../../test/utils';
+import { makeEpicSummary, makeMe } from '../../test/factories';
+import { renderWithProviders } from '../../test/utils';
 import type { Permission } from '../../types/api';
 import { ARCHIVE_IN_REVIEW_TEXT, EpicActions } from './EpicActions';
 

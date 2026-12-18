@@ -12,7 +12,8 @@ import {
 } from '../components/kanban/RunnerOfflineBanner';
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner, renderWithProviders, withProject, setupUser } from '../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner } from '../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Board, TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectContext';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';

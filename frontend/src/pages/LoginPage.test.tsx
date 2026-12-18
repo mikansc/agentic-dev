@@ -1,7 +1,9 @@
 import { screen } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { api } from '../services/api';
-import { makeMe, renderWithProviders, unauthorized } from '../test/utils';
+import { unauthorized } from '../test/errors';
+import { makeMe } from '../test/factories';
+import { renderWithProviders } from '../test/utils';
 import { LOGIN_ERRORS, LoginPage } from './LoginPage';
 
 function renderLogin(route: string) {

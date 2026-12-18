@@ -3,7 +3,8 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate } from '../components/tokens/TokenList';
 import { api } from '../services/api';
-import { emptyPipeline, makeEpic, makeIdea, makeIdeaMessage, makeIdeaTurn, makeProject, renderWithProviders, withProject, setupUser } from '../test/utils';
+import { emptyPipeline, makeEpic, makeIdea, makeIdeaMessage, makeIdeaTurn, makeProject } from '../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Idea, Pipeline } from '../types/api';
 import { IdeaChatPage } from './IdeaChatPage';
 

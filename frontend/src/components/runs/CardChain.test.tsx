@@ -3,7 +3,8 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeCard, makeRun, renderWithProviders, setupUser } from '../../test/utils';
+import { makeCard, makeRun } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardChain as Chain, ChainStep } from '../../types/api';
 import { CardChain } from './CardChain';
 

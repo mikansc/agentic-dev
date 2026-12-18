@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { draftKey, writeDraft } from '../../services/preferences';
-import { makeCard, makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import { makeCard, makeEpicSummary } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { CardFormDialog } from './CardFormDialog';
 

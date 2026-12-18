@@ -1,7 +1,8 @@
 import { screen, waitFor } from '@testing-library/react';
 import { api } from '../services/api';
 import { touchRecent } from '../services/preferences';
-import { makeMe, makeProject, renderWithProviders } from '../test/utils';
+import { makeMe, makeProject } from '../test/factories';
+import { renderWithProviders } from '../test/utils';
 import { LegacyUsageRedirect } from './LegacyUsageRedirect';
 
 const render = (route: string) => renderWithProviders(<LegacyUsageRedirect />, { route, path: '/usage' });

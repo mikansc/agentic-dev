@@ -1,7 +1,9 @@
 import { screen } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { api } from '../../services/api';
-import { makeMe, renderWithProviders, unauthorized } from '../../test/utils';
+import { renderWithProviders } from '../../test/utils';
+import { makeMe } from '../../test/factories';
+import { unauthorized } from '../../test/errors';
 import { RequireAuth } from './RequireAuth';
 
 function renderGuarded(route: string) {

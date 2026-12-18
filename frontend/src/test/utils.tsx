@@ -64,8 +64,3 @@ export function renderWithProviders(ui: ReactElement, options: QueryClient | Ren
 export function withProject(ui: ReactElement, project: Project = makeProject(), openCard: (card: TaskCard) => void = () => {}) {
   return <ProjectContext.Provider value={{ project, connected: true, openCard }}>{ui}</ProjectContext.Provider>;
 }
-
-// Compatibility: tests may keep importing factories, LocationProbe and unauthorized from here.
-export * from './factories';
-export * from './location';
-export * from './errors';

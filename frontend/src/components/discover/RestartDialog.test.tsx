@@ -3,7 +3,8 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeIdea, makeIdeaMessage, renderWithProviders, setupUser } from '../../test/utils';
+import { renderWithProviders, setupUser } from '../../test/utils';
+import { makeIdea, makeIdeaMessage } from '../../test/factories';
 import { RestartDialog, revertedText } from './RestartDialog';
 
 let user: ReturnType<typeof setupUser>;

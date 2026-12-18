@@ -2,7 +2,8 @@ import { act, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeRun, renderWithProviders, setupUser } from '../../test/utils';
+import { makeRun } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { RunUsage } from '../../types/api';
 import { AgentRunList, CardRuns } from './AgentRunList';
 

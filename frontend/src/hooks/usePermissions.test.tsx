@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeMe, renderWithProviders } from '../test/utils';
+import { makeMe } from '../test/factories';
+import { renderWithProviders } from '../test/utils';
 import { usePermissions } from './usePermissions';
 
 function Probe() {

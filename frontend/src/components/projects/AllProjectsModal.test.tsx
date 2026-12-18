@@ -3,7 +3,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { readRecent, touchRecent } from '../../services/preferences';
-import { makeProject, renderWithProviders, setupUser } from '../../test/utils';
+import { makeProject } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { AllProjectsModal } from './AllProjectsModal';
 
 let user: ReturnType<typeof setupUser>;

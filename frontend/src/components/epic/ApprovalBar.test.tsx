@@ -2,7 +2,8 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeBoard, makeEpic, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoard, makeEpic } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { ApprovalBar, canDecide } from './ApprovalBar';
 
 let user: ReturnType<typeof setupUser>;

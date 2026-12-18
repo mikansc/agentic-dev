@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeEpic, renderWithProviders, setupUser } from '../../test/utils';
+import { makeEpic } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { EpicStatus } from '../../types/api';
 import { ProductTab } from './ProductTab';
 
