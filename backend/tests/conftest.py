@@ -170,6 +170,23 @@ def reset_database(database_url: str) -> None:
     orchestrator._slot_locks.clear()
 
 
+async def _app_tasks() -> set[asyncio.Task[Any]]:
+    """The tasks running on the app's event loop, but the caller's."""
+    return asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def _finish_background_work(lifespan_tasks: set[asyncio.Task[Any]]) -> None:
+    """Waits for the work the app shields from a cancelled handler (a runner's disconnect, a finished job).
+
+    Closing a test socket cancels its handler, and that work goes on in the background; still running when the
+    test's event loop closes, it is cancelled with a query in flight, and the driver's thread fails to hand back
+    the result ("Event loop is closed").
+    """
+    pending = await _app_tasks() - lifespan_tasks
+    if pending:
+        await asyncio.wait(pending, timeout=5)
+
+
 @pytest.fixture
 def client(database_url: str) -> Iterator[TestClient]:
     """The app signed in as an active admin (cookie session), like the UI after a GitHub login.
@@ -228,7 +245,10 @@ def client(database_url: str) -> Iterator[TestClient]:
         cookie = run_db(seed_admin_session)
     with TestClient(create_app()) as test_client:
         sign_in(test_client, cookie)
+        assert test_client.portal is not None
+        lifespan_tasks = test_client.portal.call(_app_tasks)
         yield test_client
+        test_client.portal.call(_finish_background_work, lifespan_tasks)
     settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds = original
 
 
