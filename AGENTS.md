@@ -29,3 +29,6 @@
 ## 5. Testes do Backend (`backend/`)
 - Siga as convenções de testes (banco compartilhado pelo worker, clientes extras, trabalho em segundo plano, paralelismo e regressão) em [.agents/rules/backend-tests.md](./.agents/rules/backend-tests.md); `backend/tests/test_conventions.py` trava as que quebram outros testes.
 - Testes de regressão DEVEM ser validados pela verificação negativa (falham sem a correção) e observar diretamente o estado/cache real quando a UI o mascara.
+
+## 6. Contrato JSON de templates
+- `parseTemplateJson`/`parseParameterJson` em `frontend/src/components/templates/templateDraft.ts` espelham os schemas Pydantic de `backend/app/schemas/repo_template.py` (`RepoTemplateCreate`, `TemplateDefinition`, `TemplateParameterSpec`). Qualquer alteração nesses schemas ou no parser exige atualizar `contracts/repo-template-cases.json` e rodar as duas suítes; consulte [.agents/rules/template-contract-parity.md](./.agents/rules/template-contract-parity.md).
