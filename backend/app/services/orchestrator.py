@@ -181,6 +181,15 @@ class _LogMeta:
     project_id: uuid.UUID
 
 
+@dataclass(frozen=True, slots=True)
+class _DiscoverLogMeta:
+    """Where a discover job's activity goes, resolved once per job instead of once per chunk (D16)."""
+
+    idea_id: uuid.UUID
+    project_id: uuid.UUID
+    turn_id: uuid.UUID | None
+
+
 # Mirrors the runner's default when a declared error carries no reason (verdict.py).
 DECLARED_ERROR_WITHOUT_REASON = "Agent declared error without a reason"
 
@@ -212,6 +221,8 @@ class Orchestrator:
         # Epic → project of the epic's live logs: resolved once per epic job instead of once per frame (D15).
         self._epic_projects: dict[uuid.UUID, uuid.UUID] = {}
         self._epic_jobs: dict[uuid.UUID, uuid.UUID] = {}
+        # Discover job → (idea, project, turn) of its live logs, resolved once per job (D16).
+        self._discover_logs: dict[uuid.UUID, _DiscoverLogMeta] = {}
         # Batched persistence of card logs, decoupled from the WebSocket receive loop (D14).
         self._log_writer = LogWriter()
         # One lock per owner around every "is there a free slot -> dispatch" decision: a machine's slots
@@ -1425,6 +1436,8 @@ class Orchestrator:
         for job_id, job in conn.active_jobs.items():
             if job.kind == JobKind.EPIC:
                 self._forget_epic_logs(job_id=job_id)
+            elif job.kind == JobKind.DISCOVER:
+                self._discover_logs.pop(job_id, None)
         async with db.session() as session:
             for job_id in conn.active_jobs:
                 self._log_meta.pop(job_id, None)
@@ -1721,7 +1734,9 @@ class Orchestrator:
             card = await session.get(TaskCard, msg.task_id)
             if card is None or not conn.serves(card.project_id):
                 return None
-            job_id = msg.job_id or card.current_job_id or uuid.UUID(int=0)
+            job_id = msg.job_id or card.current_job_id or uuid.uuid5(card.id, "legacy-card-log")
+            # A deterministic id per card: the nil UUID used before was a single cache/sequence key shared
+            # by every card whose frames carried no job id (review of PR #359).
             meta = _LogMeta(card_id=card.id, board_id=card.board_id, column=card.column, project_id=card.project_id)
         self._log_meta[job_id] = meta
         return job_id, meta
@@ -2297,6 +2312,7 @@ class Orchestrator:
     async def cancel_discover_job(self, project_id: uuid.UUID, job_id: uuid.UUID) -> None:
         """Asks the runner running `job_id` to stop it (JOB_CANCEL without a card). The turn itself is
         finished by the caller: a late DISCOVER_FINISHED is then ignored as stale (R14)."""
+        self._discover_logs.pop(job_id, None)
         runner = self.connections.find_job(job_id)
         if runner is not None:
             runner.active_jobs.pop(job_id, None)
@@ -2307,6 +2323,7 @@ class Orchestrator:
         self, session: AsyncSession, job_id: uuid.UUID, error: str, *, broadcast: bool = True
     ) -> None:
         """Fails the running turn of `job_id`, if any, and commits."""
+        self._discover_logs.pop(job_id, None)
         turn = await session.scalar(select(DiscoverTurn).where(DiscoverTurn.job_id == job_id))
         if turn is None:
             return
@@ -2321,6 +2338,7 @@ class Orchestrator:
 
     async def handle_discover_finished(self, conn: RunnerConnection, msg: DiscoverFinished) -> None:
         # No barrier here: discover activity is live-only and never enters the writer (D12).
+        self._discover_logs.pop(msg.job_id, None)
         conn.active_jobs.pop(msg.job_id, None)
         async with db.session() as session:
             turn = await session.scalar(select(DiscoverTurn).where(DiscoverTurn.job_id == msg.job_id))
@@ -2366,6 +2384,15 @@ class Orchestrator:
     async def _relay_discover_log(self, conn: RunnerConnection, msg: LogStreamMsg) -> None:
         """Turn activity goes to browsers only (DISCOVER_LOG); it is not stored."""
         assert msg.idea_id is not None
+        cached = self._discover_logs.get(msg.job_id) if msg.job_id is not None else None
+        if cached is not None and cached.idea_id == msg.idea_id:
+            # Two SELECTs on the first frame, none afterwards (D16).
+            if not conn.serves(cached.project_id):
+                return
+            await self.connections.broadcast(
+                cached.project_id, DiscoverLogEvent(idea_id=msg.idea_id, turn_id=cached.turn_id, chunk=msg.chunk)
+            )
+            return
         async with db.session() as session:
             idea = await session.get(DiscoverIdea, msg.idea_id)
             if idea is None or not conn.serves(idea.project_id):
@@ -2376,6 +2403,10 @@ class Orchestrator:
                 turn_id = await session.scalar(
                     select(DiscoverTurn.id).where(DiscoverTurn.job_id == msg.job_id, DiscoverTurn.idea_id == idea.id)
                 )
+        if msg.job_id is not None:
+            self._discover_logs[msg.job_id] = _DiscoverLogMeta(
+                idea_id=msg.idea_id, project_id=project_id, turn_id=turn_id
+            )
         await self.connections.broadcast(
             project_id, DiscoverLogEvent(idea_id=msg.idea_id, turn_id=turn_id, chunk=msg.chunk)
         )
