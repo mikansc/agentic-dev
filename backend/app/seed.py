@@ -454,19 +454,27 @@ def is_local_database_url(url: str) -> bool:
         return False
     if parsed.get_backend_name() == "sqlite":
         return True
-    if parsed.host:
-        return parsed.host in _LOCAL_HOSTS
-    # Sem host no netloc: só um socket Unix explícito (`?host=/caminho`) é local.
-    # `?host=localhost` e `?hostaddr=<ip>` ficam remotos por precaução (fail-closed).
-    query_hosts: list[Any] = []
-    for key in ("host", "hostaddr"):
-        value = parsed.query.get(key)
-        if value is None:
-            continue
-        query_hosts.extend(value if isinstance(value, tuple) else (value,))
-    return not query_hosts or all(
-        isinstance(value, str) and value.startswith("/") for value in query_hosts
-    )
+    if parsed.host and parsed.host.lower() not in _LOCAL_HOSTS:
+        return False
+    # A query pode redirecionar a conexão mesmo com host local no netloc: `host`/`hostaddr`
+    # sobrescrevem o host e `dsn`/`service`/`servicefile` apontam para outro alvo. O asyncpg
+    # aceita listas separadas por vírgula nesses parâmetros e tenta os destinos em sequência;
+    # só sockets Unix explícitos são aceitos em cada destino (fail-closed).
+    redirects: list[Any] = []
+    for key, raw in parsed.query.items():
+        name = key.lower()
+        if name in {"dsn", "service", "servicefile"}:
+            return False
+        if name in {"host", "hostaddr"}:
+            redirects.extend(raw if isinstance(raw, tuple) else (raw,))
+    if not redirects:
+        return True
+    destinations: list[str] = []
+    for value in redirects:
+        if not isinstance(value, str):
+            return False
+        destinations.extend(value.split(","))
+    return all(destination.startswith("/") for destination in destinations)
 
 
 def _local_target_allowed(database_url: str, *, force: bool) -> bool:
@@ -487,12 +495,28 @@ def _describe_database_url(url: str) -> str:
     host = parsed.host
     if not host:
         return "configurado"
+    # `@` não escapado na senha faz `make_url` anexar o sufixo da senha ao host
+    # (ex.: `alice:123@456@db.example.com` vira host `456@db.example.com`). O host real
+    # começa depois do último `@`; o trecho anterior nunca vai para a mensagem.
+    if "@" in host:
+        host = host.rsplit("@", 1)[-1]
+    if (
+        not host
+        or "@" in host
+        or "/" in host
+        or "?" in host
+        or "#" in host
+        or any(c.isspace() for c in host)
+    ):
+        return "configurado"
+    database = parsed.database or ""
+    if "@" in database or "?" in database or "#" in database or any(c.isspace() for c in database):
+        return "configurado"
     scheme = parsed.drivername.split("+", 1)[0]
     authority = f"[{host}]" if ":" in host else host
     if parsed.port is not None:
         authority = f"{authority}:{parsed.port}"
     target = f"{scheme}://{authority}" if scheme else authority
-    database = parsed.database or ""
     return f"{target}/{database}" if database else target
 
 
