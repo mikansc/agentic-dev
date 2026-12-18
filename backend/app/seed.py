@@ -457,8 +457,9 @@ def is_local_database_url(url: str) -> bool:
     if parsed.host and parsed.host.lower() not in _LOCAL_HOSTS:
         return False
     # A query pode redirecionar a conexão mesmo com host local no netloc: `host`/`hostaddr`
-    # sobrescrevem o host e `dsn`/`service`/`servicefile` apontam para outro alvo. Só um
-    # socket Unix explícito é aceito; qualquer outro redirecionamento é remoto (fail-closed).
+    # sobrescrevem o host e `dsn`/`service`/`servicefile` apontam para outro alvo. O asyncpg
+    # aceita listas separadas por vírgula nesses parâmetros e tenta os destinos em sequência;
+    # só sockets Unix explícitos são aceitos em cada destino (fail-closed).
     redirects: list[Any] = []
     for key, raw in parsed.query.items():
         name = key.lower()
@@ -467,7 +468,12 @@ def is_local_database_url(url: str) -> bool:
         if name in {"host", "hostaddr"}:
             redirects.extend(raw if isinstance(raw, tuple) else (raw,))
     if redirects:
-        return all(isinstance(value, str) and value.startswith("/") for value in redirects)
+        destinations: list[str] = []
+        for value in redirects:
+            if not isinstance(value, str):
+                return False
+            destinations.extend(value.split(","))
+        return all(destination.startswith("/") for destination in destinations)
     return True
 
 

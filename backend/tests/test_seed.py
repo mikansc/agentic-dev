@@ -114,6 +114,20 @@ def emails() -> list[str]:
         ("postgresql+asyncpg://u:p@localhost/db?host=db.example.com", False),
         ("postgresql+asyncpg://u:p@127.0.0.1/db?host=db.example.com", False),
         ("postgresql+asyncpg://u:p@localhost/db?host=/var/run/postgresql", True),
+        # Lista separada por vírgula: o asyncpg pode cair no host remoto se o socket falhar.
+        ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql,db.example.com&port=5432,5432", False),
+        (
+            "postgresql+asyncpg://u:p@localhost/db?host=/var/run/postgresql,db.example.com"
+            "&port=5432,5432",
+            False,
+        ),
+        ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql&host=db.example.com", False),
+        ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql,", False),
+        # Só sockets Unix em todos os destinos da lista continuam locais.
+        (
+            "postgresql+asyncpg://u:p@/db?host=/var/run/postgresql,/tmp&port=5432,5432",
+            True,
+        ),
         # `dsn`/`service`/`servicefile` redirecionam a conexão para outro alvo.
         ("postgresql+asyncpg:///db?dsn=postgresql://u:p@db.example.com/db", False),
         ("postgresql+asyncpg://u:p@localhost/db?dsn=postgresql://u:p@db.example.com/db", False),
