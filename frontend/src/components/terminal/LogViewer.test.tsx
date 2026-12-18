@@ -327,43 +327,36 @@ describe('LogViewer', () => {
     expect(within(linkedSelect).getByRole('option', { name: 'Épico' })).toBeEnabled();
   });
 
-  it('offers Executar agentes for an idle card whose column has agents and the flag is off (D6, D12)', async () => {
-    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
-    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
-    withColumnAgents();
-    renderWithProviders(
-      <LogViewer card={makeCard({ column: 'doing', status: 'idle', agentic_execution: false })} onClose={() => {}} />,
-      pipelineClient({ doing: columnAgents }),
-    );
-
-    expect(await screen.findByRole('button', { name: /executar agentes/i })).toBeInTheDocument();
-  });
-
-  it('hides Executar agentes while the agentic flag is on (D6)', () => {
-    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
-    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
-    withColumnAgents();
-    renderWithProviders(
-      <LogViewer card={makeCard({ column: 'doing', status: 'idle', agentic_execution: true })} onClose={() => {}} />,
-      pipelineClient({ doing: columnAgents }),
-    );
-
-    expect(screen.queryByRole('button', { name: /executar agentes/i })).not.toBeInTheDocument();
-  });
-
   it.each([
-    ['not idle', makeCard({ column: 'doing', status: 'running', agentic_execution: false })],
-    ['archived', makeCard({ column: 'doing', status: 'idle', agentic_execution: false, is_archived: true })],
-  ])('hides Executar agentes for a card that is %s', (_label, card) => {
+    ['idle with the flag off', makeCard({ column: 'doing', status: 'idle', agentic_execution: false })],
+    ['idle with the flag on', makeCard({ column: 'doing', status: 'idle', agentic_execution: true })],
+    ['failed with the flag on', makeCard({ column: 'doing', status: 'failed', agentic_execution: true })],
+    ['ready_for_review with the flag off', makeCard({ column: 'doing', status: 'ready_for_review', agentic_execution: false })],
+  ])('offers Executar agentes for a card that is %s (D12)', async (_label, card) => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     withColumnAgents();
     renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({ doing: columnAgents }));
 
+    expect(await screen.findByRole('button', { name: /executar agentes/i })).toBeEnabled();
+  });
+
+  it('hides Executar agentes for archived cards (D12)', () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    withColumnAgents();
+    renderWithProviders(
+      <LogViewer
+        card={makeCard({ column: 'doing', status: 'idle', agentic_execution: false, is_archived: true })}
+        onClose={() => {}}
+      />,
+      pipelineClient({ doing: columnAgents }),
+    );
+
     expect(screen.queryByRole('button', { name: /executar agentes/i })).not.toBeInTheDocument();
   });
 
-  it('hides Executar agentes when the column has no agents (D6)', () => {
+  it('hides Executar agentes when the column has no agents (D12)', () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: { doing: [] } });
@@ -375,23 +368,69 @@ describe('LogViewer', () => {
     expect(screen.queryByRole('button', { name: /executar agentes/i })).not.toBeInTheDocument();
   });
 
-  it('runs the column agents manually and keeps the flag off', async () => {
+  it.each(['running', 'queued', 'waiting_slot', 'waiting_clone'] as const)(
+    'keeps Executar agentes visible and disabled while the card is %s (D13)',
+    (status) => {
+      vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+      vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+      withColumnAgents();
+      renderWithProviders(
+        <LogViewer card={makeCard({ column: 'doing', status, agentic_execution: true })} onClose={() => {}} />,
+        pipelineClient({ doing: columnAgents }),
+      );
+
+      const button = screen.getByRole('button', { name: /executar agentes/i });
+      expect(button).toBeVisible();
+      expect(button).toBeDisabled();
+    },
+  );
+
+  it('keeps Executar agentes disabled while the manual run request is pending (D13)', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    withColumnAgents();
+    let resolveRun!: (card: TaskCard) => void;
+    const run = vi.spyOn(api, 'runCard').mockImplementation(
+      () =>
+        new Promise<TaskCard>((resolve) => {
+          resolveRun = resolve;
+        }),
+    );
+    renderWithProviders(
+      <LogViewer card={makeCard({ column: 'doing', status: 'failed', agentic_execution: true })} onClose={() => {}} />,
+      pipelineClient({ doing: columnAgents }),
+    );
+
+    const button = screen.getByRole('button', { name: /executar agentes/i });
+    await user.click(button);
+
+    expect(run).toHaveBeenCalledWith('card-1');
+    await waitFor(() => expect(button).toBeDisabled());
+    await act(async () => {
+      resolveRun(makeCard({ column: 'doing', status: 'queued', agentic_execution: true }));
+    });
+    expect(screen.getByRole('button', { name: /executar agentes/i })).toBeDisabled();
+  });
+
+  it.each([false, true])('runs the column agents manually and keeps the flag as %s', async (flag) => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     withColumnAgents();
     const run = vi
       .spyOn(api, 'runCard')
-      .mockResolvedValue(makeCard({ column: 'doing', status: 'queued', agentic_execution: false }));
+      .mockResolvedValue(makeCard({ column: 'doing', status: 'queued', agentic_execution: flag }));
     renderWithProviders(
-      <LogViewer card={makeCard({ column: 'doing', status: 'idle', agentic_execution: false })} onClose={() => {}} />,
+      <LogViewer card={makeCard({ column: 'doing', status: 'failed', agentic_execution: flag })} onClose={() => {}} />,
       pipelineClient({ doing: columnAgents }),
     );
 
     await user.click(screen.getByRole('button', { name: /executar agentes/i }));
 
     await waitFor(() => expect(run).toHaveBeenCalledWith('card-1'));
-    expect(await screen.findByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeChecked();
-    expect(screen.queryByRole('button', { name: /executar agentes/i })).not.toBeInTheDocument();
+    const checkbox = await screen.findByRole('checkbox', { name: 'Execução Agêntica' });
+    if (flag) expect(checkbox).toBeChecked();
+    else expect(checkbox).not.toBeChecked();
+    expect(screen.getByRole('button', { name: /executar agentes/i })).toBeDisabled();
   });
 
   it('opens the same move dialog from the card modal (RF-02, D12)', async () => {
