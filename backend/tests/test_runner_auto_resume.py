@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from app.core.config import get_settings
-from app.models import CardStatus, TaskCard
+from app.models import CardStatus, Epic, TaskCard
 from app.models.mixins import utcnow
 from app.services.connection_manager import RunnerConnection
 from app.services.orchestrator import orchestrator
@@ -20,6 +20,8 @@ from tests.conftest import (
     chain_card,
     get_user,
     make_agent,
+    make_epic,
+    make_epic_cards,
     make_project,
     run_db,
     run_in_app,
@@ -142,6 +144,34 @@ def test_cards_of_another_owner_or_project_and_without_the_agentic_flag_are_left
     assert _card_state(client, mine).status == CardStatus.QUEUED
     for card in (other_owner, other_project_card, agentic_off):
         assert _card_state(client, card).status == CardStatus.RUNNER_DISCONNECTED
+
+
+def test_a_card_of_an_archived_epic_is_not_requeued(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    epic = make_epic(client, project["id"])
+    [card] = make_epic_cards(client, project["id"], epic["id"], ["Task in archived epic"])
+    set_card(
+        card["id"],
+        status="runner_disconnected",
+        requested_by_id=owner,
+        runner_disconnected_at=utcnow(),
+    )
+
+    async def archive(session: Any) -> None:
+        found = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert found is not None
+        found.archived_at = utcnow()
+        found.archived_by = "admin"
+        found.archive_reason = "test"
+
+    run_db(archive)
+    conn = _connection(owner, project)
+
+    # The drain filters cards of archived epics: requeuing this one would leave it stuck in QUEUED.
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(conn)) == 0
+    state = _card_state(client, card)
+    assert (state.status, state.auto_resume_attempts) == (CardStatus.RUNNER_DISCONNECTED, 0)
 
 
 def test_disabling_the_automatic_resume_keeps_the_manual_flow(

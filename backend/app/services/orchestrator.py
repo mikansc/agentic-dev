@@ -1530,11 +1530,15 @@ class Orchestrator:
             cards = (
                 await session.scalars(
                     select(TaskCard)
+                    .outerjoin(Epic, Epic.id == TaskCard.epic_id)
                     .where(
                         TaskCard.status == CardStatus.RUNNER_DISCONNECTED,
                         TaskCard.requested_by_id == conn.owner_id,
                         TaskCard.project_id.in_(conn.projects),
                         TaskCard.is_archived.is_(False),
+                        # A card of an archived epic is read-only: the drain would never dispatch it, so
+                        # requeuing it here would leave it stuck in QUEUED forever.
+                        active_card_filter(),
                         TaskCard.agentic_execution.is_(True),
                         TaskCard.type != CardType.EPIC,
                         TaskCard.runner_disconnected_at.is_not(None),
