@@ -486,15 +486,23 @@ def _describe_database_url(url: str) -> str:
         parsed = make_url(url)
     except (ArgumentError, ValueError):
         return "configurado"
+    # `@` não escapado na senha faz `make_url` mover o resto da senha para o host (ou para o
+    # banco); nesses casos a descrição vira genérica para não vazar credenciais.
+    if url.count("@") > 1:
+        return "configurado"
     host = parsed.host
     if not host:
+        return "configurado"
+    if "@" in host or "/" in host or "?" in host or "#" in host or any(c.isspace() for c in host):
+        return "configurado"
+    database = parsed.database or ""
+    if "@" in database or "?" in database or "#" in database:
         return "configurado"
     scheme = parsed.drivername.split("+", 1)[0]
     authority = f"[{host}]" if ":" in host else host
     if parsed.port is not None:
         authority = f"{authority}:{parsed.port}"
     target = f"{scheme}://{authority}" if scheme else authority
-    database = parsed.database or ""
     return f"{target}/{database}" if database else target
 
 

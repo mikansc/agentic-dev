@@ -161,8 +161,20 @@ def test_remote_database_error_does_not_expose_credentials() -> None:
     assert "postgresql://db.example.com:5432/agentic_dev" in message
 
 
-@pytest.mark.parametrize("password", ["123/456", "123#456", "123?456"])
-def test_remote_database_error_hides_passwords_with_url_delimiters(password: str) -> None:
+@pytest.mark.parametrize(
+    ("password", "description"),
+    [
+        ("123/456", "postgresql://db.example.com:5432/agentic_dev"),
+        ("123#456", "postgresql://db.example.com:5432/agentic_dev"),
+        ("123?456", "postgresql://db.example.com:5432/agentic_dev"),
+        # `@` não escapado move o sufixo da senha para o host; cai na descrição genérica.
+        ("123@456", "configurado"),
+        ("p@ss", "configurado"),
+    ],
+)
+def test_remote_database_error_hides_passwords_with_url_delimiters(
+    password: str, description: str
+) -> None:
     def never_called() -> AsyncSession:
         raise AssertionError("nenhuma sessão deveria ser aberta")
 
@@ -171,10 +183,13 @@ def test_remote_database_error_hides_passwords_with_url_delimiters(password: str
         asyncio.run(seed_database(never_called, database_url=url))
 
     message = str(error.value)
+    fragment = password.rsplit("@", 1)[-1]
     assert "alice" not in message
     assert password not in message
+    assert fragment not in message
+    assert "@" not in message
     assert message == (
-        "O banco postgresql://db.example.com:5432/agentic_dev não é local. "
+        f"O banco {description} não é local. "
         "Use --force se realmente quiser alterá-lo."
     )
 
