@@ -2394,6 +2394,9 @@ class Orchestrator:
         """Asks the runner running `job_id` to stop it (JOB_CANCEL without a card). The turn itself is
         finished by the caller: a late DISCOVER_FINISHED is then ignored as stale (R14)."""
         self._discover_logs.pop(job_id, None)
+        # Discover logs are live-only: drop the legacy sequence/metadata caches regardless of the runner (R7).
+        self._log_seq.pop(job_id, None)
+        self._log_meta.pop(job_id, None)
         runner = self.connections.find_job(job_id)
         if runner is not None:
             # The job leaves active_jobs now, but its final DISCOVER_LOG flush still arrives after JOB_CANCEL (R2).
@@ -2401,8 +2404,6 @@ class Orchestrator:
             self._cancelled_log_jobs[job_id] = (runner.runner_id, time.monotonic() + CANCELLED_LOG_GRACE_SECONDS)
             await self.connections.send_to_runner(runner, JobCancel(task_id=None, job_id=job_id))
         else:
-            self._log_seq.pop(job_id, None)
-            self._log_meta.pop(job_id, None)
             self._cancelled_log_jobs.pop(job_id, None)
 
     async def _fail_discover_job(
