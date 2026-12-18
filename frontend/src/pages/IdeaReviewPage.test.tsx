@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeIdea, makeProject, renderWithProviders, withProject, setupUser } from '../test/utils';
+import { makeBoard, makeIdea, makeProject } from '../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Idea } from '../types/api';
 import { IdeaReviewPage } from './IdeaReviewPage';
 

@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeCard, makeEpic, renderWithProviders, withProject, setupUser } from '../test/utils';
+import { makeBoard, makeCard, makeEpic } from '../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { EpicUsage } from '../types/api';
 import { EpicPage } from './EpicPage';
 

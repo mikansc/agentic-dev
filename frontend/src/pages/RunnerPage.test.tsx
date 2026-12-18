@@ -3,7 +3,8 @@ import { DELETE_CLONE_LABEL, DELETE_CLONE_TITLE } from '../components/projects/D
 import { isRunnerOnline, RUNNER_OFFLINE_AFTER_MS } from '../hooks/useMyRunners';
 import { applyServerEvent } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeRunner, makeRunnerProject, renderWithProviders, setupUser } from '../test/utils';
+import { makeRunner, makeRunnerProject } from '../test/factories';
+import { renderWithProviders, setupUser } from '../test/utils';
 import type { MachineClone } from '../types/api';
 import { RunnerPage } from './RunnerPage';
 

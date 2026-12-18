@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../services/api';
-import { makeMe, renderWithProviders, setupUser } from '../test/utils';
+import { makeMe } from '../test/factories';
+import { renderWithProviders, setupUser } from '../test/utils';
 import type { AuditEvent, User } from '../types/api';
 import { UsersPage } from './UsersPage';
 
