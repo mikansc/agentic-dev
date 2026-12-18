@@ -332,14 +332,15 @@ def set_machine_limit(max_parallel: int) -> None:
         conn.max_parallel = max_parallel
 
 
-def _other_client(client: TestClient) -> TestClient:
-    """Another client of `client`'s app, served on the app's event loop, as one server serves every browser.
+def other_client(client: TestClient, **options: Any) -> TestClient:
+    """Another browser of `client`'s app (no cookies of its own; `options` as for TestClient), served on the app's
+    event loop, as one server serves every browser.
 
     On its own, a client not entered with `with` runs each request and socket on an event loop of its own that
     closes as the call returns, cutting short the work the app shields from a cancelled handler (a runner's
     disconnect); on the app's loop that work ends before the test does (`_finish_background_work`).
     """
-    other = TestClient(client.app)
+    other = TestClient(client.app, **options)
     other.portal = client.portal
     return other
 
@@ -347,7 +348,7 @@ def _other_client(client: TestClient) -> TestClient:
 @pytest.fixture
 def anonymous_client(client: TestClient) -> TestClient:
     """Same app and database as `client`, without any credential."""
-    return _other_client(client)
+    return other_client(client)
 
 
 @pytest.fixture
@@ -356,7 +357,7 @@ def login_as(client: TestClient) -> Callable[..., tuple[TestClient, User]]:
 
     def factory(role: str = "member", **fields: Any) -> tuple[TestClient, User]:
         user = make_user(role=role, **fields)
-        other = _other_client(client)
+        other = other_client(client)
         sign_in(other, make_session(user.id))
         return other, user
 

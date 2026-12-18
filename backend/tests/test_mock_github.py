@@ -42,7 +42,7 @@ from app.services.mock_github import (
     _created_repos,
     reset_mock_state,
 )
-from tests.conftest import issue, make_session, make_user, reset_database, run_db
+from tests.conftest import issue, make_session, make_user, other_client, reset_database, run_db
 from tests.settings_env import ROOT_ADMIN_EMAIL
 
 pytestmark = pytest.mark.real_github
@@ -194,7 +194,7 @@ def test_reuses_existing_positive_github_id_preserving_runners_and_tokens(
     assert [r["name"] for r in runners.json()["runners"]] == ["MacBook Local"]
 
     # Existing PAT and runner token remain valid
-    anon = TestClient(client.app, base_url=LOCAL_URL)
+    anon = other_client(client, base_url=LOCAL_URL)
     assert anon.get("/api/v1/me", headers={"Authorization": f"Bearer {pat_value}"}).status_code == 200
     assert anon.get("/api/v1/runner/whoami", headers={"Authorization": f"Bearer {runner_pat_value}"}).status_code == 200
 
@@ -227,7 +227,7 @@ def test_pkce_mismatch_and_code_reuse_are_refused(mock_env: Callable[..., TestCl
     assert s3.headers["location"] == "/"
 
     # Reusing the same authorization code in a new flow is refused by the simulator
-    other = TestClient(client.app, base_url=LOCAL_URL)
+    other = other_client(client, base_url=LOCAL_URL)
     o1 = other.get("/api/v1/auth/github/login", follow_redirects=False)
     o_state = parse_qs(urlsplit(o1.headers["location"]).query)["state"][0]
     reused = other.get("/api/v1/auth/github/callback", params={"code": code, "state": o_state}, follow_redirects=False)
