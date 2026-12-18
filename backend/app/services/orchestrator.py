@@ -14,7 +14,7 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 from sqlalchemy import ColumnElement, func, or_, select, update
@@ -1120,9 +1120,7 @@ class Orchestrator:
                 return
             cards = await self._waiting_clone(session, owner_id, project_id)
             for card in cards:
-                card.status = CardStatus.RUNNER_DISCONNECTED
-                card.last_error = clone_service.RUNNER_LOST_MESSAGE
-                card.current_job_id = None
+                self._mark_runner_disconnected(card, clone_service.RUNNER_LOST_MESSAGE)
                 card.queued_at = None
             if cards:
                 await session.commit()
@@ -1212,8 +1210,7 @@ class Orchestrator:
         runner.active_jobs[job_id] = ActiveJob(JobKind.CARD, card.id, project_id=project.id)
         if not await self.connections.send_to_runner(runner, message):
             runner.active_jobs.pop(job_id, None)
-            card.status = CardStatus.RUNNER_DISCONNECTED
-            card.current_job_id = None
+            self._mark_runner_disconnected(card, "Failed to reach runner")
             await self._close_runs(session, job_id, "Failed to reach runner")
             await session.commit()
         await self.broadcast_card(card)
@@ -1278,6 +1275,9 @@ class Orchestrator:
             await set_requester(session, card, requested_by)
         # Retry always runs the whole chain, even over a queued restart.
         card.resume_step_index = None
+        # A manual retry is a new decision: it frees the card from the automatic-resume limit (v15).
+        card.auto_resume_attempts = 0
+        card.auto_resume_window_started_at = None
         await self.trigger_column(session, card, retry=True, origin="manual")
         return card
 
@@ -1420,6 +1420,8 @@ class Orchestrator:
                     status=CardStatus.RUNNER_DISCONNECTED,
                     current_job_id=None,
                     last_error="Server restarted during the job",
+                    # Recency for the v15 automatic resume: a redeploy must not replay old failures.
+                    runner_disconnected_at=utcnow(),
                 )
             )
             run_update = update(AgentRun).where(AgentRun.status == AgentRunStatus.RUNNING)
@@ -1463,7 +1465,82 @@ class Orchestrator:
         """A machine of `conn.owner_id` came online: their whole queue leaves in one FIFO pass by
         `queued_at`, across every project of the owner (research R19, AD-137)."""
         await self.notify_runner_status(conn.owner_id, conn.projects)
+        # v15: cards this machine lost within the recency window go back to the queue first, so the drain
+        # below dispatches them together with the work that was already waiting (runner disconnections).
+        await self.auto_resume_cards(conn)
         await self.drain_queue(conn.owner_id)
+
+    @staticmethod
+    def _mark_runner_disconnected(card: TaskCard, error: str) -> None:
+        """Records the card's loss of its machine (v15): the auto-resume window starts from this moment.
+
+        `auto_resume_attempts` is kept on purpose: a card that is re-executed and disconnects again must
+        still run out of the per-card limit instead of retrying forever."""
+        card.status = CardStatus.RUNNER_DISCONNECTED
+        card.current_job_id = None
+        card.last_error = error
+        card.runner_disconnected_at = utcnow()
+
+    async def auto_resume_cards(self, conn: RunnerConnection) -> int:
+        """Requeues the owner's recent `runner_disconnected` cards when one of their machines reconnects.
+
+        Only cards of the projects the machine serves, with the agentic flag on, whose disconnect happened
+        inside the recency window. The card goes back to `queued` and the caller's queue drain dispatches
+        it, so a restart or a sleep that exceeded the grace no longer needs a manual retry. The attempt
+        counter caps the automatic retries per card within the window."""
+        settings = get_settings()
+        max_attempts = max(0, settings.runner_auto_resume_max_attempts)
+        window = timedelta(hours=max(0.0, settings.runner_auto_resume_window_hours))
+        if max_attempts == 0 or window <= timedelta(0) or not conn.projects:
+            return 0
+        now = utcnow()
+        resumed: list[TaskCard] = []
+        async with db.session() as session:
+            cards = (
+                await session.scalars(
+                    select(TaskCard)
+                    .where(
+                        TaskCard.status == CardStatus.RUNNER_DISCONNECTED,
+                        TaskCard.requested_by_id == conn.owner_id,
+                        TaskCard.project_id.in_(conn.projects),
+                        TaskCard.is_archived.is_(False),
+                        TaskCard.agentic_execution.is_(True),
+                        TaskCard.type != CardType.EPIC,
+                        TaskCard.runner_disconnected_at.is_not(None),
+                        TaskCard.runner_disconnected_at >= now - window,
+                    )
+                    .order_by(TaskCard.runner_disconnected_at, TaskCard.id)
+                )
+            ).all()
+            for card in cards:
+                started = card.auto_resume_window_started_at
+                # SQLite hands back naive datetimes; compare them as UTC so the window works on both backends.
+                started_at = (
+                    started if started is None or started.tzinfo is not None else started.replace(tzinfo=UTC)
+                )
+                if started_at is None or now - started_at > window:
+                    card.auto_resume_attempts = 0
+                    card.auto_resume_window_started_at = now
+                if card.auto_resume_attempts >= max_attempts:
+                    continue
+                card.auto_resume_attempts += 1
+                # The whole chain, as a retry: the interrupted step's partial work is not resumed locally.
+                card.resume_step_index = None
+                card.status = CardStatus.QUEUED
+                card.current_job_id = None
+                card.queued_at = now
+                resumed.append(card)
+            if resumed:
+                await session.commit()
+        for card in resumed:
+            await self.broadcast_card(card)
+        if resumed:
+            logger.info(
+                "Runner %s online: %d card(s) resumed automatically after runner_disconnected",
+                conn.name,
+                len(resumed),
+            )
+        return len(resumed)
 
     @staticmethod
     def _grace_seconds() -> float:
@@ -1568,9 +1645,7 @@ class Orchestrator:
             if card is None or card.status != CardStatus.RUNNING or card.current_job_id != record.job_id:
                 return
             await self._close_runs(session, record.job_id, "runner_disconnected")
-            card.status = CardStatus.RUNNER_DISCONNECTED
-            card.current_job_id = None
-            card.last_error = record.last_error
+            self._mark_runner_disconnected(card, record.last_error)
             await session.commit()
         self._log_meta.pop(record.job_id, None)
         self._log_seq.pop(record.job_id, None)
@@ -1627,9 +1702,9 @@ class Orchestrator:
                 if job.kind == JobKind.CARD:
                     card = await session.get(TaskCard, job.task_id) if job.task_id is not None else None
                     if card is not None and card.current_job_id == job_id:
-                        card.status = CardStatus.RUNNER_DISCONNECTED
-                        card.current_job_id = None
-                        card.last_error = f"Runner '{conn.name}' disconnected during the job"
+                        self._mark_runner_disconnected(
+                            card, f"Runner '{conn.name}' disconnected during the job"
+                        )
                         await session.commit()
                         await self.broadcast_card(card)
                 elif job.kind == JobKind.EPIC:

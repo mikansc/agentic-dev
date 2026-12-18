@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     # a machine that reconnects within this window and claims the job keeps running it. 0 disables the
     # grace and restores the pre-v15 behavior (fail the card immediately); older runners never get it.
     runner_reconnect_grace_seconds: float = 180.0
+    # v15 auto-resume: when a machine reconnects, the owner's cards left `runner_disconnected` within the
+    # recency window go back to the queue automatically, at most this many times per card. 0 disables it.
+    runner_auto_resume_max_attempts: int = 3
+    runner_auto_resume_window_hours: float = 24.0
     cors_origins: list[str] = []
     # Public address of the instance (https://x.onrender.com, http://localhost:5173 in dev): builds the GitHub
     # callback URL, turns on Secure cookies when https and is the origin accepted for cookie writes (ADR-0009).

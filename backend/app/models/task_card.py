@@ -81,6 +81,13 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Set while the card is `queued` or `waiting_slot` (feature 028): orders the project's slot queue.
     queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # When the card last lost the machine running it (v15, runner disconnections): the auto-resume only
+    # takes cards whose disconnect is recent, so an old failure is not replayed on a reconnection.
+    runner_disconnected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Automatic retries after `runner_disconnected` (v15): capped per card inside the window, so a machine
+    # that keeps dropping the same job stops being retried without the user's intervention.
+    auto_resume_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    auto_resume_window_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     # Always loaded with the card: its readable key needs the board prefix.
     board: Mapped["KanbanBoard"] = relationship(lazy="joined", innerjoin=True)

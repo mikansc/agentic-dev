@@ -1,0 +1,186 @@
+"""v15 automatic resume: cards left `runner_disconnected` come back when their machine reconnects.
+
+The grace keeps a job alive across a short disconnect; when it was too long (a redeploy, a sleeping
+machine), the reconnection requeues the owner's recent cards instead of waiting for a manual retry. A
+per-card limit inside the recency window stops a crash loop from replaying forever.
+"""
+
+import uuid
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from app.core.config import get_settings
+from app.models import CardStatus, TaskCard
+from app.models.mixins import utcnow
+from app.services.connection_manager import RunnerConnection
+from app.services.orchestrator import orchestrator
+from tests.conftest import (
+    chain_card,
+    get_user,
+    make_agent,
+    make_project,
+    run_db,
+    run_in_app,
+    runner_online,
+    set_card,
+    set_column_pipelines,
+    sync_runner,
+)
+
+
+class _NullSocket:
+    async def send_json(self, data: Any) -> None:
+        pass
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        pass
+
+
+def _connection(owner: uuid.UUID, project: dict[str, Any] | None = None) -> RunnerConnection:
+    return RunnerConnection(
+        socket=_NullSocket(),  # type: ignore[arg-type]
+        runner_id=uuid.uuid4(),
+        owner_id=owner,
+        token_id=uuid.uuid4(),
+        name="mika-local-macbook",
+        projects=frozenset({uuid.UUID(project["id"])}) if project is not None else frozenset(),
+        protocol_version=15,
+    )
+
+
+def _disconnected_card(
+    client: TestClient,
+    project: dict[str, Any],
+    owner: uuid.UUID,
+    **values: Any,
+) -> dict[str, Any]:
+    card = chain_card(client, project["id"], status="runner_disconnected")
+    values.setdefault("runner_disconnected_at", utcnow())
+    set_card(card["id"], requested_by_id=owner, **values)
+    return card
+
+
+def _card_state(client: TestClient, card: dict[str, Any]) -> TaskCard:
+    async def work(session: Any) -> TaskCard:
+        found = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert found is not None
+        return found
+
+    return run_db(work)
+
+
+def test_recent_cards_are_requeued_and_count_the_attempt(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card = _disconnected_card(client, project, owner)
+    conn = _connection(owner, project)
+
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(conn)) == 1
+
+    state = _card_state(client, card)
+    assert (state.status, state.auto_resume_attempts) == (CardStatus.QUEUED, 1)
+    assert state.auto_resume_window_started_at is not None
+    assert state.queued_at is not None
+
+
+def test_the_attempt_limit_stops_the_automatic_resume(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card = _disconnected_card(client, project, owner, auto_resume_attempts=3, auto_resume_window_started_at=utcnow())
+    conn = _connection(owner, project)
+
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(conn)) == 0
+    assert _card_state(client, card).status == CardStatus.RUNNER_DISCONNECTED
+
+
+def test_an_old_disconnect_is_not_replayed(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    old = utcnow() - timedelta(hours=25)
+    card = _disconnected_card(client, project, owner, runner_disconnected_at=old)
+    conn = _connection(owner, project)
+
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(conn)) == 0
+    assert _card_state(client, card).status == CardStatus.RUNNER_DISCONNECTED
+
+
+def test_an_expired_window_gives_the_card_a_new_round_of_attempts(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card = _disconnected_card(
+        client,
+        project,
+        owner,
+        auto_resume_attempts=3,
+        auto_resume_window_started_at=utcnow() - timedelta(hours=25),
+    )
+    conn = _connection(owner, project)
+
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(conn)) == 1
+
+    state = _card_state(client, card)
+    # The counter restarts for the new window instead of staying stuck above the limit.
+    assert (state.status, state.auto_resume_attempts) == (CardStatus.QUEUED, 1)
+
+
+def test_cards_of_another_owner_or_project_and_without_the_agentic_flag_are_left_alone(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    other_project = make_project(client, name="Other", repo_url="https://github.com/acme/other")
+    owner = get_user().id
+    mine = _disconnected_card(client, project, owner)
+    other_owner = _disconnected_card(client, project, uuid.uuid4())
+    other_project_card = _disconnected_card(client, other_project, owner)
+    agentic_off = _disconnected_card(client, project, owner, agentic_execution=False)
+    conn = _connection(owner, project)
+
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(conn)) == 1
+
+    assert _card_state(client, mine).status == CardStatus.QUEUED
+    for card in (other_owner, other_project_card, agentic_off):
+        assert _card_state(client, card).status == CardStatus.RUNNER_DISCONNECTED
+
+
+def test_disabling_the_automatic_resume_keeps_the_manual_flow(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card = _disconnected_card(client, project, owner)
+    monkeypatch.setattr(get_settings(), "runner_auto_resume_max_attempts", 0)
+
+    assert run_in_app(client, lambda _session: orchestrator.auto_resume_cards(_connection(owner, project))) == 0
+    assert _card_state(client, card).status == CardStatus.RUNNER_DISCONNECTED
+
+
+def test_a_reconnecting_machine_dispatches_the_resumed_card(client: TestClient) -> None:
+    project = make_project(client)
+    dev = make_agent(client, project["id"], name="Dev", skills=[])
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": dev["id"]}], False)})
+    card = _disconnected_card(client, project, get_user().id)
+
+    with runner_online(client, project) as runner:
+        [dispatch] = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
+
+    assert dispatch["task_id"] == card["id"]
+    assert _card_state(client, card).status == CardStatus.RUNNING
+
+
+def test_a_manual_retry_frees_the_card_from_the_automatic_limit(client: TestClient) -> None:
+    project = make_project(client)
+    card = _disconnected_card(
+        client,
+        project,
+        get_user().id,
+        auto_resume_attempts=3,
+        auto_resume_window_started_at=utcnow(),
+    )
+
+    response = client.post(f"/api/v1/cards/{card['id']}/retry")
+    assert response.status_code == 200, response.text
+
+    state = _card_state(client, card)
+    assert (state.auto_resume_attempts, state.auto_resume_window_started_at) == (0, None)
