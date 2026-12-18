@@ -101,6 +101,40 @@ describe('TemplateEditor (formulário visual)', () => {
     expect(screen.getByLabelText('Valor padrão')).toHaveValue('billing');
   });
 
+  it('keeps the draft when a new template reference has the same id and version', async () => {
+    const initial = makeRepoTemplate({
+      id: 't-same-version',
+      is_builtin: false,
+      name: 'Original',
+      definition: {
+        parameters: [
+          {
+            name: 'service',
+            type: 'string',
+            label: null,
+            description: null,
+            required: true,
+            default: 'api',
+            options: null,
+          },
+        ],
+        files: {},
+        project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+      },
+    });
+
+    renderWithProviders(<EditorHarness initial={initial} updated={structuredClone(initial)} />);
+
+    const name = screen.getByLabelText('Nome do template *');
+    await user.clear(name);
+    await user.type(name, 'Rascunho local');
+
+    await user.click(screen.getByRole('button', { name: 'Atualizar template' }));
+
+    expect(screen.getByLabelText('Nome do template *')).toHaveValue('Rascunho local');
+    expect(screen.getByLabelText('Valor padrão')).toHaveValue('api');
+  });
+
   it('builds parameters, files and project defaults from the assisted form', async () => {
     const { onSave } = renderEditor();
 

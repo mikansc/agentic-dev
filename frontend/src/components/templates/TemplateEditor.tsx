@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useId, useState, type FormEvent } from 'react';
 import type { RepoTemplate } from '../../types/api';
 import {
   Button,
@@ -52,13 +52,18 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   const [backendDismissed, setBackendDismissed] = useState(false);
   const tabsPanelId = useId();
 
-  useEffect(() => {
+  // Reset only when the template identity/version changes, not on a new object reference.
+  const resetKey = template ? `${template.id}:${template.updated_at}` : 'new';
+  const resetDraft = useEffectEvent(() => {
     setDraft(templateToDraft(template));
     setLocalErrors({});
     setMode('visual');
     setJsonText('');
     setJsonError(null);
-  }, [template]);
+  });
+  useEffect(() => {
+    resetDraft();
+  }, [resetKey]);
 
   const backend = error && !backendDismissed ? mapTemplateApiError(error) : { errors: {}, general: null };
   const errors: TemplateErrors = { ...backend.errors, ...localErrors };
