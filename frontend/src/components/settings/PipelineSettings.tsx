@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BrainCircuit, Save } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import type { PipelinesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
@@ -59,12 +59,20 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
   const [selected, setSelected] = useState<Record<PipelinesTab, string>>(NONE);
   const [dirty, setDirty] = useState(false);
 
+  // Rehydrate only when the saved agents change semantically, not when a refetch yields a new object.
+  const pipelineKey = pipeline.data
+    ? JSON.stringify(KEYS.map((key) => pipeline.data?.[key]?.[0]?.agent_id ?? ''))
+    : 'pending';
+  const resetSelected = useEffectEvent(() => {
+    if (!pipeline.data || dirty) return;
+    const data = pipeline.data;
+    setSelected(
+      Object.fromEntries(KEYS.map((key) => [key, data[key]?.[0]?.agent_id ?? ''])) as Record<PipelinesTab, string>,
+    );
+  });
   useEffect(() => {
-    if (pipeline.data && !dirty) {
-      const data = pipeline.data;
-      setSelected(Object.fromEntries(KEYS.map((key) => [key, data[key]?.[0]?.agent_id ?? ''])) as Record<PipelinesTab, string>);
-    }
-  }, [pipeline.data, dirty]);
+    resetSelected();
+  }, [pipelineKey, dirty]);
 
   const save = useMutation({
     mutationFn: () =>
