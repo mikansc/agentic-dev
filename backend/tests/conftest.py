@@ -197,14 +197,15 @@ async def _app_tasks() -> set[asyncio.Task[Any]]:
     return asyncio.all_tasks() - {asyncio.current_task()}
 
 
-async def _finish_background_work(lifespan_tasks: set[asyncio.Task[Any]]) -> None:
-    """Waits for the work the app shields from a cancelled handler (a runner's disconnect, a finished job).
+async def _finish_background_work(running: set[asyncio.Task[Any]]) -> None:
+    """Waits for the tasks the app started besides `running`: the work it shields from a cancelled handler (a
+    runner's disconnect, a finished job).
 
     Closing a test socket cancels its handler, and that work goes on in the background; still running when the
     test's event loop closes, it is cancelled with a query in flight, and the driver's thread fails to hand back
     the result ("Event loop is closed").
     """
-    pending = await _app_tasks() - lifespan_tasks
+    pending = await _app_tasks() - running
     if pending:
         await asyncio.wait(pending, timeout=5)
 
@@ -266,7 +267,7 @@ def client(database_url: str) -> Iterator[TestClient]:
 
         cookie = run_db(seed_admin_session)
     # Imported here, not with the module: xdist's controller loads this conftest but runs no test, and the app
-    # (LiteLLM, the MCP SDK) is about 200 MB of memory per process.
+    # (LiteLLM, the MCP SDK) is about 300 MB of memory per process.
     from app.main import create_app
 
     with TestClient(create_app()) as test_client:
@@ -331,10 +332,22 @@ def set_machine_limit(max_parallel: int) -> None:
         conn.max_parallel = max_parallel
 
 
+def _other_client(client: TestClient) -> TestClient:
+    """Another client of `client`'s app, served on the app's event loop, as one server serves every browser.
+
+    On its own, a client not entered with `with` runs each request and socket on an event loop of its own that
+    closes as the call returns, cutting short the work the app shields from a cancelled handler (a runner's
+    disconnect); on the app's loop that work ends before the test does (`_finish_background_work`).
+    """
+    other = TestClient(client.app)
+    other.portal = client.portal
+    return other
+
+
 @pytest.fixture
 def anonymous_client(client: TestClient) -> TestClient:
     """Same app and database as `client`, without any credential."""
-    return TestClient(client.app)
+    return _other_client(client)
 
 
 @pytest.fixture
@@ -343,7 +356,7 @@ def login_as(client: TestClient) -> Callable[..., tuple[TestClient, User]]:
 
     def factory(role: str = "member", **fields: Any) -> tuple[TestClient, User]:
         user = make_user(role=role, **fields)
-        other = TestClient(client.app)
+        other = _other_client(client)
         sign_in(other, make_session(user.id))
         return other, user
 
@@ -755,17 +768,22 @@ def machine_online(client: TestClient, token: str, name: str = "dev-laptop", *, 
 
 @contextlib.contextmanager
 def running_card(client: TestClient) -> Iterator[tuple[dict[str, Any], dict[str, Any], Any]]:
-    """A card dispatched to a connected runner; the socket is closed on exit so the API reflects the flush.
+    """A card dispatched to a connected runner; on exit the socket is closed and the app has handled the runner's
+    disconnect, which flushes the logs, so the API reflects the flush.
 
     Shared by the log tests instead of one copy per module (review of PR #359)."""
     project = make_project(client)
     put_inline_pipeline(client, project["id"], columns={"doing": {"agents": [AGENT]}})
     epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
     card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
+    assert client.portal is not None
+    running = client.portal.call(_app_tasks)
     with client.websocket_connect("/ws/runners") as runner:
         register_runner(runner, project["runner_token"])
         client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
         yield project, card, runner
+    # Closing the socket cancels its handler: the disconnect it shields goes on in the background.
+    client.portal.call(_finish_background_work, running)
 
 
 def sync_runner(ws: Any) -> list[dict[str, Any]]:
