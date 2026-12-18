@@ -34,8 +34,8 @@ do Backlog na edição; `clear_github_issue=true` remove o vínculo). Mover um c
 coluna no runner local do projeto; com `board_id` \
 de outro quadro, o card muda de quadro com nova chave e número, sem disparar agentes e com a Execução Agêntica \
 (`agentic_execution`) desligada. A flag controla só os disparos automáticos: `set_card_agentic_execution` liga ou \
-desliga, `create_card` pode criá-la desligada e `run_card` executa a cadeia da coluna na hora, mesmo com a flag \
-desligada. O limite de \
+desliga, `create_card` pode criá-la desligada e `run_card` executa a cadeia da coluna na hora com a flag ligada ou \
+desligada, desde que o card não tenha execução ativa; com execução ativa, a resposta é conflito. O limite de \
 jobs simultâneos por runner é global nesta versão; com todas as vagas ocupadas, o card fica em \
 `waiting_slot` ("aguardando vaga") e começa sozinho quando uma vaga abre, enquanto `queued` continua \
 significando sem runner online. Com runner online sem o clone do repositório, o card fica em `waiting_clone` \

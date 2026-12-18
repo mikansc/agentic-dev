@@ -69,12 +69,14 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   const errors: TemplateErrors = { ...backend.errors, ...localErrors };
 
   // A rejected write brings field errors; they only make sense in the assisted form (D15).
+  // identity-dep-reset-exception: cada rejeição do backend é um evento novo, mesmo com payload igual.
   useEffect(() => {
     if (!error) return;
     if (Object.keys(mapTemplateApiError(error).errors).length > 0) setMode('visual');
   }, [error]);
 
   // A new rejected write is a fresh error: reveal it again even after a previous edit dismissed it.
+  // identity-dep-reset-exception: um novo erro deve reabrir o aviso, mesmo com payload igual.
   useEffect(() => {
     setBackendDismissed(false);
   }, [error]);

@@ -23,15 +23,18 @@
 - É proibido criar `styled-components` redundantes fora de `frontend/src/components/ui/` ou usar valores CSS brutos (cores, `px` literais, `@media` com largura hardcoded) fora de `frontend/src/styles/theme.ts`.
 - Consulte as diretrizes completas em [.agents/rules/frontend-design-system.md](./.agents/rules/frontend-design-system.md).
 
-## 4. Testes do Frontend (`frontend/`)
+## 4. Hooks e efeitos de reset (`frontend/`)
+- Efeitos que resetam estado local DEVEM depender de uma chave estável (não da identidade de objeto/array) e ler o snapshot atual via `useEffectEvent`; siga [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md) e o gate `hooks/no-identity-dep-reset`.
+
+## 5. Testes do Frontend (`frontend/`)
 - Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md).
 
-## 5. Testes do Backend (`backend/`)
+## 6. Testes do Backend (`backend/`)
 - Siga as convenções de testes (banco compartilhado pelo worker, clientes extras, trabalho em segundo plano, paralelismo e regressão) em [.agents/rules/backend-tests.md](./.agents/rules/backend-tests.md); `backend/tests/test_conventions.py` trava as que quebram outros testes.
 - Testes de regressão DEVEM ser validados pela verificação negativa (falham sem a correção) e observar diretamente o estado/cache real quando a UI o mascara.
 
-## 6. Contrato JSON de templates
+## 7. Contrato JSON de templates
 - `parseTemplateJson`/`parseParameterJson` em `frontend/src/components/templates/templateDraft.ts` espelham os schemas Pydantic de `backend/app/schemas/repo_template.py` (`RepoTemplateCreate`, `TemplateDefinition`, `TemplateParameterSpec`). Qualquer alteração nesses schemas ou no parser exige atualizar `contracts/repo-template-cases.json` e rodar as duas suítes; consulte [.agents/rules/template-contract-parity.md](./.agents/rules/template-contract-parity.md).
 
-## 7. Contratos de Documentação (UCs/USs)
+## 8. Contratos de Documentação (UCs/USs)
 - Status HTTP, códigos de erro, campos de payload, colunas físicas, regras de validação e semântica de falha documentados em UCs/USs devem ser derivados do código e dos testes correspondentes; consulte [.agents/rules/docs-contracts.md](./.agents/rules/docs-contracts.md). O gate `mcp-server/tests/contract/test_docs_contracts.py` valida que os caminhos de código citados existem.

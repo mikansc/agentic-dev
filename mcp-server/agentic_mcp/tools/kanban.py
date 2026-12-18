@@ -269,10 +269,12 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Executa a cadeia completa de agentes da coluna atual do card agora, numa execução nova, como ação "
-            "manual: roda mesmo com a Execução Agêntica desligada e não altera a flag. O card precisa estar idle "
-            "numa coluna com agentes; senão a resposta é conflito e o card não muda. Sem runner online, o card fica "
-            "na fila (queued). Para reexecutar depois de falha, use retry_card. Cards type=epic nunca executam "
-            "agentes (conflito/epic_card_agent_forbidden)."
+            "manual: roda com a Execução Agêntica ligada ou desligada e não altera a flag. O card precisa estar "
+            "numa coluna com agentes e sem execução ativa (idle, failed, runner_disconnected, cancelled, success "
+            "ou ready_for_review); com execução ativa (running, queued, waiting_slot ou waiting_clone) a resposta "
+            "é conflito e o card não muda. Sem runner online, o card fica na fila (queued). Para reexecutar após "
+            "falha mantendo o vínculo de retry, use retry_card. Cards type=epic nunca executam agentes "
+            "(conflito/epic_card_agent_forbidden)."
         ),
     )
     async def run_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:

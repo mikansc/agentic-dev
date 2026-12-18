@@ -245,8 +245,8 @@ async def retry_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserD
 
 @router.post("/cards/{card_id}/run", response_model=TaskCardRead)
 async def run_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> TaskCard:
-    """Runs the whole chain of the card's current column on demand, even with the agentic flag off
-    (RF-16, D6); the card must be idle in a column with agents."""
+    """Runs the whole chain of the card's current column on demand, regardless of the agentic flag
+    (RF-16, D6); the card must have no active run and its column must have agents."""
     card = await _get_active_card(session, card_id)
     await repo_access.require_dispatch_access(session, user, card.project_id)
     return await orchestrator.run_card(session, card, requested_by=user.id)

@@ -3,7 +3,7 @@
 ## 1. Visão Geral
 - **ID:** UC028
 - **Domínio:** Quadros Kanban e Cards
-- **Objetivo:** Controlar granularmente a execução de um card na sua coluna atual: habilitar/desabilitar a flag `agentic_execution`, disparar manualmente uma cadeia ociosa (`run`), tentar novamente toda a cadeia (`retry`), cancelar execução/espera (`cancel`), parar um passo específico (`stop_step`) ou reiniciar a cadeia a partir de um passo específico (`restart_step`).
+- **Objetivo:** Controlar granularmente a execução de um card na sua coluna atual: habilitar/desabilitar a flag `agentic_execution`, disparar manualmente a cadeia da coluna (`run`), tentar novamente toda a cadeia (`retry`), cancelar execução/espera (`cancel`), parar um passo específico (`stop_step`) ou reiniciar a cadeia a partir de um passo específico (`restart_step`).
 - **Superfícies de Acesso:** Interface Web (`LogViewer` → checkbox **Execução Agêntica**, **Executar agentes**, **Tentar novamente**, **Interromper**, **Cancelar espera** e `CardChain` com ícones **Parar** `■` e **Reiniciar** `↺`), API REST (`PATCH /api/v1/cards/{card_id}/agentic-execution`, `POST /api/v1/cards/{card_id}/run`, `POST .../retry`, `POST .../cancel`, `POST .../steps/{step_index}/restart`, `POST .../steps/{step_index}/stop`), MCP (`set_card_agentic_execution`, `run_card`, `retry_card`, `cancel_card`, `restart_card_agent`, `stop_card_agent`), WebSocket (`/ws/runners`, `/ws/clients`).
 
 ## 2. Atores e Permissões
@@ -13,7 +13,7 @@
 
 ## 3. Pré-condições
 - Card não está arquivado, seu épico (se houver) está ativo e `card.type != "epic"` (cards do tipo Épico têm bloqueio total de execução de agentes).
-- Para `run`: card em `status = "idle"` em coluna com pelo menos 1 agente.
+- Para `run`: card em coluna com pelo menos 1 agente e sem execução ativa (`idle`, `failed`, `runner_disconnected`, `cancelled`, `success` ou `ready_for_review`); `running`, `queued`, `waiting_slot` e `waiting_clone` são recusados. A flag `agentic_execution` não é condição.
 - Para `retry`: card em `failed`, `runner_disconnected`, `cancelled` ou `queued`.
 - Para `cancel`: card em `running` ou `waiting_clone`.
 - Para `restart_step`: cadeia da coluna não mudou naquela posição (`agent_id` confere), todos os passos anteriores concluíram com `success`, e card não está em `running`, `waiting_slot`, `waiting_clone` ou `idle` (no estado válido de restart).
@@ -30,11 +30,11 @@
 
 ## 5. Fluxo Principal
 1. O usuário abre o detalhe de um card (`LogViewer`) e visualiza `CardChain` (lista ordenada dos agentes da coluna com status da última execução e ações por passo).
-2. Se o card estiver `idle` em uma coluna com agentes (ex.: após criação com `agentic_execution = false`), o usuário clica em **Executar agentes** (`POST /cards/{id}/run`), que reivindica `idle -> queued` via CAS, define `requested_by_id` e despacha a cadeia sem ligar a flag automática.
+2. Em uma coluna com agentes, o usuário sempre vê **Executar agentes** no detalhe do card (exceto card arquivado ou do tipo Épico); durante uma execução ativa (`running`, `queued`, `waiting_slot` ou `waiting_clone`) o botão permanece visível e desabilitado. Ao clicar (`POST /cards/{id}/run`), o backend reivindica um status não ativo para `queued` via CAS, define `requested_by_id` e despacha a cadeia completa desde o passo `0`, sem ligar a flag automática.
 3. Se o card estiver `running`, o usuário pode clicar em **Interromper** (`POST /cards/{id}/cancel`) ou no ícone **Parar** (`■`) do passo ativo (`POST /cards/{id}/steps/{idx}/stop`), enviando `JOB_CANCEL` ao runner (que envia `SIGTERM` e, após 5s, `SIGKILL` ao grupo de processos do agente) e encerrando o restante da cadeia como `cancelled`.
 4. Se um passo falhou, foi parado ou concluiu e o usuário ajustou o prompt do agente, clica no ícone **Reiniciar** (`↺`) naquele passo (`POST /cards/{id}/steps/{idx}/restart` com `{agent_id}`).
 5. O backend valida que todos os passos `< idx` estão com `success` e que a cadeia atual bate com `agent_id`, obtém `previous_output` (se `chain_previous = true`), cria novos `AgentRun` apenas de `idx` em diante vinculando `retry_of_run_id` e envia `JOB_DISPATCH` com `steps` começando em `step_index` e `previous_output`.
-6. Para reexecutar toda a cadeia do zero após falha, queda de runner, cancelamento ou fila pendente sem dono, o usuário clica em **Tentar novamente** (`POST /cards/{id}/retry`), limpando qualquer `resume_step_index`.
+6. Para reexecutar toda a cadeia do zero após falha, queda de runner, cancelamento ou fila pendente sem dono, o usuário pode clicar em **Tentar novamente** (`POST /cards/{id}/retry`), limpando qualquer `resume_step_index` e mantendo o vínculo de retry, ou em **Executar agentes** (`POST /cards/{id}/run`), que também roda desde o passo `0` como execução nova, inclusive com a flag ligada ou em card `success`/`ready_for_review`.
 
 ## 6. Fluxos Alternativos
 - **FA01 - Desligar Execução Agêntica na fila ou em execução (`PATCH .../agentic-execution`):**
@@ -51,7 +51,7 @@
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|
-| `409 card_busy` / `conflict` | Duplo clique concorrente em `run` ou `restart_step`, ou ação incompatível com status atual | Recusa garantindo no máximo um job por card. |
+| `409 card_busy` / `conflict` | `run` em card com execução ativa (`running`, `queued`, `waiting_slot` ou `waiting_clone`), duplo clique concorrente em `run` ou `restart_step`, ou ação incompatível com status atual | Recusa garantindo no máximo um job por card. |
 | `409 chain_changed` | `agent_id` na posição `step_index` mudou na configuração do quadro | Recusa restart solicitando atualizar a visão do card. |
 | `409 previous_step_not_done` | Tentativa de reiniciar passo cujo passo anterior não terminou com `success` | Recusa restart parando na validação de dependência. |
 | `409 agent_not_running` | `stop_step` chamado quando o passo não está mais `running` | Recusa sem alterar estado. |
@@ -59,7 +59,7 @@
 | `409 card_not_restartable` | `restart_step` em card `idle` ou arquivado | Recusa restart. |
 
 ## 8. Regras de Negócio
-- **RN01:** O parâmetro `agentic_execution` controla apenas disparos **automáticos** (entrada em coluna e `auto_advance`); `run`, `retry` e `restart_step` executam normalmente mesmo com a flag desligada — **exceto** para cards `type = "epic"`, nos quais todo disparo (automático ou manual) e `set_agentic_execution(enabled=true)` são proibidos.
+- **RN01:** O parâmetro `agentic_execution` controla apenas disparos **automáticos** (entrada em coluna e `auto_advance`); `run`, `retry` e `restart_step` executam normalmente com a flag ligada ou desligada — **exceto** para cards `type = "epic"`, nos quais todo disparo (automático ou manual) e `set_agentic_execution(enabled=true)` são proibidos.
 - **RN02:** Reiniciar a partir do passo `N > 0` preserva o histórico e consumo dos passos `0..N-1`, reusa a resposta do passo `N-1` (se encadeado) e utiliza a definição mais recente do agente no catálogo (incluindo `model_id`, `effort`, `prompt`, `skills`, `command` e `can_write`).
 - **RN03:** O runner nunca recebe o handoff da coluna anterior em restarts parciais (`start_index > 0`), pois o handoff é entregue apenas ao passo `0`.
 - **RN04:** Um veredito de erro do agente (`<agent_status>{"status":"error","reason":"…"}</agent_status>`) interrompe a cadeia e falha o card com `last_error = reason` (truncado em 500 caracteres), pulando os passos restantes e bloqueando o avanço automático; o veredito tem precedência sobre o `<handoff>` da coluna.

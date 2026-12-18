@@ -10,10 +10,10 @@ cards no Kanban), pipelines configuráveis de agentes e um Kanban reativo cujas 
 | Métrica | Valor (até 18/12/2026) |
 | --- | --- |
 | Criado em | 23/10/2026 |
-| Linhas (arquivos rastreados no Git) | 261.386 |
-| Commits | 1.551 |
-| Pull Requests | 333 |
-| Issues fechadas | 39 |
+| Linhas (arquivos rastreados no Git) | 263.067 |
+| Commits | 1.570 |
+| Pull Requests | 338 |
+| Issues fechadas | 45 |
 
 | Diretório   | Stack                                                        |
 | ----------- | ------------------------------------------------------------ |
@@ -706,8 +706,9 @@ migração `0039` têm `outcome = null`. Discover: `list_ideas`,
 `approve_epic` (com o quadro dos cards, UUID ou prefixo; padrão, o quadro padrão), `retry_epic_preparation` e
 `generate_epic_cards_for_changes`. Kanban: `create_card` (avulso ou num épico ativo, em qualquer quadro, com
 `agentic_execution` opcional), `update_card`, `delete_card`, `move_card` (com `board_id`, muda de quadro com nova
-chave e a flag desligada; sem ele, muda de coluna), `run_card` (executa a cadeia da coluna agora, mesmo com a flag
-desligada), `set_card_agentic_execution` (liga ou desliga a Execução Agêntica), `retry_card`, `cancel_card`,
+chave e a flag desligada; sem ele, muda de coluna), `run_card` (executa a cadeia da coluna agora, com a flag
+ligada ou desligada, desde que o card não tenha execução ativa), `set_card_agentic_execution` (liga ou desliga
+a Execução Agêntica), `retry_card`, `cancel_card`,
 `archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar um agente específico da cadeia do
 card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`

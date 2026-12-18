@@ -132,6 +132,13 @@ COLUMN_ACTIONS: dict[str, list[str]] = {
 }
 
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
+# Card statuses with an active run or a pending dispatch: the manual run does not start over them.
+ACTIVE_RUN_CARD_STATUSES = (
+    CardStatus.RUNNING,
+    CardStatus.QUEUED,
+    CardStatus.WAITING_SLOT,
+    CardStatus.WAITING_CLONE,
+)
 # Card statuses of the project's queue: `queued` waits for a runner, `waiting_slot` for a free slot.
 QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 # Statuses of a card waiting to be dispatched, which keep `queued_at` and the restart's step (RF-03).
@@ -221,6 +228,9 @@ class _DiscoverLogMeta:
 
 # Mirrors the runner's default when a declared error carries no reason (verdict.py).
 DECLARED_ERROR_WITHOUT_REASON = "Agent declared error without a reason"
+# How long a cancelled job's final buffered LOG_STREAM frames are accepted after JOB_CANCEL: the runner
+# flushes its coalesced buffer after the cancel, when the job already left active_jobs (D6).
+DRAINING_LOG_TTL_SECONDS = 60.0
 
 
 def _derive_run_outcome(
@@ -247,6 +257,9 @@ class Orchestrator:
         self._log_seq: dict[uuid.UUID, int] = defaultdict(int)
         # Card metadata of each job's log rows, cached until the job ends (D15).
         self._log_meta: dict[uuid.UUID, _LogMeta] = {}
+        # Cancelled jobs whose final LOG_STREAM frames still arrive after JOB_CANCEL:
+        # job_id -> (runner_id, expiry) (D6).
+        self._draining_log_jobs: dict[uuid.UUID, tuple[uuid.UUID, float]] = {}
         # Epic → project of the epic's live logs: resolved once per epic job instead of once per frame (D15).
         self._epic_projects: dict[uuid.UUID, uuid.UUID] = {}
         self._epic_jobs: dict[uuid.UUID, uuid.UUID] = {}
@@ -1289,11 +1302,21 @@ class Orchestrator:
         # reconnection does not adopt it as still running.
         async with self._lost_lock:
             self._lost_jobs.pop(job_id, None)
-        self._log_meta.pop(job_id, None)
         runner = self.connections.find_job(job_id)
         if runner is not None:
             runner.active_jobs.pop(job_id, None)
+            # The job leaves active_jobs now, but the runner flushes its final buffered LOG_STREAM after
+            # receiving JOB_CANCEL: accept those frames during the drain TTL (D6).
+            now = time.monotonic()
+            for stale_id, (_, expires_at) in list(self._draining_log_jobs.items()):
+                if expires_at <= now:
+                    self._draining_log_jobs.pop(stale_id, None)
+                    self._log_meta.pop(stale_id, None)
+                    self._log_seq.pop(stale_id, None)
+            self._draining_log_jobs[job_id] = (runner.runner_id, now + DRAINING_LOG_TTL_SECONDS)
             await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=job_id))
+        else:
+            self._log_meta.pop(job_id, None)
         await self._close_runs_of_job(job_id, "Job cancelled", AgentRunStatus.CANCELLED)
 
     async def cancel_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
@@ -1343,28 +1366,38 @@ class Orchestrator:
         """Runs the whole chain of the card's current column as a manual action (RF-16, RF-19, D6).
 
         Unlike a retry, this is a new execution: its runs do not point to the ones they redo. It runs
-        regardless of the card's agentic flag, which is left as it is. Only an idle card in a column
-        with agents qualifies; the compare-and-set on `idle` keeps two clicks from dispatching twice.
+        regardless of the card's agentic flag, which is left as it is. Any non-archived card in a column
+        with agents qualifies while it has no active run (D10); the compare-and-set on the non-active
+        statuses keeps two clicks from dispatching twice (D11).
         """
         if card.type == CardType.EPIC:
             raise EpicCardAgentForbiddenError(card_chain.CARD_EPIC_FORBIDDEN)
         if card.is_archived:
             raise ConflictError("Archived cards cannot run agents")
-        if card.status != CardStatus.IDLE:
+        if card.status in ACTIVE_RUN_CARD_STATUSES:
             raise ConflictError(f"Cards with status '{card.status}' cannot run agents")
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
         if not steps:
             raise ConflictError("The card's column has no agents to run")
         claimed = await session.execute(
             update(TaskCard)
-            .where(TaskCard.id == card.id, TaskCard.status == CardStatus.IDLE)
-            .values(status=CardStatus.QUEUED)
+            .where(TaskCard.id == card.id, TaskCard.status.not_in(ACTIVE_RUN_CARD_STATUSES))
+            .values(
+                status=CardStatus.QUEUED,
+                last_error=None,
+                auto_resume_attempts=0,
+                auto_resume_window_started_at=None,
+            )
             .execution_options(synchronize_session=False)
         )
         if claimed.rowcount == 0:  # type: ignore[attr-defined]
             await session.rollback()
             raise ConflictError("The card is already running or queued")
         card.status = CardStatus.QUEUED
+        card.last_error = None
+        # A manual run is a new user decision: it frees the card from the automatic-resume limit (v15).
+        card.auto_resume_attempts = 0
+        card.auto_resume_window_started_at = None
         # The whole chain from the first agent, not a re-execution: no resume, no retry links (D14, D18).
         card.resume_step_index = None
         if requested_by is not None:
@@ -1852,6 +1885,12 @@ class Orchestrator:
                 self._forget_epic_logs(job_id=job_id)
             elif job.kind == JobKind.DISCOVER:
                 self._discover_logs.pop(job_id, None)
+        # Cancelled jobs of this session have no runner left to send their final frames: drop their caches.
+        for job_id, (runner_id, _) in list(self._draining_log_jobs.items()):
+            if runner_id == conn.runner_id:
+                self._draining_log_jobs.pop(job_id, None)
+                self._log_meta.pop(job_id, None)
+                self._log_seq.pop(job_id, None)
         deferred: dict[uuid.UUID, _LostCardJob] = {}
         kept: set[uuid.UUID] = set()
         grace = self._grace_seconds()
@@ -2136,7 +2175,7 @@ class Orchestrator:
         from before a reconnection and is dropped (D16).
         """
         if msg.task_id is not None:
-            if msg.job_id is not None and msg.job_id not in conn.active_jobs:
+            if msg.job_id is not None and not self._accepts_logs(conn, msg.job_id):
                 logger.debug("Dropping LOG_STREAM of job %s not active on runner %s", msg.job_id, conn.name)
                 return
             resolved = await self._log_metadata(conn, msg)
@@ -2183,6 +2222,23 @@ class Orchestrator:
                 return
             await self._relay_discover_log(conn, msg)
 
+    def _accepts_logs(self, conn: RunnerConnection, job_id: uuid.UUID) -> bool:
+        """Whether a job's LOG_STREAM belongs to this session: active now or cancelled within the drain TTL."""
+        if job_id in conn.active_jobs:
+            return True
+        entry = self._draining_log_jobs.get(job_id)
+        if entry is None:
+            return False
+        runner_id, expires_at = entry
+        if runner_id != conn.runner_id:
+            return False
+        if expires_at <= time.monotonic():
+            self._draining_log_jobs.pop(job_id, None)
+            self._log_meta.pop(job_id, None)
+            self._log_seq.pop(job_id, None)
+            return False
+        return True
+
     async def _log_metadata(
         self, conn: RunnerConnection, msg: LogStreamMsg
     ) -> tuple[uuid.UUID, _LogMeta] | None:
@@ -2226,6 +2282,7 @@ class Orchestrator:
             conn.active_jobs.pop(msg.job_id, None)
             self._log_seq.pop(msg.job_id, None)
             self._log_meta.pop(msg.job_id, None)
+            self._draining_log_jobs.pop(msg.job_id, None)
             await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)

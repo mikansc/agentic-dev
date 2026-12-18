@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -95,6 +96,8 @@ class _Channel:
     queued_bytes: int = 0
     unwritten: int = 0
     failed_since_flush: bool = False
+    # Rows a synchronous drain could not persist before its deadline: still counted in `unwritten`.
+    deferred: deque[PendingLog] = field(default_factory=deque)
     # Serializes writes when the synchronous drain of a dead worker and a respawned worker overlap.
     write_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -167,9 +170,13 @@ class LogWriter:
         else:
             # A newer worker already replaced this one; nothing to supervise.
             return
-        if task.cancelled() or loop in self._closing or loop.is_closed():
+        if loop in self._closing or loop.is_closed():
             return
-        if (exc := task.exception()) is not None:
+        if task.cancelled():
+            # `stop()` removes the worker before cancelling it: a cancellation outside `stop()` is a crash
+            # too, and the rows/accounting live in the channel, so a replacement keeps draining them.
+            logger.warning("Log writer worker cancelled unexpectedly; restarting it with the same queue")
+        elif (exc := task.exception()) is not None:
             logger.error(
                 "Log writer worker crashed; restarting it with the same queue",
                 exc_info=(type(exc), exc, exc.__traceback__),
@@ -275,9 +282,19 @@ class LogWriter:
             return FlushResult(ok=False, pending=worker.channel.unwritten)
 
     async def _drain_now(self, channel: _Channel) -> FlushResult:
-        """Writes the queued rows synchronously, for the no-worker (or dead-worker) path."""
+        """Writes the queued rows synchronously, for the no-worker (or dead-worker) path.
+
+        Uses the same single deadline as the worker barrier: rows not persisted in time stay deferred
+        (not lost) for the next flush, `stop()`, or a worker started later (D5).
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._flush_timeout
         batch: list[PendingLog] = []
         waiting: list[_FlushRequest] = []
+        while channel.deferred:
+            entry = channel.deferred.popleft()
+            channel.queued_bytes -= entry.byte_size
+            batch.append(entry)
         while True:
             try:
                 item = channel.queue.get_nowait()
@@ -290,7 +307,22 @@ class LogWriter:
                 waiting.append(item)
         ok = not channel.failed_since_flush
         if batch:
-            ok = await self._write_channel(channel, batch) and ok
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                self._defer(channel, batch)
+                ok = False
+            else:
+                try:
+                    ok = await asyncio.wait_for(
+                        self._write_channel(channel, batch, requeue_on_abort=True), timeout=remaining
+                    ) and ok
+                except TimeoutError:
+                    logger.error(
+                        "Log writer synchronous drain did not finish within %.1f s; %d chunk(s) kept pending",
+                        self._flush_timeout,
+                        channel.unwritten,
+                    )
+                    ok = False
         channel.failed_since_flush = False
         result = FlushResult(ok=ok, pending=channel.unwritten)
         for request in waiting:
@@ -301,6 +333,16 @@ class LogWriter:
     async def _run(self, channel: _Channel) -> None:
         batch: list[PendingLog] = []
         while True:
+            if not batch and channel.deferred:
+                # Rows deferred by a timed-out synchronous drain go before anything new in the queue.
+                while channel.deferred and len(batch) < self._batch_size:
+                    entry = channel.deferred.popleft()
+                    channel.queued_bytes -= entry.byte_size
+                    batch.append(entry)
+                if len(batch) >= self._batch_size:
+                    await self._write_channel(channel, batch)
+                    batch.clear()
+                continue
             if batch:
                 try:
                     item: PendingLog | _FlushRequest = await asyncio.wait_for(
@@ -329,14 +371,46 @@ class LogWriter:
             if not item.future.done():
                 item.future.set_result(FlushResult(ok=ok, pending=channel.unwritten))
 
-    async def _write_channel(self, channel: _Channel, batch: list[PendingLog]) -> bool:
-        """Writes a batch, accounting the accepted rows and remembering a permanent failure."""
+    def _defer(self, channel: _Channel, batch: list[PendingLog]) -> None:
+        """Puts a batch back at the front of the deferred queue, preserving its order."""
+        for entry in reversed(batch):
+            channel.deferred.appendleft(entry)
+            channel.queued_bytes += entry.byte_size
+
+    async def _write_channel(
+        self, channel: _Channel, batch: list[PendingLog], *, requeue_on_abort: bool = False
+    ) -> bool:
+        """Writes a batch, accounting the accepted rows and remembering a permanent failure.
+
+        `requeue_on_abort` is used by the synchronous drain: a deadline or cancellation in flight keeps
+        the batch deferred instead of losing it. The worker path counts it as a dropped batch so the next
+        barrier reports the loss instead of a false success (R1).
+        """
+        requeued = False
         ok = False
         try:
             async with channel.write_lock:
                 ok = await self._write(batch)
+        except BaseException:
+            channel.failed_since_flush = True
+            if requeue_on_abort:
+                self._defer(channel, batch)
+                requeued = True
+                logger.warning(
+                    "Log writer paused while persisting %d log chunk(s); keeping them pending",
+                    len(batch),
+                )
+            else:
+                self.failed_batches += 1
+                self.dropped += len(batch)
+                logger.warning(
+                    "Log writer aborted while persisting %d log chunk(s); counting them as dropped",
+                    len(batch),
+                )
+            raise
         finally:
-            channel.unwritten -= len(batch)
+            if not requeued:
+                channel.unwritten -= len(batch)
         if not ok:
             channel.failed_since_flush = True
         return ok
