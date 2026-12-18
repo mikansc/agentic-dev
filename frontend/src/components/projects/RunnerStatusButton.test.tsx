@@ -2,7 +2,8 @@ import { act, screen } from '@testing-library/react';
 import { RUNNER_OFFLINE_AFTER_MS } from '../../hooks/useMyRunners';
 import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeRunner, renderWithProviders, setupUser } from '../../test/utils';
+import { makeRunner } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { RunnerStatusButton, runnerStatusText } from './RunnerStatusButton';
 
 let user: ReturnType<typeof setupUser>;
