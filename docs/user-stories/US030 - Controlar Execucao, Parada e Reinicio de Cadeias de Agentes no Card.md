@@ -4,12 +4,12 @@
 - **ID:** US030
 - **Épico / Domínio:** Quadros Kanban, Cards, Cadeias e Handoffs
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`LogViewer` + `CardChain`), API REST (`PATCH /api/v1/cards/{card_id}/agentic-execution`, `POST .../run`, `POST .../retry`, `POST .../cancel`, `POST .../steps/{step_index}/restart`, `POST .../steps/{step_index}/stop`), MCP (`set_card_agentic_execution`, `run_card`, `retry_card`, `cancel_card`, `restart_card_agent`, `stop_card_agent`), WebSocket (`JOB_DISPATCH`, `JOB_CANCEL`, `CARD_UPDATED`, `AGENT_RUN_UPDATED`, `SLOT_QUEUE`)
+- **Superfícies:** Interface Web (`LogViewer` + `CardChain`), API REST (`PATCH /api/v1/cards/{card_id}/agentic-execution`, `POST .../run`, `POST .../retry`, `POST .../cancel`, `POST .../steps/{step_index}/run`, `POST .../steps/{step_index}/restart`, `POST .../steps/{step_index}/stop`), MCP (`set_card_agentic_execution`, `run_card`, `run_card_agent`, `retry_card`, `cancel_card`, `restart_card_agent`, `stop_card_agent`), WebSocket (`JOB_DISPATCH`, `JOB_CANCEL`, `CARD_UPDATED`, `AGENT_RUN_UPDATED`, `SLOT_QUEUE`)
 - **Casos de Uso Relacionados:** [UC028](../use-cases/UC028%20-%20Controlar%20Execucao%20de%20Card%20e%20Passos%20da%20Cadeia%20de%20Agentes.md)
 
 ## 2. História de Usuário
 > **Como** membro acompanhando ou ajustando a execução de um card,
-> **Quero** alternar `agentic_execution`, disparar cards parados (`run`), reexecutar toda a cadeia (`retry`), cancelar espera/execução (`cancel`), parar um agente em andamento (`stop_step`) e reiniciar a cadeia a partir de um passo específico com a versão atual do agente (`restart_step`),
+> **Quero** alternar `agentic_execution`, disparar cards parados (`run`), executar só um agente (`run_step`, Play), reexecutar toda a cadeia (`retry`), cancelar espera/execução (`cancel`), parar um agente em andamento (`stop_step`) e reiniciar a cadeia a partir de um passo específico com a versão atual do agente (`restart_step`),
 > **Para que** eu não desperdice tokens repetindo passos anteriores já bem-sucedidos quando ajusto um agente ou recupero uma falha pontual.
 
 ## 3. Contexto e Motivação
@@ -36,17 +36,22 @@
 - **Quando** o `AGENT_RUN_FINISHED` chega ao backend com `outcome = "error"`,
 - **Então** a cadeia é interrompida, os passos seguintes não executam, o card fica `failed` com `last_error` igual ao motivo (`outcome_reason`, truncado em 500 caracteres) e o `auto_advance` é bloqueado; para reprocessar, o usuário roda **Tentar novamente** (`retry`).
 
+### CA05 - Executar só um agente (Play) sem rodar a cadeia
+- **Dado** um card não arquivado e não do tipo épico, sem execução ativa, com o passo `idx` elegível (`can_run = true` em `GET /cards/{id}/chain`) e `agent_id` inalterado,
+- **Quando** o usuário aciona `POST .../steps/{idx}/run` com `{agent_id}` ou `run_card_agent` no MCP,
+- **Então** o backend despacha apenas o passo `idx` (`isolated_step_index` e runs `isolated = true`), sem rodar os passos anteriores ou seguintes, e o card vai para `ready_for_review` no sucesso; fora das condições, retorna `409` (`card_busy`, `chain_changed`, `step_not_runnable`, `epic_card_agent_forbidden` ou `card_not_restartable`).
+
 ## 5. Regras e Restrições de Negócio
-- **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry` e `restart_step` executam sempre que solicitados pelo usuário, com a flag ligada ou desligada, **exceto** em cards `type = "epic"` (vinculados ou eventuais registros legados sem épico), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false` e controles ocultos no `LogViewer`).
+- **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `run_step`, `retry` e `restart_step` executam sempre que solicitados pelo usuário, com a flag ligada ou desligada, **exceto** em cards `type = "epic"` (vinculados ou eventuais registros legados sem épico), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false`, `can_run = false` e controles ocultos no `LogViewer`).
 - **RN02:** Reinícios parciais (`start_index > 0`) nunca reenviam o handoff da coluna anterior, pois este pertence exclusivamente ao passo `0`.
 - **RN03:** Compare-and-set no banco impede dois jobs simultâneos para o mesmo card (`409 card_busy`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Cadeia alterada antes do restart (`409 chain_changed`) ou passo anterior incompleto (`409 previous_step_not_done`):** Operação recusada claramente antes de despachar; em reinícios enfileirados cuja cadeia mudou enquanto aguardavam vaga, o card falha orientando **Tentar novamente**.
-- **CB02 - Permissão de acesso ao repositório:** `run`, `retry` e `restart_step` validam `require_dispatch_access` no GitHub App e rodam nos Runners do usuário que acionou.
-- **CB03 - Card do tipo Épico (`409 epic_card_agent_forbidden`):** Tentativas via API/MCP de executar (`run`, `retry`, `restart_step`) ou ativar `agentic_execution = true` em card `type = "epic"` são rejeitadas com `409 epic_card_agent_forbidden`; na UI, `LogViewer` oculta **Execução Agêntica**, **Executar agentes**, **Tentar novamente** e `CardChain`.
+- **CB02 - Permissão de acesso ao repositório:** `run`, `run_step`, `retry` e `restart_step` validam `require_dispatch_access` no GitHub App e rodam nos Runners do usuário que acionou.
+- **CB03 - Card do tipo Épico (`409 epic_card_agent_forbidden`):** Tentativas via API/MCP de executar (`run`, `run_step`, `retry`, `restart_step`) ou ativar `agentic_execution = true` em card `type = "epic"` são rejeitadas com `409 epic_card_agent_forbidden`; na UI, `LogViewer` oculta **Execução Agêntica**, **Executar agentes**, **Tentar novamente** e `CardChain`.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Flag `agentic_execution` na fila/em execução, CAS em `run`, `retry` completo, `stop_step`/`cancel`, e `restart_step` preservando `0..idx-1` e versão mais recente.
+- **Critérios de Verificação:** Flag `agentic_execution` na fila/em execução, CAS em `run`, Play (`run_step`/`run_card_agent`) isolado e seus erros, `retry` completo, `stop_step`/`cancel`, e `restart_step` preservando `0..idx-1` e versão mais recente.
 - **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/orchestrator.py`, `backend/app/services/card_chain.py`, `frontend/src/components/runs/CardChain.tsx`, `frontend/src/components/terminal/LogViewer.tsx`.
 - **Specs e ADRs Associados:** `specs/016-agent-run-retry-stop/spec.md`, `specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`, `docs/adr/fefb9785-D3-bloqueio-total-de-agentes-automatico-e-m.md`.

@@ -1219,10 +1219,38 @@ async def test_instructions_explain_waiting_slot_and_queued() -> None:
     assert "`queued` continua" in INSTRUCTIONS and "sem runner online" in INSTRUCTIONS
 
 
+async def test_card_agent_descriptions_distinguish_play_restart_and_the_whole_chain(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    play = catalog["run_card_agent"].description or ""
+    restart = catalog["restart_card_agent"].description or ""
+    stop = catalog["stop_card_agent"].description or ""
+    run = catalog["run_card"].description or ""
+    retry = catalog["retry_card"].description or ""
+    chain = catalog["get_card_chain"].description or ""
+
+    # Play runs only the chosen step; Reiniciar continues from it to the end; run_card/retry_card run all.
+    assert "só este agente" in play and "não rodam" in play
+    assert "até o fim" in restart and "agentes anteriores não rodam" in restart
+    assert "cadeia completa" in run and "cadeia completa" in retry
+    # Each description points to the other actions so the assistant picks the right scope.
+    assert "restart_card_agent" in play and "run_card" in play and "retry_card" in play
+    assert "run_card_agent" in restart and "cadeia inteira" in restart
+    assert "restart_card_agent" in stop and "run_card_agent" in stop
+    assert "run_card_agent" in run and "restart_card_agent" in run
+    assert "run_card_agent" in retry and "restart_card_agent" in retry
+    # get_card_chain documents the eligibility fields it exposes.
+    assert "run_card_agent" in chain and "restart_card_agent" in chain and "stop_card_agent" in chain
+    for field in ("can_run", "run_blocked_reason", "isolated_step_index"):
+        assert field in chain
+
+
 async def test_instructions_mention_the_card_agent_tools() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
-    assert "get_card_chain" in INSTRUCTIONS and "restart_card_agent" in INSTRUCTIONS
+    assert "get_card_chain" in INSTRUCTIONS
+    assert "run_card_agent" in INSTRUCTIONS and "restart_card_agent" in INSTRUCTIONS
+    assert "stop_card_agent" in INSTRUCTIONS
+    assert "só um agente" in INSTRUCTIONS and "até o fim" in INSTRUCTIONS and "cadeia inteira" in INSTRUCTIONS
 
 
 async def test_instructions_explain_the_type_exception() -> None:

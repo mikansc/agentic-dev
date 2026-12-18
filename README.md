@@ -273,23 +273,28 @@ pessoais, use um `AGENTIC_AGENT_COMMAND` sem `{tool_flags}` e cuide das permiss�
 **Review** garante um Pull Request via `gh` antes dos agentes (para cards de épico, apontando para a feature
 branch), e a coluna final mergeia o PR dos cards de épico na feature branch.
 
-### Reiniciar ou parar um agente do card
+### Executar, reiniciar ou parar um agente do card
 
 O detalhe do card mostra os agentes da coluna atual, na ordem da cadeia, com o status da execução mais
 recente de cada um. Cada agente tem no máximo um ícone:
 
+- **Executar agente** (Play) num passo que não rodou, foi pulado ou foi cancelado: executa **só** esse
+  agente, sem rodar os anteriores nem os seguintes, e o card termina em `ready_for_review` na coluna atual.
+  A elegibilidade vem de `can_run` / `run_blocked_reason` em `GET /cards/{id}/chain`.
 - **Parar agente** (■) no agente em execução: interrompe o agente e o restante da cadeia; o card fica
   `cancelled` e os agentes seguintes, "Não executado".
 - **Reiniciar agente** (↺) num agente parado, com falha ou concluído, desde que todos os anteriores tenham
-  concluído com sucesso: cria uma nova execução que começa nele, recebe a resposta do agente anterior
-  (se o passo usa "resposta do passo anterior"), segue com os próximos e aplica as ações e o avanço
+  concluído com sucesso: cria uma nova execução que **começa nele e segue até o fim da cadeia**, recebe a
+  resposta do agente anterior (se o passo usa "resposta do passo anterior") e aplica as ações e o avanço
   automático da coluna, como no fluxo normal. Os agentes anteriores não rodam de novo, o histórico anterior
   fica intacto e a configuração usada é a **atual** do catálogo (dá para parar, ajustar o prompt e reiniciar).
 
 Sem runner online, o reinício fica na fila e retoma a partir do agente escolhido quando o runner conectar;
 se a cadeia da coluna mudou enquanto esperava, o card vai para `failed` explicando o motivo. "Tentar
-novamente" continua rodando a cadeia inteira. Pelo MCP: `get_card_chain`, `restart_card_agent` e
-`stop_card_agent`, com as mesmas regras. Requer runner com protocolo 3 ou superior (veja [Protocolo do Runner](#protocolo-do-runner)).
+novamente" e "Executar agentes" continuam rodando a **cadeia inteira** desde o primeiro agente. Pelo MCP:
+`get_card_chain`, `run_card_agent` (Play de um agente), `restart_card_agent` (do passo até o fim) e
+`stop_card_agent`, com as mesmas regras; `run_card` e `retry_card` rodam a cadeia inteira. Requer runner com
+protocolo 3 ou superior (veja [Protocolo do Runner](#protocolo-do-runner)).
 Decisão registrada em
 [`specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`](specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md).
 

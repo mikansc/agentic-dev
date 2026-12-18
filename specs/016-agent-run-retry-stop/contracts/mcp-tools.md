@@ -6,7 +6,7 @@ Mesmo padrão das tools existentes: uma tool fina por rota, erros como `"<catego
 
 ## `get_card_chain` (READ_ONLY) — `read.py`
 
-**Descrição**: "Agentes da coluna atual do card, na ordem da cadeia, com o status da execução mais recente de cada um e se podem ser reiniciados (`can_restart`) ou parados (`can_stop`). Use antes de `restart_card_agent` / `stop_card_agent`."
+**Descrição**: "Agentes da coluna atual do card, na ordem da cadeia, com o status da execução mais recente de cada um (incluindo `outcome`/`outcome_reason`) e se podem ser executados isoladamente (`can_run`, com o motivo em `run_blocked_reason`), reiniciados (`can_restart`) ou parados (`can_stop`); `isolated_step_index` indica o Play pendente ou em execução. Use antes de `run_card_agent` (Play de um agente), `restart_card_agent` (reiniciar do passo até o fim) ou `stop_card_agent`."
 
 **Parâmetros**: `card_id: str`
 
@@ -28,7 +28,7 @@ Mesmo padrão das tools existentes: uma tool fina por rota, erros como `"<catego
 
 ## `restart_card_agent` (WRITE) — `kanban.py`
 
-**Descrição**: "Executa de novo um agente da cadeia do card e continua a cadeia a partir dele, como no fluxo automático: recebe a saída do agente anterior, usa a configuração atual dos agentes e aplica o avanço automático da coluna. Os agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card e todos os agentes anteriores concluíram com sucesso; sem runner, o card fica na fila. Para rodar a cadeia inteira, use `retry_card`."
+**Descrição**: "Reinicia a cadeia a partir deste agente e segue até o fim, como no fluxo automático: recebe a saída do agente anterior, usa a configuração atual dos agentes e aplica o avanço automático da coluna. Os agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card e todos os agentes anteriores concluíram com sucesso; sem runner, o card fica na fila. Para executar só este agente (Play), use `run_card_agent`; para rodar a cadeia inteira desde o início, use `retry_card` ou `run_card`."
 
 **Parâmetros**:
 
@@ -42,7 +42,7 @@ Mesmo padrão das tools existentes: uma tool fina por rota, erros como `"<catego
 
 ## `stop_card_agent` (WRITE) — `kanban.py`
 
-**Descrição**: "Interrompe o agente em execução no card; os agentes seguintes da cadeia não rodam e o card fica `cancelled`. Depois, use `restart_card_agent` para retomar a partir dele."
+**Descrição**: "Interrompe o agente em execução no card; os agentes seguintes da cadeia não rodam e o card fica `cancelled`. Depois, use `restart_card_agent` para retomar a partir dele e seguir até o fim, ou `run_card_agent` para executar só um agente (Play)."
 
 **Parâmetros**: `card_id`, `step_index`, `agent_id` (como acima).
 
@@ -50,9 +50,10 @@ Mesmo padrão das tools existentes: uma tool fina por rota, erros como `"<catego
 
 ## Tools existentes
 
-- `retry_card`: descrição acrescenta "Para reexecutar só a partir de um agente, use `restart_card_agent`."
+- `retry_card`: executa a cadeia completa desde o primeiro agente; a descrição aponta `run_card_agent` (Play) e `restart_card_agent` (reiniciar a partir do agente até o fim).
+- `run_card`: executa a cadeia completa (como `retry_card`, sem vínculo de retry); a descrição aponta `run_card_agent` (Play) e `restart_card_agent`.
 - `cancel_card`: inalterada.
-- Instruções do servidor (`server.py`): acrescentar "Para reexecutar ou parar um agente específico do card, consulte `get_card_chain` e use `restart_card_agent` / `stop_card_agent`."
+- Instruções do servidor (`server.py`): "Para agir sobre a cadeia do card, consulte `get_card_chain`: `run_card_agent` executa só um agente (Play, conforme `can_run`), `restart_card_agent` reinicia a partir de um agente e segue até o fim, `stop_card_agent` para o agente em execução, e `run_card` / `retry_card` executam a cadeia inteira desde o início."
 
 ## Testes
 

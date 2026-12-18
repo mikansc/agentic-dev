@@ -273,8 +273,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "numa coluna com agentes e sem execução ativa (idle, failed, runner_disconnected, cancelled, success "
             "ou ready_for_review); com execução ativa (running, queued, waiting_slot ou waiting_clone) a resposta "
             "é conflito e o card não muda. Sem runner online, o card fica na fila (queued). Para reexecutar após "
-            "falha mantendo o vínculo de retry, use retry_card. Cards type=epic nunca executam agentes "
-            "(conflito/epic_card_agent_forbidden)."
+            "falha mantendo o vínculo de retry, use retry_card; para executar só um agente (Play), use "
+            "run_card_agent; para reiniciar a partir de um agente, use restart_card_agent. Cards type=epic nunca "
+            "executam agentes (conflito/epic_card_agent_forbidden)."
         ),
     )
     async def run_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
@@ -286,9 +287,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Executa de novo os agentes da coluna atual do card (após falha, cancelamento ou runner desconectado). "
-            "Cria uma nova execução no histórico (veja list_card_runs). Para reexecutar só a partir de um agente, "
-            "use restart_card_agent. Cards type=epic nunca executam agentes (conflito/epic_card_agent_forbidden)."
+            "Executa de novo a cadeia completa de agentes da coluna atual do card, desde o primeiro agente (após "
+            "falha, cancelamento ou runner desconectado). Cria uma nova execução no histórico (veja "
+            "list_card_runs). Para executar só um agente (Play), use run_card_agent; para reiniciar a partir de um "
+            "agente e seguir até o fim, use restart_card_agent. Cards type=epic nunca executam agentes "
+            "(conflito/epic_card_agent_forbidden)."
         ),
     )
     async def retry_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:
@@ -310,12 +313,12 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Executa de novo um agente da cadeia do card e continua a cadeia a partir dele, como no fluxo "
-            "automático: recebe a saída do agente anterior, usa a configuração atual dos agentes e aplica o avanço "
-            "automático da coluna. Os agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card "
-            "e todos os agentes anteriores concluíram com sucesso; sem runner, o card fica na fila. Para rodar a "
-            "cadeia inteira, use retry_card ou run_card. Cards type=epic nunca executam agentes "
-            "(conflito/epic_card_agent_forbidden)."
+            "Reinicia a cadeia a partir deste agente e segue até o fim, como no fluxo automático: recebe a saída do "
+            "agente anterior, usa a configuração atual dos agentes e aplica o avanço automático da coluna. Os "
+            "agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card e todos os agentes "
+            "anteriores concluíram com sucesso; sem runner, o card fica na fila. Para executar só este agente "
+            "(Play), use run_card_agent; para rodar a cadeia inteira desde o início, use retry_card ou run_card. "
+            "Cards type=epic nunca executam agentes (conflito/epic_card_agent_forbidden)."
         ),
     )
     async def restart_card_agent(
@@ -332,7 +335,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Interrompe o agente em execução no card; os agentes seguintes da cadeia não rodam e o card fica "
-            "cancelled. Depois, use restart_card_agent para retomar a partir dele."
+            "cancelled. Depois, use restart_card_agent para retomar a partir dele e seguir até o fim, ou "
+            "run_card_agent para executar só um agente (Play)."
         ),
     )
     async def stop_card_agent(
