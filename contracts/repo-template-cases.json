@@ -1,0 +1,50 @@
+[
+  {
+    "id": "select-valid",
+    "payload": {
+      "name": "template-contract",
+      "definition": {
+        "parameters": [
+          { "name": "env", "type": "select", "options": ["a", "b"], "default": "a" }
+        ]
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "select-blank-option",
+    "payload": {
+      "name": "template-contract",
+      "definition": {
+        "parameters": [
+          { "name": "env", "type": "select", "options": ["a", ""] }
+        ]
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "select-whitespace-option",
+    "payload": {
+      "name": "template-contract",
+      "definition": {
+        "parameters": [
+          { "name": "env", "type": "select", "options": ["a", "   "] }
+        ]
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "select-duplicate-option",
+    "payload": {
+      "name": "template-contract",
+      "definition": {
+        "parameters": [
+          { "name": "env", "type": "select", "options": ["a", "a"] }
+        ]
+      }
+    },
+    "valid": false
+  }
+]
