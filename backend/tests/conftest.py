@@ -25,7 +25,6 @@ import app.models  # noqa: F401
 from app.core.config import get_settings
 from app.core.database import Base, db
 from app.core.security import generate_session_token, hash_token
-from app.main import create_app
 from app.models import User, UserRole, UserSession, UserStatus
 from app.models.mixins import utcnow
 from app.schemas.personal_token import PersonalTokenCreate
@@ -250,6 +249,10 @@ def client(database_url: str) -> Iterator[TestClient]:
             return await sessions.create(session, admin.id, "pytest")
 
         cookie = run_db(seed_admin_session)
+    # Imported here, not with the module: xdist's controller loads this conftest but runs no test, and the app
+    # (LiteLLM, the MCP SDK) is about 200 MB of memory per process.
+    from app.main import create_app
+
     with TestClient(create_app()) as test_client:
         sign_in(test_client, cookie)
         assert test_client.portal is not None
