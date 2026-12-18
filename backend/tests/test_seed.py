@@ -255,12 +255,18 @@ _REMOTE_POSTGRES = "postgresql+asyncpg://agentic:agentic@db.example.com:5432/age
         (_LOCAL_SQLITE, [], 0, True),
         # Banco local com --force: suprime, exigindo --print-secrets.
         (_LOCAL_SQLITE, ["--force"], 0, False),
+        # Banco local com --reset: repassa reset e imprime automaticamente.
+        (_LOCAL_SQLITE, ["--reset"], 0, True),
         # Banco remoto sem --force: recusa antes de qualquer impressão.
         (_REMOTE_POSTGRES, [], 2, False),
+        # --print-secrets sozinho não contorna o guard de banco não local.
+        (_REMOTE_POSTGRES, ["--print-secrets"], 2, False),
         # Banco remoto com --force: suprime por padrão.
         (_REMOTE_POSTGRES, ["--force"], 0, False),
         # Banco remoto com --force e --print-secrets: imprime sob pedido explícito.
         (_REMOTE_POSTGRES, ["--force", "--print-secrets"], 0, True),
+        # Banco remoto com --reset também exige --force.
+        (_REMOTE_POSTGRES, ["--reset"], 2, False),
     ],
 )
 def test_main_applies_secret_rules_on_the_real_cli_path(
@@ -280,9 +286,11 @@ def test_main_applies_secret_rules_on_the_real_cli_path(
         return None
 
     monkeypatch.setattr(seed_module.db, "dispose", dispose)
+    seed_calls: list[dict[str, Any]] = []
     if expected_code == 0:
 
-        async def fake_seed(*_args: Any, **_kwargs: Any) -> SeedResult:
+        async def fake_seed(_session: Any, **kwargs: Any) -> SeedResult:
+            seed_calls.append(kwargs)
             return _created_result_with_secrets()
 
         monkeypatch.setattr(seed_module, "seed_database", fake_seed)
@@ -293,9 +301,17 @@ def test_main_applies_secret_rules_on_the_real_cli_path(
     assert code == expected_code
     assert configured == [database_url]
     if expected_code == 2:
+        assert seed_calls == []
         assert "não é local" in output.err
         assert output.out == ""
         return
+    assert seed_calls == [
+        {
+            "database_url": database_url,
+            "reset": "--reset" in argv,
+            "force": "--force" in argv,
+        }
+    ]
     if show_secrets:
         assert "cookie-secret" in output.out
         assert "Credenciais omitidas" not in output.out
