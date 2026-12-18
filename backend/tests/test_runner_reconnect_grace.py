@@ -41,11 +41,23 @@ class _NullSocket:
         pass
 
 
-def _running_card(client: TestClient, project: dict[str, Any], owner: uuid.UUID) -> tuple[dict[str, Any], uuid.UUID]:
+def _running_card(
+    client: TestClient,
+    project: dict[str, Any],
+    owner: uuid.UUID,
+    *,
+    runner_id: uuid.UUID | None = None,
+    protocol_version: int | None = None,
+) -> tuple[dict[str, Any], uuid.UUID]:
     """The owner's card in Doing with an in-flight job, as a dispatched card job leaves it."""
     card = chain_card(client, project["id"], status="running")
     job_id = uuid.uuid4()
-    set_card(card["id"], requested_by_id=owner, current_job_id=job_id)
+    values: dict[str, Any] = {"requested_by_id": owner, "current_job_id": job_id}
+    if runner_id is not None:
+        values["current_runner_id"] = runner_id
+    if protocol_version is not None:
+        values["current_runner_protocol_version"] = protocol_version
+    set_card(card["id"], **values)
     return card, job_id
 
 
@@ -159,22 +171,55 @@ def test_a_reconnection_without_the_job_fails_it_right_away(client: TestClient) 
 def test_a_backend_restart_keeps_the_running_card_inside_the_grace(client: TestClient) -> None:
     project = make_project(client)
     owner = get_user().id
-    card, job_id = _running_card(client, project, owner)
+    runner_id = uuid.uuid4()
+    card, job_id = _running_card(client, project, owner, runner_id=runner_id, protocol_version=15)
 
     # The new process finds the card still RUNNING and must not fail it while a runner can claim it.
     run_in_app(client, lambda _session: orchestrator.recover_after_restart())
 
     assert _status(card) == CardStatus.RUNNING
-    assert job_id in orchestrator._lost_jobs
-    reconnected = _connection(owner, project, claimed_jobs=[job_id])
+    record = orchestrator._lost_jobs[job_id]
+    assert record.runner_id == runner_id
+    reconnected = _connection(owner, project, runner_id=runner_id, claimed_jobs=[job_id])
     assert run_in_app(client, lambda _session: orchestrator.adopt_jobs(reconnected)) == 1
     assert reconnected.active_jobs[job_id].kind == JobKind.CARD
+
+
+def test_a_backend_restart_keeps_only_v15_jobs_and_fails_the_v14_one(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    runner_id = uuid.uuid4()
+    kept, kept_job = _running_card(client, project, owner, runner_id=runner_id, protocol_version=15)
+    old, old_job = _running_card(client, project, owner, runner_id=uuid.uuid4(), protocol_version=14)
+
+    run_in_app(client, lambda _session: orchestrator.recover_after_restart())
+
+    assert _status(kept) == CardStatus.RUNNING
+    assert kept_job in orchestrator._lost_jobs
+    assert _status(old) == CardStatus.RUNNER_DISCONNECTED
+    assert old_job not in orchestrator._lost_jobs
+
+
+def test_a_reconnection_without_the_job_after_a_restart_expires_it_right_away(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    runner_id = uuid.uuid4()
+    card, job_id = _running_card(client, project, owner, runner_id=runner_id, protocol_version=15)
+    run_in_app(client, lambda _session: orchestrator.recover_after_restart())
+    assert job_id in orchestrator._lost_jobs
+
+    # The machine comes back inside the grace without claiming the job: it is over, no need to wait.
+    reconnected = _connection(owner, project, runner_id=runner_id)
+    assert run_in_app(client, lambda _session: orchestrator.adopt_jobs(reconnected)) == 0
+    assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id, owner_id=owner)) == 1
+    assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+    assert orchestrator._lost_jobs == {}
 
 
 def test_a_backend_restart_without_the_grace_fails_the_running_card(client: TestClient) -> None:
     project = make_project(client)
     owner = get_user().id
-    card, _job_id = _running_card(client, project, owner)
+    card, _job_id = _running_card(client, project, owner, runner_id=uuid.uuid4(), protocol_version=15)
     get_settings().runner_reconnect_grace_seconds = 0
 
     run_in_app(client, lambda _session: orchestrator.recover_after_restart())

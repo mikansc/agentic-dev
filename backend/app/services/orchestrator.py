@@ -95,7 +95,13 @@ from app.services import projects as project_service
 from app.services import provider_profiles as provider_profile_service
 from app.services import runners as runner_service
 from app.services import usage as usage_service
-from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
+from app.services.connection_manager import (
+    JOB_CLAIM_PROTOCOL_VERSION,
+    ActiveJob,
+    ConnectionManager,
+    RunnerConnection,
+    manager,
+)
 from app.services.discover_envelope import render_transcript
 from app.services.log_writer import LogWriter, PendingLog
 from app.services.errors import (
@@ -600,6 +606,8 @@ class Orchestrator:
         """Clears the execution state of a card that enters a column without dispatching anything."""
         card.status = CardStatus.IDLE
         card.current_job_id = None
+        card.current_runner_id = None
+        card.current_runner_protocol_version = None
         card.last_error = None
         card.resume_step_index = None
         card.queued_at = None
@@ -776,6 +784,8 @@ class Orchestrator:
         was_waiting = card.status == CardStatus.WAITING_SLOT
         card.status = CardStatus.IDLE
         card.current_job_id = None
+        card.current_runner_id = None
+        card.current_runner_protocol_version = None
         card.resume_step_index = None
         card.queued_at = None
         await session.commit()
@@ -1186,6 +1196,9 @@ class Orchestrator:
             return
         job_id = uuid.uuid4()
         card.current_job_id = job_id
+        # Persisted so a backend restart knows the machine/protocol owning the job (v15 grace).
+        card.current_runner_id = runner.runner_id
+        card.current_runner_protocol_version = runner.protocol_version
         card.status = CardStatus.RUNNING
         card.last_error = None
         card.resume_step_index = None
@@ -1290,6 +1303,8 @@ class Orchestrator:
         await self._cancel_job(card)
         card.status = CardStatus.CANCELLED
         card.current_job_id = None
+        card.current_runner_id = None
+        card.current_runner_protocol_version = None
         card.resume_step_index = None
         await session.commit()
         await self.broadcast_card(card)
@@ -1431,12 +1446,17 @@ class Orchestrator:
                 deadline = time.monotonic() + grace
                 for card in running_cards:
                     assert card.current_job_id is not None
+                    protocol = card.current_runner_protocol_version
+                    # Only v15 runners claim their jobs on reconnection: an older runner (or a job left by
+                    # a pre-v15 backend, with no owner recorded) keeps failing immediately as before.
+                    if protocol is None or protocol < JOB_CLAIM_PROTOCOL_VERSION:
+                        continue
                     self._lost_jobs[card.current_job_id] = _LostCardJob(
                         job_id=card.current_job_id,
                         card_id=card.id,
                         project_id=card.project_id,
                         owner_id=card.requested_by_id,
-                        runner_id=None,
+                        runner_id=card.current_runner_id,
                         runner_name="unknown",
                         job=ActiveJob(JobKind.CARD, card.id, project_id=card.project_id),
                         last_error="Server restarted during the job",
@@ -1445,11 +1465,15 @@ class Orchestrator:
                     kept.add(card.current_job_id)
             card_update = update(TaskCard).where(TaskCard.status == CardStatus.RUNNING)
             if kept:
-                card_update = card_update.where(TaskCard.current_job_id.is_(None))
+                card_update = card_update.where(
+                    or_(TaskCard.current_job_id.is_(None), TaskCard.current_job_id.not_in(kept))
+                )
             cards = await session.execute(
                 card_update.values(
                     status=CardStatus.RUNNER_DISCONNECTED,
                     current_job_id=None,
+                    current_runner_id=None,
+                    current_runner_protocol_version=None,
                     last_error="Server restarted during the job",
                     # Recency for the v15 automatic resume: a redeploy must not replay old failures.
                     runner_disconnected_at=utcnow(),
@@ -1509,6 +1533,8 @@ class Orchestrator:
         still run out of the per-card limit instead of retrying forever."""
         card.status = CardStatus.RUNNER_DISCONNECTED
         card.current_job_id = None
+        card.current_runner_id = None
+        card.current_runner_protocol_version = None
         card.last_error = error
         card.runner_disconnected_at = utcnow()
 
@@ -1563,6 +1589,8 @@ class Orchestrator:
                 card.resume_step_index = None
                 card.status = CardStatus.QUEUED
                 card.current_job_id = None
+                card.current_runner_id = None
+                card.current_runner_protocol_version = None
                 card.queued_at = now
                 resumed.append(card)
             if resumed:
@@ -1688,18 +1716,28 @@ class Orchestrator:
             )
         return adopted
 
-    async def expire_lost_jobs(self, runner_id: uuid.UUID | None = None) -> int:
+    async def expire_lost_jobs(self, runner_id: uuid.UUID | None = None, *, owner_id: uuid.UUID | None = None) -> int:
         """Fails lost card jobs past their grace, or all of `runner_id`'s after it reconnected without them.
 
-        Before failing, a live session that claimed the job (a registration racing the disconnect handler)
-        adopts it instead: the machine is running the agent, so the card must not be failed."""
+        Records whose machine was unknown (restart of an older backend) expire when any of the owner's
+        machines reconnects without claiming them. Before failing, a live session that claimed the job (a
+        registration racing the disconnect handler) adopts it instead: the machine is running the agent, so
+        the card must not be failed."""
         now = time.monotonic()
         async with self._lost_lock:
-            due = [
-                record
-                for record in self._lost_jobs.values()
-                if (record.runner_id == runner_id if runner_id is not None else now >= record.deadline)
-            ]
+            if runner_id is None:
+                due = [record for record in self._lost_jobs.values() if now >= record.deadline]
+            else:
+                due = [
+                    record
+                    for record in self._lost_jobs.values()
+                    if record.runner_id == runner_id
+                    or (
+                        record.runner_id is None
+                        and owner_id is not None
+                        and record.owner_id == owner_id
+                    )
+                ]
             for record in due:
                 del self._lost_jobs[record.job_id]
         for record in due:
@@ -2129,6 +2167,8 @@ class Orchestrator:
             # The machine ran a job of this project: /runners/me shows it as the project's last activity (D7).
             await runner_service.touch_last_used(session, conn.runner_id, card.project_id)
             card.current_job_id = None
+            card.current_runner_id = None
+            card.current_runner_protocol_version = None
             card.commit_hash = msg.commit_hash or card.commit_hash
             card.last_summary = msg.summary
             card.pr_url = msg.pr_url or card.pr_url

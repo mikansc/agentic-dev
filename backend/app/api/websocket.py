@@ -274,7 +274,7 @@ async def runners_endpoint(websocket: WebSocket) -> None:
             # v15: a session's jobs that were waiting for the reconnect grace come back to this session.
             await orchestrator.adopt_jobs(conn)
         # This machine is online and did not claim these jobs: no need to wait for the rest of the grace.
-        await orchestrator.expire_lost_jobs(conn.runner_id)
+        await orchestrator.expire_lost_jobs(conn.runner_id, owner_id=conn.owner_id)
         await websocket.send_json(
             RunnerRegistered(
                 runner_id=conn.runner_id,
