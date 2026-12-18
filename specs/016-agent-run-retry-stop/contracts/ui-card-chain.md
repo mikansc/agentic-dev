@@ -11,12 +11,12 @@ Detalhe do card (`components/terminal/LogViewer.tsx`), acima de `CardRuns`: novo
 - Query `queryKeys.cardChain(cardId)` → `api.getCardChain(cardId)`.
 - Lista ordenada (`<ol aria-label="Agentes da coluna">`), um item por passo (`data-testid="chain-step-{step_index}"`):
   - `{step_index + 1}. {agent.name}`, `v{agent_version}`, `CanWriteBadge` se `can_write`, ícone `Link2` se `chain_previous`.
-  - Status com o mesmo `Status` / `RUN_STATUS_LABELS` de `AgentRunList`; `not_run` → "Não executado".
+  - Status com o mesmo `Status` / `RUN_STATUS_LABELS` de `AgentRunList`; `not_run` e `skipped` → "Não executado".
   - Ação (no máximo um ícone por passo, na precedência `can_stop` → `can_run` → `can_restart`; Play e Reiniciar nunca aparecem juntos, D11):
     - `can_stop` → botão ícone `Square` (lucide), `aria-label="Parar agente"`, `title="Parar agente"`, variante `danger`.
     - `can_run` → botão ícone `Play`, `aria-label="Executar agente"`, `title="Executar agente"`, variante `ghost`, tamanho `sm`; clique chama `runCardStep(card, step_index, agent_id)`.
     - `can_restart` **e** `status` em `success` ou `failed` → botão ícone `RotateCcw`, `aria-label="Reiniciar agente"`, `title="Reiniciar agente"`, variante `ghost`, tamanho `sm`; clique chama `restartCardStep(card, step_index, agent_id)`.
-    - Reiniciar fica oculto em `cancelled`/`not_run` mesmo com `can_restart = true` (ex.: passo `cancelled` cujo `can_restart` o backend ainda aceita), D12.
+    - Reiniciar fica oculto fora de `success`/`failed` — em `cancelled`/`not_run`/`skipped`, por exemplo — mesmo com `can_restart = true` (ex.: passo `cancelled` ou `skipped` cujo `can_restart` o backend ainda aceita), D12.
     - nenhuma das condições → sem botão.
   - Desabilitado enquanto a mutação daquele card estiver pendente (cliques repetidos).
 - Coluna sem agentes → componente não renderiza nada.
@@ -60,8 +60,8 @@ Para um job cujo primeiro passo tem `step_index > 0`, o rótulo vira "Execução
 2. Passo `failed`/`success` com `can_restart` → só "Reiniciar agente"; clique chama `restartCardStep` (CA-02).
 3. Passo `not_run`/`skipped`/`cancelled` com `can_run` → só "Executar agente" (sem Reiniciar); clique chama `runCardStep(card, i, agent_id)`.
 4. Card `idle` com agentes `not_run` e `can_run` → Play visível (CA-03).
-5. Regressão D12: passo `cancelled`/`not_run` com `can_restart = true` → nenhum botão (Reiniciar oculto).
-6. Passo `skipped` sem permissão → nenhum botão.
+5. Regressão D12: passo `cancelled`/`not_run`/`skipped` com `can_restart = true` → nenhum botão (Reiniciar oculto).
+6. Passo `skipped` com `can_run = false` e `can_restart = false` → nenhum botão.
 7. Cadeia de 1 agente `failed` → "Reiniciar agente" presente (FR-011).
 8. Botão desabilitado enquanto a mutação está pendente (Reiniciar e Play).
 9. Erro 409 → mensagem exibida.

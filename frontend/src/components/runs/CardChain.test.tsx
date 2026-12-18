@@ -188,7 +188,7 @@ describe('CardChain', () => {
     expect(screen.queryByRole('button', { name: 'Reiniciar agente' })).not.toBeInTheDocument();
   });
 
-  it.each(['cancelled', 'not_run'] as const)(
+  it.each(['cancelled', 'not_run', 'skipped'] as const)(
     'never offers restart on a %s step, even when the API allows it (D12)',
     async (status) => {
       vi.spyOn(api, 'getCardChain').mockResolvedValue(
