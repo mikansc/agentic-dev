@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeEpicSummary, renderWithProviders, setupUser } from '../../test/utils';
+import { makeEpicSummary } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { EpicReport, RunResult } from '../../types/api';
 import { COLLAPSE_LINES, ReportView } from './EpicReport';
 
