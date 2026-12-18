@@ -22,3 +22,7 @@
 - É obrigatório reutilizar os primitivos de `frontend/src/components/ui/` e os tokens de `frontend/src/styles/theme.ts` antes de criar qualquer componente visual ou estilo; siga a ordem **consultar → compor/estender → validar** (`npm run lint`).
 - É proibido criar `styled-components` redundantes fora de `frontend/src/components/ui/` ou usar valores CSS brutos (cores, `px` literais, `@media` com largura hardcoded) fora de `frontend/src/styles/theme.ts`.
 - Consulte as diretrizes completas em [.agents/rules/frontend-design-system.md](./.agents/rules/frontend-design-system.md).
+
+## 4. Testes do Frontend (`frontend/`)
+- Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md).
+- Testes de regressão DEVEM ser validados pela verificação negativa (falham sem a correção) e observar diretamente o estado/cache real quando a UI o mascara.
