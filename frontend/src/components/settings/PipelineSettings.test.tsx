@@ -1,10 +1,14 @@
-import { screen, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { act, screen, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { PipelinesPage } from '../../pages/PipelinesPage';
 import { emptyPipeline, makeAgent } from '../../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../../test/utils';
 import type { Pipeline } from '../../types/api';
+import { PipelineSettings } from './PipelineSettings';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -14,6 +18,14 @@ beforeEach(() => {
 
 const dev = makeAgent({ id: 'dev', name: 'Backend Dev', can_write: true, skills: ['git'] });
 const reviewer = makeAgent({ id: 'rev', name: 'Reviewer' });
+
+// React Query notifies subscribers on a 0ms timer; wait for that turn so the refetch is rendered deterministically.
+async function pushPipeline(client: QueryClient, pipeline: Pipeline) {
+  await act(async () => {
+    client.setQueryData(queryKeys.pipeline('p1'), pipeline);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
 
 function mockApi(pipeline: Pipeline = emptyPipeline(), agents = [dev, reviewer]) {
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
@@ -55,6 +67,41 @@ describe('PipelineSettings', () => {
     renderPage(`/projects/p1/settings/pipelines/${tab}`);
     expect(await screen.findByLabelText('Agente de Discover')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/pipelines');
+  });
+
+  it('does not rehydrate state when a refetched pipeline has a new object with the same content', async () => {
+    const pipeline: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'rev', chain_previous: false }] };
+    mockApi(pipeline, [dev, reviewer]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let commits = 0;
+    renderWithProviders(
+      <Profiler id="pipeline-settings" onRender={() => (commits += 1)}>
+        <PipelineSettings projectId="p1" tab="discover" onOpenAgents={() => {}} />
+      </Profiler>,
+      client,
+    );
+    expect(await screen.findByLabelText('Agente de Discover')).toHaveValue('rev');
+    const before = commits;
+
+    await pushPipeline(client, structuredClone(pipeline));
+
+    expect(screen.getByLabelText('Agente de Discover')).toHaveValue('rev');
+    expect(commits - before).toBe(1);
+  });
+
+  it('rehydrates state when the saved agents change semantically', async () => {
+    const pipeline: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'rev', chain_previous: false }] };
+    mockApi(pipeline, [dev, reviewer]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithProviders(
+      <PipelineSettings projectId="p1" tab="discover" onOpenAgents={() => {}} />,
+      client,
+    );
+    expect(await screen.findByLabelText('Agente de Discover')).toHaveValue('rev');
+
+    await pushPipeline(client, emptyPipeline());
+
+    expect(screen.getByLabelText('Agente de Discover')).toHaveValue('');
   });
 
   it('keeps the technical agent read-only and saves every pipeline together', async () => {
