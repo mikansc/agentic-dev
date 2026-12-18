@@ -45,8 +45,10 @@ Visão da cadeia da coluna atual do card com status e ações permitidas por pas
 }
 ```
 
-Coluna sem agentes → `steps: []`. Card arquivado → todos os passos com `can_restart = false`, `can_stop = false`,
-`can_run = false` e `run_blocked_reason = "card_not_restartable"`.
+Coluna sem agentes → `steps: []`. Card arquivado (não Épico) → todos os passos com `can_restart = false`,
+`can_stop = false`, `can_run = false` e `run_blocked_reason = "card_not_restartable"`. Card arquivado do tipo Épico
+segue a precedência abaixo: `can_restart = false`, `can_stop = false`, `can_run = false` e
+`restart_blocked_reason = run_blocked_reason = "epic_card_agent_forbidden"`.
 
 `can_restart`/`restart_blocked_reason` seguem as regras de reinício da feature 016. `can_run`/`run_blocked_reason`
 expressam a elegibilidade de executar apenas o passo (Play), pela mesma regra usada na validação do `POST .../run`:
