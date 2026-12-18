@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import logging
 import re
+import time
 import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from pydantic import ValidationError
 
+from app.core.config import get_settings
 from app.core.database import db
 from app.core.harnesses import missing_harness_error, required_harnesses
 from app.models import (
@@ -182,6 +184,26 @@ class _LogMeta:
     project_id: uuid.UUID
 
 
+@dataclass(frozen=True, slots=True)
+class _LostCardJob:
+    """A card job whose runner session was lost and which stays reserved for the reconnect grace (v15).
+
+    The agent may still be running on the machine: a reconnection that claims the job adopts this record
+    instead of failing the card. Past `deadline`, `expire_lost_jobs` fails it as `runner_disconnected`.
+    `runner_id` is None for records rebuilt at startup, when the old process no longer remembers the machine.
+    """
+
+    job_id: uuid.UUID
+    card_id: uuid.UUID
+    project_id: uuid.UUID
+    owner_id: uuid.UUID | None
+    runner_id: uuid.UUID | None
+    runner_name: str
+    job: ActiveJob
+    last_error: str
+    deadline: float
+
+
 # Mirrors the runner's default when a declared error carries no reason (verdict.py).
 DECLARED_ERROR_WITHOUT_REASON = "Agent declared error without a reason"
 
@@ -215,6 +237,10 @@ class Orchestrator:
         # One lock per owner around every "is there a free slot -> dispatch" decision: a machine's slots
         # are shared by all the owner's projects, so the decision is owner-wide (AD-137, research R10).
         self._slot_locks: dict[uuid.UUID, asyncio.Lock] = {}
+        # Card jobs whose runner was lost and that still wait for a reclaiming reconnection (v15): in memory
+        # only, like the sessions themselves; a backend restart rebuilds it from the cards left RUNNING.
+        self._lost_jobs: dict[uuid.UUID, _LostCardJob] = {}
+        self._lost_lock = asyncio.Lock()
 
     def start_log_writer(self) -> None:
         """Starts the batched log writer with the app (D14); no job is in flight at startup."""
@@ -1355,25 +1381,57 @@ class Orchestrator:
     # ---------- runner lifecycle ----------
 
     async def recover_after_restart(self) -> None:
-        """No runner is connected at startup, so any job still marked running died with the old process."""
+        """Rebuilds the lost-jobs grace from the cards left running, then fails what nobody can reclaim.
+
+        The runner process survives a backend restart (deploy, sleep) and reconnects claiming its jobs
+        (v15): keeping those cards RUNNING during the grace lets the agent finish instead of losing the
+        card on every deploy. Cards without a job id, and every run whose job was not kept, fail as before."""
+        grace = self._grace_seconds()
+        kept: set[uuid.UUID] = set()
         async with db.session() as session:
+            if grace > 0:
+                running_cards = (
+                    await session.scalars(
+                        select(TaskCard).where(
+                            TaskCard.status == CardStatus.RUNNING, TaskCard.current_job_id.is_not(None)
+                        )
+                    )
+                ).all()
+                deadline = time.monotonic() + grace
+                for card in running_cards:
+                    assert card.current_job_id is not None
+                    self._lost_jobs[card.current_job_id] = _LostCardJob(
+                        job_id=card.current_job_id,
+                        card_id=card.id,
+                        project_id=card.project_id,
+                        owner_id=card.requested_by_id,
+                        runner_id=None,
+                        runner_name="unknown",
+                        job=ActiveJob(JobKind.CARD, card.id, project_id=card.project_id),
+                        last_error="Server restarted during the job",
+                        deadline=deadline,
+                    )
+                    kept.add(card.current_job_id)
+            card_update = update(TaskCard).where(TaskCard.status == CardStatus.RUNNING)
+            if kept:
+                card_update = card_update.where(TaskCard.current_job_id.is_(None))
             cards = await session.execute(
-                update(TaskCard)
-                .where(TaskCard.status == CardStatus.RUNNING)
-                .values(
+                card_update.values(
                     status=CardStatus.RUNNER_DISCONNECTED,
                     current_job_id=None,
                     last_error="Server restarted during the job",
                 )
             )
+            run_update = update(AgentRun).where(AgentRun.status == AgentRunStatus.RUNNING)
+            pending_update = update(AgentRun).where(AgentRun.status == AgentRunStatus.PENDING)
+            if kept:
+                # The kept jobs keep their running step and their pending steps: the runner still owns them.
+                run_update = run_update.where(or_(AgentRun.job_id.is_(None), AgentRun.job_id.not_in(kept)))
+                pending_update = pending_update.where(or_(AgentRun.job_id.is_(None), AgentRun.job_id.not_in(kept)))
             runs = await session.execute(
-                update(AgentRun)
-                .where(AgentRun.status == AgentRunStatus.RUNNING)
-                .values(status=AgentRunStatus.FAILED, error="runner_disconnected", finished_at=utcnow())
+                run_update.values(status=AgentRunStatus.FAILED, error="runner_disconnected", finished_at=utcnow())
             )
-            skipped = await session.execute(
-                update(AgentRun).where(AgentRun.status == AgentRunStatus.PENDING).values(status=AgentRunStatus.SKIPPED)
-            )
+            skipped = await session.execute(pending_update.values(status=AgentRunStatus.SKIPPED))
             # Epic jobs that were running go back to the queue (the runner will redo them idempotently).
             await session.execute(
                 update(Epic)
@@ -1393,10 +1451,12 @@ class Orchestrator:
                     )
             await session.commit()
         logger.warning(
-            "Recovered after restart: %d card(s) marked runner_disconnected, %d run(s) failed, %d skipped",
+            "Recovered after restart: %d card(s) marked runner_disconnected, %d run(s) failed, %d skipped, "
+            "%d job(s) kept for the reconnect grace",
             cast(CursorResult[Any], cards).rowcount,
             cast(CursorResult[Any], runs).rowcount,
             cast(CursorResult[Any], skipped).rowcount,
+            len(kept),
         )
 
     async def on_runner_online(self, conn: RunnerConnection) -> None:
@@ -1405,22 +1465,165 @@ class Orchestrator:
         await self.notify_runner_status(conn.owner_id, conn.projects)
         await self.drain_queue(conn.owner_id)
 
+    @staticmethod
+    def _grace_seconds() -> float:
+        return max(0.0, get_settings().runner_reconnect_grace_seconds)
+
+    def clear_lost_jobs(self) -> None:
+        """Drops the registry between tests (or when the process is shutting down): jobs are memory state."""
+        self._lost_jobs.clear()
+
+    @staticmethod
+    def _claimable(record: _LostCardJob, conn: RunnerConnection) -> bool:
+        """Only the owner's machine, and the same machine when the record still knows it, may claim a job."""
+        if record.owner_id is not None and record.owner_id != conn.owner_id:
+            return False
+        return record.runner_id is None or record.runner_id == conn.runner_id
+
+    def _live_claimer(self, record: _LostCardJob) -> RunnerConnection | None:
+        """A live session of the record's machine that listed the job in its RUNNER_REGISTER (v15)."""
+        if record.runner_id is not None:
+            conn = self.connections.get_runner(record.runner_id)
+            candidates = [conn] if conn is not None else []
+        elif record.owner_id is not None:
+            candidates = self.connections.runners_of(record.owner_id)
+        else:
+            candidates = self.connections.all_runners()
+        return next(
+            (
+                conn
+                for conn in candidates
+                if record.job_id in conn.claimed_jobs
+                and record.job_id not in conn.active_jobs
+                and self._claimable(record, conn)
+            ),
+            None,
+        )
+
+    async def adopt_jobs(self, conn: RunnerConnection, replaced: RunnerConnection | None = None) -> int:
+        """Moves the card jobs a reconnecting v15 machine lists as still running back into its session.
+
+        Jobs of the replaced socket move first; the rest come from the lost-jobs grace registry. Epic and
+        discover jobs are never adopted: their own failure path is unchanged (scoped to card jobs)."""
+        if not conn.claimed_jobs:
+            return 0
+        adopted = 0
+        async with self._lost_lock:
+            for job_id in conn.claimed_jobs:
+                if job_id in conn.active_jobs:
+                    continue
+                job: ActiveJob | None = None
+                if replaced is not None:
+                    candidate = replaced.active_jobs.get(job_id)
+                    if candidate is not None and candidate.kind == JobKind.CARD:
+                        replaced.active_jobs.pop(job_id, None)
+                        job = candidate
+                if job is None:
+                    record = self._lost_jobs.get(job_id)
+                    if record is None or not self._claimable(record, conn):
+                        continue
+                    del self._lost_jobs[job_id]
+                    job = record.job
+                conn.active_jobs[job_id] = job
+                adopted += 1
+        if adopted:
+            logger.warning(
+                "Runner %s reclaimed %d card job(s) after reconnecting (session %s)",
+                conn.name,
+                adopted,
+                conn.session_id or "?",
+            )
+        return adopted
+
+    async def expire_lost_jobs(self, runner_id: uuid.UUID | None = None) -> int:
+        """Fails lost card jobs past their grace, or all of `runner_id`'s after it reconnected without them.
+
+        Before failing, a live session that claimed the job (a registration racing the disconnect handler)
+        adopts it instead: the machine is running the agent, so the card must not be failed."""
+        now = time.monotonic()
+        async with self._lost_lock:
+            due = [
+                record
+                for record in self._lost_jobs.values()
+                if (record.runner_id == runner_id if runner_id is not None else now >= record.deadline)
+            ]
+            for record in due:
+                del self._lost_jobs[record.job_id]
+        for record in due:
+            await self._fail_lost_job(record)
+        return len(due)
+
+    async def _fail_lost_job(self, record: _LostCardJob) -> None:
+        """The grace ended without a claim: the card goes to `runner_disconnected`, as a pre-v15 runner does."""
+        async with self._lost_lock:
+            conn = self._live_claimer(record)
+            if conn is not None:
+                conn.active_jobs[record.job_id] = record.job
+                logger.warning(
+                    "Runner %s reclaimed card job %s at the end of the grace", conn.name, record.job_id
+                )
+                return
+        async with db.session() as session:
+            card = await session.get(TaskCard, record.card_id)
+            if card is None or card.status != CardStatus.RUNNING or card.current_job_id != record.job_id:
+                return
+            await self._close_runs(session, record.job_id, "runner_disconnected")
+            card.status = CardStatus.RUNNER_DISCONNECTED
+            card.current_job_id = None
+            card.last_error = record.last_error
+            await session.commit()
+        self._log_meta.pop(record.job_id, None)
+        self._log_seq.pop(record.job_id, None)
+        await self.broadcast_card(card)
+        logger.warning(
+            "Grace ended without a claim: card %s failed as runner_disconnected (runner %s, job %s)",
+            record.card_id,
+            record.runner_name,
+            record.job_id,
+        )
+
     async def on_runner_lost(self, conn: RunnerConnection, *, release_queue: bool = True) -> None:
         """Runner disconnected or missed heartbeats: its in-flight jobs and clones can no longer complete.
 
-        The requests it had in flight fail and their waiting cards go to `runner_disconnected`; the requests it
-        was only pre-selected for and nobody confirmed are cancelled and their cards go back to the queue (D8,
-        D22, D23). `release_queue=False` leaves that queue drain to the caller, which a replaced session needs
-        until its new socket finished registering (D24)."""
+        Card jobs of a v15 machine are first kept in the reconnect grace registry: the agent may still be
+        running locally and a reconnection that claims it continues the job. Every other job (and every job
+        of an older runner) fails immediately, as before. The requests the machine was only pre-selected for
+        and nobody confirmed are cancelled and their cards go back to the queue (D8, D22, D23).
+        `release_queue=False` leaves that queue drain to the caller, which a replaced session needs until its
+        new socket finished registering (D24)."""
         # Logs accepted before the loss still belong to the job: persist them before it is failed.
         await self._log_writer.flush()
+        deferred: dict[uuid.UUID, _LostCardJob] = {}
+        grace = self._grace_seconds()
+        if grace > 0 and conn.supports_job_claim:
+            deadline = time.monotonic() + grace
+            for job_id, job in conn.active_jobs.items():
+                if job.kind == JobKind.CARD and job.task_id is not None and job.project_id is not None:
+                    deferred[job_id] = _LostCardJob(
+                        job_id=job_id,
+                        card_id=job.task_id,
+                        project_id=job.project_id,
+                        owner_id=conn.owner_id,
+                        runner_id=conn.runner_id,
+                        runner_name=conn.name,
+                        job=job,
+                        last_error=f"Runner '{conn.name}' disconnected during the job",
+                        deadline=deadline,
+                    )
+            if deferred:
+                async with self._lost_lock:
+                    self._lost_jobs.update(deferred)
         async with db.session() as session:
             for job_id in conn.active_jobs:
+                if job_id in deferred:
+                    continue
                 self._log_meta.pop(job_id, None)
                 await self._close_runs(session, job_id, "runner_disconnected")
             await session.commit()
             # The job kind decides what to fail (research R9).
             for job_id, job in list(conn.active_jobs.items()):
+                if job_id in deferred:
+                    continue
                 if job.kind == JobKind.CARD:
                     card = await session.get(TaskCard, job.task_id) if job.task_id is not None else None
                     if card is not None and card.current_job_id == job_id:
@@ -1454,6 +1657,13 @@ class Orchestrator:
         if cancelled_projects and release_queue:
             await self.drain_queue(conn.owner_id)
         await self.notify_runner_status(conn.owner_id, conn.projects)
+        if deferred:
+            logger.warning(
+                "Runner %s lost %d card job(s) kept for a %.0fs reconnect grace",
+                conn.name,
+                len(deferred),
+                grace,
+            )
 
     # ---------- agent runs ----------
 

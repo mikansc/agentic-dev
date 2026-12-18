@@ -102,6 +102,10 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
             harnesses=frozenset(harnesses),
             protocol_version=msg.protocol_version,
             max_parallel=runner.max_parallel,
+            session_id=msg.session_id,
+            # v15 (runner disconnections): card jobs the runner still has in flight; adopted below so a
+            # short disconnect or a backend restart does not fail the card.
+            claimed_jobs=list(msg.active_jobs),
         )
         return conn, runner.max_parallel
 
@@ -260,10 +264,17 @@ async def runners_endpoint(websocket: WebSocket) -> None:
     # From here on the session is indexed: any exit (even a cancel mid-registration) marks it offline.
     try:
         if replaced is not None:
-            # The same machine reconnected before its old socket was seen dead: that session's jobs are lost.
+            # The same machine reconnected before its old socket was seen dead: its claimed jobs (v15) move
+            # to the new session; the rest of that session's jobs are lost.
             # The queue waits for RUNNER_REGISTERED and `on_runner_online` below before it is drained (D24).
+            await orchestrator.adopt_jobs(conn, replaced)
             await orchestrator.on_runner_lost(replaced, release_queue=False)
             await _close_quietly(replaced, status.WS_1001_GOING_AWAY)
+        else:
+            # v15: a session's jobs that were waiting for the reconnect grace come back to this session.
+            await orchestrator.adopt_jobs(conn)
+        # This machine is online and did not claim these jobs: no need to wait for the rest of the grace.
+        await orchestrator.expire_lost_jobs(conn.runner_id)
         await websocket.send_json(
             RunnerRegistered(
                 runner_id=conn.runner_id,
@@ -373,6 +384,11 @@ async def heartbeat_monitor() -> None:
                 await personal_tokens.disconnect_invalid_runner_tokens(session)
         except Exception:  # noqa: BLE001 - retried on the next tick
             logger.exception("Failed to check the tokens of connected runners")
+        try:
+            # Card jobs whose reconnect grace ended without a claim fail as runner_disconnected (v15).
+            await orchestrator.expire_lost_jobs()
+        except Exception:  # noqa: BLE001 - retried on the next tick
+            logger.exception("Failed to expire card jobs past the reconnect grace")
 
 
 async def _close_quietly(conn: RunnerConnection, code: int, reason: str | None = None) -> None:

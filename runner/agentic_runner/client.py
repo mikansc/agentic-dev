@@ -7,6 +7,7 @@ import json
 import logging
 import platform
 import random
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,8 +38,10 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v12: optional `effort` in each StepSpec, additive and ignored by older runners, epic f075e931, D7;
 # v13: optional `github_issue_number` in JOB_DISPATCH for `Closes #XXX` in card PR bodies, epic ebeccf26, D3;
 # v14: optional `outcome`/`outcome_reason` in AGENT_RUN_FINISHED for the agent verdict block, feature 039;
-#      the backend raises its minimum to 14 and refuses older runners (close 4426).
-PROTOCOL_VERSION = 14
+#      the backend raises its minimum to 14 and refuses older runners (close 4426);
+# v15: RUNNER_REGISTER carries `session_id` and `active_jobs`, the jobs this process still has in flight;
+#      the cloud keeps them for a reconnect grace instead of failing the card on a short disconnect.
+PROTOCOL_VERSION = 15
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
@@ -93,6 +96,8 @@ class RunnerClient:
         self.url = runner_endpoint(server_url)
         self.token = token
         self.runner_name = runner_name
+        # v15: identifies this process across reconnections; the jobs still running are claimed on register.
+        self.session_id = uuid.uuid4().hex
         # Folder holding the projects' clones (D10); the executor factory reads it from here.
         self.root_dir = root_dir
         # `owner/repo` of the clones last reported to the cloud (RUNNER_REGISTER / RUNNER_REPOS, D17).
@@ -229,6 +234,9 @@ class RunnerClient:
                         "repos": self.repos,
                         "harnesses": self.harnesses,
                         "protocol_version": PROTOCOL_VERSION,
+                        # v15: the cloud reserves these card jobs for a grace window instead of failing them.
+                        "session_id": self.session_id,
+                        "active_jobs": list(self.executor.active_jobs),
                     }
                 )
             )

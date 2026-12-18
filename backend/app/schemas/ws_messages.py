@@ -34,9 +34,12 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # `github_issue_number` to JobDispatch (epic ebeccf26, D3): additive, so runners 9 to 12 stay connected
 # and ignore the unknown key; the minimum remains 9. v14 adds optional `outcome`/`outcome_reason` to
 # AgentRunFinished for the agent verdict block (feature 039): a runner below 14 would ignore an error
-# verdict, so the minimum is raised to 14 and older runners are refused (close 4426, FR-027).
+# verdict, so the minimum is raised to 14 and older runners are refused (close 4426, FR-027). v15 adds
+# optional `session_id` and `active_jobs` to RUNNER_REGISTER: a reconnecting machine claims the card jobs
+# it still has in flight, so a short disconnect or a backend restart does not fail the card. Both fields are
+# additive and ignored by v14 runners, which keep failing their jobs immediately; the minimum stays 14.
 MIN_RUNNER_PROTOCOL_VERSION = 14
-RUNNER_PROTOCOL_VERSION = 14
+RUNNER_PROTOCOL_VERSION = 15
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
@@ -155,6 +158,10 @@ class RunnerRegister(_Msg):
     repos: list[RepoSlug] = Field(default_factory=list)
     harnesses: list[str] | None = None
     protocol_version: int = 1
+    # v15: identifies the runner process across reconnections (informational) and lists the jobs it still
+    # has in flight. The cloud keeps those card jobs reserved for a grace window instead of failing them.
+    session_id: str | None = Field(default=None, max_length=100)
+    active_jobs: list[uuid.UUID] = Field(default_factory=list, max_length=200)
 
 
 class RunnerRepos(_Msg):

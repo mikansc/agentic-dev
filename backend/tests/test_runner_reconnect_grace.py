@@ -1,0 +1,140 @@
+"""v15 reconnect grace: a lost card job survives a short disconnect and is claimed on reconnection.
+
+The runner process keeps the agent running when only the socket drops (deploy, sleep, Wi-Fi). These tests
+drive the orchestrator directly, with fake sessions, so the grace registry is exercised without a live
+WebSocket.
+"""
+
+import time
+import uuid
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from app.core.config import get_settings
+from app.models import CardStatus, TaskCard
+from app.models.enums import JobKind
+from app.services.connection_manager import ActiveJob, RunnerConnection
+from app.services.orchestrator import orchestrator
+from tests.conftest import chain_card, get_user, make_project, run_db, run_in_app, set_card
+
+
+class _NullSocket:
+    """A session socket that only accepts sends: the orchestrator never reads from it here."""
+
+    async def send_json(self, data: Any) -> None:
+        pass
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        pass
+
+
+def _running_card(client: TestClient, project: dict[str, Any], owner: uuid.UUID) -> tuple[dict[str, Any], uuid.UUID]:
+    """The owner's card in Doing with an in-flight job, as a dispatched card job leaves it."""
+    card = chain_card(client, project["id"], status="running")
+    job_id = uuid.uuid4()
+    set_card(card["id"], requested_by_id=owner, current_job_id=job_id)
+    return card, job_id
+
+
+def _connection(
+    owner: uuid.UUID,
+    project: dict[str, Any],
+    *,
+    runner_id: uuid.UUID | None = None,
+    protocol_version: int = 15,
+    claimed_jobs: list[uuid.UUID] | None = None,
+) -> RunnerConnection:
+    return RunnerConnection(
+        socket=_NullSocket(),  # type: ignore[arg-type]
+        runner_id=runner_id or uuid.uuid4(),
+        owner_id=owner,
+        token_id=uuid.uuid4(),
+        name="mika-local-macbook",
+        projects=frozenset({uuid.UUID(project["id"])}),
+        protocol_version=protocol_version,
+        claimed_jobs=claimed_jobs or [],
+    )
+
+
+def _status(card: dict[str, Any]) -> CardStatus:
+    async def work(session: Any) -> CardStatus:
+        found = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert found is not None
+        return found.status
+
+    return run_db(work)
+
+
+def _lose(client: TestClient, conn: RunnerConnection, job_id: uuid.UUID, card: dict[str, Any]) -> None:
+    conn.active_jobs[job_id] = ActiveJob(JobKind.CARD, uuid.UUID(card["id"]), project_id=uuid.UUID(card["project_id"]))
+    run_in_app(client, lambda _session: orchestrator.on_runner_lost(conn))
+
+
+def test_a_lost_card_job_stays_reserved_and_a_claiming_reconnection_adopts_it(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card, job_id = _running_card(client, project, owner)
+    runner_id = uuid.uuid4()
+    lost = _connection(owner, project, runner_id=runner_id)
+
+    _lose(client, lost, job_id, card)
+
+    # The card does not fail during the grace: the agent may still be running on the machine.
+    assert _status(card) == CardStatus.RUNNING
+    assert job_id in orchestrator._lost_jobs
+
+    reconnected = _connection(owner, project, runner_id=runner_id, claimed_jobs=[job_id])
+    adopted = run_in_app(client, lambda _session: orchestrator.adopt_jobs(reconnected))
+
+    assert adopted == 1
+    assert reconnected.active_jobs[job_id].kind == JobKind.CARD
+    assert job_id not in orchestrator._lost_jobs
+    # A reconnected machine that claimed everything has nothing left to expire.
+    assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id)) == 0
+    assert _status(card) == CardStatus.RUNNING
+
+
+def test_the_grace_ending_without_a_claim_fails_the_card(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card, job_id = _running_card(client, project, owner)
+    get_settings().runner_reconnect_grace_seconds = 0.05
+    conn = _connection(owner, project)
+
+    _lose(client, conn, job_id, card)
+    assert _status(card) == CardStatus.RUNNING
+    time.sleep(0.1)
+
+    assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs()) == 1
+
+    assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+    assert job_id not in orchestrator._lost_jobs
+
+
+def test_a_v14_runner_still_fails_the_card_immediately(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card, job_id = _running_card(client, project, owner)
+    old = _connection(owner, project, protocol_version=14)
+
+    _lose(client, old, job_id, card)
+
+    assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+    assert orchestrator._lost_jobs == {}
+
+
+def test_a_reconnection_without_the_job_fails_it_right_away(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card, job_id = _running_card(client, project, owner)
+    runner_id = uuid.uuid4()
+    lost = _connection(owner, project, runner_id=runner_id)
+
+    _lose(client, lost, job_id, card)
+    # The same machine came back and did not list the job: nothing will finish it, so stop waiting.
+    reconnected = _connection(owner, project, runner_id=runner_id)
+    run_in_app(client, lambda _session: orchestrator.adopt_jobs(reconnected))
+
+    assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id)) == 1
+    assert _status(card) == CardStatus.RUNNER_DISCONNECTED

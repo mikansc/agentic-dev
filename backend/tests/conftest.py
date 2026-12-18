@@ -145,6 +145,8 @@ def reset_database(database_url: str) -> None:
     from app.services.orchestrator import orchestrator
 
     orchestrator._slot_locks.clear()
+    # The reconnect grace registry is memory state, like the sessions it mirrors.
+    orchestrator.clear_lost_jobs()
 
 
 @pytest.fixture
@@ -154,9 +156,15 @@ def client(database_url: str) -> Iterator[TestClient]:
     The admin exists before the lifespan runs, so the root bootstrap finds an admin and creates nobody.
     """
     settings = get_settings()
-    original = (settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds)
+    original = (
+        settings.heartbeat_timeout_seconds,
+        settings.heartbeat_check_interval_seconds,
+        settings.runner_reconnect_grace_seconds,
+    )
     settings.heartbeat_timeout_seconds = 30.0
     settings.heartbeat_check_interval_seconds = 0.2
+    # Every test starts with the default grace; a test that needs the pre-v15 behavior sets it to 0 itself.
+    settings.runner_reconnect_grace_seconds = 180.0
     reset_database(database_url)
 
     db_path = _sqlite_file_path(database_url)
@@ -206,7 +214,8 @@ def client(database_url: str) -> Iterator[TestClient]:
     with TestClient(create_app()) as test_client:
         sign_in(test_client, cookie)
         yield test_client
-    settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds = original
+    settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds = original[:2]
+    settings.runner_reconnect_grace_seconds = original[2]
 
 
 @pytest.fixture(autouse=True)

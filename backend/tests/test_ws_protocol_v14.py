@@ -23,9 +23,10 @@ def _finished(**extra: object) -> dict[str, object]:
     }
 
 
-def test_protocol_is_14_and_raises_the_minimum() -> None:
+def test_protocol_is_15_and_the_minimum_stays_14() -> None:
     # Feature 039: a runner below 14 would ignore an error verdict, silently advancing a rejected PR (FR-027).
-    assert RUNNER_PROTOCOL_VERSION == 14
+    # v15 is additive (session_id/active_jobs), so v14 runners remain accepted with the old behavior.
+    assert RUNNER_PROTOCOL_VERSION == 15
     assert MIN_RUNNER_PROTOCOL_VERSION == 14
 
 
