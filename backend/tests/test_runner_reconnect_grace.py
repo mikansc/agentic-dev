@@ -104,9 +104,12 @@ def test_the_grace_ending_without_a_claim_fails_the_card(client: TestClient) -> 
 
     _lose(client, conn, job_id, card)
     assert _status(card) == CardStatus.RUNNING
+    assert job_id in orchestrator._lost_jobs
     time.sleep(0.1)
 
-    assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs()) == 1
+    # The heartbeat monitor may expire the record first (it ticks every 0.2 s in tests): the contract is
+    # that the card ends runner_disconnected, not which caller did it.
+    run_in_app(client, lambda _session: orchestrator.expire_lost_jobs())
 
     assert _status(card) == CardStatus.RUNNER_DISCONNECTED
     assert job_id not in orchestrator._lost_jobs
@@ -138,3 +141,30 @@ def test_a_reconnection_without_the_job_fails_it_right_away(client: TestClient) 
 
     assert run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id)) == 1
     assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+
+
+def test_a_backend_restart_keeps_the_running_card_inside_the_grace(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card, job_id = _running_card(client, project, owner)
+
+    # The new process finds the card still RUNNING and must not fail it while a runner can claim it.
+    run_in_app(client, lambda _session: orchestrator.recover_after_restart())
+
+    assert _status(card) == CardStatus.RUNNING
+    assert job_id in orchestrator._lost_jobs
+    reconnected = _connection(owner, project, claimed_jobs=[job_id])
+    assert run_in_app(client, lambda _session: orchestrator.adopt_jobs(reconnected)) == 1
+    assert reconnected.active_jobs[job_id].kind == JobKind.CARD
+
+
+def test_a_backend_restart_without_the_grace_fails_the_running_card(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    card, _job_id = _running_card(client, project, owner)
+    get_settings().runner_reconnect_grace_seconds = 0
+
+    run_in_app(client, lambda _session: orchestrator.recover_after_restart())
+
+    assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+    assert orchestrator._lost_jobs == {}
