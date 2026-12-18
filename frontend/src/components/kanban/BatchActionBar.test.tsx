@@ -1,5 +1,6 @@
 import { screen, within } from '@testing-library/react';
-import { makeBoardColumns, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoardColumns } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { BatchActionBar } from './BatchActionBar';
 
 let user: ReturnType<typeof setupUser>;

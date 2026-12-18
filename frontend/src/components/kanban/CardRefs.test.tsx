@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { makeCard, renderWithProviders } from '../../test/utils';
+import { makeCard } from '../../test/factories';
+import { renderWithProviders } from '../../test/utils';
 import { CardRefs } from './CardRefs';
 
 describe('CardRefs (feature 029)', () => {

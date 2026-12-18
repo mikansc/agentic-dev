@@ -1,5 +1,6 @@
 import { screen } from '@testing-library/react';
-import { makeBoard, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoard } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { BoardSelector, boardLabel } from './BoardSelector';
 
 let user: ReturnType<typeof setupUser>;

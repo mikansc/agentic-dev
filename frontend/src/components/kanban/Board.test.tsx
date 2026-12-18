@@ -6,7 +6,8 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from './Board';
 
