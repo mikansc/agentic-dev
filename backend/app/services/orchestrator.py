@@ -1343,6 +1343,23 @@ class Orchestrator:
         await self.broadcast_card(card)
         return card
 
+    @staticmethod
+    def _apply_manual_dispatch_reset(card: TaskCard, *, resume_step_index: int | None = None) -> None:
+        """Resets the execution state shared by every manual dispatch (run, retry, step restart).
+
+        A manual decision starts clean: the previous error and in-flight job owner are gone, the
+        automatic-resume budget (and its pending marker) is renewed, and the restart's step is the
+        given one (`None` runs the whole chain).
+        """
+        card.current_job_id = None
+        card.current_runner_id = None
+        card.current_runner_protocol_version = None
+        card.last_error = None
+        card.resume_step_index = resume_step_index
+        card.auto_resume_attempts = 0
+        card.auto_resume_window_started_at = None
+        card.auto_resume_pending = False
+
     async def retry_card(
         self, session: AsyncSession, card: TaskCard, *, requested_by: uuid.UUID | None = None
     ) -> TaskCard:
@@ -1352,11 +1369,9 @@ class Orchestrator:
             raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
         if requested_by is not None:
             await set_requester(session, card, requested_by)
-        # Retry always runs the whole chain, even over a queued restart.
-        card.resume_step_index = None
-        # A manual retry is a new decision: it frees the card from the automatic-resume limit (v15).
-        card.auto_resume_attempts = 0
-        card.auto_resume_window_started_at = None
+        # Retry always runs the whole chain, even over a queued restart; a manual decision renews
+        # the automatic-resume budget and clears the previous error (v15).
+        self._apply_manual_dispatch_reset(card)
         await self.trigger_column(session, card, retry=True, origin="manual")
         return card
 
@@ -1384,9 +1399,14 @@ class Orchestrator:
             .where(TaskCard.id == card.id, TaskCard.status.not_in(ACTIVE_RUN_CARD_STATUSES))
             .values(
                 status=CardStatus.QUEUED,
+                current_job_id=None,
+                current_runner_id=None,
+                current_runner_protocol_version=None,
                 last_error=None,
+                resume_step_index=None,
                 auto_resume_attempts=0,
                 auto_resume_window_started_at=None,
+                auto_resume_pending=False,
             )
             .execution_options(synchronize_session=False)
         )
@@ -1394,12 +1414,9 @@ class Orchestrator:
             await session.rollback()
             raise ConflictError("The card is already running or queued")
         card.status = CardStatus.QUEUED
-        card.last_error = None
-        # A manual run is a new user decision: it frees the card from the automatic-resume limit (v15).
-        card.auto_resume_attempts = 0
-        card.auto_resume_window_started_at = None
-        # The whole chain from the first agent, not a re-execution: no resume, no retry links (D14, D18).
-        card.resume_step_index = None
+        # A manual run is a new user decision: the whole chain from the first agent, not a
+        # re-execution, with no resume, no retry links and a fresh automatic-resume budget (D14, D18).
+        self._apply_manual_dispatch_reset(card)
         if requested_by is not None:
             await set_requester(session, card, requested_by)
         await self.trigger_column(session, card, origin="manual")
@@ -1422,14 +1439,24 @@ class Orchestrator:
         claimed = await session.execute(
             update(TaskCard)
             .where(TaskCard.id == card.id, TaskCard.status == card.status)
-            .values(status=CardStatus.QUEUED)
+            .values(
+                status=CardStatus.QUEUED,
+                current_job_id=None,
+                current_runner_id=None,
+                current_runner_protocol_version=None,
+                last_error=None,
+                resume_step_index=step_index,
+                auto_resume_attempts=0,
+                auto_resume_window_started_at=None,
+                auto_resume_pending=False,
+            )
             .execution_options(synchronize_session=False)
         )
         if claimed.rowcount == 0:  # type: ignore[attr-defined]
             await session.rollback()
             raise CardBusyError(card_chain.CARD_BUSY)
         card.status = CardStatus.QUEUED
-        card.last_error = None
+        self._apply_manual_dispatch_reset(card, resume_step_index=step_index)
         if requested_by is not None:
             await set_requester(session, card, requested_by)
         previous_output = card_chain.previous_output_for(steps, latest, step_index)
