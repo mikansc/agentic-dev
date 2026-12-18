@@ -163,7 +163,7 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 14; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
+O runner fala o protocolo 15; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
 recusados no registro (close `4426`). Atualize com `uv sync` e rode `agentic-runner setup`.
 
 ## Pasta do runner
