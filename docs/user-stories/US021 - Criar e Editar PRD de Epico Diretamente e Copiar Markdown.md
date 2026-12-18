@@ -4,7 +4,7 @@
 - **ID:** US021
 - **Épico / Domínio:** Ciclo de Vida de Épicos
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`/projects/:projectId/epics`, `/projects/:projectId/epics/:epicId/produto`, `EpicsView` / `NewEpic`, `ProductTab`, `CopyMarkdownButton`), API REST (`POST/GET /api/v1/projects/{project_id}/epics`, `GET/PATCH /api/v1/projects/{project_id}/epics/{epic_id}`), MCP (`create_epic`, `list_epics`, `get_epic`), WebSocket (`EPIC_UPDATED`, `CARD_UPDATED`)
+- **Superfícies:** Interface Web (`/projects/:projectId/epics`, `/projects/:projectId/epics/:epicId/produto`, `EpicsView` / `NewEpic`, `ProductTab`, `CopyButton`), API REST (`POST/GET /api/v1/projects/{project_id}/epics`, `GET/PATCH /api/v1/projects/{project_id}/epics/{epic_id}`), MCP (`create_epic`, `list_epics`, `get_epic`), WebSocket (`EPIC_UPDATED`, `CARD_UPDATED`)
 - **Casos de Uso Relacionados:** [UC019](../use-cases/UC019%20-%20Criar%20e%20Editar%20PRD%20de%20Epico%20Diretamente.md), [UC023](../use-cases/UC023%20-%20Consultar%20Relatorio%20e%20Arquivar%20Epico%20Permanentemente.md)
 
 ## 2. História de Usuário
@@ -27,7 +27,7 @@
 - **Quando** o usuário edita título, objetivo ou `prd` na aba **Produto** e salva (`PATCH .../epics/{epic_id}`),
 - **Então** o sistema persiste as alterações e exibe quem aprovou originalmente o PRD; se `status != "planning"`, tentativas de alterar `prd` retornam `409 epic_state` (enquanto `title`/`objective` seguem editáveis em épicos ativos).
 
-### CA03 - Cópia rápida do Markdown bruto (`CopyMarkdownButton`)
+### CA03 - Cópia rápida do Markdown bruto (`CopyButton`)
 - **Dado** qualquer épico (em andamento ou arquivado no relatório) com PRD preenchido e fora do modo de edição,
 - **Quando** o usuário clica em **Copiar Markdown**,
 - **Então** o texto bruto de `epic.prd` é copiado para a área de transferência sem alterar o estado do épico.
@@ -42,5 +42,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Criação direta REST/MCP com `board_id` opcional e criação atômica do card `type = "epic"` no Backlog, trava de edição do `prd` após `planning`, cópia Markdown em ativos e arquivados, e aviso `ProductReviewNotice`.
-- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/schemas/epic.py`, `backend/app/services/epics.py`, `frontend/src/pages/EpicsPage.tsx`, `frontend/src/components/epic/EpicsView.tsx`, `frontend/src/components/epic/ProductTab.tsx`, `frontend/src/components/common/CopyMarkdownButton.tsx`, `mcp-server/agentic_mcp/tools/epics.py`.
+- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/schemas/epic.py`, `backend/app/services/epics.py`, `frontend/src/pages/EpicsPage.tsx`, `frontend/src/components/epic/EpicsView.tsx`, `frontend/src/components/epic/ProductTab.tsx`, `frontend/src/components/ui/button.tsx`, `mcp-server/agentic_mcp/tools/epics.py`.
 - **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/031-copy-epic-prd-markdown/spec.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`.
