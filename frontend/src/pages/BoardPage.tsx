@@ -66,18 +66,20 @@ export function BoardPage() {
 
   // Contribute a "Novo card" command to the command palette while a board is shown (feature 038, FR-005).
   const { registerCommands } = useShell();
+  const boardId = board?.id;
+  const boardName = board?.name;
   useEffect(() => {
-    if (!board) return;
+    if (!boardId) return;
     return registerCommands('board-page', [
-      { id: 'board-page:new-card', label: 'Novo card', hint: board.name, run: () => setCreating(true) },
+      { id: 'board-page:new-card', label: 'Novo card', hint: boardName, run: () => setCreating(true) },
     ]);
-  }, [registerCommands, board?.id]);
+  }, [registerCommands, boardId, boardName]);
 
   useEffect(() => {
     if (!unknown) return;
     setNotFound(true);
     setParams(epicId ? { epic: epicId } : {}, { replace: true });
-  }, [unknown, setParams]);
+  }, [unknown, setParams, epicId]);
 
   if (boards.isLoading) return <LoadingState label="Carregando quadros…" />;
   if (boards.error) return <ErrorText>{errorMessage(boards.error)}</ErrorText>;
