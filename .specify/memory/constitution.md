@@ -11,7 +11,7 @@ Sync Impact Report
 - Added sections: none
 - Removed sections: none
 - Source: epic 449a84ee (GitHub repository creation from templates)
-- Templates: tasks-template.md updated with a documentation verification item in the polish phase
+- Templates: tasks-template.md (documentation verification item in the polish phase), checklist-template.md (documentation category) and plan-template.md (explicit documentation gate) updated with the use case/user story rule
 - Deferred TODOs: none
 -->
 # Agentic-Dev Platform Constitution

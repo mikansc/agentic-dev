@@ -42,6 +42,8 @@
 
 [Gates determined based on constitution file]
 
+- **Documentation gate (Governance):** any change to user-visible behavior, API/MCP/WebSocket contracts, permissions or navigation MUST name, in this plan, the use cases (`docs/use-cases/`) and user stories (`docs/user-stories/`) to create or update, including their index READMEs and affected counts (for example, the total number of MCP tools). A plan that omits them fails this gate.
+
 ## Project Structure
 
 ### Documentation (this feature)

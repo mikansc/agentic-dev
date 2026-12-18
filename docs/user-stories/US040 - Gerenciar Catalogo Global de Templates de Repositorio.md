@@ -43,7 +43,7 @@
 - **RN02:** O nome é único sem diferenciar maiúsculas, tem 1–200 caracteres e não aceita caracteres de controle.
 - **RN03:** O template embutido `"em branco"` não pode ser renomeado nem excluído; `definition` e `description` continuam editáveis.
 - **RN04:** A `definition` aceita somente `parameters`, `files` e `project_defaults`; limites de 100 arquivos, 256 KiB por arquivo e 1 MiB no total, em UTF-8.
-- **RN05:** Caminhos de arquivo são relativos e POSIX, sem `..`, `.`, `\`, `//`, `/` inicial ou `.git/`; a interpolação `{{variavel}}` é lexical e ocorre na instanciação, não no cadastro.
+- **RN05:** Caminhos de arquivo são relativos e POSIX: sem espaços nas extremidades, caracteres de controle, `\`, `//`, `/` inicial ou final, `~` inicial, segmentos vazios, `.` ou `..`; o primeiro segmento não pode ser `.git` (sem diferenciar maiúsculas) e caminhos normalizados não podem se repetir. A interpolação `{{variavel}}` é lexical e ocorre na instanciação, não no cadastro.
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Nome duplicado:** Criação ou renomeação com nome já usado retorna `409 conflict` ("Repository template name already in use") sem alterar o catálogo.

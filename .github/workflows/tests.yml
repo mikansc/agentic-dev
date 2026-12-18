@@ -43,6 +43,11 @@ jobs:
               - 'mcp-server/**'
             mcp-server:
               - *python-api
+              # The docs consistency test in tests/contract/test_tools.py reads these files.
+              - 'README.md'
+              - 'PRODUCT.md'
+              - 'docs/use-cases/**'
+              - 'docs/user-stories/**'
             runner:
               - *workflow
               - 'runner/**'

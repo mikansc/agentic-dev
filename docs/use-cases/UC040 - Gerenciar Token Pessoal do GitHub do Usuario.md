@@ -21,7 +21,7 @@
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
-  - `PUT`: token validado no GitHub, cifrado com Fernet e persistido em `user_github_pats` (`user_id`, `token_enc`, `token_type`, `github_login`, `scopes`, `updated_at`), substituindo o anterior quando existir.
+  - `PUT`: token validado no GitHub, cifrado com Fernet e persistido na coluna `token_encrypted` de `user_github_pats` (`user_id`, `token_encrypted`, `token_type`, `github_login`, `scopes`, `updated_at`), substituindo o anterior quando existir.
   - `GET`: retorna apenas metadados (`configured`, `token_type`, `github_login`, `scopes`, `updated_at`), nunca o valor do token.
   - `DELETE`: linha removida (ou ausente) e resposta `204 No Content`; a criação de repositórios na conta pessoal deixa de funcionar até novo cadastro.
 - **Em caso de falha:**
@@ -52,7 +52,7 @@
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|
-| `401 / 403` | Tentativa de acessar `/api/v1/me/github-pat` com token Bearer ou cookie inválido | Recusado pelo `AuthMiddleware`; o PAT só é gerenciado por sessão web. |
+| `401 unauthenticated` | Tentativa de acessar `/api/v1/me/github-pat` com token Bearer ou cookie inválido | Recusado pelo `AuthMiddleware`; a rota só aceita sessão web por cookie e não há cenário de `403` nessa fronteira. |
 | `422 github_pat_invalid` | Token inexistente/expirado, copiado incompleto, de outra conta GitHub ou Classic sem o escopo `repo` | Retorna mensagem acionável sem repetir o valor e preserva o PAT anterior. |
 | `422 validation_error` | Token vazio, com mais de 500 caracteres ou campo extra no corpo | Rejeita o payload pelo schema (`extra = "forbid"`). |
 | `404 not_found` | Usuário autenticado não encontrado na base | Retorna "User not found" sem gravar token. |
@@ -69,6 +69,6 @@
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/me/github-pat`, `PUT /api/v1/me/github-pat`, `DELETE /api/v1/me/github-pat`, `GET /api/v1/github/owners`.
-- **Modelos / Tabelas Principais:** `user_github_pats` (`user_id` PK/FK, `token_enc`, `token_type`, `github_login`, `scopes`, `updated_at`), `users`.
+- **Modelos / Tabelas Principais:** `user_github_pats` (`user_id` PK/FK, `token_encrypted`, `token_type`, `github_login`, `scopes`, `updated_at`; o atributo `token_enc` do modelo mapeia a coluna física `token_encrypted`), `users`.
 - **Arquivos de Referência no Código:** `backend/app/api/v1/github_pat.py`, `backend/app/services/github_pat.py`, `backend/app/schemas/github_pat.py`, `backend/app/models/github_pat.py`, `backend/app/core/crypto.py`, `backend/app/services/github_auth.py`, `frontend/src/components/tokens/GitHubPatSection.tsx`, `frontend/src/hooks/useGitHubPat.ts`, `frontend/src/pages/TokensPage.tsx`.
 - **Specs e ADRs Relacionados:** `docs/adr/449a84ee-D2-tabela-dedicada-user-github-pats-rota-se.md`, `docs/adr/449a84ee-D3-endpoint-unificado-de-donos-get-api-v1-g.md`.
