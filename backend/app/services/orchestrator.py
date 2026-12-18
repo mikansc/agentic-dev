@@ -132,6 +132,13 @@ COLUMN_ACTIONS: dict[str, list[str]] = {
 }
 
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
+# Card statuses with an active run or a pending dispatch: the manual run does not start over them.
+ACTIVE_RUN_CARD_STATUSES = (
+    CardStatus.RUNNING,
+    CardStatus.QUEUED,
+    CardStatus.WAITING_SLOT,
+    CardStatus.WAITING_CLONE,
+)
 # Card statuses of the project's queue: `queued` waits for a runner, `waiting_slot` for a free slot.
 QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 # Statuses of a card waiting to be dispatched, which keep `queued_at` and the restart's step (RF-03).
@@ -1343,21 +1350,22 @@ class Orchestrator:
         """Runs the whole chain of the card's current column as a manual action (RF-16, RF-19, D6).
 
         Unlike a retry, this is a new execution: its runs do not point to the ones they redo. It runs
-        regardless of the card's agentic flag, which is left as it is. Only an idle card in a column
-        with agents qualifies; the compare-and-set on `idle` keeps two clicks from dispatching twice.
+        regardless of the card's agentic flag, which is left as it is. Any non-archived card in a column
+        with agents qualifies while it has no active run (D10); the compare-and-set on the non-active
+        statuses keeps two clicks from dispatching twice (D11).
         """
         if card.type == CardType.EPIC:
             raise EpicCardAgentForbiddenError(card_chain.CARD_EPIC_FORBIDDEN)
         if card.is_archived:
             raise ConflictError("Archived cards cannot run agents")
-        if card.status != CardStatus.IDLE:
+        if card.status in ACTIVE_RUN_CARD_STATUSES:
             raise ConflictError(f"Cards with status '{card.status}' cannot run agents")
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
         if not steps:
             raise ConflictError("The card's column has no agents to run")
         claimed = await session.execute(
             update(TaskCard)
-            .where(TaskCard.id == card.id, TaskCard.status == CardStatus.IDLE)
+            .where(TaskCard.id == card.id, TaskCard.status.not_in(ACTIVE_RUN_CARD_STATUSES))
             .values(status=CardStatus.QUEUED)
             .execution_options(synchronize_session=False)
         )
