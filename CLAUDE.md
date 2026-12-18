@@ -5,6 +5,7 @@ Consulte e siga todas as diretrizes definidas em [AGENTS.md](./AGENTS.md):
 - Uso obrigatório do `graphify` para consultas de arquitetura e contexto do código.
 - Uso obrigatório do `rtk` para otimização e execução de comandos de terminal.
 - Design System em `frontend/`: reutilize obrigatoriamente `frontend/src/components/ui/` e os tokens de `frontend/src/styles/theme.ts` conforme [.agents/rules/frontend-design-system.md](./.agents/rules/frontend-design-system.md); é proibido criar `styled-components` redundantes ou usar valores CSS brutos (validado por `npm run lint`).
+- Testes em `frontend/`: siga [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md); testes de regressão exigem verificação negativa (falham sem a correção) e observam o estado/cache real quando a UI o mascara.
 
 <!-- rtk-instructions v2 -->
 # Command output
