@@ -246,7 +246,7 @@ serviços de clone, remoção e medição de tamanho não mantêm o inibidor.
 
 | Plataforma | Mecanismo | Observação |
 | --- | --- | --- |
-| macOS | `caffeinate -i -w <pid>` | impede o sleep por inatividade enquanto o runner estiver vivo |
+| macOS | `caffeinate -i -s -m -w <pid>` | impede sleep ocioso, de sistema e de disco enquanto o runner estiver vivo |
 | Linux | `systemd-inhibit --what=sleep:idle … tail --pid=<pid> -f /dev/null` | mantém a inibição enquanto o runner estiver vivo |
 | outras | sem inibição (`NoopSleepInhibitor`) | a máquina pode dormir; aviso único no log |
 
@@ -261,8 +261,10 @@ tentativa. Não há flag de CLI nem campo em `config.toml` para controlar esse c
 
 Limitações conhecidas:
 
-- **macOS:** o `caffeinate -i` evita o sleep por inatividade, mas com a tampa do MacBook fechada e sem
-  monitor externo o sistema dorme mesmo assim. Mantenha a tampa aberta ou use um monitor externo.
+- **macOS:** o `caffeinate -i -s -m` evita o sleep ocioso, de sistema e de disco, mas `-s` só vale na
+  energia da tomada: na bateria o Mac ainda pode suspender, e o runner registra um `WARNING` quando detecta
+  a bateria (`pmset -g batt`). Com a tampa do MacBook fechada e sem monitor externo o sistema dorme mesmo
+  assim; mantenha a tampa aberta ou use um monitor externo para jobs longos.
 - **Linux:** depende de `systemd` e do comando `systemd-inhibit` no `PATH`. Em distribuições ou contêineres
   sem systemd, cai no fallback sem inibição. O `systemd-inhibit` pode exigir autorização via polkit; sem
   permissão, o processo auxiliar sai, a inibição é desabilitada com aviso e a máquina pode dormir.

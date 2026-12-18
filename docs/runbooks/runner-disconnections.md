@@ -30,7 +30,7 @@ o sono só aparece se o runner também estiver offline — nesse caso, ao voltar
 | Hipótese | Evidência | Veredito |
 | --- | --- | --- |
 | Deploy/restart do backend | `deploy/README.md:113,117`; `recover_after_restart` marca `Server restarted during the job`; episódios simultâneos em máquinas diferentes | **Confirmada** para os casos com `Server restarted during the job` |
-| Sono da máquina (macOS) | `caffeinate -i` impede o sono ocioso, mas **não** impede fechar a tampa (`runner/agentic_runner/sleep_inhibitor.py`); após acordar o socket costuma voltar com código 1006 | Provável em quedas isoladas com o Mac na bateria ou com a tampa fechada |
+| Sono da máquina (macOS) | `caffeinate -i -s -m` impede o sono ocioso/de sistema/de disco, mas `-s` **não** vale na bateria e nada impede fechar a tampa (`runner/agentic_runner/sleep_inhibitor.py`); após acordar o socket costuma voltar com código 1006 | Provável em quedas isoladas com o Mac na bateria ou com a tampa fechada |
 | Rede instável / Wi-Fi | queda isolada com código 1006 e reconexão em segundos, sem reinício do backend | Possível, mas de curta duração |
 | Timeout de heartbeat (backend) | heartbeat a cada `heartbeat_timeout/3` (10 s) e corte após 30 s sem mensagem (`backend/app/core/config.py:41-42`); só ocorre se a máquina ficar > 30 s sem enviar nada | Improvável isoladamente; é consequência de sono/rede |
 | Limite de recursos da máquina | jobs paralelos acima de `max_parallel` ou agente travado | Descartada como causa da desconexão: o job continua localmente e só o socket cai |

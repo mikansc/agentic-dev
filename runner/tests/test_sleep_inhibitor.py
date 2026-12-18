@@ -4,6 +4,7 @@ import logging
 import os
 import signal
 import subprocess
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, call
 
@@ -18,6 +19,20 @@ from agentic_runner.sleep_inhibitor import (
 )
 
 PID = 4321
+AC_POWER = "Now drawing from 'AC Power'\n"
+BATTERY_POWER = "Now drawing from 'Battery Power'\n"
+
+
+@pytest.fixture(autouse=True)
+def _pmset_on_ac_power(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`MacOSSleepInhibitor.acquire` asks pmset about the power source: tests never spawn the real one."""
+    monkeypatch.setattr(sleep_inhibitor.subprocess, "run", Mock(return_value=SimpleNamespace(stdout=AC_POWER)))
+
+
+def patch_pmset(monkeypatch: pytest.MonkeyPatch, stdout: str) -> Mock:
+    run = Mock(return_value=SimpleNamespace(stdout=stdout))
+    monkeypatch.setattr(sleep_inhibitor.subprocess, "run", run)
+    return run
 
 
 class FakeProcess:
@@ -77,8 +92,52 @@ def test_macos_acquire_spawns_caffeinate_bound_to_the_runner_pid(monkeypatch: py
 
     MacOSSleepInhibitor().acquire()
 
-    assert popen.call_args.args[0] == ["caffeinate", "-i", "-w", str(os.getpid())]
+    assert popen.call_args.args[0] == ["caffeinate", "-i", "-s", "-m", "-w", str(os.getpid())]
     assert_detached_from_stdio(popen)
+
+
+def test_macos_warns_once_when_the_machine_is_on_battery(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    patch_popen(monkeypatch, FakeProcess())
+    patch_pmset(monkeypatch, BATTERY_POWER)
+    caplog.set_level(logging.WARNING)
+    inhibitor = MacOSSleepInhibitor()
+
+    inhibitor.acquire()
+    inhibitor.acquire()
+
+    battery = [record for record in warnings(caplog) if "battery" in record.getMessage()]
+    assert len(battery) == 1
+
+
+def test_macos_does_not_warn_on_ac_power(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    patch_popen(monkeypatch, FakeProcess())
+    patch_pmset(monkeypatch, AC_POWER)
+    caplog.set_level(logging.WARNING)
+
+    MacOSSleepInhibitor().acquire()
+
+    assert not [record for record in warnings(caplog) if "battery" in record.getMessage()]
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError("pmset"), subprocess.TimeoutExpired("pmset", 2.0)])
+def test_macos_tolerates_pmset_failing(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    patch_popen(monkeypatch, FakeProcess())
+    run = Mock(side_effect=error)
+    monkeypatch.setattr(sleep_inhibitor.subprocess, "run", run)
+    caplog.set_level(logging.WARNING)
+
+    MacOSSleepInhibitor().acquire()
+
+    # A missing/slow pmset only means the power source is unknown: the inhibitor still starts.
+    assert not [record for record in warnings(caplog) if "battery" in record.getMessage()]
 
 
 def test_linux_acquire_spawns_systemd_inhibit_following_the_runner_pid(monkeypatch: pytest.MonkeyPatch) -> None:
