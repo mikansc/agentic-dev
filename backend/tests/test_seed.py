@@ -109,6 +109,15 @@ def emails() -> list[str]:
         ("postgresql+asyncpg://u:p@/db?host=localhost", False),
         ("postgresql+asyncpg://u:p@/db?hostaddr=10.0.0.5", False),
         ("postgresql+asyncpg://u:p@/db?host=/var/run/postgresql&hostaddr=10.0.0.5", False),
+        # Override na query prevalece sobre um host local no netloc (asyncpg).
+        ("postgresql+asyncpg://u:p@localhost/db?host=db.example.com", False),
+        ("postgresql+asyncpg://u:p@127.0.0.1/db?host=db.example.com", False),
+        ("postgresql+asyncpg://u:p@localhost/db?host=/var/run/postgresql", True),
+        # `dsn`/`service`/`servicefile` redirecionam a conexão para outro alvo.
+        ("postgresql+asyncpg:///db?dsn=postgresql://u:p@db.example.com/db", False),
+        ("postgresql+asyncpg://u:p@localhost/db?dsn=postgresql://u:p@db.example.com/db", False),
+        ("postgresql+asyncpg:///db?service=producao", False),
+        ("postgresql+asyncpg:///db?servicefile=/etc/pg_service.conf", False),
         # O parser da conexão trata o trecho após o `@` como host; a senha não pode
         # esconder um host remoto atrás de um `localhost` no usuário.
         ("postgresql://localhost:5432/db@evil.example.com/prod", False),
