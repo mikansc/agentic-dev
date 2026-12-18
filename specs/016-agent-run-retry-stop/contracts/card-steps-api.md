@@ -24,25 +24,39 @@ Visão da cadeia da coluna atual do card com status e ações permitidas por pas
       "step_index": 0, "agent_id": "a1", "agent": {"name": "Planner", "model": null, "skills": [], "can_write": false},
       "agent_version": 3, "chain_previous": false,
       "latest_run": {"id": "…", "job_id": "j1", "status": "success", "…": "…"},
-      "status": "success", "can_restart": true, "can_stop": false, "restart_blocked_reason": null
+      "status": "success", "can_restart": true, "can_stop": false,
+      "can_run": false, "restart_blocked_reason": null, "run_blocked_reason": "step_not_runnable"
     },
     {
       "step_index": 1, "agent_id": "a2", "agent": {"name": "Coder", "…": "…"},
       "agent_version": 5, "chain_previous": true,
       "latest_run": {"id": "…", "job_id": "j1", "status": "failed", "…": "…"},
-      "status": "failed", "can_restart": true, "can_stop": false, "restart_blocked_reason": null
+      "status": "failed", "can_restart": true, "can_stop": false,
+      "can_run": false, "restart_blocked_reason": null, "run_blocked_reason": "step_not_runnable"
     },
     {
       "step_index": 2, "agent_id": "a3", "agent": {"name": "Reviewer", "…": "…"},
       "agent_version": 1, "chain_previous": true,
       "latest_run": {"id": "…", "job_id": "j1", "status": "skipped", "…": "…"},
-      "status": "skipped", "can_restart": false, "can_stop": false, "restart_blocked_reason": "previous_step_not_done"
+      "status": "skipped", "can_restart": false, "can_stop": false,
+      "can_run": true, "restart_blocked_reason": "previous_step_not_done", "run_blocked_reason": null
     }
   ]
 }
 ```
 
-Coluna sem agentes → `steps: []`. Card arquivado → todos os passos com `can_restart = false`, `can_stop = false`.
+Coluna sem agentes → `steps: []`. Card arquivado (não Épico) → todos os passos com `can_restart = false`,
+`can_stop = false`, `can_run = false` e `run_blocked_reason = "card_not_restartable"`. Card arquivado do tipo Épico
+segue a precedência abaixo: `can_restart = false`, `can_stop = false`, `can_run = false` e
+`restart_blocked_reason = run_blocked_reason = "epic_card_agent_forbidden"`.
+
+`can_restart`/`restart_blocked_reason` seguem as regras de reinício da feature 016. `can_run`/`run_blocked_reason`
+expressam a elegibilidade de executar apenas o passo (Play), pela mesma regra usada na validação do `POST .../run`:
+o bloqueio do card vem antes do bloqueio do passo; a precedência do card é Épico
+(`epic_card_agent_forbidden`) → arquivado (`card_not_restartable`) → status ativo `running`, `queued`,
+`waiting_slot` ou `waiting_clone` (`card_busy`). Passos `not_run`, `skipped` ou `cancelled` podem rodar
+(`can_run = true`, independentemente dos passos anteriores); `success`, `failed`, `running` ou `pending` retornam
+`step_not_runnable`.
 
 **404** `not_found`: card inexistente.
 

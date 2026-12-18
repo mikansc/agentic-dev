@@ -9,7 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import TaskCard
 from app.services import card_chain
-from tests.conftest import add_card_run, chain_card, make_chain, make_project, run_db, set_column_pipelines
+from app.services.errors import DomainError
+from tests.conftest import (
+    add_card_run,
+    chain_card,
+    make_chain,
+    make_project,
+    run_db,
+    set_card,
+    set_column_pipelines,
+)
 
 API = "/api/v1"
 
@@ -181,3 +190,117 @@ def test_epic_card_chain_exposes_can_restart_false(client: TestClient) -> None:
     for step in chain["steps"]:
         assert step["can_restart"] is False
         assert step["restart_blocked_reason"] == "epic_card_agent_forbidden"
+        assert step["can_run"] is False
+        assert step["run_blocked_reason"] == "epic_card_agent_forbidden"
+
+
+def _run_summary(chain: dict[str, Any]) -> list[tuple[str, bool, str | None]]:
+    return [(s["status"], s["can_run"], s["run_blocked_reason"]) for s in chain["steps"]]
+
+
+@pytest.mark.parametrize("step_status", [None, "skipped", "cancelled"])
+def test_idle_card_can_run_unrun_steps(client: TestClient, step_status: str | None) -> None:
+    project_id = make_project(client)["id"]
+    agents = make_chain(client, project_id, ("Solo",))
+    card = chain_card(client, project_id, "idle")
+    if step_status is not None:
+        add_card_run(card, 0, agents[0]["id"], step_status)
+    step = _chain(client, card["id"])["steps"][0]
+    assert (step["status"], step["can_run"], step["run_blocked_reason"]) == (
+        step_status or "not_run",
+        True,
+        None,
+    )
+    # RNF-03: the restart rule is untouched (idle cards still cannot restart).
+    assert (step["can_restart"], step["restart_blocked_reason"]) == (False, "card_not_restartable")
+
+
+@pytest.mark.parametrize("step_status", ["pending", "running", "success", "failed"])
+def test_step_that_already_ran_cannot_run_again(client: TestClient, step_status: str) -> None:
+    project_id = make_project(client)["id"]
+    agents = make_chain(client, project_id, ("Solo",))
+    card = chain_card(client, project_id, "idle")
+    add_card_run(card, 0, agents[0]["id"], step_status)
+    assert _run_summary(_chain(client, card["id"])) == [(step_status, False, "step_not_runnable")]
+
+
+@pytest.mark.parametrize("card_status", ["running", "queued", "waiting_slot", "waiting_clone"])
+def test_active_card_reports_card_busy_for_run(client: TestClient, card_status: str) -> None:
+    project_id = make_project(client)["id"]
+    agents = make_chain(client, project_id, ("Solo",))
+    card = chain_card(client, project_id, card_status)
+    # The card blocker precedes the step blocker.
+    add_card_run(card, 0, agents[0]["id"], "success")
+    step = _chain(client, card["id"])["steps"][0]
+    assert (step["can_run"], step["run_blocked_reason"]) == (False, "card_busy")
+
+
+def test_archived_card_cannot_run(client: TestClient) -> None:
+    project_id = make_project(client)["id"]
+    make_chain(client, project_id, ("Solo",))
+    card = chain_card(client, project_id, "idle", is_archived=True)
+    step = _chain(client, card["id"])["steps"][0]
+    assert (step["can_run"], step["run_blocked_reason"]) == (False, "card_not_restartable")
+    assert (step["can_restart"], step["restart_blocked_reason"]) == (False, "card_not_restartable")
+
+
+def test_run_ignores_the_previous_steps(client: TestClient) -> None:
+    project_id = make_project(client)["id"]
+    agents = make_chain(client, project_id, NAMES[3])
+    card = chain_card(client, project_id, "idle")
+    add_card_run(card, 0, agents[0]["id"], "failed")
+    add_card_run(card, 2, agents[2]["id"], "cancelled")
+    assert _run_summary(_chain(client, card["id"])) == [
+        ("failed", False, "step_not_runnable"),
+        ("not_run", True, None),
+        ("cancelled", True, None),
+    ]
+
+
+def _validate_run(card_id: str, step_index: int, agent_id: str) -> str:
+    async def work(session: AsyncSession) -> str:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        try:
+            step = await card_chain.validate_run_step(session, card, step_index, uuid.UUID(agent_id))
+        except DomainError as exc:
+            return exc.code
+        return str(step.agent_id)
+
+    return run_db(work)
+
+
+@pytest.mark.parametrize(
+    ("card_status", "card_type", "is_archived", "expected"),
+    [
+        ("failed", "epic", True, "epic_card_agent_forbidden"),
+        ("failed", "task", True, "card_not_restartable"),
+        ("running", "task", False, "card_busy"),
+        ("queued", "task", False, "card_busy"),
+        ("waiting_slot", "task", False, "card_busy"),
+        ("waiting_clone", "task", False, "card_busy"),
+    ],
+)
+def test_validate_run_step_card_blockers_come_before_the_step(
+    client: TestClient, card_status: str, card_type: str, is_archived: bool, expected: str
+) -> None:
+    project_id = make_project(client)["id"]
+    make_chain(client, project_id, ("Solo",))
+    card = chain_card(client, project_id, card_status, is_archived=is_archived)
+    if card_type == "epic":
+        set_card(card["id"], type="epic")
+    # Out-of-range step and wrong agent: the card blocker must still win.
+    assert _validate_run(card["id"], 99, str(uuid.uuid4())) == expected
+
+
+def test_validate_run_step_checks_the_chain_before_the_step(client: TestClient) -> None:
+    project_id = make_project(client)["id"]
+    agents = make_chain(client, project_id, ("Planner", "Coder"))
+    card = chain_card(client, project_id, "idle")
+    add_card_run(card, 0, agents[0]["id"], "success")
+    assert _validate_run(card["id"], 99, agents[0]["id"]) == "chain_changed"
+    assert _validate_run(card["id"], 0, agents[1]["id"]) == "chain_changed"
+    # The expected agent is at the step, so the step blocker applies.
+    assert _validate_run(card["id"], 0, agents[0]["id"]) == "step_not_runnable"
+    # A runnable step returns the resolved step.
+    assert _validate_run(card["id"], 1, agents[1]["id"]) == agents[1]["id"]
