@@ -310,13 +310,16 @@ def test_expiring_a_lost_job_already_adopted_by_the_live_session_keeps_the_card(
     get_settings().runner_reconnect_grace_seconds = 0.05
     old = _connection(owner, project, runner_id=runner_id)
     _lose(client, old, job_id, card)
-    time.sleep(0.1)
     # The live session already owns the job (a reconnect racing the expiry), even if not yet active.
     new = _connection(owner, project, runner_id=runner_id, claimed_jobs=[job_id])
     new.active_jobs[job_id] = ActiveJob(
         JobKind.CARD, uuid.UUID(card["id"]), project_id=uuid.UUID(card["project_id"])
     )
+    # Register the live session while the grace is still open so a heartbeat tick expiring the record
+    # after the deadline also finds the live claimer; the manual expiry below covers whichever caller
+    # (the monitor or this test) reaches the record first (R15).
     assert run_in_app(client, lambda _session: orchestrator.connections.add_runner(new)) is None
+    time.sleep(0.1)
 
     run_in_app(client, lambda _session: orchestrator.expire_lost_jobs(runner_id))
 
