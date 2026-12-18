@@ -116,7 +116,8 @@ permissões) e `AGENTIC_RUNNER_DATA_DIR` (pasta das worktrees, padrão: a pasta 
 uv run agentic-runner status
 ```
 
-Rodando: mostra PID, conexão (`conectando`, `online`, `reconectando`), último heartbeat, pasta raiz,
+Rodando: mostra PID, conexão (`conectando`, `online`, `reconectando`), último heartbeat, quantidade de
+desconexões e a última (horário, código/motivo de fechamento e jobs ativos interrompidos), pasta raiz,
 jobs ativos e o limite da máquina, servidor, prefixo do token e o caminho do log; sai com código 0.
 
 Parado (nunca iniciado, ou o processo morreu): mostra `parado`, o caminho do log e as últimas linhas de
@@ -175,7 +176,7 @@ Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` 
 | --- | --- |
 | `config.toml` | URL, token, pasta raiz e nome (permissão 600) |
 | `runner.pid` | PID do runner; o `flock` nele marca a instância viva |
-| `state.json` | PID, início, versão, conexão, último heartbeat, pasta raiz, jobs ativos (com a lista que o `stop` mostra), limite e modo de parada |
+| `state.json` | PID, início, versão, conexão, último heartbeat, pasta raiz, jobs ativos (com a lista que o `stop` mostra), limite, modo de parada, contagem de desconexões (`disconnects`) e a última queda (`last_disconnect`: horário, motivo, código/motivo de fechamento e jobs ativos) |
 | `runner.log` | log com data e hora, rotacionado a cada 5 MB (3 arquivos antigos); o token aparece só pelo prefixo |
 | `worktrees/` | worktrees dos jobs e do Discover |
 | `clones/` | marcadores JSON dos clones em andamento; ao iniciar, o runner remove só as pastas temporárias que esses marcadores apontam |

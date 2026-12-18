@@ -450,6 +450,37 @@ class FakeDaemon:
 JOB = {"job_id": "job-1", "kind": "card", "label": "card Login (coluna Doing)", "started_at": "2026-11-12T10:00:00+00:00"}
 
 
+def test_status_shows_the_disconnects_and_the_last_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeDaemon(monkeypatch, [])
+    fake.state.update(
+        {
+            "connection": "reconnecting",
+            "disconnects": 2,
+            "last_disconnect": {
+                "at": "2026-12-18T10:00:00+00:00",
+                "reason": "ConnectionClosedError",
+                "close_code": 1006,
+                "close_reason": "Server restarting",
+                "active_jobs": ["job-1"],
+            },
+        }
+    )
+    result = CliRunner().invoke(app, ["status", "--home", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "Desconexões: 2" in result.output
+    assert "2026-12-18T10:00:00+00:00" in result.output
+    assert "código 1006" in result.output and "Server restarting" in result.output
+    assert "motivo ConnectionClosedError" in result.output
+    assert "job-1" in result.output
+
+
+def test_status_shows_zero_disconnects_before_any_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeDaemon(monkeypatch, [])
+    result = CliRunner().invoke(app, ["status", "--home", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "Desconexões: 0" in result.output
+
+
 @pytest.mark.parametrize(("answers", "cancel"), [("e\n", False), ("x\nc\n", True)])
 def test_stop_asks_whether_to_wait_or_cancel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str, cancel: bool

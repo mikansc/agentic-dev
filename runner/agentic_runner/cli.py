@@ -204,7 +204,7 @@ def _start(home: Path, *, verbose: bool) -> None:
 
 @app.command()
 def status(home: HomeOption = None) -> None:
-    """Mostra se o runner está rodando, a conexão, a pasta raiz, os jobs ativos e o log. Parado: código 3."""
+    """Mostra se o runner está rodando, a conexão, as desconexões, a pasta raiz, os jobs ativos e o log. Parado: código 3."""
     home = _home(home)
     if not daemon.SUPPORTED:
         console.print("O runner em segundo plano não é suportado no Windows.")
@@ -224,6 +224,26 @@ def status(home: HomeOption = None) -> None:
     console.print(f"Runner: [green]rodando[/] (PID {found.pid})")
     console.print(f"Conexão: {CONNECTION_LABELS.get(connection, connection)}")
     console.print(f"Último heartbeat: {state.get('last_heartbeat') or 'nenhum ainda'}")
+    disconnects = state.get("disconnects", 0)
+    last = state.get("last_disconnect")
+    if isinstance(last, dict) and last:
+        details: list[str] = []
+        if last.get("at"):
+            details.append(f"em {last['at']}")
+        if last.get("close_code") is not None:
+            close = str(last["close_code"])
+            if last.get("close_reason"):
+                close += f" {last['close_reason']}"
+            details.append(f"código {close}")
+        if last.get("reason"):
+            details.append(f"motivo {last['reason']}")
+        jobs = last.get("active_jobs")
+        if isinstance(jobs, list) and jobs:
+            details.append(f"jobs {', '.join(str(job) for job in jobs)}")
+        suffix = f" (última {' · '.join(details)})" if details else ""
+        console.print(f"Desconexões: {disconnects}{suffix}", markup=False, highlight=False)
+    else:
+        console.print(f"Desconexões: {disconnects}")
     console.print(f"Pasta raiz: {state.get('root_dir') or (current.root_dir if current else '?')}")
     console.print(f"Jobs ativos: {state.get('active_jobs', 0)} de {state.get('max_parallel', 1)}")
     if state.get("started_at"):
