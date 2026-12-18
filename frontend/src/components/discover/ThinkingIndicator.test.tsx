@@ -1,7 +1,8 @@
 import { screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverLogStore } from '../../hooks/useDiscoverLog';
-import { makeIdeaTurn, renderWithProviders } from '../../test/utils';
+import { renderWithProviders } from '../../test/utils';
+import { makeIdeaTurn } from '../../test/factories';
 import { ThinkingIndicator } from './ThinkingIndicator';
 
 const render = (turn = makeIdeaTurn()) =>
