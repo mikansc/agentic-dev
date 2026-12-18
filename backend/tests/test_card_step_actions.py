@@ -684,13 +684,13 @@ def test_clone_missing_returns_the_play_to_the_clone_wait_with_the_mark(client: 
             }
         )
         sync_runner(runner)
-    chain = client.get(f"{API}/cards/{card['id']}/chain").json()
-    assert (chain["card_status"], chain["isolated_step_index"], chain["resume_step_index"]) == (
-        "waiting_clone",
-        1,
-        None,
-    )
-    assert _card(client, card["id"])["status"] == "waiting_clone"
+        chain = client.get(f"{API}/cards/{card['id']}/chain").json()
+        assert (chain["card_status"], chain["isolated_step_index"], chain["resume_step_index"]) == (
+            "waiting_clone",
+            1,
+            None,
+        )
+        assert _card(client, card["id"])["status"] == "waiting_clone"
 
 
 def test_queued_play_fails_with_chain_changed_when_the_agent_changes(client: TestClient) -> None:
