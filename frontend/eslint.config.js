@@ -41,6 +41,7 @@ export default [
       'design-system/no-redundant-styled': 'error',
       'design-system/no-static-inline-style': 'error',
       'design-system/no-raw-css-tokens': 'error',
+      'design-system/no-raw-aria-selection-role': 'error',
 
       // Gate de imports legados (RF-02).
       'no-restricted-imports': [
@@ -92,12 +93,14 @@ export default [
       'design-system/no-ui-name-collision': 'off',
       'design-system/no-disallowed-css-effects': 'off',
       'design-system/no-redundant-styled': 'off',
+      'design-system/no-raw-aria-selection-role': 'off',
     },
   },
   {
     files: ['**/*.test.*'],
     rules: {
       'design-system/no-redundant-styled': 'off',
+      'design-system/no-raw-aria-selection-role': 'off',
     },
   },
   {
