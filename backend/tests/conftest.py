@@ -25,7 +25,6 @@ import app.models  # noqa: F401
 from app.core.config import get_settings
 from app.core.database import Base, db
 from app.core.security import generate_session_token, hash_token
-from app.main import create_app
 from app.models import User, UserRole, UserSession, UserStatus
 from app.models.mixins import utcnow
 from app.schemas.personal_token import PersonalTokenCreate
@@ -40,23 +39,46 @@ ADMIN_LOGIN = "admin"
 # Every browser request of the app carries its own origin; cookie writes without it are refused (FR-017).
 ORIGIN = {"Origin": PUBLIC_URL}
 
+# Workers of `-n auto` (pyproject.toml). Each one is a whole app process (~450 MB with LiteLLM and the MCP SDK): one
+# per core left a machine swapping with a few runs at once, and past 4 the suite got no faster, only costlier.
+MAX_AUTO_WORKERS = 4
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
+    """xdist's count of cores for `-n auto`, up to MAX_AUTO_WORKERS; PYTEST_XDIST_AUTO_NUM_WORKERS or `-n N` still
+    set any number."""
+    if os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
+        return None  # xdist's own hook reads it
+    from xdist.plugin import pytest_xdist_auto_num_workers as xdist_auto_num_workers
+
+    return min(MAX_AUTO_WORKERS, xdist_auto_num_workers(config))
+
+
 _SCHEMA_TEMPLATE_BYTES: bytes | None = None
 _ALEMBIC_DB_CACHE: dict[str, bytes] = {}
+
+_SQLITE_TEST_PRAGMAS = """
+PRAGMA synchronous = OFF;
+PRAGMA temp_store = MEMORY;
+PRAGMA cache_size = -64000;
+PRAGMA busy_timeout = 5000;
+PRAGMA journal_mode = MEMORY;
+"""
 
 
 @event.listens_for(Engine, "connect")
 def _configure_sqlite_for_tests(dbapi_connection: Any, _connection_record: Any) -> None:
-    """Trade durability for speed in ephemeral per-test SQLite databases."""
-    if type(dbapi_connection).__module__.startswith(("sqlite3", "sqlalchemy.dialects.sqlite")):
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("PRAGMA synchronous = OFF")
-            cursor.execute("PRAGMA temp_store = MEMORY")
-            cursor.execute("PRAGMA cache_size = -64000")
-            cursor.execute("PRAGMA busy_timeout = 5000")
-            cursor.execute("PRAGMA journal_mode = MEMORY")
-        finally:
-            cursor.close()
+    """Trade durability for speed in ephemeral per-test SQLite databases.
+
+    As one script: on aiosqlite each statement is a round trip to the connection's thread, and with NullPool
+    every session opens a new connection.
+    """
+    module = type(dbapi_connection).__module__
+    if module.startswith("sqlalchemy.dialects.sqlite"):  # aiosqlite, adapted by SQLAlchemy
+        dbapi_connection.run_async(lambda connection: connection.executescript(_SQLITE_TEST_PRAGMAS))
+    elif module.startswith("sqlite3"):
+        dbapi_connection.executescript(_SQLITE_TEST_PRAGMAS)
 
 
 def _get_schema_template_bytes() -> bytes:
@@ -105,10 +127,17 @@ def _cached_alembic_upgrade(config: AlembicConfig, revision: str, sql: bool = Fa
 alembic_command.upgrade = _cached_alembic_upgrade
 
 
+@pytest.fixture(scope="session")
+def sqlite_database_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The SQLite file of every test of the worker: `reset_database` puts a new file at this path for each test,
+    so one engine, with the SQL it already compiled, serves all of them."""
+    return tmp_path_factory.mktemp("database") / "test.db"
+
+
 @pytest.fixture
-def database_url(tmp_path: Path) -> str:
+def database_url(sqlite_database_path: Path) -> str:
     # Set AGENTIC_TEST_DATABASE_URL (e.g. postgresql+asyncpg://.../agentic_test) to run against PostgreSQL.
-    return os.environ.get("AGENTIC_TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+    return os.environ.get("AGENTIC_TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{sqlite_database_path}"
 
 
 async def _stop_without_waiting(self: AsyncAdapt_aiosqlite_connection) -> None:
@@ -124,14 +153,30 @@ async def _stop_without_waiting(self: AsyncAdapt_aiosqlite_connection) -> None:
 AsyncAdapt_aiosqlite_connection._terminate_graceful_close = _stop_without_waiting  # type: ignore[method-assign]
 
 
+def _use_engine(database_url: str) -> None:
+    """Points the app at `database_url`, keeping the engine while the URL stays the same.
+
+    SQLAlchemy caches compiled SQL per engine; an engine per test compiled every statement of every test again,
+    about half the cost of a typical test. The worker's tests share the engine, so a test that attaches listeners
+    to it removes them before it ends.
+    """
+    if db.engine is None or db.engine.url.render_as_string(hide_password=False) != database_url:
+        # NullPool: the schema is created on a different event loop than the one TestClient runs the app on,
+        # and a pooled connection would outlive the file it was opened on.
+        db.configure(database_url, poolclass=NullPool)
+
+
 def reset_database(database_url: str) -> None:
-    # NullPool: the schema is created on a different event loop than the one TestClient runs the app on.
     db_path = _sqlite_file_path(database_url)
     if db_path is not None and database_url.startswith("sqlite+aiosqlite:///"):
-        db_path.write_bytes(_get_schema_template_bytes())
-        db.configure(database_url, poolclass=NullPool)
+        # A new file at the path rather than new contents in the old one: a connection a previous test left open
+        # keeps the file it was opened on, as when each test had a path of its own.
+        fresh = db_path.with_name(f"{db_path.name}.fresh")
+        fresh.write_bytes(_get_schema_template_bytes())
+        os.replace(fresh, db_path)
+        _use_engine(database_url)
     else:
-        db.configure(database_url, poolclass=NullPool)
+        _use_engine(database_url)
 
         async def create_schema() -> None:
             assert db.engine is not None
@@ -145,6 +190,24 @@ def reset_database(database_url: str) -> None:
     from app.services.orchestrator import orchestrator
 
     orchestrator._slot_locks.clear()
+
+
+async def _app_tasks() -> set[asyncio.Task[Any]]:
+    """The tasks running on the app's event loop, but the caller's."""
+    return asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def _finish_background_work(running: set[asyncio.Task[Any]]) -> None:
+    """Waits for the tasks the app started besides `running`: the work it shields from a cancelled handler (a
+    runner's disconnect, a finished job).
+
+    Closing a test socket cancels its handler, and that work goes on in the background; still running when the
+    test's event loop closes, it is cancelled with a query in flight, and the driver's thread fails to hand back
+    the result ("Event loop is closed").
+    """
+    pending = await _app_tasks() - running
+    if pending:
+        await asyncio.wait(pending, timeout=5)
 
 
 @pytest.fixture
@@ -203,9 +266,16 @@ def client(database_url: str) -> Iterator[TestClient]:
             return await sessions.create(session, admin.id, "pytest")
 
         cookie = run_db(seed_admin_session)
+    # Imported here, not with the module: xdist's controller loads this conftest but runs no test, and the app
+    # (LiteLLM, the MCP SDK) is about 300 MB of memory per process.
+    from app.main import create_app
+
     with TestClient(create_app()) as test_client:
         sign_in(test_client, cookie)
+        assert test_client.portal is not None
+        lifespan_tasks = test_client.portal.call(_app_tasks)
         yield test_client
+        test_client.portal.call(_finish_background_work, lifespan_tasks)
     settings.heartbeat_timeout_seconds, settings.heartbeat_check_interval_seconds = original
 
 
@@ -262,10 +332,23 @@ def set_machine_limit(max_parallel: int) -> None:
         conn.max_parallel = max_parallel
 
 
+def other_client(client: TestClient, **options: Any) -> TestClient:
+    """Another browser of `client`'s app (no cookies of its own; `options` as for TestClient), served on the app's
+    event loop, as one server serves every browser.
+
+    On its own, a client not entered with `with` runs each request and socket on an event loop of its own that
+    closes as the call returns, cutting short the work the app shields from a cancelled handler (a runner's
+    disconnect); on the app's loop that work ends before the test does (`_finish_background_work`).
+    """
+    other = TestClient(client.app, **options)
+    other.portal = client.portal
+    return other
+
+
 @pytest.fixture
 def anonymous_client(client: TestClient) -> TestClient:
     """Same app and database as `client`, without any credential."""
-    return TestClient(client.app)
+    return other_client(client)
 
 
 @pytest.fixture
@@ -274,7 +357,7 @@ def login_as(client: TestClient) -> Callable[..., tuple[TestClient, User]]:
 
     def factory(role: str = "member", **fields: Any) -> tuple[TestClient, User]:
         user = make_user(role=role, **fields)
-        other = TestClient(client.app)
+        other = other_client(client)
         sign_in(other, make_session(user.id))
         return other, user
 
@@ -686,17 +769,22 @@ def machine_online(client: TestClient, token: str, name: str = "dev-laptop", *, 
 
 @contextlib.contextmanager
 def running_card(client: TestClient) -> Iterator[tuple[dict[str, Any], dict[str, Any], Any]]:
-    """A card dispatched to a connected runner; the socket is closed on exit so the API reflects the flush.
+    """A card dispatched to a connected runner; on exit the socket is closed and the app has handled the runner's
+    disconnect, which flushes the logs, so the API reflects the flush.
 
     Shared by the log tests instead of one copy per module (review of PR #359)."""
     project = make_project(client)
     put_inline_pipeline(client, project["id"], columns={"doing": {"agents": [AGENT]}})
     epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
     card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
+    assert client.portal is not None
+    running = client.portal.call(_app_tasks)
     with client.websocket_connect("/ws/runners") as runner:
         register_runner(runner, project["runner_token"])
         client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
         yield project, card, runner
+    # Closing the socket cancels its handler: the disconnect it shields goes on in the background.
+    client.portal.call(_finish_background_work, running)
 
 
 def sync_runner(ws: Any) -> list[dict[str, Any]]:

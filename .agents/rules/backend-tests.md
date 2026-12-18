@@ -1,0 +1,50 @@
+---
+trigger: always_on
+description: Convenções dos testes de backend (pytest) para manter a suíte rápida, leve e determinística.
+---
+
+# Testes de backend (`backend/`)
+
+Aplicam-se a todo arquivo `test_*.py` e ao `conftest.py` em `backend/tests/`. O que está marcado com **(gate)** é
+verificado por `backend/tests/test_conventions.py`: quebrar essas regras não faz falhar o teste que as quebrou, e sim
+outros testes do mesmo worker, de forma intermitente.
+
+## Banco de dados
+- Cada worker do xdist usa um único engine do SQLAlchemy, que reaproveita o SQL já compilado, e cada teste recebe um
+  arquivo SQLite novo no mesmo caminho. Prepare o banco com a fixture `client` ou com `reset_database(database_url)`.
+- **(gate)** Não chame `db.configure` num teste: um engine novo descarta o SQL compilado e não isola nada a mais.
+- **(gate)** Listener anexado a `db.engine` DEVE ser removido no fim do teste, com `event.remove` num `finally` ou numa
+  fixture (ex.: `foreign_keys` em `test_discover_api.py`): o engine serve os próximos testes do worker.
+- Para preparar ou ler estado que a API não alcança, use `run_db`; quando o trabalho falar com sockets conectados
+  (dispatch para um runner, broadcast para navegadores), use `run_in_app`.
+
+## Clientes e event loop
+- **(gate)** Outro usuário ou outro navegador: `login_as(...)`, `anonymous_client` ou `other_client(client)`. Não crie
+  `TestClient(client.app)`: fora de um `with`, cada request e socket desse cliente roda num event loop descartável,
+  que fecha cortando o trabalho do app no meio ("Event loop is closed").
+- Prefira a fixture `client` a um app próprio. Use `TestClient(create_app())` só quando o teste precisar de outras
+  settings ou de um restart do servidor (cada lifespan custa ~12 ms).
+
+## Trabalho em segundo plano
+- Fechar o socket de um runner cancela o handler, mas o disconnect (runner offline, jobs liberados, flush dos logs)
+  continua em segundo plano. Para observar o efeito, use um helper que espera por ele (`running_card`) ou `wait_for`
+  sobre o estado esperado; não leia o estado logo depois de fechar o socket contando com o efeito.
+- Não use `time.sleep` para esperar o app: sincronize as mensagens do runner com `sync_runner` (ida e volta de
+  HEARTBEAT) e o estado produzido em segundo plano com `wait_for`.
+
+## Paralelismo e medição
+- O `-n auto` sobe no máximo `MAX_AUTO_WORKERS` (4) workers, de propósito: cada worker é um processo do app com
+  ~600 MB, e a máquina de desenvolvimento roda várias suítes ao mesmo tempo. Para mais workers numa execução local,
+  use `PYTEST_XDIST_AUTO_NUM_WORKERS=N`; não aumente o limite nem troque o `addopts` do `pyproject.toml`.
+- Mudanças que alteram o custo da suíte (fixtures do `conftest.py`, paralelismo, configuração do pytest) DEVEM ser
+  medidas antes e depois na suíte completa, com CPU (user + sys) e memória (footprint: residente + comprimida, coluna
+  MEM do `top`), não só tempo de parede; os números vão no PR.
+
+## Regressão
+- **Verificação negativa:** todo teste adicionado ou alterado para travar uma correção de bug DEVE ser validado
+  removendo-se localmente a correção e confirmando que o teste falha; registre a verificação no PR.
+
+## Budget
+- Referência (Apple M2, 4 workers): suíte completa em ~70 s; por teste, setup ~12 ms e corpo ~110 ms em média.
+- Nenhum teste deve passar de ~1 s sem justificativa. Hoje passam disso só os de migração (alembic upgrade/downgrade)
+  e um de concorrência real (`test_concurrent_first_reads_create_the_row_once`, 8 criações de projeto em paralelo).

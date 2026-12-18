@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import GitHubAuthorization, User, UserGitHubPat, UserSession
 from app.models.mixins import utcnow
-from tests.conftest import bearer, get_user, issue, make_session, make_user, run_db, sign_in
+from tests.conftest import bearer, get_user, issue, make_session, make_user, other_client, run_db, sign_in
 
 Login = Callable[..., tuple[TestClient, User]]
 
@@ -175,7 +175,7 @@ def test_reactivate_restores_access_but_not_tokens(client: TestClient, login_as:
     assert response.json()["status"] == "active"
     assert audit_types(client)[0] == "user_reactivated"
     assert client.get("/api/v1/projects", headers=bearer(token)).status_code == 401
-    again = TestClient(client.app)
+    again = other_client(client)
     sign_in(again, make_session(user.id))
     assert again.get("/api/v1/me").status_code == 200
 

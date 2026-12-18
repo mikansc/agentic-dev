@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.cookies import OAUTH_COOKIE
 from app.models import AuditEvent, GitHubAuthorization, User, UserSession
 from app.services.sessions import SESSION_COOKIE
-from tests.conftest import ORIGIN, get_user, make_user, run_db
+from tests.conftest import ORIGIN, get_user, make_user, other_client, run_db
 
 GITHUB_ID = 4242
 ACCESS = {
@@ -305,7 +305,7 @@ def test_callback_without_the_flow_cookie_is_refused(
     fake_github(github)
     state, _ = start(anonymous_client)
     # Another browser (no flow cookie) replaying the callback URL.
-    other = TestClient(client.app)
+    other = other_client(client)
     refused_with(callback(other, state), "state_invalid")
 
 
