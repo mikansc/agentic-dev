@@ -32,6 +32,11 @@
 - [ ] CHK005 Item with specific criteria
 - [ ] CHK006 Final item in this category
 
+## Documentation
+
+- [ ] CHK007 Use cases in `docs/use-cases/` and user stories in `docs/user-stories/` created or updated for every change to user-visible behavior, API/MCP/WebSocket contracts, permissions or navigation, in the same PR
+- [ ] CHK008 The index READMEs of both directories list the new or changed documents, and the affected counts (for example, total MCP tools) match the code
+
 ## Notes
 
 - Check items off as completed: `[x]`

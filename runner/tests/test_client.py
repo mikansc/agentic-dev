@@ -505,6 +505,78 @@ async def test_rescan_reports_an_unusable_clone_as_clone_missing(repo: Path) -> 
         await asyncio.wait_for(task, 5)
 
 
+async def test_rescan_canonicalizes_the_requested_project_id(repo: Path) -> None:
+    """R3: an alias in RUNNER_RESCAN is measured under the canonical id and its canonical worktrees folder."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        worktrees = client.executor.data_dir / "worktrees" / PROJECT_ID
+        worktrees.mkdir(parents=True)
+        (worktrees / "work.bin").write_bytes(b"x" * 50_000)
+        await fake.connections[0].send(
+            json.dumps(
+                {"type": "RUNNER_RESCAN", "projects": [{"project_id": PROJECT_ID.upper(), "repo_url": REPO_URL}]}
+            )
+        )
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        stats = fake.of("REPO_STATS")[0]
+        assert stats["project_id"] == PROJECT_ID
+        assert stats["worktrees_size_bytes"] >= 50_000
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_reports_clone_missing_with_the_canonical_id(repo: Path) -> None:
+    """R3: CLONE_MISSING carries the canonical id too, so the cloud sees one project, not an alias."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        _, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        await fake.connections[0].send(
+            json.dumps(
+                {
+                    "type": "RUNNER_RESCAN",
+                    "projects": [
+                        {"project_id": PROJECT_ID.upper(), "repo_url": "https://github.com/acme/absent"},
+                    ],
+                }
+            )
+        )
+        await wait_until(lambda: fake.of("CLONE_MISSING"))
+        missing = fake.of("CLONE_MISSING")[0]
+        assert (missing["project_id"], missing["reason"]) == (PROJECT_ID, "missing")
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_rescan_ignores_a_project_with_an_invalid_id(repo: Path) -> None:
+    """R3: a non-UUID id cannot reach the measurement or CLONE_MISSING; the other entries still run."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        await fake.connections[0].send(
+            json.dumps(
+                {
+                    "type": "RUNNER_RESCAN",
+                    "projects": [
+                        {"project_id": "proj-1", "repo_url": REPO_URL},
+                        {"project_id": PROJECT_ID, "repo_url": REPO_URL},
+                    ],
+                }
+            )
+        )
+        await wait_until(lambda: fake.of("REPO_STATS"))
+        assert [m["project_id"] for m in fake.of("REPO_STATS")] == [PROJECT_ID]
+        assert fake.of("CLONE_MISSING") == []
+        # The message loop and the session stay healthy after the ignored entry.
+        await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
+        await wait_until(lambda: client.executor.slots.limit == 4)
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
 async def test_rescan_measures_off_the_message_loop(repo: Path) -> None:
     """RF-31: walking the disk runs in a thread; RUNNER_REPOS and the heartbeat never wait for it."""
     started, release = threading.Event(), threading.Event()

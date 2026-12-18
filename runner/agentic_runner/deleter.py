@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.executor import Executor
-from agentic_runner.ids import canonical_project_id
+from agentic_runner.ids import canonical_project_id, project_worktrees_root
 from agentic_runner.repos import clone_destination, locate_clone, normalize_remote, repo_name
 from agentic_runner.repo_stats import SizeMeter
 from agentic_runner.tools import git
@@ -205,7 +205,7 @@ class CloneDeleter:
     def _worktrees_path(self, project_id: str) -> Path | None:
         """`<data_dir>/worktrees/<project_id>`, or None when it would resolve outside `<data_dir>/worktrees`."""
         parent = self.data_dir / "worktrees"
-        path = parent / project_id
+        path = project_worktrees_root(self.data_dir, project_id)
         if not _confined(path, parent) or path.is_symlink():
             return None
         return path

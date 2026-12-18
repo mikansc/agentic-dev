@@ -92,7 +92,7 @@ runners e clones. A partir de `backend/`, com as migrações aplicadas e o `.env
 uv run python -m app.seed            # popula o banco
 uv run python -m app.seed --reset    # apaga as tabelas da aplicação e popula de novo
 uv run python -m app.seed --force    # permite um banco que não é local (use com cuidado)
-uv run python -m app.seed --print-secrets  # imprime as credenciais mesmo com --force
+uv run python -m app.seed --print-secrets  # imprime as credenciais mesmo com --force (em banco não local, use também --force)
 ```
 
 O seed recusa um banco que não seja SQLite, `localhost`, `127.0.0.1`, `::1` ou um Unix socket, a menos que
@@ -100,8 +100,9 @@ O seed recusa um banco que não seja SQLite, `localhost`, `127.0.0.1`, `::1` ou 
 nada se já tiver sido aplicado (o marcador é a conta `ana.souza@example.com`) e recusa um banco com dados de
 aplicação. Ao final ele imprime o **cookie de sessão** do administrador raiz (para usar em
 `http://localhost:5173`) e os tokens: um token pessoal de escrita, um de leitura e dois de escopo **runner**
-(um por máquina de exemplo). Por segurança, essas credenciais só aparecem quando o banco é local e
-`--force` não foi usado; em qualquer outro caso, use `--print-secrets` explicitamente (evite em CI). Os
+(um por máquina de exemplo). Por segurança, essas credenciais só aparecem automaticamente quando o
+banco é local e `--force` não foi usado; nos demais casos, use `--print-secrets` explicitamente
+(em banco não local, junto com `--force`; evite em CI). Os
 tokens só aparecem nessa execução; `--reset` gera novos. Todos os PATs criados pelo seed expiram em 30 dias.
 
 Os dados de exemplo incluem dois projetos com quadros e agentes, quatro épicos em estágios diferentes
@@ -689,7 +690,8 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (66).** Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (66).** Distribuição por módulo: `read.py` (17), `boards.py` (1), `discover.py` (9),
+`epics.py` (10), `kanban.py` (13), `config.py` (8), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),

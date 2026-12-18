@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from agentic_runner.discover_worktree import DiscoverWorktree
-from tests.conftest import git
+from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, git
 
 
 class Logs:
@@ -52,8 +52,8 @@ def head(path: Path) -> str:
 
 
 async def test_creates_detached_worktree_from_origin(tmp_path: Path, origin: Path, clone: Path) -> None:
-    wt = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
-    assert wt.path == tmp_path / "data" / "worktrees" / "proj-1" / "discover"
+    wt = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID)
+    assert wt.path == tmp_path / "data" / "worktrees" / PROJECT_ID / "discover"
     await wt.prepare("main", Logs())
     assert (wt.path / "README.md").read_text() == "v1\n"
     assert head(wt.path) == head(origin)
@@ -62,8 +62,19 @@ async def test_creates_detached_worktree_from_origin(tmp_path: Path, origin: Pat
     assert git(clone, "branch", "--show-current").strip() == "main"
 
 
+def test_an_alias_names_the_canonical_discover_worktree(tmp_path: Path, clone: Path) -> None:
+    """R1: the constructor canonicalizes the id, so an alias in another case reuses the same worktree."""
+    wt = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID.upper())
+    assert wt.path == tmp_path / "data" / "worktrees" / PROJECT_ID / "discover"
+
+
+def test_a_non_uuid_project_id_is_refused(tmp_path: Path, clone: Path) -> None:
+    with pytest.raises(ValueError, match="project_id inválido"):
+        DiscoverWorktree(tmp_path / "data", clone, "proj-1")
+
+
 async def test_new_origin_commit_appears_after_prepare(tmp_path: Path, origin: Path, clone: Path) -> None:
-    wt = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
+    wt = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID)
     await wt.prepare("main", Logs())
     new = commit(origin, "v2\n")
     await wt.prepare("main", Logs())
@@ -72,7 +83,7 @@ async def test_new_origin_commit_appears_after_prepare(tmp_path: Path, origin: P
 
 
 async def test_prepare_does_not_refresh_while_a_turn_is_active(tmp_path: Path, origin: Path, clone: Path) -> None:
-    wt = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
+    wt = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID)
     await wt.prepare("main", Logs())
     old = head(wt.path)
     commit(origin, "v2\n")
@@ -84,7 +95,7 @@ async def test_prepare_does_not_refresh_while_a_turn_is_active(tmp_path: Path, o
 
 
 async def test_fetch_failure_only_warns(tmp_path: Path, origin: Path, clone: Path) -> None:
-    wt = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
+    wt = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID)
     await wt.prepare("main", Logs())
     old = head(wt.path)
     git(clone, "remote", "set-url", "origin", str(tmp_path / "missing"))
@@ -96,10 +107,10 @@ async def test_fetch_failure_only_warns(tmp_path: Path, origin: Path, clone: Pat
 
 
 async def test_path_is_stable_across_calls(tmp_path: Path, clone: Path) -> None:
-    first = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
+    first = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID)
     await first.prepare("main", Logs())
     await first.prepare("main", Logs())
-    second = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
+    second = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID)
     await second.prepare("main", Logs())
     assert first.path == second.path
     assert len([line for line in git(clone, "worktree", "list").splitlines() if "discover" in line]) == 1
@@ -108,7 +119,7 @@ async def test_path_is_stable_across_calls(tmp_path: Path, clone: Path) -> None:
 async def test_unknown_base_branch_fails_readably(tmp_path: Path, clone: Path) -> None:
     from agentic_runner.discover_worktree import DiscoverWorktreeError
 
-    wt = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
+    wt = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID)
     with pytest.raises(DiscoverWorktreeError, match="nope"):
         await wt.prepare("nope", Logs())
 
@@ -122,8 +133,8 @@ async def test_each_project_reads_its_own_clone(tmp_path: Path, origin: Path, cl
     commit(other_origin, "other\n")
     other_clone = tmp_path / "other-clone"
     subprocess.run(["git", "clone", "-q", str(other_origin), str(other_clone)], check=True)
-    first = DiscoverWorktree(tmp_path / "data", clone, "proj-1")
-    second = DiscoverWorktree(tmp_path / "data", other_clone, "proj-2")
+    first = DiscoverWorktree(tmp_path / "data", clone, PROJECT_ID)
+    second = DiscoverWorktree(tmp_path / "data", other_clone, OTHER_PROJECT_ID)
     await first.prepare("main", Logs())
     await second.prepare("main", Logs())
     assert (first.path / "README.md").read_text() == "v1\n"

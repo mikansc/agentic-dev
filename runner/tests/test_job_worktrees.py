@@ -11,7 +11,7 @@ import pytest
 
 from agentic_runner.job_worktrees import JobWorktreeError, JobWorktrees, setup_hash
 from agentic_runner.tools import git as git_tools
-from tests.conftest import git
+from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, git
 
 
 class LogRecorder:
@@ -59,14 +59,26 @@ def other(remote: Path, tmp_path: Path) -> Path:
 
 
 def worktrees(repo: Path, tmp_path: Path) -> JobWorktrees:
-    return JobWorktrees(tmp_path / "data", repo, "proj-1")
+    return JobWorktrees(tmp_path / "data", repo, PROJECT_ID)
 
 
 def test_paths_live_under_the_project(repo: Path, tmp_path: Path) -> None:
     wt = worktrees(repo, tmp_path)
-    assert wt.card_path("c-1") == tmp_path / "data" / "worktrees" / "proj-1" / "cards" / "c-1"
-    assert wt.epic_path("e-1") == tmp_path / "data" / "worktrees" / "proj-1" / "epics" / "e-1"
+    assert wt.card_path("c-1") == tmp_path / "data" / "worktrees" / PROJECT_ID / "cards" / "c-1"
+    assert wt.epic_path("e-1") == tmp_path / "data" / "worktrees" / PROJECT_ID / "epics" / "e-1"
     assert wt.path_of("epic", "e-1") == wt.epic_path("e-1")
+
+
+def test_a_project_id_alias_names_the_canonical_folder(repo: Path, tmp_path: Path) -> None:
+    """R1: the constructor canonicalizes the id, so an alias in another case cannot create a second folder."""
+    wt = JobWorktrees(tmp_path / "data", repo, PROJECT_ID.upper())
+    assert wt.project_id == PROJECT_ID
+    assert wt.root == tmp_path / "data" / "worktrees" / PROJECT_ID
+
+
+def test_a_non_uuid_project_id_is_refused(repo: Path, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="project_id inválido"):
+        JobWorktrees(tmp_path / "data", repo, "proj-1")
 
 
 def test_one_lock_per_worktree(repo: Path, tmp_path: Path) -> None:
@@ -85,7 +97,7 @@ async def test_new_branch_starts_from_origin_base(repo: Path, remote: Path, othe
     local_head = sha(repo)
     log = LogRecorder()
     path = await worktrees(repo, tmp_path).ensure_card_worktree("c-1", "feature/c-1", "main", log)
-    assert path == tmp_path / "data" / "worktrees" / "proj-1" / "cards" / "c-1"
+    assert path == tmp_path / "data" / "worktrees" / PROJECT_ID / "cards" / "c-1"
     assert await git_tools.current_branch(path) == "feature/c-1"
     assert sha(path) == remote_head
     # The clone is only the origin: same branch, same commit, nothing pending.
@@ -195,7 +207,7 @@ async def test_epic_worktree_creates_the_feature_branch_from_origin_base(
     git(other, "push", "-q", "origin", "main")
     log = LogRecorder()
     path = await worktrees(repo, tmp_path).ensure_epic_worktree("e-1", "epic/e-1-auth", "main", log)
-    assert path == tmp_path / "data" / "worktrees" / "proj-1" / "epics" / "e-1"
+    assert path == tmp_path / "data" / "worktrees" / PROJECT_ID / "epics" / "e-1"
     assert await git_tools.current_branch(path) == "epic/e-1-auth"
     assert sha(path) == remote_head
     assert "Worktree do épico" in log.system()[0]
@@ -451,12 +463,12 @@ async def test_projects_keep_their_worktrees_apart_in_one_data_dir(repo: Path, t
     second = tmp_path / "second"
     subprocess.run(["git", "clone", "-q", str(repo), str(second)], check=True)
     log = LogRecorder()
-    first_wt = JobWorktrees(tmp_path / "data", repo, "proj-1")
-    second_wt = JobWorktrees(tmp_path / "data", second, "proj-2")
+    first_wt = JobWorktrees(tmp_path / "data", repo, PROJECT_ID)
+    second_wt = JobWorktrees(tmp_path / "data", second, OTHER_PROJECT_ID)
     a = await first_wt.ensure_card_worktree("c-1", "feature/c-1", "main", log)
     b = await second_wt.ensure_card_worktree("c-1", "feature/c-1", "main", log)
     assert (a, b) == (first_wt.card_path("c-1"), second_wt.card_path("c-1"))
-    assert a.parent.parent.name == "proj-1" and b.parent.parent.name == "proj-2"
+    assert a.parent.parent.name == PROJECT_ID and b.parent.parent.name == OTHER_PROJECT_ID
     assert await git_tools.worktree_origin(a) == repo.resolve()
     assert await git_tools.worktree_origin(b) == second.resolve()
     await first_wt.sync([], [])

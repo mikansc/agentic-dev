@@ -7,6 +7,7 @@ case cannot bypass the caches and the active-job checks of a CLONE_DELETE.
 """
 
 import uuid
+from pathlib import Path
 
 
 def canonical_project_id(value: object) -> str:
@@ -15,3 +16,11 @@ def canonical_project_id(value: object) -> str:
         return str(uuid.UUID(str(value)))
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError(f"project_id inválido: {value!r}") from exc
+
+
+def project_worktrees_root(data_dir: Path, project_id: object) -> Path:
+    """`<data_dir>/worktrees/<project_id>`, with the id canonicalized first (v11, R1).
+
+    Every path built for a project's worktrees goes through here, so an alias in another case names the same
+    folder as the canonical id. ValueError when `project_id` is not a UUID."""
+    return data_dir / "worktrees" / canonical_project_id(project_id)

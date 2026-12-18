@@ -72,6 +72,22 @@ describe('template editor conversion', () => {
     expect(draftToDefinition(draft)).toEqual(DEFINITION);
   });
 
+  it('preserves the three boolean default states through the draft round-trip', () => {
+    const definition: TemplateDefinition = {
+      parameters: [
+        { name: 'sem_padrao', type: 'boolean', label: null, description: null, required: false, default: null, options: null },
+        { name: 'ligado', type: 'boolean', label: null, description: null, required: false, default: true, options: null },
+        { name: 'desligado', type: 'boolean', label: null, description: null, required: false, default: false, options: null },
+      ],
+      files: {},
+      project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+    };
+    const draft = templateToDraft(makeRepoTemplate({ definition }));
+
+    expect(draft.parameters.map((parameter) => parameter.default)).toEqual([null, true, false]);
+    expect(draftToDefinition(draft)).toEqual(definition);
+  });
+
   it('builds a create payload and omits the name when updating the built-in template', () => {
     const draft = templateToDraft(makeRepoTemplate({ definition: DEFINITION }));
     draft.name = 'serviço HTTP';
@@ -104,6 +120,42 @@ describe('template editor conversion', () => {
     expect(parsed.payload).toEqual(draftToCreatePayload(draft));
   });
 
+  it('trims file paths in the payload and still flags duplicates after trimming', () => {
+    const draft = templateToDraft(makeRepoTemplate({ definition: { ...DEFINITION, files: {} } }));
+    draft.files = [
+      { key: 'f1', path: '  README.md  ', content: 'a' },
+      { key: 'f2', path: 'docs/adr/0001.md', content: 'b' },
+    ];
+
+    expect(draftToDefinition(draft).files).toEqual({
+      'README.md': 'a',
+      'docs/adr/0001.md': 'b',
+    });
+
+    draft.files[1]!.path = ' README.md ';
+    expect(validateTemplateDraft(draft)['file.1.path']).toBe(
+      'O caminho "README.md" já é usado pelo arquivo 1.',
+    );
+  });
+
+  it('rejects unknown keys at every level instead of discarding them', () => {
+    const parse = (payload: object) => parseTemplateJson(JSON.stringify(payload));
+
+    expect(parse({ name: 'x', extra: 1, definition: {} }).error).toMatch(
+      /conhecido\(s\) no JSON: "extra"/,
+    );
+    expect(
+      parse({ name: 'x', definition: { parameters: [], files: {}, project_defaults: {}, extra: true } }).error,
+    ).toMatch(/conhecido\(s\) em "definition": "extra"/);
+    expect(
+      parse({ name: 'x', definition: { project_defaults: { adr_dir: 'docs/adr', extra: true } } }).error,
+    ).toMatch(/project_defaults": "extra"/);
+    expect(
+      parse({ name: 'x', definition: { parameters: [{ name: 'p', type: 'string', extra: true }] } }).error,
+    ).toMatch(/no parâmetro "p": "extra"/);
+    expect(parse({ name: 'x', z: 1, a: 2, definition: {} }).error).toMatch(/"z", "a"/);
+  });
+
   it('reports invalid JSON and shape errors inline', () => {
     expect(parseTemplateJson('{ "name": ').error).toMatch(/JSON inválido/);
     expect(parseTemplateJson('[]').error).toMatch(/precisa ser um objeto/);
@@ -114,6 +166,27 @@ describe('template editor conversion', () => {
     expect(
       parseTemplateJson('{"name":"x","definition":{"parameters":[{"name":"p","type":"number"}]}}').error,
     ).toMatch(/type/);
+  });
+
+  it('rejects parameter defaults and options incompatible with the declared type', () => {
+    const payload = (parameter: object) =>
+      JSON.stringify({ name: 'x', definition: { parameters: [{ name: 'p', ...parameter }] } });
+
+    expect(parseTemplateJson(payload({ type: 'string', default: true })).error).toMatch(/texto ou null/);
+    expect(parseTemplateJson(payload({ type: 'boolean', default: 'sim' })).error).toMatch(
+      /booleano ou null/,
+    );
+    expect(parseTemplateJson(payload({ type: 'select', options: ['a'], default: 'b' })).error).toMatch(
+      /uma das "options"/,
+    );
+    expect(parseTemplateJson(payload({ type: 'select' })).error).toMatch(/ao menos uma opção/);
+    expect(parseTemplateJson(payload({ type: 'string', options: ['a'] })).error).toMatch(
+      /só são permitidas no tipo "select"/,
+    );
+
+    const valid = parseTemplateJson(payload({ type: 'select', options: ['a', 'b'], default: 'a' }));
+    expect(valid.error).toBeUndefined();
+    expect(valid.payload?.definition.parameters[0]?.default).toBe('a');
   });
 
   it('validates the minimum needed for the form and flags a built-in rename', () => {

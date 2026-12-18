@@ -693,6 +693,21 @@ def machine_online(client: TestClient, token: str, name: str = "dev-laptop", *, 
         yield ws
 
 
+@contextlib.contextmanager
+def running_card(client: TestClient) -> Iterator[tuple[dict[str, Any], dict[str, Any], Any]]:
+    """A card dispatched to a connected runner; the socket is closed on exit so the API reflects the flush.
+
+    Shared by the log tests instead of one copy per module (review of PR #359)."""
+    project = make_project(client)
+    put_inline_pipeline(client, project["id"], columns={"doing": {"agents": [AGENT]}})
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        yield project, card, runner
+
+
 def sync_runner(ws: Any) -> list[dict[str, Any]]:
     """Round-trips a heartbeat, so every message the runner sent before is handled; returns what
     the cloud sent meanwhile (dispatches, cancels)."""

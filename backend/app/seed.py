@@ -7,10 +7,11 @@ Uso, a partir de `backend/` (com as migrações aplicadas e o `.env` preenchido)
     uv run python -m app.seed --force    # permite um banco que não é local (use com cuidado)
     uv run python -m app.seed --print-secrets  # imprime as credenciais mesmo com --force
 
-O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1` ou SQLite, a menos que `--force`
-seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final ele imprime o cookie de
-sessão e os tokens do administrador, mas somente quando o banco é local e `--force` não foi usado,
-ou quando `--print-secrets` é passado explicitamente.
+O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1`, um Unix socket ou SQLite,
+a menos que `--force` seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final
+ele imprime o cookie de sessão e os tokens do administrador, mas somente quando o banco é local e
+`--force` não foi usado, ou quando `--print-secrets` é passado explicitamente (em banco não local,
+junto com `--force`).
 """
 
 from __future__ import annotations
@@ -24,10 +25,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from sqlalchemy import func, inspect, select, text
-from sqlalchemy.engine import Connection
+from sqlalchemy.engine import Connection, make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -119,7 +120,7 @@ from app.services.repo_templates import BUILTIN_BLANK_DEFINITION, BUILTIN_BLANK_
 SEED_MARKER_EMAIL = "ana.souza@example.com"
 
 # Hosts que o seed considera "locais"; `--force` libera qualquer outro.
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", ""})
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 # Validade dos PATs criados pelo seed; nenhum deles deve ficar válido para sempre.
 _SEED_TOKEN_TTL = timedelta(days=30)
@@ -441,34 +442,57 @@ class _Context:
 
 
 def is_local_database_url(url: str) -> bool:
-    """True para SQLite e para hosts de loopback; um Unix socket (sem host) também é local."""
+    """True para SQLite e para hosts de loopback; um Unix socket (sem host) também é local.
+
+    Usa o mesmo parser da conexão (`make_url`) para que a classificação não divirja do alvo
+    para onde o `db.configure` realmente aponta.
+    """
     try:
-        parts = urlsplit(url)
-        scheme = parts.scheme.split("+", 1)[0]
-        if scheme == "sqlite":
-            return True
-        return (parts.hostname or "") in _LOCAL_HOSTS
-    except ValueError:
+        parsed = make_url(url)
+    except (ArgumentError, ValueError):
         # URL malformada: tratada como remota para que a mensagem de erro seja genérica.
         return False
+    if parsed.get_backend_name() == "sqlite":
+        return True
+    if parsed.host:
+        return parsed.host in _LOCAL_HOSTS
+    # Sem host no netloc: só um socket Unix explícito (`?host=/caminho`) é local.
+    # `?host=localhost` e `?hostaddr=<ip>` ficam remotos por precaução (fail-closed).
+    query_hosts: list[Any] = []
+    for key in ("host", "hostaddr"):
+        value = parsed.query.get(key)
+        if value is None:
+            continue
+        query_hosts.extend(value if isinstance(value, tuple) else (value,))
+    return not query_hosts or all(
+        isinstance(value, str) and value.startswith("/") for value in query_hosts
+    )
+
+
+def _local_target_allowed(database_url: str, *, force: bool) -> bool:
+    """True quando o alvo é local ou quando `--force` autoriza explicitamente um remoto."""
+    return force or is_local_database_url(database_url)
 
 
 def _describe_database_url(url: str) -> str:
-    """Descreve o alvo sem credenciais (scheme, host, porta e banco) para mensagens de erro."""
+    """Descreve o alvo sem credenciais (scheme, host, porta e banco) para mensagens de erro.
+
+    Usa o mesmo parser da conexão (`make_url`) para não confundir usuário, senha e caminho
+    com host ou porta; uma URL inválida vira uma descrição genérica.
+    """
     try:
-        parts = urlsplit(url)
-        scheme = parts.scheme.split("+", 1)[0]
-        host = parts.hostname
-        port = parts.port
-        database = parts.path.lstrip("/")
-    except ValueError:
+        parsed = make_url(url)
+    except (ArgumentError, ValueError):
         return "configurado"
+    host = parsed.host
     if not host:
         return "configurado"
+    scheme = parsed.drivername.split("+", 1)[0]
     authority = f"[{host}]" if ":" in host else host
-    if port is not None:
-        authority = f"{authority}:{port}"
+    if parsed.port is not None:
+        authority = f"{authority}:{parsed.port}"
     target = f"{scheme}://{authority}" if scheme else authority
+    database = parsed.database or ""
     return f"{target}/{database}" if database else target
 
 
@@ -494,7 +518,7 @@ async def seed_database(
     `session_factory` cria uma `AsyncSession`; o seed abre uma sessão própria e dá commit ao final.
     Levanta `NonLocalDatabaseError`, `SchemaNotReadyError` ou `ExistingDataError` antes de escrever.
     """
-    if not is_local_database_url(database_url) and not force:
+    if not _local_target_allowed(database_url, force=force):
         raise NonLocalDatabaseError(
             f"O banco {_describe_database_url(database_url)} não é local. "
             "Use --force se realmente quiser alterá-lo."
@@ -2370,7 +2394,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
 
 def _secrets_allowed(database_url: str, *, force: bool, print_secrets: bool) -> bool:
     """True para um banco local sem `--force`, ou quando `--print-secrets` foi passado."""
-    return print_secrets or (is_local_database_url(database_url) and not force)
+    return print_secrets or (not force and _local_target_allowed(database_url, force=force))
 
 
 def _print_result(result: SeedResult, *, show_secrets: bool) -> None:
@@ -2382,8 +2406,9 @@ def _print_result(result: SeedResult, *, show_secrets: bool) -> None:
     print(f"Admin: {result.admin_email}")
     if not show_secrets:
         print(
-            "Credenciais omitidas: o cookie de sessão e os tokens só são impressos para um banco "
-            "local sem --force. Use --print-secrets para exibi-los."
+            "Credenciais omitidas: o cookie de sessão e os tokens só são impressos "
+            "automaticamente para um banco local sem --force. Use --print-secrets para "
+            "exibi-los (em banco não local, junto com --force)."
         )
         return
     if result.session_cookie is not None:
@@ -2415,7 +2440,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--print-secrets",
         action="store_true",
-        help="imprime cookie e tokens mesmo com --force ou em banco não local (evite em CI)",
+        help=(
+            "imprime cookie e tokens mesmo com --force; em banco não local, use junto "
+            "com --force (evite em CI)"
+        ),
     )
     args = parser.parse_args(argv)
     settings = get_settings()
