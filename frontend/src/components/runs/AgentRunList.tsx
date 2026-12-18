@@ -74,6 +74,14 @@ function boardLabel(run: AgentRun): string | null {
   return run.board_prefix && run.board_name ? `Quadro: ${run.board_prefix} · ${run.board_name}` : null;
 }
 
+/** Whether the job resumed from a later step or ran a single isolated step (Play, D15). */
+function jobOriginLabel(list: AgentRun[]): string {
+  const isolated = list.find((run) => run.isolated);
+  if (isolated) return ` · execução isolada do passo ${isolated.step_index + 1}`;
+  const first = list[0]!;
+  return first.step_index > 0 ? ` · retomada a partir do passo ${first.step_index + 1}` : '';
+}
+
 /** `US$ 0,42 · 9,8 mil tokens`, with the breakdown and models in the tooltip (feature 020). */
 function RunUsageLine({ usage }: { usage: RunUsage }) {
   const tag = USAGE_TAGS[usage.state];
@@ -210,7 +218,7 @@ export function AgentRunList({
           <section key={list[0]!.job_id} aria-label={i === 0 ? 'Execução mais recente' : 'Execução anterior'}>
             <Muted>
               {i === 0 ? 'Execução mais recente' : 'Execução anterior'}
-              {list[0]!.step_index > 0 ? ` · retomada a partir do passo ${list[0]!.step_index + 1}` : ''}
+              {jobOriginLabel(list)}
               {board ? ` · ${board}` : ''}
               {startedAt(list) ? ` · ${new Date(startedAt(list)!).toLocaleString()}` : ''}
             </Muted>
