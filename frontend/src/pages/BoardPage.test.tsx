@@ -145,6 +145,15 @@ describe('BoardPage', () => {
     expect(screen.queryByText(BOARD_NOT_FOUND)).not.toBeInTheDocument();
   });
 
+  it('keeps the epic filter when falling back from an unknown board', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([auth]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: 'Auth' }));
+    render('/projects/p1/board?board=XYZ&epic=e1');
+    expect(await screen.findByText(BOARD_NOT_FOUND)).toBeInTheDocument();
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
+    expect(screen.getByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
+  });
+
   it('switches boards with a history entry; the default board drops the query', async () => {
     render();
     await user.click(await screen.findByRole('button', { name: 'Quadro' }));

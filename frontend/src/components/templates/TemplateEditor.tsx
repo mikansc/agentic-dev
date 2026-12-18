@@ -51,7 +51,6 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [backendDismissed, setBackendDismissed] = useState(false);
   const tabsPanelId = useId();
-  const templateId = template?.id;
 
   useEffect(() => {
     setDraft(templateToDraft(template));
@@ -59,7 +58,7 @@ export function TemplateEditor({ template, saving = false, error, onSave, onCanc
     setMode('visual');
     setJsonText('');
     setJsonError(null);
-  }, [templateId]);
+  }, [template]);
 
   const backend = error && !backendDismissed ? mapTemplateApiError(error) : { errors: {}, general: null };
   const errors: TemplateErrors = { ...backend.errors, ...localErrors };

@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { makeRepoTemplate } from '../../test/factories';
+import type { RepoTemplate } from '../../types/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { draftToDefinition } from './templateDraft';
 import { TemplateEditor } from './TemplateEditor';
@@ -31,7 +33,74 @@ function renderEditor(props: Partial<Parameters<typeof TemplateEditor>[0]> = {})
   return { onSave, onCancel, ...view };
 }
 
+/** Swaps the edited template for a refreshed object with the same id. */
+function EditorHarness({ initial, updated }: { initial: RepoTemplate; updated: RepoTemplate }) {
+  const [template, setTemplate] = useState(initial);
+  return (
+    <>
+      <button type="button" onClick={() => setTemplate(updated)}>
+        Atualizar template
+      </button>
+      <TemplateEditor template={template} onSave={() => {}} onCancel={() => {}} />
+    </>
+  );
+}
+
 describe('TemplateEditor (formulário visual)', () => {
+  it('resets the draft when the template object changes under the same id', async () => {
+    const initial = makeRepoTemplate({
+      id: 't-refresh',
+      is_builtin: false,
+      name: 'Original',
+      definition: {
+        parameters: [
+          {
+            name: 'service',
+            type: 'string',
+            label: null,
+            description: null,
+            required: true,
+            default: 'api',
+            options: null,
+          },
+        ],
+        files: {},
+        project_defaults: { default_branch: 'main', worktree_setup_command: null, adr_dir: 'docs/adr' },
+      },
+    });
+    const updated: RepoTemplate = {
+      ...initial,
+      name: 'Atualizado',
+      updated_at: '2026-12-16T00:00:00Z',
+      definition: {
+        ...initial.definition,
+        parameters: [
+          {
+            name: 'service',
+            type: 'string',
+            label: null,
+            description: null,
+            required: true,
+            default: 'billing',
+            options: null,
+          },
+        ],
+      },
+    };
+
+    renderWithProviders(<EditorHarness initial={initial} updated={updated} />);
+
+    const name = screen.getByLabelText('Nome do template *');
+    await user.clear(name);
+    await user.type(name, 'Rascunho local');
+    expect(screen.getByLabelText('Valor padrão')).toHaveValue('api');
+
+    await user.click(screen.getByRole('button', { name: 'Atualizar template' }));
+
+    expect(screen.getByLabelText('Nome do template *')).toHaveValue('Atualizado');
+    expect(screen.getByLabelText('Valor padrão')).toHaveValue('billing');
+  });
+
   it('builds parameters, files and project defaults from the assisted form', async () => {
     const { onSave } = renderEditor();
 

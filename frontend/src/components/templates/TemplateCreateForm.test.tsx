@@ -50,6 +50,25 @@ const REFETCHED: RepoTemplate = {
   },
 };
 
+/** Same version as TEMPLATE, but a fresh parameters array with a new default. */
+const REFETCHED_SAME_VERSION: RepoTemplate = {
+  ...TEMPLATE,
+  definition: {
+    ...TEMPLATE.definition,
+    parameters: [
+      {
+        name: 'service',
+        type: 'string',
+        label: 'Serviço',
+        description: null,
+        required: true,
+        default: 'billing',
+        options: null,
+      },
+    ],
+  },
+};
+
 /** Swaps the catalog for a refetched definition with the same template id. */
 function Harness({ initial, updated }: { initial: RepoTemplate; updated: RepoTemplate }) {
   const [templates, setTemplates] = useState([initial]);
@@ -128,6 +147,19 @@ describe('TemplateCreateForm parameter defaults', () => {
     const service = await screen.findByLabelText(/serviço \*/i);
     expect(service).toHaveValue('api');
 
+    await user.clear(service);
+    await user.type(service, 'custom');
+
+    await user.click(screen.getByRole('button', { name: 'Atualizar catálogo' }));
+
+    await waitFor(() => expect(service).toHaveValue('billing'));
+  });
+
+  it('reapplies the defaults when the parameters array changes without a new version', async () => {
+    const user = setupUser();
+    renderForm(TEMPLATE, REFETCHED_SAME_VERSION);
+
+    const service = await screen.findByLabelText(/serviço \*/i);
     await user.clear(service);
     await user.type(service, 'custom');
 
