@@ -28,6 +28,11 @@ Aplicam-se a todo arquivo `*.test.ts` e `*.test.tsx` em `frontend/src/`.
 - Prefira componente ou hook à página inteira; renderize o mínimo necessário.
 - Use `renderWithProviders` só quando o teste realmente precisar de tema, router ou react-query.
 
+## Regressão
+- **Verificação negativa:** todo teste adicionado/alterado para travar uma correção de bug DEVE ser validado removendo-se localmente a correção (ou a linha corrigida) e confirmando que o teste falha; registre a verificação no PR ou na resposta da thread de review.
+- **Observe o estado real quando a UI o mascara:** se o ramo de renderização esconder o estado residual (ex.: erro antigo filtrado por `conflict`/`errorCode`), o teste DEVE observar a fonte da verdade — por exemplo `QueryClient`/`MutationCache` (`subscribe` em `observerRemoved`) — em vez de depender apenas de `queryByText`/`queryByRole`.
+- **Harness fiel à produção:** testes de política de retry/refetch DEVEM configurar um `QueryClient` com a política equivalente à de produção (`frontend/src/App.tsx`: `retry: 1` e `refetchOnWindowFocus: false`), não confiar no `retry: false` de `renderWithProviders` (`frontend/src/test/utils.tsx`). Encurte apenas os atrasos (ex.: `retryDelay: 0`) para manter a suíte rápida.
+
 ## waitFor / findBy*
 - Use apenas quando houver asserção assíncrona real; mantenha timeouts curtos e nunca dependa de tempo.
 - Prefira `await` de uma chamada já disparada e asserção síncrona em seguida a polling com `waitFor`.
