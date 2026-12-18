@@ -116,6 +116,32 @@ async def test_reconnects_after_connection_drop(repo: Path) -> None:
         await asyncio.wait_for(task, 5)
 
 
+async def test_reports_the_close_code_and_running_jobs_on_a_drop(repo: Path) -> None:
+    """The report tells a restart (1001) from a lost network and lists the jobs the drop interrupted."""
+    fake = FakeServer()
+    reports: list[dict[str, Any]] = []
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo, on_disconnect=reports.append)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        await fake.connections[0].send(json.dumps(card_job([{"name": "A", "command": "echo go; sleep 30"}])))
+        await wait_until(lambda: any(m.get("chunk") == "go\n" for m in fake.of("LOG_STREAM")))
+        await fake.connections[0].close(code=1001, reason="restart")
+        await wait_until(lambda: fake.registrations == 2)
+        [report] = reports
+        assert (report["reason"], report["close_code"], report["close_reason"]) == (
+            "closed",
+            1001,
+            "restart",
+        )
+        assert report["active_jobs"] == ["job-1"]
+        stop.set()
+        await fake.connections[1].close()
+        await asyncio.wait_for(task, 5)
+
+
 async def test_a_job_finding_the_clone_gone_reports_it_before_the_result(repo: Path) -> None:
     """D1/D6: the fresh RUNNER_REPOS and CLONE_MISSING go out before the job's failure."""
     fake = FakeServer()

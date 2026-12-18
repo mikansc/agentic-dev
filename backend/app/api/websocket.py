@@ -332,9 +332,18 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     logger.info("Runner %s draining: %d job(s) still running", conn.name, len(conn.active_jobs))
                 case RunnerRegister():
                     await websocket.send_json(ErrorMsg(detail="Already registered").model_dump(mode="json"))
-    except (WebSocketDisconnect, WebSocketDisconnected):
+    except (WebSocketDisconnect, WebSocketDisconnected) as exc:
         # WebSocketDisconnected: the cloud closed this socket itself (session replaced, token revoked).
-        pass
+        # The close code is the first clue of the cause: 1000/1001 right after a deploy is a restart, 1006
+        # after a long silence is an asleep machine or a lost network (see the runner disconnections runbook).
+        logger.warning(
+            "Runner %s disconnected: code=%s reason=%r active_jobs=%d %s",
+            conn.name,
+            getattr(exc, "code", None),
+            getattr(exc, "reason", None),
+            len(conn.active_jobs),
+            ", ".join(str(job_id) for job_id in conn.active_jobs) or "none",
+        )
     finally:
         # Shielded so a cancelled handler (server shutdown, abrupt close) still releases the jobs.
         await asyncio.shield(disconnect_runner(conn))
@@ -348,7 +357,12 @@ async def heartbeat_monitor() -> None:
     while True:
         await asyncio.sleep(settings.heartbeat_check_interval_seconds)
         for conn in manager.stale_runners(settings.heartbeat_timeout_seconds):
-            logger.warning("Runner %s missed heartbeats; marking disconnected", conn.name)
+            logger.warning(
+                "Runner %s missed heartbeats; marking disconnected (active_jobs=%d %s)",
+                conn.name,
+                len(conn.active_jobs),
+                ", ".join(str(job_id) for job_id in conn.active_jobs) or "none",
+            )
             try:
                 await disconnect_runner(conn)
             except Exception:  # noqa: BLE001 - one failing machine must not stop the monitor

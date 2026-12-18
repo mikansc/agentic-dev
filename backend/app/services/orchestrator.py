@@ -14,12 +14,13 @@ from collections.abc import AsyncIterator, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from sqlalchemy import ColumnElement, func, or_, select, update
-from pydantic import ValidationError
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from pydantic import ValidationError
 
 from app.core.database import db
 from app.core.harnesses import missing_harness_error, required_harnesses
@@ -1356,7 +1357,7 @@ class Orchestrator:
     async def recover_after_restart(self) -> None:
         """No runner is connected at startup, so any job still marked running died with the old process."""
         async with db.session() as session:
-            await session.execute(
+            cards = await session.execute(
                 update(TaskCard)
                 .where(TaskCard.status == CardStatus.RUNNING)
                 .values(
@@ -1365,12 +1366,12 @@ class Orchestrator:
                     last_error="Server restarted during the job",
                 )
             )
-            await session.execute(
+            runs = await session.execute(
                 update(AgentRun)
                 .where(AgentRun.status == AgentRunStatus.RUNNING)
                 .values(status=AgentRunStatus.FAILED, error="runner_disconnected", finished_at=utcnow())
             )
-            await session.execute(
+            skipped = await session.execute(
                 update(AgentRun).where(AgentRun.status == AgentRunStatus.PENDING).values(status=AgentRunStatus.SKIPPED)
             )
             # Epic jobs that were running go back to the queue (the runner will redo them idempotently).
@@ -1391,6 +1392,12 @@ class Orchestrator:
                         session, idea, turn, DiscoverTurnStatus.FAILED, error="Servidor reiniciado durante o turno"
                     )
             await session.commit()
+        logger.warning(
+            "Recovered after restart: %d card(s) marked runner_disconnected, %d run(s) failed, %d skipped",
+            cast(CursorResult[Any], cards).rowcount,
+            cast(CursorResult[Any], runs).rowcount,
+            cast(CursorResult[Any], skipped).rowcount,
+        )
 
     async def on_runner_online(self, conn: RunnerConnection) -> None:
         """A machine of `conn.owner_id` came online: their whole queue leaves in one FIFO pass by
