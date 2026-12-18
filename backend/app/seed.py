@@ -11,7 +11,8 @@ O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1`, um Unix so
 a menos que `--force` seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final
 ele imprime o cookie de sessão e os tokens do administrador, mas somente quando o banco é local e
 `--force` não foi usado, ou quando `--print-secrets` é passado explicitamente (em banco não local,
-junto com `--force`).
+junto com `--force`). Se o seed já foi aplicado, use `--reset --print-secrets` para recriá-lo e
+exibir as credenciais (`--reset` apaga os dados).
 """
 
 from __future__ import annotations
@@ -2425,14 +2426,18 @@ def _print_result(result: SeedResult, *, show_secrets: bool) -> None:
     total = sum(result.counts.values())
     print(f"Seed {result.status}: {len(result.counts)} tabelas, {total} registros.")
     if result.status == "already_seeded":
-        print("O marcador do seed já existe; nada foi alterado. Use --reset para recriar.")
+        print(
+            "O marcador do seed já existe; nada foi alterado. Para recriar e exibir as "
+            "credenciais, use --reset --print-secrets (--reset apaga os dados)."
+        )
         return
     print(f"Admin: {result.admin_email}")
     if not show_secrets:
         print(
             "Credenciais omitidas: o cookie de sessão e os tokens só são impressos "
             "automaticamente para um banco local sem --force. Use --print-secrets para "
-            "exibi-los (em banco não local, junto com --force)."
+            "exibi-los (em banco não local, junto com --force); se o seed já foi aplicado, "
+            "use --reset --print-secrets para recriá-lo e exibi-las (--reset apaga os dados)."
         )
         return
     if result.session_cookie is not None:
@@ -2465,8 +2470,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--print-secrets",
         action="store_true",
         help=(
-            "imprime cookie e tokens mesmo com --force; em banco não local, use junto "
-            "com --force (evite em CI)"
+            "imprime cookie e tokens mesmo com --force; em banco não local, use "
+            "--force --print-secrets; se o seed já foi aplicado, use --reset "
+            "--print-secrets (--reset apaga os dados); evite em CI"
         ),
     )
     args = parser.parse_args(argv)

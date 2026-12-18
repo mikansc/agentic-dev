@@ -258,6 +258,19 @@ def test_print_result_omits_secrets_when_not_allowed(capsys: pytest.CaptureFixtu
         assert secret not in output
     assert "Admin: root@example.com" in output
     assert "--print-secrets" in output
+    assert "--reset --print-secrets" in output
+    assert "apaga os dados" in output
+
+
+def test_print_result_already_seeded_points_to_reset_print_secrets(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = SeedResult("already_seeded", {"users": 4}, "root@example.com")
+    _print_result(result, show_secrets=True)
+
+    output = capsys.readouterr().out
+    assert "--reset --print-secrets" in output
+    assert "apaga os dados" in output
 
 
 def test_print_result_shows_secrets_when_allowed(capsys: pytest.CaptureFixture[str]) -> None:
