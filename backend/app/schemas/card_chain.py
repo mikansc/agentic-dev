@@ -37,4 +37,5 @@ class CardChainRead(BaseModel):
     card_status: CardStatus
     current_job_id: uuid.UUID | None
     resume_step_index: int | None
+    isolated_step_index: int | None = None
     steps: list[ChainStepRead]

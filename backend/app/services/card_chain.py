@@ -181,6 +181,7 @@ def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, co
         card_status=card.status,
         current_job_id=card.current_job_id,
         resume_step_index=card.resume_step_index,
+        isolated_step_index=card.isolated_step_index,
         steps=items,
     )
 
