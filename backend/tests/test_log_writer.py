@@ -35,6 +35,7 @@ class _Store:
         self.rows: list[AgentRunLog] = []
         self.batches: list[list[AgentRunLog]] = []
         self.failures_left = 0
+        self.started: asyncio.Event | None = None
         self.blocked: asyncio.Event | None = None
         self.commits = 0
 
@@ -57,6 +58,8 @@ class _Session:
         self._rows.extend(rows)
 
     async def commit(self) -> None:
+        if self._store.started is not None:
+            self._store.started.set()
         if self._store.blocked is not None:
             await self._store.blocked.wait()
         if self._store.failures_left > 0:
@@ -255,6 +258,74 @@ async def test_a_crashed_worker_is_replaced() -> None:
         await writer.flush()
         await writer.stop()
     assert [row.chunk for row in store.rows] == ["kept"]
+
+
+async def test_a_cancelled_write_is_counted_and_the_next_flush_reports_the_loss() -> None:
+    """A batch lost by a cancelled worker must be counted and fail the next barrier (issue #360, R1)."""
+
+    store = _Store()
+    store.started = asyncio.Event()
+    store.blocked = asyncio.Event()
+    writer = LogWriter(session_factory=store, batch_interval=0.01, flush_timeout=0.05)
+    writer.start()
+    loop = asyncio.get_running_loop()
+    original = writer._workers[loop]
+    try:
+        writer.enqueue(pending(1, "lost"))
+        await asyncio.wait_for(store.started.wait(), 1)
+        original.task.cancel()
+        for _ in range(100):
+            replacement = writer._workers.get(loop)
+            if replacement is not None and replacement.task is not original.task:
+                break
+            await asyncio.sleep(0.005)
+        result = await writer.flush()
+        assert result.ok is False
+        assert writer.failed_batches == 1 and writer.dropped == 1
+    finally:
+        store.blocked = None
+        store.started = None
+        await writer.stop()
+
+
+async def test_flush_without_a_worker_respects_the_deadline() -> None:
+    """The synchronous drain used without a worker must honor the same deadline (issue #360, R3)."""
+
+    store = _Store()
+    store.blocked = asyncio.Event()
+    writer = LogWriter(session_factory=store, flush_timeout=0.05)
+    try:
+        writer.enqueue(pending(1, "stuck"))
+        started = asyncio.get_running_loop().time()
+        result = await asyncio.wait_for(writer.flush(), timeout=1.0)
+        elapsed = asyncio.get_running_loop().time() - started
+        assert result.ok is False and result.pending == 1
+        assert elapsed < 0.5, "the synchronous drain must expire at the single deadline"
+    finally:
+        store.blocked = None
+        await writer.stop()
+
+
+def test_final_logs_of_a_cancelled_job_are_persisted(client: TestClient) -> None:
+    """The runner's final buffered log after JOB_CANCEL must reach the history (issue #360, R2)."""
+
+    with running_card(client) as (_, card, runner):
+        job_id = runner.receive_json()["job_id"]
+        runner.send_json(
+            {"type": "LOG_STREAM", "task_id": card["id"], "job_id": job_id, "stream": "stdout", "chunk": "before\n"}
+        )
+        response = client.post(f"/api/v1/cards/{card['id']}/cancel")
+        assert response.status_code == 200, response.text
+        assert runner.receive_json() == {"type": "JOB_CANCEL", "task_id": card["id"], "job_id": job_id}
+        runner.send_json(
+            {"type": "LOG_STREAM", "task_id": card["id"], "job_id": job_id, "stream": "stdout", "chunk": "final\n"}
+        )
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "cancelled"})
+        runner.send_json({"type": "HEARTBEAT"})
+        assert runner.receive_json() == {"type": "HEARTBEAT_ACK"}
+
+    logs = client.get(f"/api/v1/cards/{card['id']}/logs").json()
+    assert [entry["chunk"] for entry in logs] == ["before\n", "final\n"]
 
 
 # ---------- through the runner WebSocket ----------
