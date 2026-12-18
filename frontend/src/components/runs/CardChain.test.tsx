@@ -73,7 +73,15 @@ describe('CardChain', () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue(
       chain(
         [
-          step({ step_index: 0, status: 'running', can_stop: true, restart_blocked_reason: 'card_busy' }),
+          step({
+            step_index: 0,
+            status: 'running',
+            can_stop: true,
+            can_run: true,
+            run_blocked_reason: null,
+            can_restart: true,
+            restart_blocked_reason: null,
+          }),
           step({ step_index: 1, status: 'pending', restart_blocked_reason: 'card_busy' }),
         ],
         { card_status: 'running', current_job_id: 'job-1' },
@@ -85,6 +93,7 @@ describe('CardChain', () => {
     const running = await screen.findByTestId('chain-step-0');
     const button = within(running).getByRole('button', { name: 'Parar agente' });
     expect(button).toHaveAttribute('title', 'Parar agente');
+    expect(within(running).queryByRole('button', { name: 'Executar agente' })).not.toBeInTheDocument();
     expect(within(running).queryByRole('button', { name: 'Reiniciar agente' })).not.toBeInTheDocument();
     expect(within(screen.getByTestId('chain-step-1')).queryByRole('button')).not.toBeInTheDocument();
 
@@ -101,6 +110,7 @@ describe('CardChain', () => {
     expect(within(failed).getByText('Falhou')).toBeInTheDocument();
     expect(within(failed).getByText('2. Coder')).toBeInTheDocument();
     expect(within(failed).queryByRole('button', { name: 'Parar agente' })).not.toBeInTheDocument();
+    expect(within(failed).queryByRole('button', { name: 'Executar agente' })).not.toBeInTheDocument();
     expect(within(screen.getByTestId('chain-step-2')).queryByRole('button')).not.toBeInTheDocument();
     expect(within(screen.getByTestId('chain-step-2')).getByText('Não executado')).toBeInTheDocument();
 
@@ -116,6 +126,94 @@ describe('CardChain', () => {
     );
     renderWithProviders(<CardChain cardId="card-1" />);
     expect(await screen.findByRole('button', { name: 'Reiniciar agente' })).toBeEnabled();
+  });
+
+  it.each(['success', 'failed'] as const)(
+    'shows only restart on a %s step that can restart (CA-02)',
+    async (status) => {
+      vi.spyOn(api, 'getCardChain').mockResolvedValue(
+        chain([step({ status, can_restart: true, restart_blocked_reason: null })]),
+      );
+      renderWithProviders(<CardChain cardId="card-1" />);
+
+      const item = await screen.findByTestId('chain-step-0');
+      expect(within(item).getByRole('button', { name: 'Reiniciar agente' })).toBeInTheDocument();
+      expect(within(item).queryByRole('button', { name: 'Executar agente' })).not.toBeInTheDocument();
+      expect(within(item).queryByRole('button', { name: 'Parar agente' })).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(['not_run', 'skipped', 'cancelled'] as const)(
+    'shows only Play on a %s step that can run and runs only that step',
+    async (status) => {
+      vi.spyOn(api, 'getCardChain').mockResolvedValue(
+        chain([
+          step({
+            status,
+            can_run: true,
+            run_blocked_reason: null,
+            can_restart: true,
+            restart_blocked_reason: null,
+          }),
+        ]),
+      );
+      const runStep = vi.spyOn(api, 'runCardStep').mockResolvedValue(makeCard({ status: 'running' }));
+      renderWithProviders(<CardChain cardId="card-1" />);
+
+      const item = await screen.findByTestId('chain-step-0');
+      const button = within(item).getByRole('button', { name: 'Executar agente' });
+      expect(button).toHaveAttribute('title', 'Executar agente');
+      expect(within(item).queryByRole('button', { name: 'Parar agente' })).not.toBeInTheDocument();
+      expect(within(item).queryByRole('button', { name: 'Reiniciar agente' })).not.toBeInTheDocument();
+
+      await user.click(button);
+      expect(runStep).toHaveBeenCalledWith('card-1', 0, 'agent-0');
+    },
+  );
+
+  it('offers Play on an idle card whose agents never ran (CA-03)', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain(
+        [
+          step({ step_index: 0, can_run: true, run_blocked_reason: null, restart_blocked_reason: 'card_not_restartable' }),
+          step({ step_index: 1, can_run: true, run_blocked_reason: null, restart_blocked_reason: 'card_not_restartable' }),
+        ],
+        { card_status: 'idle' },
+      ),
+    );
+    renderWithProviders(<CardChain cardId="card-1" />);
+
+    expect(await screen.findAllByRole('button', { name: 'Executar agente' })).toHaveLength(2);
+    expect(screen.getAllByText('Não executado')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Reiniciar agente' })).not.toBeInTheDocument();
+  });
+
+  it.each(['cancelled', 'not_run'] as const)(
+    'never offers restart on a %s step, even when the API allows it (D12)',
+    async (status) => {
+      vi.spyOn(api, 'getCardChain').mockResolvedValue(
+        chain([step({ status, can_restart: true, restart_blocked_reason: null })]),
+      );
+      renderWithProviders(<CardChain cardId="card-1" />);
+
+      const item = await screen.findByTestId('chain-step-0');
+      expect(within(item).queryByRole('button', { name: 'Reiniciar agente' })).not.toBeInTheDocument();
+      expect(within(item).queryByRole('button')).not.toBeInTheDocument();
+    },
+  );
+
+  it('disables Play while the isolated run request is pending', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain([step({ can_run: true, run_blocked_reason: null })]),
+    );
+    const runStep = vi.spyOn(api, 'runCardStep').mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<CardChain cardId="card-1" />);
+
+    const button = await screen.findByRole('button', { name: 'Executar agente' });
+    await user.click(button);
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(runStep).toHaveBeenCalledTimes(1);
   });
 
   it('disables the actions while a request is pending', async () => {
@@ -149,6 +247,45 @@ describe('CardChain', () => {
     );
     renderWithProviders(<CardChain cardId="card-1" />);
     expect(await screen.findByText('Na fila: retoma a partir de Coder quando o runner conectar.')).toBeInTheDocument();
+  });
+
+  it.each(['queued', 'waiting_slot', 'waiting_clone'] as const)(
+    'explains that the isolated agent waits for the runner in %s',
+    async (card_status) => {
+      vi.spyOn(api, 'getCardChain').mockResolvedValue(
+        chain(FAILED_AT_SECOND, { card_status, isolated_step_index: 1 }),
+      );
+      renderWithProviders(<CardChain cardId="card-1" />);
+      expect(await screen.findByText('O agente 2 executa quando o runner conectar')).toBeInTheDocument();
+    },
+  );
+
+  it('shows the isolated queue note beside a queued resume note', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain(FAILED_AT_SECOND, {
+        card_status: 'queued',
+        resume_step_index: 0,
+        isolated_step_index: 1,
+      }),
+    );
+    renderWithProviders(<CardChain cardId="card-1" />);
+    expect(await screen.findByText('Na fila: retoma a partir de Planner quando o runner conectar.')).toBeInTheDocument();
+    expect(screen.getByText('O agente 2 executa quando o runner conectar')).toBeInTheDocument();
+  });
+
+  it('hides the isolated queue note when the card is not waiting or has no isolated step', async () => {
+    const load = vi.spyOn(api, 'getCardChain').mockResolvedValueOnce(
+      chain(FAILED_AT_SECOND, { card_status: 'running', current_job_id: 'job-1', isolated_step_index: 1 }),
+    );
+    const { unmount } = renderWithProviders(<CardChain cardId="card-1" />);
+    await screen.findByTestId('chain-step-0');
+    expect(screen.queryByText(/executa quando o runner conectar/)).not.toBeInTheDocument();
+    unmount();
+
+    load.mockResolvedValue(chain(FAILED_AT_SECOND, { card_status: 'queued', isolated_step_index: null }));
+    renderWithProviders(<CardChain cardId="card-1" />);
+    await screen.findByTestId('chain-step-0');
+    expect(screen.queryByText(/executa quando o runner conectar/)).not.toBeInTheDocument();
   });
 
   it('renders nothing for a column without agents', async () => {
