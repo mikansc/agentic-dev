@@ -103,6 +103,31 @@ describe('AgentRunList', () => {
     expect(previous).not.toHaveTextContent('retomada');
   });
 
+  it('labels an isolated job on the first step as an isolated execution (D15)', () => {
+    renderWithProviders(
+      <AgentRunList runs={[makeRun({ id: 'i1', job_id: 'isolated', step_index: 0, status: 'success', isolated: true })]} />,
+    );
+    const [latest] = screen.getAllByRole('region');
+    expect(latest).toHaveTextContent('Execução mais recente · execução isolada do passo 1');
+    expect(latest).not.toHaveTextContent('retomada');
+  });
+
+  it('labels an isolated job on a later step as isolated instead of a resume (D15)', () => {
+    renderWithProviders(
+      <AgentRunList
+        runs={[
+          makeRun({ id: 'i1', job_id: 'isolated', step_index: 1, status: 'running', isolated: true }),
+          makeRun({ id: 'r2', job_id: 'restart', step_index: 2, status: 'success' }),
+          makeRun({ id: 'r1', job_id: 'restart', step_index: 1, status: 'success' }),
+        ]}
+      />,
+    );
+    const [latest, previous] = screen.getAllByRole('region');
+    expect(latest).toHaveTextContent('Execução mais recente · execução isolada do passo 2');
+    expect(latest).not.toHaveTextContent('retomada');
+    expect(previous).toHaveTextContent('Execução anterior · retomada a partir do passo 2');
+  });
+
   it('explains denied permissions with the denied actions', () => {
     const warnings = [{ code: 'permission_denied', detail: 'Denied 1 action(s): Bash git push origin main' }];
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'failed', warnings })]} />);

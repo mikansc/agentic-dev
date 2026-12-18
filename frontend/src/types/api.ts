@@ -905,6 +905,8 @@ export interface AgentRun {
   skills_called: string[];
   warnings: RunWarning[];
   status: AgentRunStatus;
+  /** Run of an isolated single-step job (Play, epic 76be5000, D3). */
+  isolated: boolean;
   error: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -966,7 +968,9 @@ export interface ChainStep {
   status: ChainStepStatus;
   can_restart: boolean;
   can_stop: boolean;
+  can_run: boolean;
   restart_blocked_reason: string | null;
+  run_blocked_reason: string | null;
 }
 
 export interface CardChain {
@@ -976,6 +980,7 @@ export interface CardChain {
   card_status: CardStatus;
   current_job_id: string | null;
   resume_step_index: number | null;
+  isolated_step_index: number | null;
   steps: ChainStep[];
 }
 
