@@ -1,9 +1,12 @@
 """Sleep inhibition strategies and their best-effort failure handling (epic 32e2969e, D1–D3)."""
 
+import asyncio
 import logging
 import os
 import signal
 import subprocess
+import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, call
@@ -121,6 +124,50 @@ def test_macos_does_not_warn_on_ac_power(
     MacOSSleepInhibitor().acquire()
 
     assert not [record for record in warnings(caplog) if "battery" in record.getMessage()]
+
+
+def test_macos_acquire_does_not_block_a_running_event_loop_on_pmset(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    patch_popen(monkeypatch, FakeProcess())
+    release = threading.Event()
+
+    def slow_run(*_args: Any, **_kwargs: Any) -> SimpleNamespace:
+        release.wait(timeout=1)
+        return SimpleNamespace(stdout=BATTERY_POWER)
+
+    monkeypatch.setattr(sleep_inhibitor.subprocess, "run", slow_run)
+    caplog.set_level(logging.WARNING, logger=sleep_inhibitor.__name__)
+    inhibitor = MacOSSleepInhibitor()
+
+    async def work() -> None:
+        started = time.monotonic()
+        inhibitor.acquire()
+        assert time.monotonic() - started < 0.5
+        release.set()
+        for _ in range(200):
+            if inhibitor._battery_warned:
+                break
+            await asyncio.sleep(0.01)
+        assert inhibitor._battery_warned
+
+    asyncio.run(work())
+    battery = [record for record in warnings(caplog) if "battery" in record.getMessage()]
+    assert len(battery) == 1
+
+
+def test_macos_caches_the_power_check_between_acquires(monkeypatch: pytest.MonkeyPatch) -> None:
+    process = FakeProcess()
+    patch_popen(monkeypatch, process)
+    pmset = patch_pmset(monkeypatch, AC_POWER)
+    patch_killpg(monkeypatch)
+    inhibitor = MacOSSleepInhibitor()
+
+    inhibitor.acquire()
+    inhibitor.release()
+    inhibitor.acquire()
+
+    assert pmset.call_count == 1
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError("pmset"), subprocess.TimeoutExpired("pmset", 2.0)])
