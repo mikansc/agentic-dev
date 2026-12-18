@@ -41,6 +41,7 @@ jobs:
               - *workflow
               - 'backend/**'
               - 'mcp-server/**'
+              - 'contracts/**'
             mcp-server:
               - *python-api
               # The docs consistency test in tests/contract/test_tools.py reads these files.
@@ -53,6 +54,7 @@ jobs:
               - 'runner/**'
             frontend:
               - *workflow
+              - 'contracts/**'
               # Exclude Impeccable config/context artifacts inside frontend/ via inline picomatch
               # extglob (standalone '!...' entries in dorny/paths-filter are OR-combined by default).
               - 'frontend/!(.impeccable|PRODUCT.md|DESIGN.md)'

@@ -39,7 +39,7 @@ Sempre consuma o tema via `theme` (ou props de `styled-components` tipadas com `
 - `theme.breakpoints` (`xs: 520`, `sm: 640`, `md: 720`, `lg: 900`, `xl: 1100`) e os helpers `down(breakpoint)` / `up(breakpoint)` para `@media`.
 
 ## Gates determinísticos do ESLint (`frontend/eslint.config.js`)
-As 9 regras abaixo rodam em `npm run lint` com baseline zero:
+As 10 regras abaixo rodam em `npm run lint` com baseline zero:
 1. `design-system/no-ui-name-collision`: proíbe declarar fora de `components/ui/` componentes com o mesmo nome dos primitivos de `ui/`.
 2. `design-system/no-disallowed-css-effects`: bloqueia efeitos CSS não permitidos fora de `components/ui/`.
 3. `design-system/no-redundant-styled`: proíbe `styled-components` redundantes fora de `components/ui/` (e arquivos de teste).
@@ -49,3 +49,4 @@ As 9 regras abaixo rodam em `npm run lint` com baseline zero:
 7. `react-hooks/rules-of-hooks`: bloqueia hooks chamados condicionalmente ou fora de componentes/hooks nomeados.
 8. `react-hooks/exhaustive-deps`: exige que `useEffect` e demais hooks de dependências listem todos os valores reativos lidos.
 9. `design-system/no-raw-aria-selection-role`: proíbe escrever à mão `role="radiogroup"`, `role="listbox"`, `role="radio"` ou `role="option"` fora de `components/ui/` (e de arquivos de teste).
+10. `hooks/no-identity-dep-reset`: bloqueia efeitos que resetam estado local dependendo de objeto/array/referência instável (ver [frontend-hooks.md](./frontend-hooks.md)).

@@ -1,6 +1,7 @@
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import designSystem from './eslint/design-system/index.js';
+import hooks from './eslint/hooks/index.js';
 
 const LEGACY_IMPORT_MESSAGE =
   'Import legado bloqueado: componha usando os primitivos de components/ui/.';
@@ -24,6 +25,7 @@ export default [
     plugins: {
       '@typescript-eslint': tseslint.plugin,
       'react-hooks': reactHooks,
+      hooks,
       'design-system': designSystem,
     },
     rules: {
@@ -34,6 +36,7 @@ export default [
       // Gates de React Hooks com baseline zero (RNF-03).
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
+      'hooks/no-identity-dep-reset': 'error',
 
       // Gates de Design System com baseline zero (RF-03, RF-04, RF-05, RF-06, RF-07).
       'design-system/no-ui-name-collision': 'error',
