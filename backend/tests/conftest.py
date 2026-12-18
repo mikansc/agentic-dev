@@ -43,20 +43,27 @@ ORIGIN = {"Origin": PUBLIC_URL}
 _SCHEMA_TEMPLATE_BYTES: bytes | None = None
 _ALEMBIC_DB_CACHE: dict[str, bytes] = {}
 
+_SQLITE_TEST_PRAGMAS = """
+PRAGMA synchronous = OFF;
+PRAGMA temp_store = MEMORY;
+PRAGMA cache_size = -64000;
+PRAGMA busy_timeout = 5000;
+PRAGMA journal_mode = MEMORY;
+"""
+
 
 @event.listens_for(Engine, "connect")
 def _configure_sqlite_for_tests(dbapi_connection: Any, _connection_record: Any) -> None:
-    """Trade durability for speed in ephemeral per-test SQLite databases."""
-    if type(dbapi_connection).__module__.startswith(("sqlite3", "sqlalchemy.dialects.sqlite")):
-        cursor = dbapi_connection.cursor()
-        try:
-            cursor.execute("PRAGMA synchronous = OFF")
-            cursor.execute("PRAGMA temp_store = MEMORY")
-            cursor.execute("PRAGMA cache_size = -64000")
-            cursor.execute("PRAGMA busy_timeout = 5000")
-            cursor.execute("PRAGMA journal_mode = MEMORY")
-        finally:
-            cursor.close()
+    """Trade durability for speed in ephemeral per-test SQLite databases.
+
+    As one script: on aiosqlite each statement is a round trip to the connection's thread, and with NullPool
+    every session opens a new connection.
+    """
+    module = type(dbapi_connection).__module__
+    if module.startswith("sqlalchemy.dialects.sqlite"):  # aiosqlite, adapted by SQLAlchemy
+        dbapi_connection.run_async(lambda connection: connection.executescript(_SQLITE_TEST_PRAGMAS))
+    elif module.startswith("sqlite3"):
+        dbapi_connection.executescript(_SQLITE_TEST_PRAGMAS)
 
 
 def _get_schema_template_bytes() -> bytes:
