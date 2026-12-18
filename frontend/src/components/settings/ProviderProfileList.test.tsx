@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
-import { makeProviderProfile, renderWithProviders, setupUser } from '../../test/utils';
+import { makeProviderProfile } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProviderProfileList } from './ProviderProfileList';
 
 let user: ReturnType<typeof setupUser>;

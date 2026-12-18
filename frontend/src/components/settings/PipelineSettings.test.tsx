@@ -2,7 +2,8 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { PipelinesPage } from '../../pages/PipelinesPage';
-import { emptyPipeline, makeAgent, renderWithProviders, withProject, setupUser } from '../../test/utils';
+import { emptyPipeline, makeAgent } from '../../test/factories';
+import { renderWithProviders, setupUser, withProject } from '../../test/utils';
 import type { Pipeline } from '../../types/api';
 
 let user: ReturnType<typeof setupUser>;
