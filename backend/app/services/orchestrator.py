@@ -1259,14 +1259,19 @@ class Orchestrator:
             )
 
     async def _cancel_job(self, card: TaskCard) -> None:
-        if card.current_job_id is None:
+        job_id = card.current_job_id
+        if job_id is None:
             return
-        runner = self.connections.find_job(card.current_job_id)
+        # A job inside the reconnect grace is not in any session's active_jobs: drop its reservation so the
+        # reconnection does not adopt it as still running.
+        async with self._lost_lock:
+            self._lost_jobs.pop(job_id, None)
+        self._log_meta.pop(job_id, None)
+        runner = self.connections.find_job(job_id)
         if runner is not None:
-            runner.active_jobs.pop(card.current_job_id, None)
-            self._log_meta.pop(card.current_job_id, None)
-            await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=card.current_job_id))
-        await self._close_runs_of_job(card.current_job_id, "Job cancelled", AgentRunStatus.CANCELLED)
+            runner.active_jobs.pop(job_id, None)
+            await self.connections.send_to_runner(runner, JobCancel(task_id=card.id, job_id=job_id))
+        await self._close_runs_of_job(job_id, "Job cancelled", AgentRunStatus.CANCELLED)
 
     async def cancel_card(self, session: AsyncSession, card: TaskCard) -> TaskCard:
         if card.status == CardStatus.WAITING_CLONE:
@@ -1606,34 +1611,75 @@ class Orchestrator:
     async def adopt_jobs(self, conn: RunnerConnection, replaced: RunnerConnection | None = None) -> int:
         """Moves the card jobs a reconnecting v15 machine lists as still running back into its session.
 
-        Jobs of the replaced socket move first; the rest come from the lost-jobs grace registry. Epic and
-        discover jobs are never adopted: their own failure path is unchanged (scoped to card jobs)."""
+        Jobs of the replaced socket move first; the rest come from the lost-jobs grace registry. Only a card
+        still RUNNING on that very job is adopted: one cancelled (or moved) while its job was in flight has
+        the job cancelled on the reconnected session instead. Epic and discover jobs are never adopted: their
+        own failure path is unchanged (scoped to card jobs)."""
         if not conn.claimed_jobs:
             return 0
         adopted = 0
-        async with self._lost_lock:
+        stale: list[tuple[uuid.UUID, uuid.UUID]] = []
+        async with self._lost_lock, db.session() as session:
             for job_id in conn.claimed_jobs:
                 if job_id in conn.active_jobs:
                     continue
                 job: ActiveJob | None = None
+                card_id: uuid.UUID | None = None
                 if replaced is not None:
                     candidate = replaced.active_jobs.get(job_id)
                     if candidate is not None and candidate.kind == JobKind.CARD:
                         replaced.active_jobs.pop(job_id, None)
                         job = candidate
+                        card_id = candidate.task_id
                 if job is None:
                     record = self._lost_jobs.get(job_id)
-                    if record is None or not self._claimable(record, conn):
+                    if record is not None:
+                        if not self._claimable(record, conn):
+                            continue
+                        del self._lost_jobs[job_id]
+                        card_id = record.card_id
+                        job = record.job
+                if job is not None:
+                    card = await session.get(TaskCard, card_id) if card_id is not None else None
+                    if card is None or card.status != CardStatus.RUNNING or card.current_job_id != job_id:
+                        if card_id is not None:
+                            stale.append((card_id, job_id))
                         continue
-                    del self._lost_jobs[job_id]
-                    job = record.job
-                conn.active_jobs[job_id] = job
+                    conn.active_jobs[job_id] = job
+                    adopted += 1
+                    continue
+                # Neither the replaced socket nor the grace knew the job. A card job whose card no longer
+                # owns it was cancelled (or moved) in flight and must be stopped on the machine.
+                found = await session.scalar(
+                    select(AgentRun.card_id)
+                    .where(AgentRun.job_id == job_id, AgentRun.card_id.is_not(None))
+                    .limit(1)
+                )
+                if found is None:
+                    continue
+                card = await session.get(TaskCard, found)
+                if card is None or card.status != CardStatus.RUNNING or card.current_job_id != job_id:
+                    stale.append((found, job_id))
+                    continue
+                # A live card still owns the job even without a grace entry: reconstruct it so its finish is
+                # accepted instead of leaving the card RUNNING with nobody to report.
+                conn.active_jobs[job_id] = ActiveJob(JobKind.CARD, card.id, project_id=card.project_id)
                 adopted += 1
+        for card_id, job_id in stale:
+            self._log_meta.pop(job_id, None)
+            await self.connections.send_to_runner(conn, JobCancel(task_id=card_id, job_id=job_id))
         if adopted:
             logger.warning(
                 "Runner %s reclaimed %d card job(s) after reconnecting (session %s)",
                 conn.name,
                 adopted,
+                conn.session_id or "?",
+            )
+        if stale:
+            logger.warning(
+                "Runner %s reported %d card job(s) no longer current; cancelling them (session %s)",
+                conn.name,
+                len(stale),
                 conn.session_id or "?",
             )
         return adopted

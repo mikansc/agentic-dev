@@ -16,14 +16,26 @@ from app.models import CardStatus, TaskCard
 from app.models.enums import JobKind
 from app.services.connection_manager import ActiveJob, RunnerConnection
 from app.services.orchestrator import orchestrator
-from tests.conftest import chain_card, get_user, make_project, run_db, run_in_app, set_card
+from tests.conftest import (
+    add_card_run,
+    chain_card,
+    get_user,
+    make_agent,
+    make_project,
+    run_db,
+    run_in_app,
+    set_card,
+)
 
 
 class _NullSocket:
     """A session socket that only accepts sends: the orchestrator never reads from it here."""
 
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
     async def send_json(self, data: Any) -> None:
-        pass
+        self.sent.append(data)
 
     async def close(self, code: int = 1000, reason: str | None = None) -> None:
         pass
@@ -44,9 +56,10 @@ def _connection(
     runner_id: uuid.UUID | None = None,
     protocol_version: int = 15,
     claimed_jobs: list[uuid.UUID] | None = None,
+    socket: _NullSocket | None = None,
 ) -> RunnerConnection:
     return RunnerConnection(
-        socket=_NullSocket(),  # type: ignore[arg-type]
+        socket=socket or _NullSocket(),  # type: ignore[arg-type]
         runner_id=runner_id or uuid.uuid4(),
         owner_id=owner,
         token_id=uuid.uuid4(),
@@ -168,3 +181,26 @@ def test_a_backend_restart_without_the_grace_fails_the_running_card(client: Test
 
     assert _status(card) == CardStatus.RUNNER_DISCONNECTED
     assert orchestrator._lost_jobs == {}
+
+
+def test_a_card_cancelled_during_the_grace_is_not_adopted_and_its_job_is_cancelled(client: TestClient) -> None:
+    project = make_project(client)
+    owner = get_user().id
+    agent = make_agent(client, project["id"], name="Dev", skills=[])
+    card, job_id = _running_card(client, project, owner)
+    add_card_run(card, 0, agent["id"], "running", job_id=job_id)
+    _lose(client, _connection(owner, project, runner_id=uuid.uuid4()), job_id, card)
+
+    response = client.post(f"/api/v1/cards/{card['id']}/cancel")
+    assert response.status_code == 200, response.text
+    assert _status(card) == CardStatus.CANCELLED
+    assert job_id not in orchestrator._lost_jobs
+
+    # The machine reconnects still claiming the job of the cancelled card: it is not adopted back; the
+    # cloud tells it to stop the agent instead of letting it run to the end on a cancelled card.
+    socket = _NullSocket()
+    reconnected = _connection(owner, project, claimed_jobs=[job_id], socket=socket)
+    assert run_in_app(client, lambda _session: orchestrator.adopt_jobs(reconnected)) == 0
+    assert job_id not in reconnected.active_jobs
+    cancels = [msg for msg in socket.sent if msg["type"] == "JOB_CANCEL"]
+    assert [(msg["task_id"], msg["job_id"]) for msg in cancels] == [(card["id"], str(job_id))]
