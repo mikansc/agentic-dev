@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { api } from '../../services/api';
-import { makeAppSettings, makeMe, makeProject, renderWithProviders } from '../../test/utils';
+import { makeAppSettings, makeMe, makeProject } from '../../test/factories';
+import { renderWithProviders } from '../../test/utils';
 import { Navbar } from './Navbar';
 
 function renderNavbar(route: string) {

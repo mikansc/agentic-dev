@@ -2,7 +2,8 @@ import { screen, waitFor } from '@testing-library/react';
 import { useSidebarCollapsed } from '../../hooks/useSidebarCollapsed';
 import { api } from '../../services/api';
 import { readSidebarCollapsed, writeSidebarCollapsed } from '../../services/preferences';
-import { makeMe, makeProject, renderWithProviders, setupUser } from '../../test/utils';
+import { makeMe, makeProject } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectSettingsSidebar, ProjectSidebar, SettingsSidebar } from './Sidebar';
 
 let user: ReturnType<typeof setupUser>;

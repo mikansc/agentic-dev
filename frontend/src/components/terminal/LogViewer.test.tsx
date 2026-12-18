@@ -6,7 +6,8 @@ import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { ProjectContext } from '../layout/ProjectContext';
-import { makeBoard, makeBoardColumns, makeCard, makeProject, makeRun, renderWithProviders, setupUser } from '../../test/utils';
+import { makeBoard, makeBoardColumns, makeCard, makeProject, makeRun } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { LogViewer, RETRYABLE } from './LogViewer';
 

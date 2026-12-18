@@ -3,7 +3,8 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeCard, renderWithProviders, setupUser } from '../../test/utils';
+import { makeCard } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardHandoff as Handoff, CardHandoffs } from '../../types/api';
 import { CardHandoff, EMPTY_NO_HANDOFF, EMPTY_NO_PRODUCERS, RUNNING_CONFLICT } from './CardHandoff';
 

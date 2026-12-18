@@ -1,5 +1,6 @@
 import { screen, within } from '@testing-library/react';
-import { makeProject, renderWithProviders } from '../../test/utils';
+import { makeProject } from '../../test/factories';
+import { renderWithProviders } from '../../test/utils';
 import { LocationBar } from './LocationBar';
 
 describe('LocationBar', () => {

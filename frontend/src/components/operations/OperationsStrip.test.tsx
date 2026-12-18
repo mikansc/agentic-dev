@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { api } from '../../services/api';
-import { makeOperationsSummary, renderWithProviders } from '../../test/utils';
+import { makeOperationsSummary } from '../../test/factories';
+import { renderWithProviders } from '../../test/utils';
 import { formatTokens, OperationsStrip } from './OperationsStrip';
 
 describe('OperationsStrip', () => {
