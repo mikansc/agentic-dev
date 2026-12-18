@@ -39,6 +39,22 @@ ADMIN_LOGIN = "admin"
 # Every browser request of the app carries its own origin; cookie writes without it are refused (FR-017).
 ORIGIN = {"Origin": PUBLIC_URL}
 
+# Workers of `-n auto` (pyproject.toml). Each one is a whole app process (~450 MB with LiteLLM and the MCP SDK): one
+# per core left a machine swapping with a few runs at once, and past 4 the suite got no faster, only costlier.
+MAX_AUTO_WORKERS = 4
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
+    """xdist's count of cores for `-n auto`, up to MAX_AUTO_WORKERS; PYTEST_XDIST_AUTO_NUM_WORKERS or `-n N` still
+    set any number."""
+    if os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
+        return None  # xdist's own hook reads it
+    from xdist.plugin import pytest_xdist_auto_num_workers as xdist_auto_num_workers
+
+    return min(MAX_AUTO_WORKERS, xdist_auto_num_workers(config))
+
+
 _SCHEMA_TEMPLATE_BYTES: bytes | None = None
 _ALEMBIC_DB_CACHE: dict[str, bytes] = {}
 

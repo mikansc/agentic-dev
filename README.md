@@ -813,3 +813,7 @@ cd runner && uv run pytest && uv run mypy agentic_runner
 cd mcp-server && uv run pytest && uv run mypy agentic_mcp tests
 cd frontend && npm test && npm run typecheck
 ```
+
+O pytest do backend roda em paralelo (pytest-xdist, `-n auto`) com no máximo 4 workers, porque cada worker é um
+processo do app com cerca de 450 MB. Para usar outro número, rode `PYTEST_XDIST_AUTO_NUM_WORKERS=8 uv run pytest` ou
+`uv run pytest -n 2`; `-n 0` roda tudo num processo só.
