@@ -2,17 +2,8 @@ import { screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import {
-  makeBoard,
-  makeBoardColumns,
-  makeEpic,
-  makeEpicSummary,
-  makeMe,
-  makeRunner,
-  renderWithProviders,
-  withProject,
-  setupUser,
-} from '../test/utils';
+import { makeBoard, makeBoardColumns, makeEpic, makeEpicSummary, makeMe, makeRunner } from '../test/factories';
+import { renderWithProviders, withProject, setupUser } from '../test/utils';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
 const router = vi.hoisted(() => ({
