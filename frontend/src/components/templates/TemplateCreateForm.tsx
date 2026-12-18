@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useEffectEvent, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useGitHubRepoOptions } from '../../hooks/useGitHubOwners';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -74,12 +74,17 @@ export function TemplateCreateForm({ templates, owners }: Props) {
   const parameters = selectedTemplate?.definition.parameters ?? EMPTY_PARAMETERS;
 
   // Switching templates — or receiving a refetched definition with the same id — replaces the
-  // parameter values with the current defaults (D13, D15).
+  // parameter values with the current defaults (D13, D15). The key tracks content, not identity,
+  // so a recreated array with the same definition keeps the typed values.
   const templateVersion = selectedTemplate?.updated_at;
-  useEffect(() => {
+  const resetKey = `${selectedTemplate?.id ?? ''}:${templateVersion ?? ''}:${JSON.stringify(parameters)}`;
+  const resetParameterValues = useEffectEvent(() => {
     setParameterValues(defaultParameterValues(parameters));
     setErrors({});
-  }, [selectedTemplate?.id, templateVersion, parameters]);
+  });
+  useEffect(() => {
+    resetParameterValues();
+  }, [resetKey]);
 
   const create = useMutation({
     mutationFn: (body: ProjectFromTemplateCreate) => api.createProjectFromTemplate(body),

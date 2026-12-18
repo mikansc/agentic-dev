@@ -168,9 +168,9 @@ describe('TemplateCreateForm parameter defaults', () => {
     await waitFor(() => expect(service).toHaveValue('billing'));
   });
 
-  it('keeps the typed value while the definition version does not change', async () => {
+  it('keeps the typed value when a new parameters array has the same content and version', async () => {
     const user = setupUser();
-    renderForm(TEMPLATE, { ...TEMPLATE });
+    renderForm(TEMPLATE, structuredClone(TEMPLATE));
 
     const service = await screen.findByLabelText(/serviço \*/i);
     await user.clear(service);
