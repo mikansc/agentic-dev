@@ -58,4 +58,4 @@ Mesmo padrão das tools existentes: uma tool fina por rota, erros como `"<catego
 ## Testes
 
 - Contrato (`tests/contract/test_tools.py`): nomes, anotações, parâmetros obrigatórios e rota/método chamados por cada tool.
-- Integração (`tests/integration/test_flows.py`): cadeia com passo falho → `get_card_chain` mostra `can_restart` → `restart_card_agent` → card `running`/`queued`; pedido inválido → `conflito/previous_step_not_done`; `stop_card_agent` em passo `pending` → `conflito/agent_not_running`.
+- Integração (`tests/integration/test_flows.py`): cadeia com passo falho → `get_card_chain` mostra `can_restart` → `restart_card_agent` → card `running`/`queued`; pedido inválido → `conflito/previous_step_not_done`; `stop_card_agent` em passo `pending` → `conflito/agent_not_running`; Play → `get_card_chain` mostra `can_run`/`run_blocked_reason`/`isolated_step_index` → `run_card_agent` despacha só o passo escolhido; sem runner fica `queued` mantendo `isolated_step_index`; erros `card_busy`, `chain_changed`, `step_not_runnable`, `epic_card_agent_forbidden`, `card_not_restartable` e `sem_permissao` com token `read` chegam pelo MCP.
