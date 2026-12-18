@@ -191,8 +191,15 @@ def test_create_epic_with_board_id_and_ws_events_and_no_sync(client: TestClient)
         assert card["title"] == "Auth"
         assert card["description"] == "Login flow"
 
-        events = [browser.receive_json(), browser.receive_json()]
-        assert {e["type"] for e in events} == {"EPIC_UPDATED", "CARD_UPDATED"}
+        # The runner coming online also broadcasts a RUNNER_STATUS, which can race the browser connect
+        # (`on_runner_online` vs. `add_client`); it is unrelated to the epic creation, so ignore it and
+        # assert only the two events the creation emits.
+        events: set[str] = set()
+        while not {"EPIC_UPDATED", "CARD_UPDATED"} <= events:
+            kind = browser.receive_json()["type"]
+            if kind != "RUNNER_STATUS":
+                events.add(kind)
+        assert events == {"EPIC_UPDATED", "CARD_UPDATED"}
 
         # No JOB_DISPATCH sent to runner (controller card is idle, not triggered).
         assert all(m["type"] != "JOB_DISPATCH" for m in sync_runner(runner))
