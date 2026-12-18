@@ -21,8 +21,12 @@ class ChainStepRead(BaseModel):
     status: AgentRunStatus | Literal["not_run"]
     can_restart: bool
     can_stop: bool
+    can_run: bool
     # Error code a restart would get (card_not_restartable, card_busy, previous_step_not_done).
     restart_blocked_reason: str | None
+    # Error code running this step alone would get (card_not_restartable, card_busy, epic_card_agent_forbidden,
+    # step_not_runnable).
+    run_blocked_reason: str | None
 
 
 class CardChainRead(BaseModel):

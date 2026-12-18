@@ -157,6 +157,7 @@ def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, co
     for i, step in enumerate(steps):
         run = valid_run(steps, latest, i)
         reason = restart_blocked_reason(card, steps, latest, i)
+        run_reason = run_blocked_reason(card, steps, latest, i)
         items.append(
             ChainStepRead(
                 step_index=i,
@@ -168,7 +169,9 @@ def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, co
                 status="not_run" if run is None else run.status,
                 can_restart=reason is None,
                 can_stop=can_stop(card, run),
+                can_run=run_reason is None,
                 restart_blocked_reason=reason,
+                run_blocked_reason=run_reason,
             )
         )
     return CardChainRead(
