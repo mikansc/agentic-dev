@@ -98,6 +98,7 @@ def emails() -> list[str]:
     [
         ("sqlite+aiosqlite:///./seed.db", True),
         ("postgresql+asyncpg://agentic:agentic@localhost:5432/agentic_dev", True),
+        ("postgresql+asyncpg://agentic:agentic@LOCALHOST:5432/agentic_dev", True),
         ("postgresql+asyncpg://agentic:agentic@127.0.0.1:5432/agentic_dev", True),
         ("postgresql+asyncpg://agentic:agentic@[::1]:5432/agentic_dev", True),
         ("postgresql+asyncpg:///agentic_dev", True),

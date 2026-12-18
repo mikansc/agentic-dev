@@ -454,7 +454,7 @@ def is_local_database_url(url: str) -> bool:
         return False
     if parsed.get_backend_name() == "sqlite":
         return True
-    if parsed.host and parsed.host not in _LOCAL_HOSTS:
+    if parsed.host and parsed.host.lower() not in _LOCAL_HOSTS:
         return False
     # A query pode redirecionar a conexão mesmo com host local no netloc: `host`/`hostaddr`
     # sobrescrevem o host e `dsn`/`service`/`servicefile` apontam para outro alvo. Só um
