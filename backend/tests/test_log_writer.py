@@ -8,11 +8,19 @@ import asyncio
 import uuid
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from app.models import AgentRunLog
 from app.models.enums import LogStream
-from app.services.log_writer import FlushResult, LogWriter, PendingLog
+from app.services.log_writer import (
+    FLUSH_TIMEOUT_SECONDS,
+    FlushResult,
+    LogWriter,
+    PendingLog,
+    flush_timeout_for,
+)
 from tests.conftest import running_card
 
 
@@ -36,6 +44,7 @@ class _Store:
         self.batches: list[list[AgentRunLog]] = []
         self.failures_left = 0
         self.blocked: asyncio.Event | None = None
+        self.started: asyncio.Event | None = None
         self.commits = 0
 
     def __call__(self) -> "_Session":
@@ -57,6 +66,8 @@ class _Session:
         self._rows.extend(rows)
 
     async def commit(self) -> None:
+        if self._store.started is not None:
+            self._store.started.set()
         if self._store.blocked is not None:
             await self._store.blocked.wait()
         if self._store.failures_left > 0:
@@ -249,12 +260,103 @@ async def test_a_crashed_worker_is_replaced() -> None:
                 break
             await asyncio.sleep(0.01)
         assert writer._workers[loop].task is not original.task
+        # The batch that was in flight when the worker crashed is accounted, and the next barrier exposes it.
+        loss = await writer.flush()
+        assert loss == FlushResult(ok=False, pending=0)
+        assert writer.failed_batches == 1 and writer.dropped == 1
     finally:
         del writer._write
         writer.enqueue(pending(2, "kept"))
-        await writer.flush()
+        assert (await writer.flush()).ok
         await writer.stop()
     assert [row.chunk for row in store.rows] == ["kept"]
+
+
+async def test_a_cancelled_write_is_accounted_and_the_worker_is_replaced() -> None:
+    """A cancellation in flight cannot erase the batch silently: it is counted and a new worker keeps it."""
+    store = _Store()
+    store.started = asyncio.Event()
+    store.blocked = asyncio.Event()
+    writer = LogWriter(session_factory=store, batch_interval=0.01)
+    writer.start()
+    loop = asyncio.get_running_loop()
+    original = writer._workers[loop]
+    try:
+        writer.enqueue(pending(1))
+        await asyncio.wait_for(store.started.wait(), 1)
+        original.task.cancel()
+        for _ in range(100):
+            replacement = writer._workers.get(loop)
+            if replacement is not None and replacement.task is not original.task:
+                break
+            await asyncio.sleep(0.01)
+        assert writer._workers[loop].task is not original.task
+        loss = await writer.flush()
+        assert loss == FlushResult(ok=False, pending=0)
+        assert writer.failed_batches == 1 and writer.dropped == 1
+    finally:
+        store.blocked = None
+        writer.enqueue(pending(2, "kept"))
+        assert (await writer.flush()).ok
+        await writer.stop()
+    assert [row.chunk for row in store.rows] == ["kept"]
+
+
+async def test_sync_drain_slices_by_batch_size() -> None:
+    """The no-worker path also respects `batch_size` instead of sending the whole queue in one INSERT."""
+    store = _Store()
+    writer = LogWriter(session_factory=store, batch_size=2)
+    try:
+        for seq in range(1, 4):
+            assert writer.enqueue(pending(seq))
+        result = await writer.flush()
+        assert result == FlushResult(ok=True)
+        assert [len(batch) for batch in store.batches] == [2, 1]
+        assert [row.seq for row in store.rows] == [1, 2, 3]
+    finally:
+        await writer.stop()
+
+
+async def test_sync_drain_preserves_rows_when_the_deadline_expires() -> None:
+    """A commit stuck on the no-worker path still expires at the deadline and keeps the rows deferred."""
+
+    store = _Store()
+    store.blocked = asyncio.Event()  # never set while the first flush runs
+    writer = LogWriter(session_factory=store, flush_timeout=0.05)
+    try:
+        writer.enqueue(pending(1, "later"))
+        started = asyncio.get_running_loop().time()
+        result = await writer.flush()
+        elapsed = asyncio.get_running_loop().time() - started
+        assert not result.ok and result.pending == 1
+        assert elapsed < 0.5, "the synchronous drain must expire at the same single deadline"
+        assert store.rows == []
+        store.blocked = None
+        result = await writer.flush()
+        assert result.ok and result.pending == 0
+        assert [row.chunk for row in store.rows] == ["later"]
+    finally:
+        await writer.stop()
+
+
+async def test_flush_timeout_follows_the_heartbeat_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shorter heartbeat shrinks the flush deadline instead of keeping the fixed 2 s (R4)."""
+    from app.services.connection_manager import manager
+    from app.services.orchestrator import Orchestrator
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "heartbeat_timeout_seconds", 5.0)
+    assert flush_timeout_for(5.0) == 5.0 / 15
+    assert flush_timeout_for(30.0) == FLUSH_TIMEOUT_SECONDS
+    assert flush_timeout_for(1.0) < 1.0
+    orch = Orchestrator(manager)
+    assert orch._log_writer._flush_timeout == 5.0 / 15
+    monkeypatch.setattr(settings, "heartbeat_timeout_seconds", 3.0)
+    orch.start_log_writer()
+    try:
+        assert orch._log_writer._flush_timeout == 3.0 / 15
+    finally:
+        await orch.stop_log_writer()
 
 
 # ---------- through the runner WebSocket ----------

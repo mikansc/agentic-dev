@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import get_settings
 from app.core.database import db
 from app.core.harnesses import missing_harness_error, required_harnesses
 from app.models import (
@@ -94,7 +95,7 @@ from app.services import runners as runner_service
 from app.services import usage as usage_service
 from app.services.connection_manager import ActiveJob, ConnectionManager, RunnerConnection, manager
 from app.services.discover_envelope import render_transcript
-from app.services.log_writer import LogWriter, PendingLog
+from app.services.log_writer import LogWriter, PendingLog, flush_timeout_for
 from app.services.errors import (
     BoardNotFoundError,
     CardBusyError,
@@ -224,13 +225,15 @@ class Orchestrator:
         # Discover job → (idea, project, turn) of its live logs, resolved once per job (D16).
         self._discover_logs: dict[uuid.UUID, _DiscoverLogMeta] = {}
         # Batched persistence of card logs, decoupled from the WebSocket receive loop (D14).
-        self._log_writer = LogWriter()
+        self._log_writer = LogWriter(flush_timeout=flush_timeout_for(get_settings().heartbeat_timeout_seconds))
         # One lock per owner around every "is there a free slot -> dispatch" decision: a machine's slots
         # are shared by all the owner's projects, so the decision is owner-wide (AD-137, research R10).
         self._slot_locks: dict[uuid.UUID, asyncio.Lock] = {}
 
     def start_log_writer(self) -> None:
         """Starts the batched log writer with the app (D14); no job is in flight at startup."""
+        # The barrier deadline follows the configured heartbeat timeout, not only the default 30 s (R4).
+        self._log_writer.set_flush_timeout(flush_timeout_for(get_settings().heartbeat_timeout_seconds))
         self._log_writer.start()
 
     async def stop_log_writer(self) -> None:
