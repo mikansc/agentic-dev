@@ -24,7 +24,7 @@ Mesmo padrão das tools existentes: uma tool fina por rota, erros como `"<catego
 | `step_index` | `int ≥ 0` | Posição do agente na cadeia (de `get_card_chain`). |
 | `agent_id` | `str` | Agente esperado nessa posição (de `get_card_chain`); protege contra cadeia alterada. |
 
-**Retorno**: card (`TaskCardRead`). **Erros**: `conflito/card_busy`, `conflito/chain_changed`, `conflito/step_not_runnable`, `conflito/epic_card_agent_forbidden`, `conflito/card_not_restartable`, `conflito/delivery_archived`, `nao_encontrado`, `sem_permissao` (token `read`).
+**Retorno**: card (`TaskCardRead`). **Erros**: `conflito/card_busy`, `conflito/chain_changed`, `conflito/step_not_runnable`, `conflito/epic_card_agent_forbidden`, `conflito/card_not_restartable`, `conflito/epic_archived`, `nao_encontrado`, `sem_permissao` (token `read`).
 
 ## `restart_card_agent` (WRITE) — `kanban.py`
 
@@ -38,7 +38,7 @@ Mesmo padrão das tools existentes: uma tool fina por rota, erros como `"<catego
 | `step_index` | `int ≥ 0` | Posição do agente na cadeia (de `get_card_chain`). |
 | `agent_id` | `str` | Agente esperado nessa posição (de `get_card_chain`); protege contra cadeia alterada. |
 
-**Retorno**: card (`TaskCardRead`). **Erros**: `conflito/card_busy`, `conflito/previous_step_not_done`, `conflito/chain_changed`, `conflito/card_not_restartable`, `conflito/delivery_archived`, `nao_encontrado`, `sem_permissao` (token `read`).
+**Retorno**: card (`TaskCardRead`). **Erros**: `conflito/card_busy`, `conflito/previous_step_not_done`, `conflito/chain_changed`, `conflito/card_not_restartable`, `conflito/epic_archived`, `nao_encontrado`, `sem_permissao` (token `read`).
 
 ## `stop_card_agent` (WRITE) — `kanban.py`
 
