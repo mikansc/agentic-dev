@@ -41,9 +41,10 @@ export function canEdit(card: TaskCard): boolean {
   return !card.is_archived && card.column === INITIAL_COLUMN_KEY && !ACTIVE.has(card.status);
 }
 
-/** Manual run (D6): only a non-archived, idle card whose column has agents and whose flag is off. */
+/** Manual run (D12): available for any non-archived, non-epic card whose column has agents; while a
+ * run is active (D13) the button stays visible but disabled. */
 export function canRunAgents(card: TaskCard, steps: PipelineStep[]): boolean {
-  return !card.is_archived && card.status === 'idle' && !card.agentic_execution && steps.length > 0;
+  return !card.is_archived && card.type !== 'epic' && steps.length > 0;
 }
 
 type View = 'answers' | 'logs' | 'handoff';
@@ -248,8 +249,8 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
             </Button>
           </>
         )}
-        {!isEpic && canRunAgents(card, columnSteps) && (
-          <Button onClick={() => run.mutate()} disabled={run.isPending}>
+        {canRunAgents(card, columnSteps) && (
+          <Button onClick={() => run.mutate()} disabled={ACTIVE.has(card.status) || run.isPending}>
             <Play size={14} /> Executar agentes
           </Button>
         )}

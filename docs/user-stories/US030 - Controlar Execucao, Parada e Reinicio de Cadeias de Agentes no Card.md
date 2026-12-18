@@ -27,9 +27,9 @@
 - **Então** o backend preserva histórico/consumo dos passos `0..idx-1`, injeta `previous_output` do passo `idx-1` se `chain_previous = true`, instancia novos `AgentRun` usando a definição **atual** do catálogo (`version` atualizado, incluindo `effort` em `StepSpec` e `agent_snapshot`) a partir de `idx` e despacha ao Runner (ou salva `resume_step_index = idx` na fila de vagas).
 
 ### CA03 - Controle da flag `agentic_execution` e disparo manual (`run` / `retry`)
-- **Dado** um card em `queued`/`waiting_slot` ou `idle` com agentes na coluna,
+- **Dado** um card em `queued`/`waiting_slot` ou em qualquer status sem execução ativa (`idle`, `failed`, `runner_disconnected`, `cancelled`, `success`, `ready_for_review`) com agentes na coluna,
 - **Quando** desliga `agentic_execution` na fila ou aciona **Executar agentes** (`run`) / **Tentar novamente** (`retry`),
-- **Então** desligar a flag na fila retira o card imediatamente voltando a `idle`; `run` reivindica `idle -> queued` via CAS sem ligar disparos automáticos futuros; e `retry` reexecuta a cadeia desde `0` limpando qualquer `resume_step_index`.
+- **Então** desligar a flag na fila retira o card imediatamente voltando a `idle`; **Executar agentes** fica disponível no detalhe do card independentemente da flag e do status (visível e desabilitado enquanto há execução ativa: `running`, `queued`, `waiting_slot` ou `waiting_clone`), reivindica via CAS um status não ativo para `queued` sem ligar disparos automáticos futuros e despacha a cadeia completa desde `0`; e `retry` reexecuta a cadeia desde `0` limpando qualquer `resume_step_index`.
 
 ### CA04 - Parada da cadeia por veredito de erro do agente
 - **Dado** um passo cujo agente termina a resposta com `<agent_status>{"status":"error","reason":"…"}</agent_status>`,
@@ -37,7 +37,7 @@
 - **Então** a cadeia é interrompida, os passos seguintes não executam, o card fica `failed` com `last_error` igual ao motivo (`outcome_reason`, truncado em 500 caracteres) e o `auto_advance` é bloqueado; para reprocessar, o usuário roda **Tentar novamente** (`retry`).
 
 ## 5. Regras e Restrições de Negócio
-- **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry` e `restart_step` executam sempre que solicitados pelo usuário, **exceto** em cards `type = "epic"` (vinculados ou eventuais registros legados sem épico), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false` e controles ocultos no `LogViewer`).
+- **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry` e `restart_step` executam sempre que solicitados pelo usuário, com a flag ligada ou desligada, **exceto** em cards `type = "epic"` (vinculados ou eventuais registros legados sem épico), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false` e controles ocultos no `LogViewer`).
 - **RN02:** Reinícios parciais (`start_index > 0`) nunca reenviam o handoff da coluna anterior, pois este pertence exclusivamente ao passo `0`.
 - **RN03:** Compare-and-set no banco impede dois jobs simultâneos para o mesmo card (`409 card_busy`).
 

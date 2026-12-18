@@ -1,9 +1,12 @@
-"""Executar agentes manualmente em card parado: POST /cards/{card_id}/run (RF-16, RF-19, CA-09, US-05, D6).
+"""Executar agentes manualmente em card sem execução ativa: POST /cards/{card_id}/run
+(RF-16, RF-19, CA-09, US-05, D6, D10, D11).
 
-The manual run executes the whole chain of the card's current column even with the agentic flag off,
-and it is a new execution: its runs do not point to the ones they redo.
+The manual run executes the whole chain of the card's current column regardless of the agentic flag,
+and it is a new execution: its runs do not point to the ones they redo. Only the active statuses
+(running, queued, waiting_slot, waiting_clone) refuse the run.
 """
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -12,7 +15,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AgentRun, Epic, EpicStatus
+from app.core.database import db
+from app.models import AgentRun, CardStatus, Epic, EpicStatus, TaskCard
+from app.models.mixins import utcnow
+from app.services.errors import ConflictError
+from app.services.orchestrator import orchestrator
 from tests.conftest import (
     add_card_run,
     get_user,
@@ -46,6 +53,15 @@ def _dispatches(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _runs(card_id: str) -> list[AgentRun]:
     async def work(session: AsyncSession) -> list[AgentRun]:
         return list((await session.scalars(select(AgentRun).where(AgentRun.card_id == uuid.UUID(card_id)))).all())
+
+    return run_db(work)
+
+
+def _card_state(card_id: str) -> TaskCard:
+    async def work(session: AsyncSession) -> TaskCard:
+        found = await session.get(TaskCard, uuid.UUID(card_id))
+        assert found is not None
+        return found
 
     return run_db(work)
 
@@ -139,13 +155,99 @@ def test_manual_run_records_who_triggered_it(client: TestClient) -> None:
     assert response.json()["requested_by"]["id"] == str(get_user().id)
 
 
+def test_manual_run_frees_the_card_from_the_automatic_resume_limit(client: TestClient) -> None:
+    """R1: a card that ran out of auto-resume attempts gets a fresh budget from a manual run."""
+    project = make_project(client)
+    make_chain(client, project["id"], ("Coder",), column="doing")
+    card = _create(client, project["id"], agentic_execution=True)
+    set_card(
+        card["id"],
+        column="doing",
+        status="runner_disconnected",
+        runner_disconnected_at=utcnow(),
+        auto_resume_attempts=3,
+        auto_resume_window_started_at=utcnow(),
+    )
+
+    response = client.post(f"{API}/cards/{card['id']}/run")
+    assert response.status_code == 200, response.text
+
+    state = _card_state(card["id"])
+    assert state.status == CardStatus.QUEUED
+    assert (state.auto_resume_attempts, state.auto_resume_window_started_at) == (0, None)
+
+
+def test_manual_run_clears_the_previous_error_when_it_waits_for_a_runner(client: TestClient) -> None:
+    """R2: a failed card re-queued by Executar agentes must not keep showing the old error."""
+    project = make_project(client)
+    make_chain(client, project["id"], ("Coder",), column="doing")
+    card = _create(client, project["id"], agentic_execution=True)
+    set_card(card["id"], column="doing", status="failed", last_error="exit 1")
+
+    response = client.post(f"{API}/cards/{card['id']}/run")
+
+    assert response.status_code == 200, response.text
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["status"], stored["last_error"]) == ("queued", None)
+
+
 # ---------- refusals: the card stays as it was ----------
 
 
 @pytest.mark.parametrize(
-    "status", ["running", "queued", "waiting_slot", "failed", "success", "ready_for_review", "cancelled"]
+    "status", ["idle", "failed", "runner_disconnected", "cancelled", "success", "ready_for_review"]
 )
-def test_manual_run_refuses_a_card_that_is_not_idle(client: TestClient, status: str) -> None:
+def test_manual_run_dispatches_from_any_non_active_status(client: TestClient, status: str) -> None:
+    """D10: terminal statuses and idle are all eligible, even with the agentic flag on."""
+    project = make_project(client)
+    agents = make_chain(client, project["id"], ("Planner", "Coder", "Reviewer"), column="doing")
+    card = _create(client, project["id"], agentic_execution=True)
+    set_card(card["id"], column="doing", status=status)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        response = client.post(f"{API}/cards/{card['id']}/run")
+        assert response.status_code == 200, response.text
+        [dispatch] = _dispatches(sync_runner(runner))
+
+    body = response.json()
+    assert (body["column"], body["status"]) == ("doing", "running")
+    assert body["agentic_execution"] is True
+    assert [step["step_index"] for step in dispatch["steps"]] == [0, 1, 2]
+    assert [step["agent_id"] for step in dispatch["steps"]] == [agent["id"] for agent in agents]
+    runs = _runs(card["id"])
+    assert len(runs) == 3
+    assert {run.job_id for run in runs} == {uuid.UUID(dispatch["job_id"])}
+
+
+def test_manual_run_dispatches_the_whole_chain_after_a_failure_with_the_flag_on(client: TestClient) -> None:
+    """The user example: an enabled card failed in one step and Executar agentes re-runs from step 0."""
+    project = make_project(client)
+    agents = make_chain(client, project["id"], ("Planner", "Coder", "Reviewer"), column="doing")
+    card = _create(client, project["id"], agentic_execution=True)
+    set_card(card["id"], column="doing", status="failed", last_error="exit 1")
+    previous_job = add_card_run(card, 0, agents[0]["id"], "success", output="the plan")
+    add_card_run(card, 1, agents[1]["id"], "failed", job_id=previous_job)
+    add_card_run(card, 2, agents[2]["id"], "skipped", job_id=previous_job)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        response = client.post(f"{API}/cards/{card['id']}/run")
+        assert response.status_code == 200, response.text
+        [dispatch] = _dispatches(sync_runner(runner))
+
+    assert [step["step_index"] for step in dispatch["steps"]] == [0, 1, 2]
+    assert dispatch["previous_output"] is None
+    new_runs = [run for run in _runs(card["id"]) if run.job_id != previous_job]
+    assert len(new_runs) == 3
+    assert {run.job_id for run in new_runs} == {uuid.UUID(dispatch["job_id"])}
+    assert all(run.retry_of_run_id is None for run in new_runs)
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert stored["agentic_execution"] is True
+
+
+@pytest.mark.parametrize("status", ["running", "queued", "waiting_slot", "waiting_clone"])
+def test_manual_run_refuses_a_card_with_an_active_run(client: TestClient, status: str) -> None:
     project = make_project(client)
     make_chain(client, project["id"], ("Coder",), column="doing")
     card = _create(client, project["id"], agentic_execution=False)
@@ -157,6 +259,29 @@ def test_manual_run_refuses_a_card_that_is_not_idle(client: TestClient, status: 
     assert response.json()["code"] == "conflict"
     stored = client.get(f"{API}/cards/{card['id']}").json()
     assert stored["status"] == status
+    assert _runs(card["id"]) == []
+
+
+def test_concurrent_manual_runs_create_a_single_job(client: TestClient) -> None:
+    """D11: two requests read `failed`; the compare-and-set lets only the first one dispatch."""
+    project = make_project(client)
+    make_chain(client, project["id"], ("Coder",), column="doing")
+    card = _create(client, project["id"], agentic_execution=True)
+    set_card(card["id"], column="doing", status="failed")
+    card_id = uuid.UUID(card["id"])
+
+    async def race() -> None:
+        async with db.session() as first, db.session() as second:
+            mine = await first.get(TaskCard, card_id)
+            theirs = await second.get(TaskCard, card_id)
+            assert mine is not None and theirs is not None
+            await orchestrator.run_card(first, mine)
+            with pytest.raises(ConflictError):
+                await orchestrator.run_card(second, theirs)
+
+    asyncio.run(race())
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert stored["status"] == "queued"
     assert _runs(card["id"]) == []
 
 

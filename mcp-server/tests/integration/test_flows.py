@@ -571,6 +571,24 @@ async def test_us3_run_card_refuses_a_column_without_agents(env: Env) -> None:
     assert (unchanged["column"], unchanged["status"]) == ("backlog", "idle")
 
 
+async def test_us3_run_card_reruns_a_failed_card_with_the_flag_on(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=False)
+    idle = await env.write.call("move_card", card_id=card["id"], column="doing")
+    assert (idle["column"], idle["status"]) == ("doing", "idle")
+    await env.write.call("set_card_agentic_execution", card_id=card["id"], enabled=True)
+    async with db.session() as session:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        row.status = CardStatus.FAILED
+        await session.commit()
+
+    runner = await _connect_runner(project["id"])
+    ran = await env.write.call("run_card", card_id=card["id"])
+    assert (ran["status"], ran["agentic_execution"]) == ("running", True)
+    assert "JOB_DISPATCH" in runner.types()
+
+
 # ---------- US4: configure projects, agents and pipelines ----------
 
 
