@@ -29,7 +29,7 @@
 - **Então** o repositório é criado via `POST /orgs/{owner}/repos` com o token do App, o template é aplicado com a mesma credencial e o projeto é criado; organizações sem permissão aparecem desabilitadas com **Sem permissão de criação**.
 
 ### CA03 - Preservar o projeto e reportar falhas parciais
-- **Dado** que o repositório foi criado, mas o commit dos arquivos, a renomeação da branch ou o acesso do App falham,
+- **Dado** que o repositório foi criado, mas o commit dos arquivos falha por indisponibilidade do GitHub, a renomeação da branch falha ou o acesso do App falha,
 - **Quando** a operação termina,
 - **Então** a resposta continua `201` com o projeto e o repositório criados e `warnings` estruturados (`template_files_commit_failed`, `branch_rename_failed`, `github_app_access_missing`), e a UI exibe **Projeto criado com avisos** com o botão **Abrir projeto** e, quando aplicável, o link para revisar a instalação do App.
 
@@ -48,7 +48,7 @@
 - **RN02:** Dono pessoal (owner omitido ou igual ao login) usa PAT e exige `409 github_pat_required` quando ausente; organização usa o token do GitHub App e exige as permissões de Administração e Conteúdo (`403 github_app_permission_missing`).
 - **RN03:** Os arquivos do template são gravados em um único commit atômico; nome de repositório, owner e parâmetros são validados antes de qualquer chamada ao GitHub.
 - **RN04:** O projeto herda `default_branch`, `worktree_setup_command` e `adr_dir` dos `project_defaults` do template, com override opcional no payload; `worktree_setup_command` e `adr_dir` não aceitam `null` explícito.
-- **RN05:** O projeto é persistido quando a falha após a criação do repositório vira `warning` (`template_files_commit_failed`, `branch_rename_failed` ou `github_app_access_missing`), sem rollback do repositório remoto; exceção: `403 github_app_permission_missing` no commit dos arquivos aborta sem criar o projeto, desfaz a transação e remove o repositório em best-effort.
+- **RN05:** O projeto é persistido somente quando a falha após a criação do repositório vira `warning` (`template_files_commit_failed`, `branch_rename_failed` ou `github_app_access_missing`), sem rollback do repositório remoto; falhas no commit dos arquivos que não são `GitHubUnavailableError` — `403 github_app_permission_missing`, `403 github_pat_permission_missing`, `422 validation_error` e token recusado (401 não mapeado, retorna `500`) — abortam sem criar o projeto, desfazem a transação e removem o repositório em best-effort.
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - PAT ausente ou recusado:** sem PAT configurado, a criação retorna `409 github_pat_required`; um PAT armazenado que o GitHub recusa não produz `422 github_pat_invalid` neste fluxo: a chamada ao GitHub falha e a criação é abortada sem registros (o GitHub 403 vira `403 github_pat_permission_missing`; um 401 de token inválido/revogado não é mapeado e retorna erro interno `500`). Em ambos os casos, a correção é refazer o cadastro em `/settings/tokens#github-pat` (UC040).
