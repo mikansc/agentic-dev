@@ -41,7 +41,7 @@ Sucesso significa transformar trabalho de engenharia em um fluxo rastreável, se
 - **Stack e restrições arquiteturais invioláveis (Constitution):**
   - **Frontend:** React 19, TypeScript em modo estrito, React Router, TanStack Query, `@dnd-kit`, Recharts e **Styled Components** com tema modular. **Tailwind CSS é estritamente proibido.**
   - **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2.0 assíncrono, Alembic, PostgreSQL 16, Pydantic v2, `Instructor` + `LiteLLM` para normalização estruturada.
-  - **Local Runner & MCP:** CLI Python (`Typer`, `websockets`, `rich`) e servidor MCP Python com 66 operações equivalentes às regras de negócio da interface web, cobrindo leitura, quadros, Discover, épicos, Kanban, configuração, notas e templates de repositório.
+  - **Local Runner & MCP:** CLI Python (`Typer`, `websockets`, `rich`) e servidor MCP Python com 67 operações equivalentes às regras de negócio da interface web, cobrindo leitura, quadros, Discover, épicos, Kanban, configuração, notas e templates de repositório.
 - **Segurança, autenticação e permissões:**
   - Autenticação exclusiva via GitHub App com lista fechada cadastrada por administradores (sem cadastro público nem senha; primeiro administrador definido por `AGENTIC_ROOT_ADMIN_EMAIL`).
   - Tokens pessoais (`agd_pat_...`) segregados por escopo (`read`, `write`, `runner`) e credenciais de provedores cifradas com Fernet (somente escrita, nunca reexibidas).

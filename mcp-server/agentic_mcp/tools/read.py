@@ -277,8 +277,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Agentes da coluna atual do card, na ordem da cadeia, com o status da execução mais recente de cada um "
-            "(incluindo `outcome`/`outcome_reason`) e se podem ser reiniciados (can_restart) ou parados (can_stop). "
-            "Use antes de restart_card_agent / stop_card_agent."
+            "(incluindo `outcome`/`outcome_reason`) e se podem ser executados isoladamente (can_run, com o motivo "
+            "em run_blocked_reason), reiniciados (can_restart) ou parados (can_stop); isolated_step_index indica o "
+            "Play pendente ou em execução. Use antes de run_card_agent (Play de um agente), restart_card_agent "
+            "(reiniciar do passo até o fim) ou stop_card_agent."
         ),
     )
     async def get_card_chain(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:

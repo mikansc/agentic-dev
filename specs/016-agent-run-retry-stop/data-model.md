@@ -51,7 +51,9 @@ ChainStepRead
 ├── status: AgentRunStatus | "not_run"   # latest_run.status ou "not_run" se não houver run válido
 ├── can_restart: bool
 ├── can_stop: bool
-└── restart_blocked_reason: str | null   # código de R10 quando can_restart = false (para tooltip/MCP)
+├── can_run: bool                          # elegibilidade do Play (executar só este passo)
+├── restart_blocked_reason: str | null   # código de R10 quando can_restart = false (para tooltip/MCP)
+└── run_blocked_reason: str | null       # código de erro quando can_run = false (para tooltip/MCP)
 ```
 
 "Run mais recente do passo": `AgentRun` com `card_id = card.id`, `scope = column`, `target = card.column`, `step_index = i`, maior `created_at`. Se o `agent_id` desse run é diferente do agente atual do passo, `latest_run = null` e `status = "not_run"`.
@@ -59,7 +61,8 @@ ChainStepRead
 ### Regras (R5)
 
 ```text
-card_restartable = not card.is_archived
+card_restartable = card.type != epic
+                   and not card.is_archived
                    and card.status in {failed, cancelled, runner_disconnected, queued, success, ready_for_review}
 
 can_stop(i)    = card.status == running
@@ -68,9 +71,19 @@ can_stop(i)    = card.status == running
 
 can_restart(i) = card_restartable
                  and for all j < i: latest_run(j) is not null and latest_run(j).status == success
+
+run_blocker(card) = epic_card_agent_forbidden   if card.type == epic
+                  | card_not_restartable          if card.is_archived
+                  | card_busy                     if card.status in {running, queued, waiting_slot, waiting_clone}
+                  | None
+
+can_run(i) = run_blocker(card) is None
+             and (latest_run(i) is null or latest_run(i).status in {skipped, cancelled})
 ```
 
-`restart_blocked_reason` (primeira regra que falha): `card_not_restartable` (arquivado/`idle`), `card_busy` (`running`), `previous_step_not_done`.
+`restart_blocked_reason` (primeira regra que falha, na precedência Épico → arquivado → `running` → demais status): `epic_card_agent_forbidden` (Épico), `card_not_restartable` (arquivado/`idle`), `card_busy` (`running`), `previous_step_not_done`.
+
+`run_blocked_reason` (primeira regra que falha, bloqueio do card antes do bloqueio do passo): `epic_card_agent_forbidden` (Épico) → `card_not_restartable` (arquivado) → `card_busy` (status ativo `running`, `queued`, `waiting_slot` ou `waiting_clone`); depois `step_not_runnable` quando o run mais recente válido do passo está em `success`, `failed`, `running` ou `pending`. Passos `not_run`, `skipped` ou `cancelled` podem rodar (`can_run = true`), independentemente dos passos anteriores. A mesma regra (`run_blocker`/`run_blocked_reason` em `services/card_chain.py`) é usada na validação do `POST .../run`, na ordem card → `chain_changed` → bloqueio do passo.
 
 ## Transições de estado
 

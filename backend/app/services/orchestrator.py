@@ -88,6 +88,7 @@ from app.schemas.ws_messages import (
 from app.services import boards as board_service
 from app.services import card_chain
 from app.services import clones as clone_service
+from app.services.card_chain import ACTIVE_RUN_CARD_STATUSES
 from app.services import discover as discover_service
 from app.services import epic_execution
 from app.services import handoffs as handoff_service
@@ -132,13 +133,6 @@ COLUMN_ACTIONS: dict[str, list[str]] = {
 }
 
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
-# Card statuses with an active run or a pending dispatch: the manual run does not start over them.
-ACTIVE_RUN_CARD_STATUSES = (
-    CardStatus.RUNNING,
-    CardStatus.QUEUED,
-    CardStatus.WAITING_SLOT,
-    CardStatus.WAITING_CLONE,
-)
 # Card statuses of the project's queue: `queued` waits for a runner, `waiting_slot` for a free slot.
 QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 # Statuses of a card waiting to be dispatched, which keep `queued_at` and the restart's step (RF-03).
@@ -155,16 +149,26 @@ ExecutionOrigin = Literal["auto", "manual"]
 _held_slot_locks: ContextVar[frozenset[uuid.UUID]] = ContextVar("held_slot_locks", default=frozenset())
 
 
-def step_specs(steps: list[PipelineStep], start_index: int = 0) -> list[StepSpec]:
+def step_specs(steps: list[PipelineStep], start_index: int = 0, *, isolated: bool = False) -> list[StepSpec]:
     """Snapshots each step's agent as it is now: later edits only affect later dispatches.
 
-    From `start_index` on (a restarted chain), keeping each step's original index.
+    From `start_index` on (a restarted chain), keeping each step's original index; `isolated` takes
+    only the step at `start_index` (Play).
     """
     return [
         StepSpec(step_index=i, agent_id=s.agent_id, chain_previous=s.chain_previous and i > 0, **s.agent.snapshot())
         for i, s in enumerate(steps)
-        if i >= start_index
+        if (i == start_index if isolated else i >= start_index)
     ]
+
+
+def _clear_pending_execution(card: TaskCard) -> None:
+    """Clears the pending execution marks of a card: resume/isolated step, queue place and auto-resume flag."""
+    card.resume_step_index = None
+    card.isolated_step_index = None
+    card.isolated_agent_id = None
+    card.queued_at = None
+    card.auto_resume_pending = False
 
 
 def active_card_filter() -> ColumnElement[bool]:
@@ -485,6 +489,8 @@ class Orchestrator:
 
     async def _card_required_harnesses(self, session: AsyncSession, card: TaskCard) -> frozenset[str]:
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
+        if card.isolated_step_index is not None:
+            return required_harnesses(step_specs(steps, card.isolated_step_index, isolated=True))
         start = card.resume_step_index or 0
         return required_harnesses(step_specs(steps, start))
 
@@ -629,9 +635,7 @@ class Orchestrator:
         card.current_runner_id = None
         card.current_runner_protocol_version = None
         card.last_error = None
-        card.resume_step_index = None
-        card.queued_at = None
-        card.auto_resume_pending = False
+        _clear_pending_execution(card)
 
     async def move_card(
         self,
@@ -776,6 +780,10 @@ class Orchestrator:
             else:
                 await self._skip_automatic_execution(session, card)
             return
+        if card.isolated_step_index is not None:
+            # Play is a manual action independent of the agentic flag (D9).
+            await self._run_isolated_job(session, card, inherit_slot=inherit_slot)
+            return
         if card.resume_step_index is not None:
             if origin == "auto" and not card.agentic_execution:
                 await self._skip_automatic_execution(session, card)
@@ -807,9 +815,7 @@ class Orchestrator:
         card.current_job_id = None
         card.current_runner_id = None
         card.current_runner_protocol_version = None
-        card.resume_step_index = None
-        card.queued_at = None
-        card.auto_resume_pending = False
+        _clear_pending_execution(card)
         await session.commit()
         await self.broadcast_card(card)
         if was_waiting:
@@ -826,14 +832,36 @@ class Orchestrator:
             hint = "" if "Tentar novamente" in exc.detail else ' Use "Tentar novamente" para rodar a cadeia inteira.'
             card.status = CardStatus.FAILED
             card.last_error = f"Não foi possível retomar a partir do agente {start + 1}: {exc.detail}{hint}"
-            card.resume_step_index = None
-            card.queued_at = None
+            _clear_pending_execution(card)
             await session.commit()
             await self.broadcast_card(card)
             return
         previous_output = card_chain.previous_output_for(steps, latest, start)
         await self._dispatch_card_job(
             session, card, steps, start, previous_output, inherit_slot=inherit_slot, retry=True
+        )
+
+    async def _run_isolated_job(
+        self, session: AsyncSession, card: TaskCard, *, inherit_slot: bool = False
+    ) -> None:
+        """Dispatches a pending Play (one step, its original index, no retry links), revalidating the chain."""
+        step_index = card.isolated_step_index
+        if step_index is None:
+            return
+        steps, latest = await card_chain.load_chain(session, card)
+        try:
+            card_chain.validate_isolated_resume(steps, latest, step_index, card.isolated_agent_id)
+        except ConflictError as exc:
+            hint = "" if "Tentar novamente" in exc.detail else ' Use "Tentar novamente" para rodar a cadeia inteira.'
+            card.status = CardStatus.FAILED
+            card.last_error = f"Não foi possível retomar a partir do agente {step_index + 1}: {exc.detail}{hint}"
+            _clear_pending_execution(card)
+            await session.commit()
+            await self.broadcast_card(card)
+            return
+        previous_output = card_chain.previous_output_for(steps, latest, step_index)
+        await self._dispatch_card_job(
+            session, card, steps, step_index, previous_output, inherit_slot=inherit_slot, isolated=True
         )
 
     async def _dispatch_card_job(
@@ -846,6 +874,7 @@ class Orchestrator:
         *,
         inherit_slot: bool = False,
         retry: bool = False,
+        isolated: bool = False,
     ) -> None:
         """Dispatches the chain from `start_index`; without a runner (`queued`), without the project's clone
         on the requester's machines online (`waiting_clone`, epic 3a00a718, D1) or without a free slot
@@ -858,20 +887,21 @@ class Orchestrator:
         """
         column = await board_service.find_column(session, card.board_id, card.column)
         handoff = None
-        if card.merge_conflict_at is not None and card.column != FINAL_KEY:
-            # The conflict's pending item reaches the agent even where handoffs are not consumed (R9).
-            handoff = await handoff_service.latest_for_dispatch(session, card)
-        elif column is not None and column.handoff_consumes:
-            handoff = await handoff_service.latest_for_dispatch(session, card)
-            if handoff is None:
-                card.status = CardStatus.FAILED
-                card.last_error = handoff_service.HANDOFF_UNAVAILABLE
-                card.current_job_id = None
-                card.resume_step_index = None
-                card.queued_at = None
-                await session.commit()
-                await self.broadcast_card(card)
-                return
+        # Play only takes the input handoff at step 0; from a later step it runs with no input.
+        if not (isolated and start_index != 0):
+            if card.merge_conflict_at is not None and card.column != FINAL_KEY:
+                # The conflict's pending item reaches the agent even where handoffs are not consumed (R9).
+                handoff = await handoff_service.latest_for_dispatch(session, card)
+            elif column is not None and column.handoff_consumes:
+                handoff = await handoff_service.latest_for_dispatch(session, card)
+                if handoff is None:
+                    card.status = CardStatus.FAILED
+                    card.last_error = handoff_service.HANDOFF_UNAVAILABLE
+                    card.current_job_id = None
+                    _clear_pending_execution(card)
+                    await session.commit()
+                    await self.broadcast_card(card)
+                    return
         project = await session.get(Project, card.project_id)
         assert project is not None
         owner_id = card.requested_by_id
@@ -880,7 +910,7 @@ class Orchestrator:
             logger.info("Card %s has no requester; it waits as queued (AD-137, D17)", card.id)
             await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
             return
-        harnesses = required_harnesses(step_specs(steps, start_index))
+        harnesses = required_harnesses(step_specs(steps, start_index, isolated=isolated))
         async with self._slot_lock(owner_id):
             if self.connections.dispatchable_runners(owner_id) and not self.connections.has_compatible_runner(
                 owner_id, harnesses
@@ -889,8 +919,7 @@ class Orchestrator:
                 card.status = CardStatus.FAILED
                 card.last_error = missing_harness_error(missing)
                 card.current_job_id = None
-                card.resume_step_index = None
-                card.queued_at = None
+                _clear_pending_execution(card)
                 await session.commit()
                 await self.broadcast_card(card)
                 return
@@ -908,7 +937,17 @@ class Orchestrator:
                 await self.broadcast_slot_queue(card.project_id)
                 return
             await self._send_card_job(
-                session, card, runner, project, column, handoff, steps, start_index, previous_output, retry=retry
+                session,
+                card,
+                runner,
+                project,
+                column,
+                handoff,
+                steps,
+                start_index,
+                previous_output,
+                retry=retry,
+                isolated=isolated,
             )
 
     @staticmethod
@@ -958,7 +997,7 @@ class Orchestrator:
         card.status = status
         card.current_job_id = None
         card.queued_at = utcnow()
-        card.resume_step_index = start_index or None
+        card.resume_step_index = None if card.isolated_step_index is not None else (start_index or None)
         await session.commit()
         await self.broadcast_card(card)
 
@@ -1050,8 +1089,7 @@ class Orchestrator:
                 card.status = CardStatus.FAILED
                 card.last_error = error
                 card.current_job_id = None
-                card.resume_step_index = None
-                card.queued_at = None
+                _clear_pending_execution(card)
             for epic in epics:
                 epic_execution.fail_queued_job(epic, error)
             await session.commit()
@@ -1202,8 +1240,9 @@ class Orchestrator:
         previous_output: str | None,
         *,
         retry: bool = False,
+        isolated: bool = False,
     ) -> None:
-        specs = step_specs(steps, start_index)
+        specs = step_specs(steps, start_index, isolated=isolated)
         try:
             # Resolved at every send, before the card changes state: the token only lives in this message (D4).
             await provider_profile_service.attach_agent_env(session, specs)
@@ -1211,8 +1250,7 @@ class Orchestrator:
             card.status = CardStatus.FAILED
             card.last_error = exc.detail
             card.current_job_id = None
-            card.resume_step_index = None
-            card.queued_at = None
+            _clear_pending_execution(card)
             await session.commit()
             await self.broadcast_card(card)
             return
@@ -1227,13 +1265,24 @@ class Orchestrator:
         card.queued_at = None
         card.auto_resume_pending = False
         card.branch_name = card.branch_name or branch_name_for(card)
+        produce_handoff = (
+            column is not None and column.handoff_produces and (not isolated or start_index == len(steps) - 1)
+        )
         runs = self._pending_runs(
-            card.project_id, job_id, PipelineScope.COLUMN, card.column, specs, card_id=card.id, board=card.board
+            card.project_id,
+            job_id,
+            PipelineScope.COLUMN,
+            card.column,
+            specs,
+            card_id=card.id,
+            board=card.board,
+            isolated=isolated,
+            produce_handoff=produce_handoff,
         )
         # Only the chain's first agent gets the handoff; a restart from step N > 0 does not run it (R7).
         if handoff is not None and start_index == 0 and runs:
             runs[0].consumed_handoff_id = handoff.id
-        if retry:
+        if retry and not isolated:
             await self._link_retries(session, card, runs)
         ignored = self._ignored_efforts(runner, specs)
         self._add_effort_ignored_warnings(runs, ignored)
@@ -1244,7 +1293,7 @@ class Orchestrator:
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
         feature_branch = epic.feature_branch if epic is not None else None
         actions = list(COLUMN_ACTIONS.get(card.column, []))
-        if await self._merges_into_feature(session, card):
+        if not isolated and await self._merges_into_feature(session, card):
             actions.append("merge_pull_request")
         message = JobDispatch(
             project_id=project.id,
@@ -1265,7 +1314,7 @@ class Orchestrator:
             actions=actions,
             epic=await self._dispatch_epic(session, card, epic),
             previous_output=previous_output,
-            produce_handoff=column is not None and column.handoff_produces,
+            produce_handoff=produce_handoff,
             handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
             setup_command=project.worktree_setup_command,
         )
@@ -1323,8 +1372,7 @@ class Orchestrator:
         if card.status == CardStatus.WAITING_CLONE:
             # Leaves the wait only: the clone it asked for goes on, and the project ends up ready (RF-23).
             card.status = CardStatus.CANCELLED
-            card.resume_step_index = None
-            card.queued_at = None
+            _clear_pending_execution(card)
             await session.commit()
             await self.broadcast_card(card)
             return card
@@ -1338,7 +1386,7 @@ class Orchestrator:
         card.current_job_id = None
         card.current_runner_id = None
         card.current_runner_protocol_version = None
-        card.resume_step_index = None
+        _clear_pending_execution(card)
         await session.commit()
         await self.broadcast_card(card)
         return card
@@ -1369,8 +1417,9 @@ class Orchestrator:
             raise ConflictError(f"Cards with status '{card.status}' cannot be retried")
         if requested_by is not None:
             await set_requester(session, card, requested_by)
-        # Retry always runs the whole chain, even over a queued restart; a manual decision renews
-        # the automatic-resume budget and clears the previous error (v15).
+        # Retry always runs the whole chain, even over a queued restart or Play; a manual decision
+        # renews the automatic-resume budget and clears the previous error and the Play/resume marks.
+        _clear_pending_execution(card)
         self._apply_manual_dispatch_reset(card)
         await self.trigger_column(session, card, retry=True, origin="manual")
         return card
@@ -1406,6 +1455,9 @@ class Orchestrator:
                 resume_step_index=None,
                 auto_resume_attempts=0,
                 auto_resume_window_started_at=None,
+                isolated_step_index=None,
+                isolated_agent_id=None,
+                queued_at=None,
                 auto_resume_pending=False,
             )
             .execution_options(synchronize_session=False)
@@ -1416,7 +1468,56 @@ class Orchestrator:
         card.status = CardStatus.QUEUED
         # A manual run is a new user decision: the whole chain from the first agent, not a
         # re-execution, with no resume, no retry links and a fresh automatic-resume budget (D14, D18).
+        _clear_pending_execution(card)
         self._apply_manual_dispatch_reset(card)
+        if requested_by is not None:
+            await set_requester(session, card, requested_by)
+        await self.trigger_column(session, card, origin="manual")
+        return card
+
+    async def run_step(
+        self,
+        session: AsyncSession,
+        card: TaskCard,
+        step_index: int,
+        agent_id: uuid.UUID,
+        *,
+        requested_by: uuid.UUID | None = None,
+    ) -> TaskCard:
+        """Runs only this chain step on demand (Play, feature 016, D2/D9).
+
+        Independent of the agentic flag, which is left as it is. The compare-and-set on the non-active
+        statuses keeps two simultaneous clicks from dispatching twice (D9).
+        """
+        await card_chain.validate_run_step(session, card, step_index, agent_id)
+        claimed = await session.execute(
+            update(TaskCard)
+            .where(TaskCard.id == card.id, TaskCard.status.not_in(ACTIVE_RUN_CARD_STATUSES))
+            .values(
+                status=CardStatus.QUEUED,
+                last_error=None,
+                isolated_step_index=step_index,
+                isolated_agent_id=agent_id,
+                resume_step_index=None,
+                queued_at=None,
+                auto_resume_pending=False,
+                auto_resume_attempts=0,
+                auto_resume_window_started_at=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if claimed.rowcount == 0:  # type: ignore[attr-defined]
+            await session.rollback()
+            raise CardBusyError(card_chain.CARD_BUSY)
+        card.status = CardStatus.QUEUED
+        card.last_error = None
+        card.isolated_step_index = step_index
+        card.isolated_agent_id = agent_id
+        card.resume_step_index = None
+        card.queued_at = None
+        card.auto_resume_pending = False
+        card.auto_resume_attempts = 0
+        card.auto_resume_window_started_at = None
         if requested_by is not None:
             await set_requester(session, card, requested_by)
         await self.trigger_column(session, card, origin="manual")
@@ -1449,6 +1550,8 @@ class Orchestrator:
                 auto_resume_attempts=0,
                 auto_resume_window_started_at=None,
                 auto_resume_pending=False,
+                isolated_step_index=None,
+                isolated_agent_id=None,
             )
             .execution_options(synchronize_session=False)
         )
@@ -1456,6 +1559,7 @@ class Orchestrator:
             await session.rollback()
             raise CardBusyError(card_chain.CARD_BUSY)
         card.status = CardStatus.QUEUED
+        _clear_pending_execution(card)
         self._apply_manual_dispatch_reset(card, resume_step_index=step_index)
         if requested_by is not None:
             await set_requester(session, card, requested_by)
@@ -1478,7 +1582,7 @@ class Orchestrator:
         if card.status not in (CardStatus.SUCCESS,):
             card.status = CardStatus.SUCCESS
         card.current_job_id = None
-        card.queued_at = None
+        _clear_pending_execution(card)
         if completed_epic is not None:
             completed_epic.status = EpicStatus.COMPLETED
             completed_epic.completed_at = utcnow()
@@ -2061,11 +2165,15 @@ class Orchestrator:
         card_id: uuid.UUID | None = None,
         epic_id: uuid.UUID | None = None,
         board: KanbanBoard | None = None,
+        isolated: bool = False,
+        produce_handoff: bool = False,
     ) -> list[AgentRun]:
         """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs.
 
         The board is assigned (not just its id) so the first broadcast already carries its prefix and name (D12).
+        `produce_handoff` is stored on the run that ends the dispatched chain (the last spec).
         """
+        last_step_index = specs[-1].step_index if specs else -1
         return [
             AgentRun(
                 id=uuid.uuid4(),
@@ -2097,6 +2205,8 @@ class Orchestrator:
                 skills_called=[],
                 warnings=[],
                 status=AgentRunStatus.PENDING,
+                isolated=isolated,
+                produce_handoff=produce_handoff and spec.step_index == last_step_index,
             )
             for spec in specs
         ]
@@ -2305,12 +2415,22 @@ class Orchestrator:
         await self.drain_queue(conn.owner_id)
 
     async def _finish_card_job(self, conn: RunnerConnection, msg: JobFinished) -> None:
-        if msg.job_id is not None:
-            conn.active_jobs.pop(msg.job_id, None)
-            self._log_seq.pop(msg.job_id, None)
-            self._log_meta.pop(msg.job_id, None)
-            self._draining_log_jobs.pop(msg.job_id, None)
-            await self._close_runs_of_job(msg.job_id, msg.error or msg.status)
+        job_id = msg.job_id
+        if job_id is None:
+            # Older runners may omit `job_id` on JOB_FINISHED: the card's current job still identifies it.
+            async with db.session() as lookup:
+                current_card = await lookup.get(TaskCard, msg.task_id)
+                job_id = (
+                    current_card.current_job_id
+                    if current_card is not None and current_card.status == CardStatus.RUNNING
+                    else None
+                )
+        if job_id is not None:
+            conn.active_jobs.pop(job_id, None)
+            self._log_seq.pop(job_id, None)
+            self._log_meta.pop(job_id, None)
+            self._draining_log_jobs.pop(job_id, None)
+            await self._close_runs_of_job(job_id, msg.error or msg.status)
         async with db.session() as session:
             card = await session.get(TaskCard, msg.task_id)
             if card is None:
@@ -2347,36 +2467,51 @@ class Orchestrator:
                 # Edge case: a failing agent never advances the card.
                 card.status = CardStatus.FAILED
                 card.last_error = msg.error or msg.summary or "Agent job failed"
+                _clear_pending_execution(card)
                 await session.commit()
                 await self.broadcast_card(card)
                 return
             if msg.status == "cancelled":
                 card.status = CardStatus.CANCELLED
+                _clear_pending_execution(card)
                 await session.commit()
                 await self.broadcast_card(card)
                 return
 
             column = await board_service.find_column(session, card.board_id, card.column)
-            if column is not None and column.handoff_produces and msg.job_id is not None:
-                # Before the auto-advance below, so the next column already finds it (feature 027, R4).
+            all_runs: list[AgentRun] = []
+            if job_id is not None:
                 # Filtered in Python: an unset JSON column may hold JSON null rather than SQL NULL.
                 all_runs = list(
                     (
                         await session.scalars(
                             select(AgentRun)
                             .options(selectinload(AgentRun.usage), selectinload(AgentRun.consumed_handoff))
-                            .where(AgentRun.job_id == msg.job_id)
+                            .where(AgentRun.job_id == job_id)
                             .order_by(AgentRun.step_index.desc())
                         )
                     ).all()
                 )
-                last_run = all_runs[0] if all_runs else None
+            last_run = all_runs[0] if all_runs else None
+            # A Play is also recognized by the card mark when no runs could be loaded (legacy JOB_FINISHED
+            # without `job_id`), so it never advances or archives the card (D5).
+            isolated = any(r.isolated for r in all_runs) or card.isolated_step_index is not None
+            # A Play's handoff follows only the `produce_handoff` decision persisted on the dispatched run,
+            # matching the dispatch snapshot even if the chain or column flags change while it runs. Regular
+            # jobs keep reading the current column flag (feature 027).
+            if isolated:
+                produces_handoff = last_run is not None and last_run.produce_handoff
+            else:
+                produces_handoff = column is not None and column.handoff_produces and job_id is not None
+            if produces_handoff:
+                # Before the auto-advance below, so the next column already finds it (feature 027, R4).
                 produced = next((r for r in all_runs if r.produced_handoff is not None), None)
                 normalized_run: AgentRun | None = None
                 if produced is None or produced.produced_handoff is None:
                     if last_run is None:
                         card.status = CardStatus.FAILED
                         card.last_error = f"Invalid handoff: {handoff_service.HANDOFF_MISSING}"
+                        _clear_pending_execution(card)
                         await session.commit()
                         await self.broadcast_card(card)
                         return
@@ -2408,6 +2543,7 @@ class Orchestrator:
                         last_run.error = error_msg
                         card.status = CardStatus.FAILED
                         card.last_error = last_run.error
+                        _clear_pending_execution(card)
                         await session.commit()
                         await self._broadcast_runs(card.project_id, [last_run])
                         await self.broadcast_card(card)
@@ -2434,7 +2570,16 @@ class Orchestrator:
                     await self._broadcast_runs(card.project_id, [normalized_run])
                 await handoff_service.broadcast(handoff)
 
+            if isolated:
+                # Play ends for review in the current column: no advance, no archive, regardless of flag.
+                card.status = CardStatus.READY_FOR_REVIEW
+                _clear_pending_execution(card)
+                await session.commit()
+                await self.broadcast_card(card)
+                return
+
             card.status = CardStatus.SUCCESS
+            _clear_pending_execution(card)
             if card.column == FINAL_KEY:
                 # Successful pipeline in the final column == deploy confirmed.
                 try:
@@ -2443,6 +2588,7 @@ class Orchestrator:
                     logger.warning("Epic completion blocked on final column for card %s: %s", card.id, exc.detail)
                     card.status = CardStatus.FAILED
                     card.last_error = exc.detail
+                    _clear_pending_execution(card)
                     await session.commit()
                     await self.broadcast_card(card)
                 return
@@ -2485,6 +2631,7 @@ class Orchestrator:
         card.last_error = error or f"Conflito ao mergear na feature branch {branch}"
         if target is None:
             card.status = CardStatus.FAILED
+            _clear_pending_execution(card)
             await session.commit()
             await self.broadcast_card(card)
             return

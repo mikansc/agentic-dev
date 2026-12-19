@@ -273,7 +273,7 @@ pessoais, use um `AGENTIC_AGENT_COMMAND` sem `{tool_flags}` e cuide das permiss�
 **Review** garante um Pull Request via `gh` antes dos agentes (para cards de épico, apontando para a feature
 branch), e a coluna final mergeia o PR dos cards de épico na feature branch.
 
-### Reiniciar ou parar um agente do card
+### Executar, reiniciar ou parar um agente do card
 
 O detalhe do card mostra os agentes da coluna atual, na ordem da cadeia, com o status da execução mais
 recente de cada um. Cada agente tem no máximo um ícone:
@@ -281,15 +281,22 @@ recente de cada um. Cada agente tem no máximo um ícone:
 - **Parar agente** (■) no agente em execução: interrompe o agente e o restante da cadeia; o card fica
   `cancelled` e os agentes seguintes, "Não executado".
 - **Reiniciar agente** (↺) num agente parado, com falha ou concluído, desde que todos os anteriores tenham
-  concluído com sucesso: cria uma nova execução que começa nele, recebe a resposta do agente anterior
-  (se o passo usa "resposta do passo anterior"), segue com os próximos e aplica as ações e o avanço
+  concluído com sucesso: cria uma nova execução que **começa nele e segue até o fim da cadeia**, recebe a
+  resposta do agente anterior (se o passo usa "resposta do passo anterior") e aplica as ações e o avanço
   automático da coluna, como no fluxo normal. Os agentes anteriores não rodam de novo, o histórico anterior
   fica intacto e a configuração usada é a **atual** do catálogo (dá para parar, ajustar o prompt e reiniciar).
 
+O Play de um passo — executar **só** um agente que não rodou, foi pulado ou foi cancelado, sem rodar os
+anteriores nem os seguintes, com o card terminando em `ready_for_review` na coluna atual — está disponível
+via API (`POST /cards/{id}/steps/{step_index}/run`) e MCP (`run_card_agent`), sem botão no detalhe do
+card; a elegibilidade vem de `can_run` / `run_blocked_reason` em `GET /cards/{id}/chain`.
+
 Sem runner online, o reinício fica na fila e retoma a partir do agente escolhido quando o runner conectar;
 se a cadeia da coluna mudou enquanto esperava, o card vai para `failed` explicando o motivo. "Tentar
-novamente" continua rodando a cadeia inteira. Pelo MCP: `get_card_chain`, `restart_card_agent` e
-`stop_card_agent`, com as mesmas regras. Requer runner com protocolo 3 ou superior (veja [Protocolo do Runner](#protocolo-do-runner)).
+novamente" e "Executar agentes" continuam rodando a **cadeia inteira** desde o primeiro agente. Pelo MCP:
+`get_card_chain`, `run_card_agent` (Play de um agente), `restart_card_agent` (do passo até o fim) e
+`stop_card_agent`, com as mesmas regras; `run_card` e `retry_card` rodam a cadeia inteira. Requer runner com
+protocolo 3 ou superior (veja [Protocolo do Runner](#protocolo-do-runner)).
 Decisão registrada em
 [`specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md`](specs/016-agent-run-retry-stop/adr-0011-agent-step-restart.md).
 
@@ -608,7 +615,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 66 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 67 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -691,8 +698,8 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (66).** Distribuição por módulo: `read.py` (17), `boards.py` (1), `discover.py` (9),
-`epics.py` (10), `kanban.py` (13), `config.py` (8), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (67).** Distribuição por módulo: `read.py` (17), `boards.py` (1), `discover.py` (9),
+`epics.py` (10), `kanban.py` (14), `config.py` (8), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),
@@ -710,8 +717,8 @@ migração `0039` têm `outcome = null`. Discover: `list_ideas`,
 chave e a flag desligada; sem ele, muda de coluna), `run_card` (executa a cadeia da coluna agora, com a flag
 ligada ou desligada, desde que o card não tenha execução ativa), `set_card_agentic_execution` (liga ou desliga
 a Execução Agêntica), `retry_card`, `cancel_card`,
-`archive_card`, `restart_card_agent`, `stop_card_agent` (reexecutar ou parar um agente específico da cadeia do
-card), `update_card_handoff`. As
+`archive_card`, `run_card_agent`, `restart_card_agent`, `stop_card_agent` (executar, reexecutar ou parar um
+agente específico da cadeia do card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Notas: `list_notes` (ativas por padrão; aceita
 `archived` ou `all`, com filtros por projeto e paginação), `get_note`, `create_note`, `update_note`,
