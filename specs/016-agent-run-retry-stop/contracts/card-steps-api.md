@@ -78,14 +78,14 @@ Executa apenas o passo `step_index` (Play), com a configuração atual do agente
 
 **Efeito**
 
-1. Valida (na ordem): card ativo (`ensure_card_active`: Entrega não arquivada); bloqueio do card (`run_blocker`, Épico → arquivado → status ativo); passo existe e o agente é o esperado → senão `chain_changed`; bloqueio do passo (`step_not_runnable` quando o run mais recente válido está `success`, `failed`, `running` ou `pending`).
+1. Valida (na ordem): card ativo (`ensure_card_active`: Épico não arquivado); bloqueio do card (`run_blocker`, Épico → arquivado → status ativo); passo existe e o agente é o esperado → senão `chain_changed`; bloqueio do passo (`step_not_runnable` quando o run mais recente válido está `success`, `failed`, `running` ou `pending`).
 2. A transição para `queued` usa compare-and-set contra status ativos; perdeu a corrida → `card_busy`. Persiste `isolated_step_index = step_index` e `isolated_agent_id = agent_id`, zera `resume_step_index`, `queued_at`, `auto_resume_attempts`, `auto_resume_window_started_at` e `auto_resume_pending`.
 3. Com runner/slot/clone: `JOB_DISPATCH` com um único `StepSpec` no `step_index` original, `previous_output` só quando há run anterior com sucesso e `chain_previous`, handoff de entrada anexado/exigido só no passo 0, `produce_handoff` só no último passo da coluna, `actions` com as ações idempotentes da coluna (`ensure_pull_request`) e nunca `merge_pull_request`. Runs são gravados com `isolated = true`, o `produce_handoff` decidido no despacho persistido no run e sem `retry_of_run_id`. Sem runner/slot/clone: `queued`, `waiting_slot` ou `waiting_clone`, preservando a marca; a revalidação no despacho compara passo e agente e falha com `chain_changed` se mudou.
 4. No fim do job isolado: sucesso → `ready_for_review` na coluna atual, sem `move_card` nem `archive_card`, mesmo com `agentic_execution` e `auto_advance` ligados; handoff só é produzido quando o passo executado era o último no despacho (`produce_handoff` persistido no run), mesmo que a cadeia seja editada durante o job; falha e cancelamento mantêm o comportamento atual. A marca isolada é limpa em todo estado terminal e nas ações que redefinem a execução.
 
 **200** `TaskCardRead` (com `status` `running`, `queued`, `waiting_slot`, `waiting_clone` ou `failed`). Falhas síncronas do despacho — handoff de entrada ausente no passo 0, harness ausente ou perfil de modelo indecifrável — retornam `200` com o card em `failed`, `last_error` preenchido e a marca isolada limpa.
 
-**404** `not_found` · **409** `card_not_restartable` | `card_busy` | `chain_changed` | `step_not_runnable` | `delivery_archived` · **422** body inválido.
+**404** `not_found` · **409** `epic_archived` | `epic_card_agent_forbidden` | `card_not_restartable` | `card_busy` | `chain_changed` | `step_not_runnable` · **422** body inválido.
 
 ---
 
@@ -101,14 +101,14 @@ Reinicia a cadeia a partir do passo `step_index`, com a configuração atual dos
 
 **Efeito**
 
-1. Valida (na ordem): card ativo (`ensure_card_active`: Entrega não arquivada), card não arquivado e não `idle` → senão `card_not_restartable`; card não `running` → senão `card_busy`; passo existe e o agente é o esperado → senão `chain_changed`; passos anteriores com sucesso → senão `previous_step_not_done`.
+1. Valida (na ordem): card ativo (`ensure_card_active`: Épico não arquivado), card não arquivado e não `idle` → senão `card_not_restartable`; card não `running` → senão `card_busy`; passo existe e o agente é o esperado → senão `chain_changed`; passos anteriores com sucesso → senão `previous_step_not_done`.
 2. Com runner online: novo `job_id`, `AgentRun` `pending` para os passos `N..fim`, card `running`, envia `JOB_DISPATCH` com `steps[N..]` e `previous_output`. Broadcast `CARD_UPDATED` + `AGENT_RUN_UPDATED` (já existentes).
 3. Sem runner: card `queued`, `resume_step_index = N`. Broadcast `CARD_UPDATED`.
 4. A transição de status usa compare-and-set; perdeu a corrida → `card_busy`.
 
 **200** `TaskCardRead` (com `status` `running` ou `queued`).
 
-**404** `not_found` · **409** `card_not_restartable` | `card_busy` | `chain_changed` | `previous_step_not_done` | `delivery_archived` · **422** body inválido.
+**404** `not_found` · **409** `epic_archived` | `epic_card_agent_forbidden` | `card_not_restartable` | `card_busy` | `chain_changed` | `previous_step_not_done` · **422** body inválido.
 
 ---
 
@@ -122,7 +122,7 @@ Interrompe o agente em execução no passo e o restante da cadeia.
 
 **200** `TaskCardRead` (`status = cancelled`).
 
-**404** `not_found` · **409** `agent_not_running` | `chain_changed` | `delivery_archived`.
+**404** `not_found` · **409** `agent_not_running` | `chain_changed` | `epic_archived`.
 
 ---
 

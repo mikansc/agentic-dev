@@ -100,7 +100,7 @@ description: "Lista de tarefas da feature 016: Reiniciar e Parar a Execução de
   - cadeia de 1 agente `failed` → restart aceito (FR-011);
   - fim do job com sucesso e `auto_advance` ligado → card movido para a próxima coluna; desligado → `ready_for_review` (FR-006);
   - restart de um passo já `success` com antecessores `success` → aceito;
-  - erros: card `idle` → `card_not_restartable`; arquivado → `card_not_restartable`; `running` → `card_busy`; `agent_id` diferente ou `step_index` fora da cadeia → `chain_changed`; passo anterior `failed` → `previous_step_not_done`; Entrega arquivada → `delivery_archived`; em todos, o card não muda (FR-013);
+  - erros: card `idle` → `card_not_restartable`; arquivado → `card_not_restartable`; `running` → `card_busy`; `agent_id` diferente ou `step_index` fora da cadeia → `chain_changed`; passo anterior `failed` → `previous_step_not_done`; Épico arquivado → `epic_archived`; em todos, o card não muda (FR-013);
   - token `read` → 403 (FR-016).
 - [X] T021 [P] [US1] Em `backend/tests/test_card_step_actions.py`, casos de fila e concorrência:
   - sem runner: restart → card `queued`, `resume_step_index = 1`; conectar o runner falso (`on_runner_online`) → `JOB_DISPATCH` começa no passo 1 com `previous_output`, `resume_step_index` volta a `NULL`;

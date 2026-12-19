@@ -34,7 +34,7 @@ Prefixo `/api/v1`. Erros no formato atual (`nao_encontrado`, `validacao`, `confl
 | POST | `/projects/{pid}/epics/{eid}/prepare/retry` | — | só em `prepare_failed` |
 | POST | `/projects/{pid}/epics/{eid}/cards/generate` | — | só `executing` e `cards_generated_revision < approved_revision`; `generate_cards` com `scope=changed` |
 
-Conflitos: `conflito/technical_changed` (revisão desatualizada), `conflito/round_open`, `conflito/turn_active`, `conflito/epic_state`.
+Conflitos: `conflito/technical_changed` (revisão desatualizada), `conflito/round_open`, `conflito/turn_in_progress`, `conflito/epic_state`.
 
 ## Cards e Kanban
 

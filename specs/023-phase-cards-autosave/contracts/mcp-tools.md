@@ -1,4 +1,6 @@
-# Contract: MCP — `get_phases` / `update_phases`
+# Contract: MCP — `get_phases` / `update_phases` (removido)
+
+> **Removido pela feature 029:** `get_phases` e `update_phases` não existem mais no MCP nem no REST; as antigas fases de entrega foram substituídas por colunas de quadro. A edição de colunas usa `PUT /boards/{board_id}/columns`, com conflitos `conflito/columns_changed` (versão desatualizada) e `conflito/column_has_cards` (remoção com cards ativos). O restante deste arquivo é histórico da feature 023.
 
 Pacote `mcp-server/agentic_mcp` (servidor stdio e endpoint remoto `/mcp` do backend).
 
@@ -18,13 +20,9 @@ Devolve o JSON de `GET /phases` ([rest-api.md](rest-api.md)). Cada fase traz `de
 
 - **Serialização**: `phase.model_dump(exclude_unset=True)`, que substitui `exclude_none=True`. Assim o `null` explícito chega à API e o campo omitido continua omitido.
 
-**Descrição da ferramenta** (nova redação):
-
-> Salva a lista de fases do projeto: envie a lista completa e ordenada e a version lida em get_phases. Fases omitidas são removidas; as fases de refinamento podem ser reordenadas; task_breakdown e execution são fixas e ficam no fim. Com entregas ativas, só é aceito renomear e editar descrições (mesmas chaves, mesma ordem); adicionar, remover ou reordenar dá conflito/phases_locked. Com version desatualizada, a resposta é conflito/phases_changed (leia de novo e repita).
-
-**Erros**: as categorias atuais (`validacao`, `conflito/phases_locked`, `conflito/phases_changed`) não mudam.
+**Descrição da ferramenta** (histórica): a tool foi removida na feature 029 junto com as fases de entrega; a edição atual de colunas está descrita em `specs/026-multiple-kanban-boards/contracts/mcp-tools.md`.
 
 ## Testes
 
-- `mcp-server/tests/contract/test_tools.py`: o schema de `update_phases` expõe `description` (opcional, nullable); o corpo enviado preserva o omitido e envia o `null` explícito.
-- `mcp-server/tests/integration/test_flows.py`: renomear e descrever com entrega ativa → sucesso; reordenar com entrega ativa → `conflito/phases_locked`.
+- Testes históricos (removidos com as tools na 029): o schema de `update_phases` expõe `description` (opcional, nullable); o corpo enviado preserva o omitido e envia o `null` explícito.
+- Testes históricos: renomear e descrever com entrega ativa → sucesso; reordenar com entrega ativa → conflito. O equivalente atual é o contrato de colunas do quadro.
