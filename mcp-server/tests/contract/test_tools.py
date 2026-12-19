@@ -66,6 +66,7 @@ KANBAN_TOOLS = {
     "archive_card",
     "restart_card_agent",
     "stop_card_agent",
+    "run_card_agent",
     "update_card_handoff",
 }
 CONFIG_TOOLS = {
@@ -471,6 +472,21 @@ KANBAN_CALLS = [
         "POST",
         f"/cards/{C}/steps/0/stop",
         body={"agent_id": A},
+    ),
+    Call(
+        "run_card_agent",
+        {"card_id": C, "step_index": 1, "agent_id": A},
+        "POST",
+        f"/cards/{C}/steps/1/run",
+        body={"agent_id": A},
+    ),
+    Call(
+        "run_card_agent",
+        {"card_id": "SPEC-7", "project_id": P, "step_index": 0, "agent_id": A},
+        "POST",
+        "/cards/c7/steps/0/run",
+        body={"agent_id": A},
+        prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
     ),
     Call("get_card_handoff", {"card_id": C}, "GET", f"/cards/{C}/handoffs", response={"columns": []}),
     Call(
@@ -1048,8 +1064,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_66_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 66
+async def test_catalog_has_67_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 67
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1141,7 +1157,7 @@ async def test_use_case_and_user_story_indexes_are_consistent() -> None:
 
 async def test_card_agent_tools_require_their_parameters(mcp: Client, mock_api: MockApi) -> None:
     catalog = await tools(mcp)
-    for name in ("restart_card_agent", "stop_card_agent"):
+    for name in ("restart_card_agent", "stop_card_agent", "run_card_agent"):
         schema = catalog[name].input_schema
         assert set(schema["required"]) == {"card_id", "step_index", "agent_id"}, name
         assert schema["properties"]["step_index"]["minimum"] == 0, name
@@ -1155,11 +1171,14 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
     chain = {
         "card_id": C,
         "card_status": "failed",
+        "isolated_step_index": 1,
         "steps": [
             {
                 "step_index": 0,
                 "agent_id": A,
                 "can_restart": True,
+                "can_run": False,
+                "run_blocked_reason": "step_not_runnable",
                 "latest_run": {
                     "job_id": "j",
                     "agent_snapshot": {"name": "Dev"},
@@ -1169,14 +1188,25 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
                     "outcome_reason": "blocked",
                 },
             },
-            {"step_index": 1, "agent_id": "a2", "can_restart": False, "latest_run": None},
+            {
+                "step_index": 1,
+                "agent_id": "a2",
+                "can_restart": False,
+                "can_run": True,
+                "run_blocked_reason": None,
+                "latest_run": None,
+            },
         ],
     }
     mock_api.respond(f"GET /cards/{C}/chain", chain)
     _, text = await call(mcp, "get_card_chain", {"card_id": C})
-    steps = json.loads(text)["steps"]
+    result = json.loads(text)
+    steps = result["steps"]
+    assert result["isolated_step_index"] == 1
     assert (steps[0]["latest_run"]["agent"], steps[0]["latest_run"]["response"]) == ("Dev", "ok")
     assert (steps[0]["latest_run"]["outcome"], steps[0]["latest_run"]["outcome_reason"]) == ("error", "blocked")
+    assert (steps[0]["can_run"], steps[0]["run_blocked_reason"]) == (False, "step_not_runnable")
+    assert (steps[1]["can_run"], steps[1]["run_blocked_reason"]) == (True, None)
     assert steps[1]["latest_run"] is None
 
 
@@ -1189,10 +1219,38 @@ async def test_instructions_explain_waiting_slot_and_queued() -> None:
     assert "`queued` continua" in INSTRUCTIONS and "sem runner online" in INSTRUCTIONS
 
 
+async def test_card_agent_descriptions_distinguish_play_restart_and_the_whole_chain(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    play = catalog["run_card_agent"].description or ""
+    restart = catalog["restart_card_agent"].description or ""
+    stop = catalog["stop_card_agent"].description or ""
+    run = catalog["run_card"].description or ""
+    retry = catalog["retry_card"].description or ""
+    chain = catalog["get_card_chain"].description or ""
+
+    # Play runs only the chosen step; Reiniciar continues from it to the end; run_card/retry_card run all.
+    assert "só este agente" in play and "não rodam" in play
+    assert "até o fim" in restart and "agentes anteriores não rodam" in restart
+    assert "cadeia completa" in run and "cadeia completa" in retry
+    # Each description points to the other actions so the assistant picks the right scope.
+    assert "restart_card_agent" in play and "run_card" in play and "retry_card" in play
+    assert "run_card_agent" in restart and "cadeia inteira" in restart
+    assert "restart_card_agent" in stop and "run_card_agent" in stop
+    assert "run_card_agent" in run and "restart_card_agent" in run
+    assert "run_card_agent" in retry and "restart_card_agent" in retry
+    # get_card_chain documents the eligibility fields it exposes.
+    assert "run_card_agent" in chain and "restart_card_agent" in chain and "stop_card_agent" in chain
+    for field in ("can_run", "run_blocked_reason", "isolated_step_index"):
+        assert field in chain
+
+
 async def test_instructions_mention_the_card_agent_tools() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
-    assert "get_card_chain" in INSTRUCTIONS and "restart_card_agent" in INSTRUCTIONS
+    assert "get_card_chain" in INSTRUCTIONS
+    assert "run_card_agent" in INSTRUCTIONS and "restart_card_agent" in INSTRUCTIONS
+    assert "stop_card_agent" in INSTRUCTIONS
+    assert "só um agente" in INSTRUCTIONS and "até o fim" in INSTRUCTIONS and "cadeia inteira" in INSTRUCTIONS
 
 
 async def test_instructions_explain_the_type_exception() -> None:

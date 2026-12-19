@@ -81,6 +81,10 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     current_runner_protocol_version: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     # Chain step a queued restart resumes from (feature 016); None = the whole chain.
     resume_step_index: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    # Play run in progress or queued (feature 016): the isolated step and its agent; None = whole chain.
+    isolated_step_index: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    # No FK: the requested agent is revalidated against the chain on dispatch.
+    isolated_agent_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, default=None)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Set while the card is `queued` or `waiting_slot` (feature 028): orders the project's slot queue.

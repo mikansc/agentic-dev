@@ -509,3 +509,27 @@ def test_agent_with_explicit_command_and_agy_model_runs_on_claude_only_runner(cl
         assert dispatch["task_id"] == card["id"]
         assert dispatch["steps"][0]["command"] == "echo custom-command"
         assert dispatch["steps"][0]["harness"] == "agy"
+
+
+def test_play_fails_fast_and_clears_the_mark_when_its_harness_is_missing(client: TestClient) -> None:
+    from tests.conftest import set_card
+
+    project = make_project(client)
+    slug = repo_slug(project["repo_url"])
+    agy_model_id = _make_agy_model(client)
+    agy_agent = make_agent(client, project["id"], name="AgyDev", model_id=agy_model_id)
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agy_agent["id"]}], False)})
+    card = _card(client, project["id"])
+    set_card(card["id"], column="doing", status="failed")
+    token = issue_token(client, name="claude-only")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, name="macbook", repos=[slug], harnesses=None, protocol_version=14)
+        response = client.post(
+            f"/api/v1/cards/{card['id']}/steps/0/run", json={"agent_id": agy_agent["id"]}
+        )
+        assert response.status_code == 200, response.text
+        assert sync_runner(ws) == []
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["status"] == "failed" and stored["last_error"] == missing_harness_error(["agy"])
+    chain = client.get(f"/api/v1/cards/{card['id']}/chain").json()
+    assert chain["isolated_step_index"] is None

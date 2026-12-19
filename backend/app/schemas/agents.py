@@ -219,6 +219,7 @@ class AgentRunRead(BaseModel):
     skills_called: list[str]
     warnings: list[RunWarning]
     status: AgentRunStatus
+    isolated: bool = False
     error: str | None
     # Feature 039: the platform's outcome/reason for the run (declared verdict or derived); NULL for
     # skipped/cancelled runs and rows created before migration 0039.

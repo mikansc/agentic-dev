@@ -1,26 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link2, RotateCcw, Square } from 'lucide-react';
+import { Link2, Play, RotateCcw, Square } from 'lucide-react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import type { ChainStep, ChainStepStatus } from '../../types/api';
+import type { CardStatus, ChainStep, ChainStepStatus } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 import { Button, ErrorText, InsetCard, Muted, PlainList, Row } from '../ui';
 import { RUN_STATUS_LABELS, Status } from './AgentRunList';
 
 const CHAIN_STATUS_LABELS: Record<ChainStepStatus, string> = { ...RUN_STATUS_LABELS, not_run: 'Não executado' };
+const ISOLATED_QUEUE_STATUSES: CardStatus[] = ['queued', 'waiting_slot', 'waiting_clone'];
 
-type StepAction = { kind: 'restart' | 'stop'; step: ChainStep };
+type StepAction = { kind: 'run' | 'restart' | 'stop'; step: ChainStep };
 
-/** Agents of the card's column with their latest status; restart a stopped/failed agent or stop the running one
- * (feature 016). Which action each agent allows comes from the server. */
+/** Agents of the card's column with their latest status; stop the running agent, run one agent alone (Play) or
+ * restart the chain from a succeeded/failed agent (feature 016, epic 76be5000). Which action each agent allows
+ * comes from the server; restart is only shown for success/failed steps even when the API accepts cancelled ones
+ * (D12). Play and restart never appear together. */
 export function CardChain({ cardId }: { cardId: string }) {
   const queryClient = useQueryClient();
   const chain = useQuery({ queryKey: queryKeys.cardChain(cardId), queryFn: () => api.getCardChain(cardId) });
   const action = useMutation({
-    mutationFn: ({ kind, step }: StepAction) =>
-      kind === 'restart'
+    mutationFn: ({ kind, step }: StepAction) => {
+      if (kind === 'run') return api.runCardStep(cardId, step.step_index, step.agent_id);
+      return kind === 'restart'
         ? api.restartCardStep(cardId, step.step_index, step.agent_id)
-        : api.stopCardStep(cardId, step.step_index, step.agent_id),
+        : api.stopCardStep(cardId, step.step_index, step.agent_id);
+    },
     onSuccess: (card) => void queryClient.invalidateQueries({ queryKey: ['board', card.project_id] }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.cardChain(cardId) }),
   });
@@ -29,6 +34,10 @@ export function CardChain({ cardId }: { cardId: string }) {
   const data = chain.data;
   if (!data?.steps.length) return null;
   const resumeAt = data.card_status === 'queued' && data.resume_step_index !== null ? data.steps[data.resume_step_index] : undefined;
+  const isolatedStepIndex =
+    data.isolated_step_index !== null && ISOLATED_QUEUE_STATUSES.includes(data.card_status)
+      ? data.isolated_step_index
+      : null;
 
   return (
     <section aria-label="Cadeia de agentes">
@@ -73,7 +82,18 @@ export function CardChain({ cardId }: { cardId: string }) {
                   >
                     <Square size={13} />
                   </Button>
-                ) : step.can_restart ? (
+                ) : step.can_run ? (
+                  <Button
+                    $variant="ghost"
+                    $size="sm"
+                    aria-label="Executar agente"
+                    title="Executar agente"
+                    disabled={action.isPending}
+                    onClick={() => action.mutate({ kind: 'run', step })}
+                  >
+                    <Play size={13} />
+                  </Button>
+                ) : (step.status === 'success' || step.status === 'failed') && step.can_restart ? (
                   <Button
                     $variant="ghost"
                     $size="sm"
@@ -91,6 +111,9 @@ export function CardChain({ cardId }: { cardId: string }) {
         })}
       </PlainList>
       {resumeAt && <Muted>Na fila: retoma a partir de {resumeAt.agent.name} quando o runner conectar.</Muted>}
+      {isolatedStepIndex !== null && (
+        <Muted>O agente {isolatedStepIndex + 1} executa quando o runner conectar</Muted>
+      )}
       {action.error && <ErrorText role="alert">{errorMessage(action.error)}</ErrorText>}
     </section>
   );

@@ -39,6 +39,7 @@ describe('LogViewer', () => {
       card_status: 'idle',
       current_job_id: null,
       resume_step_index: null,
+      isolated_step_index: null,
       steps: [],
     });
   });
@@ -136,6 +137,7 @@ describe('LogViewer', () => {
       card_status: 'failed',
       current_job_id: null,
       resume_step_index: null,
+      isolated_step_index: null,
       steps: [
         {
           step_index: 0,
@@ -147,7 +149,9 @@ describe('LogViewer', () => {
           status: 'failed',
           can_restart: true,
           can_stop: false,
+          can_run: false,
           restart_blocked_reason: null,
+          run_blocked_reason: 'step_not_runnable',
         },
       ],
     });
