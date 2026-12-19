@@ -62,6 +62,11 @@ def assert_mcp_unauthenticated(response: Response) -> None:
     assert response.headers["www-authenticate"] == 'Bearer realm="Agentic Dev MCP"'
 
 
+def local_tool_catalog() -> list[Any]:
+    """The local catalog is the source of truth; the exact count belongs to mcp-server's contract tests."""
+    return asyncio.run(build_server(ApiClient(Settings(url="http://x", token="t"))).list_tools())
+
+
 @pytest.fixture
 def configured(client: TestClient) -> Iterator[Any]:
     """Builds a fresh app with the given settings, sharing the database prepared by `client`."""
@@ -108,8 +113,8 @@ def test_initialize_and_call_as_the_tokens_owner(client: TestClient) -> None:
 def test_lists_the_same_tools_as_stdio(client: TestClient) -> None:
     _, token = issue()
     remote = {tool["name"]: tool for tool in rpc(client, "tools/list", token=token).json()["result"]["tools"]}
-    local = asyncio.run(build_server(ApiClient(Settings(url="http://x", token="t"))).list_tools())
-    assert len(remote) == len(local) == 67
+    local = local_tool_catalog()
+    assert len(remote) == len(local)
     for tool in local:
         assert remote[tool.name]["description"] == tool.description
         assert remote[tool.name]["inputSchema"] == tool.input_schema
@@ -174,7 +179,7 @@ def test_trailing_slash_is_served_without_redirect(client: TestClient) -> None:
     _, token = issue()
     response = rpc(client, "tools/list", token=token, path="/mcp/")
     assert response.status_code == 200
-    assert len(response.json()["result"]["tools"]) == 67
+    assert len(response.json()["result"]["tools"]) == len(local_tool_catalog())
 
 
 @pytest.mark.parametrize("method", ["GET", "DELETE"])

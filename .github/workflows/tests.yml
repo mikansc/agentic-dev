@@ -2,7 +2,7 @@ name: Tests
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'epic/**']
   # Manual run from the Actions tab: every project, regardless of changed files.
   workflow_dispatch:
 
