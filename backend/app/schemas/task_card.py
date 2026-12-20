@@ -167,6 +167,14 @@ class TaskCardRead(BaseModel):
     updated_at: datetime
 
 
+class ArchivedCardPage(BaseModel):
+    """One page of the project's finalized cards (D2)."""
+
+    items: list[TaskCardRead]
+    total: int
+    next_offset: int | None
+
+
 class CardMove(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
