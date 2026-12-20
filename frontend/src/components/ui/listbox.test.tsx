@@ -83,7 +83,8 @@ describe('Listbox', () => {
     const b = screen.getByRole('option', { name: 'Template B' });
     const c = screen.getByRole('option', { name: 'Template C' });
 
-    a.focus();
+    await user.tab();
+    expect(a).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     expect(c).toHaveFocus();
     expect(c).toHaveAttribute('aria-selected', 'true');
@@ -130,6 +131,79 @@ describe('Listbox', () => {
 
     await user.click(screen.getByRole('option', { name: 'Template B' }));
     expect(screen.getByRole('option', { name: 'Template B' })).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('moves focus without toggling selection on arrows, Home and End in multiselect mode', async () => {
+    const user = setupUser();
+    const onChange = vi.fn();
+    function MultiKeyboardHarness() {
+      const [selected, setSelected] = useState<string[]>(['a']);
+      return (
+        <ThemeProvider theme={theme}>
+          <Listbox
+            aria-label="Templates"
+            options={[
+              { value: 'a', content: 'Template A' },
+              { value: 'b', content: 'Template B', disabled: true },
+              { value: 'c', content: 'Template C' },
+              { value: 'd', content: 'Template D' },
+            ]}
+            value={null}
+            selectedValues={selected}
+            onChange={(next) => {
+              onChange(next);
+              setSelected((current) =>
+                current.includes(next) ? current.filter((v) => v !== next) : [...current, next],
+              );
+            }}
+          />
+        </ThemeProvider>
+      );
+    }
+    render(<MultiKeyboardHarness />);
+
+    const a = screen.getByRole('option', { name: 'Template A' });
+    const c = screen.getByRole('option', { name: 'Template C' });
+    const d = screen.getByRole('option', { name: 'Template D' });
+
+    expect(a).toHaveAttribute('tabindex', '0');
+    expect(c).toHaveAttribute('tabindex', '-1');
+
+    await user.tab();
+    expect(a).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(c).toHaveFocus();
+    expect(c).toHaveAttribute('tabindex', '0');
+    expect(a).toHaveAttribute('tabindex', '-1');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(a).toHaveAttribute('aria-selected', 'true');
+    expect(c).toHaveAttribute('aria-selected', 'false');
+
+    // Space toggles the focused item and keeps tabIndex=0 on it instead of snapping back to the first selected item.
+    await user.keyboard(' ');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith('c');
+    expect(c).toHaveAttribute('aria-selected', 'true');
+    expect(c).toHaveAttribute('tabindex', '0');
+    expect(a).toHaveAttribute('tabindex', '-1');
+
+    // End/Home only move focus and update tabIndex.
+    await user.keyboard('{End}');
+    expect(d).toHaveFocus();
+    expect(d).toHaveAttribute('tabindex', '0');
+    expect(d).toHaveAttribute('aria-selected', 'false');
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith('d');
+    expect(d).toHaveAttribute('aria-selected', 'true');
+    expect(d).toHaveAttribute('tabindex', '0');
+
+    await user.keyboard('{Home}');
+    expect(a).toHaveFocus();
+    expect(a).toHaveAttribute('tabindex', '0');
+    expect(onChange).toHaveBeenCalledTimes(2);
   });
 
   it('selects an option on click', async () => {

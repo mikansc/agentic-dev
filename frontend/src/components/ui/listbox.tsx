@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from 'react';
+import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import styled, { css } from 'styled-components';
 import { useRovingTabIndex } from '../../hooks/useRovingTabIndex';
 import { ChoiceCard } from './form';
@@ -27,7 +27,7 @@ export interface ListboxProps extends Omit<HTMLAttributes<HTMLUListElement>, 'on
   value?: string | null;
   /** Valores selecionados no modo de seleção múltipla; marca `aria-multiselectable`. */
   selectedValues?: readonly string[];
-  /** Recebe o valor da opção escolhida por clique, Enter/Espaço ou setas. */
+  /** Recebe o valor da opção escolhida por clique ou Enter/Espaço (e por setas na seleção única). */
   onChange?: (value: string) => void;
   /**
    * Índice ativo no modo `combobox`/`aria-activedescendant`: o foco permanece
@@ -60,9 +60,11 @@ const ListboxRoot = styled(PlainList)<{ $padding?: number }>`
  * Lista de opções com `role="listbox"` e `role="option"` no owned tree.
  *
  * Sem `activeIndex`, usa roving `tabIndex` com setas, `Home` e `End` (pulando
- * desabilitadas) e seleção automática, o mesmo contrato de `RadioGroup`. Com
- * `activeIndex`, opera como popup de combobox: o foco permanece no campo e as
- * opções apenas expõem `id`/`aria-selected` para `aria-activedescendant`.
+ * desabilitadas): na seleção única ativa automaticamente o item focado, como
+ * `RadioGroup`; com `selectedValues` (multi-seleção), apenas move o foco,
+ * alternando seleção só por clique, `Enter` ou `Espaço`. Com `activeIndex`,
+ * opera como popup de combobox: o foco permanece no campo e as opções apenas
+ * expõem `id`/`aria-selected` para `aria-activedescendant`.
  */
 export function Listbox({
   options,
@@ -79,19 +81,31 @@ export function Listbox({
   ...rest
 }: ListboxProps) {
   const activeDescendant = activeIndex !== undefined;
+  const isMulti = selectedValues !== undefined;
   const selectedValuesSet = selectedValues ? new Set(selectedValues) : null;
-  const selectedIndex = activeDescendant
+  const [focusedValue, setFocusedValue] = useState<string | null>(null);
+  const firstSelectedIndex = activeDescendant
     ? -1
-    : (selectedValuesSet
-        ? options.findIndex((option) => selectedValuesSet.has(option.value))
-        : options.findIndex((option) => option.value === value));
+    : isMulti
+      ? options.findIndex((option) => !option.disabled && selectedValuesSet!.has(option.value))
+      : options.findIndex((option) => option.value === value);
+  const focusedIndex =
+    !activeDescendant && isMulti && focusedValue !== null
+      ? options.findIndex((option) => !option.disabled && option.value === focusedValue)
+      : -1;
+  const selectedIndex = focusedIndex !== -1 ? focusedIndex : firstSelectedIndex;
   const roving = useRovingTabIndex({
     count: options.length,
     selectedIndex,
     isDisabled: (index) => options[index]?.disabled ?? false,
     onSelect: (index) => {
       const option = options[index];
-      if (option && !option.disabled) onChange?.(option.value);
+      if (!option || option.disabled) return;
+      if (isMulti) {
+        setFocusedValue(option.value);
+        return;
+      }
+      onChange?.(option.value);
     },
   });
 
@@ -128,6 +142,7 @@ export function Listbox({
               onClick={
                 activeDescendant || option.disabled ? undefined : () => onChange?.(option.value)
               }
+              onFocus={isMulti && !activeDescendant ? () => setFocusedValue(option.value) : undefined}
               onMouseEnter={activeDescendant ? () => onActiveIndexChange?.(index) : undefined}
               onMouseDown={
                 activeDescendant
@@ -169,6 +184,7 @@ export function Listbox({
               $disabled={option.disabled}
               disabled={option.disabled}
               onClick={activeDescendant || option.disabled ? undefined : () => onChange?.(option.value)}
+              onFocus={isMulti && !activeDescendant ? () => setFocusedValue(option.value) : undefined}
               onMouseEnter={activeDescendant ? () => onActiveIndexChange?.(index) : undefined}
               onMouseDown={
                 activeDescendant
