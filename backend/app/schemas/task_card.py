@@ -167,6 +167,30 @@ class TaskCardRead(BaseModel):
     updated_at: datetime
 
 
+class ArchivedEpicOption(BaseModel):
+    """An epic that has finalized cards in the project (D4)."""
+
+    id: uuid.UUID
+    title: str
+    archived: bool
+
+
+class ArchivedCardFilters(BaseModel):
+    """Options for the finalized-cards filters: epics and requesters with archived cards (D4)."""
+
+    epics: list[ArchivedEpicOption]
+    requesters: list[RequestedByRead]
+    has_unrequested: bool
+
+
+class ArchivedCardPage(BaseModel):
+    """One page of the project's finalized cards (D2)."""
+
+    items: list[TaskCardRead]
+    total: int
+    next_offset: int | None
+
+
 class CardMove(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
