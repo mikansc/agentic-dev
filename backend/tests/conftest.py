@@ -524,10 +524,23 @@ def expire_session(cookie: str, ago: timedelta = timedelta(seconds=1)) -> None:
 
 
 def make_project(client: TestClient, **overrides: Any) -> dict[str, Any]:
-    payload = {"name": "Demo", "repo_url": "https://github.com/acme/demo", **overrides}
+    # Tests written for the single-repository contract still pass repo_url/default_branch/etc.; they become
+    # the first link. The helper also mirrors the first link's fields at the top level for those tests.
+    repositories = overrides.pop("repositories", None)
+    repo_url = overrides.pop("repo_url", "https://github.com/acme/demo")
+    if repositories is None:
+        repository: dict[str, Any] = {"repo_url": repo_url}
+        for key in ("default_branch", "worktree_setup_command", "adr_dir", "alias"):
+            if key in overrides:
+                repository[key] = overrides.pop(key)
+        repositories = [repository]
+    payload = {"name": "Demo", "repositories": repositories, **overrides}
     response = client.post("/api/v1/projects", json=payload)
     assert response.status_code == 201, response.text
     body: dict[str, Any] = response.json()
+    first = body["repositories"][0]
+    for key in ("repo_url", "default_branch", "worktree_setup_command", "adr_dir"):
+        body[key] = first[key]
     # The machine that serves this project in most tests: a runner token of the signed-in user whose
     # `register_runner` reports the project's repository (D3, D17).
     body["runner_token"] = machine_token(client, body, "dev-laptop")
@@ -550,7 +563,8 @@ def issue_token(client: TestClient, scope: str = "runner", name: str | None = No
 def machine_token(client: TestClient, project: dict[str, Any], machine: str) -> str:
     """A runner token of a machine of the signed-in user that serves `project` (one token per machine, D4)."""
     token: str = issue_token(client, name=f"{machine}-{uuid.uuid4().hex[:8]}")["token"]
-    RUNNER_REPOS[token] = [repo_slug(project["repo_url"])]
+    repositories = project.get("repositories") or [{"repo_url": project["repo_url"]}]
+    RUNNER_REPOS[token] = [repo_slug(repository["repo_url"]) for repository in repositories]
     return token
 
 

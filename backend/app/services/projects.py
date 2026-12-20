@@ -89,7 +89,6 @@ async def create_project(
             )
         )
     session.add_all(links)
-    project.repositories = links
     await session.flush()
     await ensure_default_agents(session, project)
     await session.commit()

@@ -76,7 +76,6 @@ class ProjectRepositoryUpdate(BaseModel):
     worktree_setup_command: str | None = Field(default=None, max_length=2000)
     adr_dir: str | None = Field(default=None, max_length=200)
 
-    _check_description = field_validator("worktree_setup_command", mode="before")(_normalize_description)
     _check_setup_command = field_validator("worktree_setup_command", mode="before")(_normalize_description)
 
     @field_validator("alias")

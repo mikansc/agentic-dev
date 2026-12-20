@@ -675,6 +675,13 @@ class BoardsUpdatedEvent(_Msg):
     project_id: uuid.UUID
 
 
+class ProjectUpdatedEvent(_Msg):
+    """The project or one of its repository links changed (epic 1e9a218d, D2); clients refetch it."""
+
+    type: Literal["PROJECT_UPDATED"] = "PROJECT_UPDATED"
+    project_id: uuid.UUID
+
+
 class CardHandoffEvent(_Msg):
     """A new handoff version was saved for a card (feature 027); clients refetch its handoffs."""
 
