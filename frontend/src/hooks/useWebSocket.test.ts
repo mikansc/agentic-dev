@@ -280,6 +280,30 @@ describe('applyServerEvent', () => {
     expect(client.getQueryData(queryKeys.epic('p1', 'e1'))).toBeUndefined();
   });
 
+  it('invalidates the finalized lists and their options on EPIC_UPDATED and EPIC_DELETED', () => {
+    const client = new QueryClient();
+    const filtered = queryKeys.archivedCards('p1', { epic_id: 'e1' });
+    const filters = queryKeys.archivedCardFilters('p1');
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    client.setQueryData(filters, { epics: [], requesters: [], has_unrequested: false });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+
+    applyServerEvent(client, 'p1', {
+      type: 'EPIC_UPDATED',
+      epic_id: 'e1',
+      status: 'executing',
+      archived: true,
+      product_in_review: false,
+    });
+    expect(stale(filters)).toBe(true);
+
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    client.setQueryData(filters, { epics: [], requesters: [], has_unrequested: false });
+    applyServerEvent(client, 'p1', { type: 'EPIC_DELETED', epic_id: 'e1' });
+    expect(stale(filtered)).toBe(true);
+    expect(stale(filters)).toBe(true);
+  });
+
   it('refreshes the idea list and the idea on DISCOVER_UPDATED', () => {
     const client = new QueryClient();
     for (const key of [queryKeys.ideas('p1'), queryKeys.idea('i1'), queryKeys.idea('i2')]) client.setQueryData(key, {});

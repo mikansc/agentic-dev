@@ -230,8 +230,9 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
       invalidateEpicDerived(client, projectId, event.epic_id);
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
-      // Archiving hides the epic's cards from the boards.
+      // Archiving hides the epic's cards from the boards and renames its option in the finalized filters.
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       break;
     case 'EPIC_DELETED':
       client.removeQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
@@ -240,6 +241,9 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      // Deleting an epic removes its cards from the finalized list and its option from the filters.
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       break;
     case 'AGENT_RUN_UPDATED': {
       const { run } = event;
