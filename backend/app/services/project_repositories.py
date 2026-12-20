@@ -1,7 +1,11 @@
 """Repository links of a project (epic 1e9a218d, D1 and D15)."""
 
 import uuid
-from sqlalchemy import func, select
+from typing import Any, NoReturn, cast
+
+from sqlalchemy import func, select, update
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Epic, EpicStatus, KanbanBoard, Project, ProjectRepository, TaskCard
@@ -101,6 +105,31 @@ async def _check_alias(
         raise DuplicateAliasError(f"Já existe um vínculo ativo com o rótulo '{alias}'. Escolha outro rótulo.")
 
 
+def _raise_integrity_conflict(
+    exc: IntegrityError, *, repo_url: str | None = None, alias: str | None = None
+) -> NoReturn:
+    msg = str(exc.orig or exc).lower()
+    if "uq_project_repositories_project_slug" in msg or "project_repositories.repo_slug" in msg:
+        raise DuplicateRepositoryError(
+            f"O repositório '{repo_url}' já está vinculado ao projeto. Edite o vínculo existente."
+        ) from exc
+    if "uq_project_repositories_active_alias" in msg or "project_repositories.alias" in msg:
+        raise DuplicateAliasError(
+            f"Já existe um vínculo ativo com o rótulo '{alias}'. Escolha outro rótulo."
+        ) from exc
+    raise exc
+
+
+async def _commit_link_change(
+    session: AsyncSession, *, repo_url: str | None = None, alias: str | None = None
+) -> None:
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        _raise_integrity_conflict(exc, repo_url=repo_url, alias=alias)
+
+
 async def add_repository(
     session: AsyncSession,
     project: Project,
@@ -109,6 +138,7 @@ async def add_repository(
     """Adds a link, or reactivates a previously unlinked one with the same repository (D15)."""
     slug = normalize_slug(data.repo_url)
     alias = normalize_alias(data.alias)
+    await session.execute(select(Project.id).where(Project.id == project.id).with_for_update())
     existing = await session.scalar(
         select(ProjectRepository).where(
             ProjectRepository.project_id == project.id,
@@ -145,7 +175,7 @@ async def add_repository(
             position=int(count or 0),
         )
         session.add(link)
-    await session.commit()
+    await _commit_link_change(session, repo_url=data.repo_url, alias=alias)
     await session.refresh(link)
     return link
 
@@ -156,11 +186,14 @@ async def update_repository(
     link: ProjectRepository,
     data: ProjectRepositoryUpdate,
 ) -> ProjectRepository:
+    await session.execute(select(Project.id).where(Project.id == project_id).with_for_update())
+    await session.refresh(link)
     if link.unlinked_at is not None:
         raise RepositoryUnlinkedError(
             f"O vínculo '{link.label}' está desvinculado e somente leitura. Inclua o repositório novamente para reativá-lo."
         )
     values = data.model_dump(exclude_unset=True)
+    alias = link.alias
     if "alias" in values:
         alias = normalize_alias(values["alias"])
         await _check_alias(session, project_id, alias, exclude_id=link.id)
@@ -168,7 +201,7 @@ async def update_repository(
     for key in ("default_branch", "worktree_setup_command", "adr_dir"):
         if key in values:
             setattr(link, key, values[key])
-    await session.commit()
+    await _commit_link_change(session, alias=alias)
     await session.refresh(link)
     return link
 
@@ -215,22 +248,50 @@ async def unlink_repository(
     link: ProjectRepository,
     user_id: uuid.UUID,
 ) -> ProjectRepository:
+    project_id, link_id = project.id, link.id
+    await session.execute(select(Project.id).where(Project.id == project_id).with_for_update())
+    await session.refresh(link)
     if link.unlinked_at is not None:
         raise RepositoryUnlinkedError(f"O vínculo '{link.label}' já está desvinculado.")
-    active = await active_repositories(session, project.id)
+    active = await active_repositories(session, project_id)
     if len(active) <= 1:
         raise LastRepositoryError(
             "Não é possível desvincular o último repositório ativo do projeto. Inclua outro repositório antes."
         )
-    blockers = await _blockers(session, project.id)
+    blockers = await _blockers(session, project_id)
     if blockers["cards"] or blockers["epics"]:
         raise RepositoryUnlinkBlockedError(
             f"O repositório '{link.label}' ainda tem trabalho ativo no projeto. "
             "Arquive os cards e conclua ou arquive os épicos antes de desvincular.",
             blockers=blockers,
         )
-    link.unlinked_at = utcnow()
-    link.unlinked_by_id = user_id
+    other_active = (
+        select(ProjectRepository.id)
+        .where(
+            ProjectRepository.project_id == project_id,
+            ProjectRepository.id != link_id,
+            ProjectRepository.unlinked_at.is_(None),
+        )
+        .exists()
+    )
+    updated = await session.execute(
+        update(ProjectRepository)
+        .where(
+            ProjectRepository.id == link_id,
+            ProjectRepository.unlinked_at.is_(None),
+            other_active,
+        )
+        .values(unlinked_at=utcnow(), unlinked_by_id=user_id)
+        .execution_options(synchronize_session="fetch")
+    )
+    if cast(CursorResult[Any], updated).rowcount == 0:
+        await session.rollback()
+        refreshed = await get_repository(session, project_id, link_id)
+        if refreshed.unlinked_at is not None:
+            raise RepositoryUnlinkedError(f"O vínculo '{refreshed.label}' já está desvinculado.")
+        raise LastRepositoryError(
+            "Não é possível desvincular o último repositório ativo do projeto. Inclua outro repositório antes."
+        )
     await session.commit()
     await session.refresh(link)
     return link

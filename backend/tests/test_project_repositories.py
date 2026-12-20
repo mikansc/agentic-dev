@@ -1,13 +1,23 @@
+import asyncio
 import uuid
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Epic, EpicStatus, ProjectRepository, TaskCard
-from app.services.errors import RepoAccessDeniedError
+from app.core.database import db
+from app.models import Epic, EpicStatus, Project, ProjectRepository, TaskCard
+from app.schemas.project import ProjectRepositoryCreate, ProjectRepositoryUpdate
+from app.services import project_repositories as repository_service
+from app.services.errors import (
+    DuplicateAliasError,
+    DuplicateRepositoryError,
+    LastRepositoryError,
+    RepoAccessDeniedError,
+)
 from app.services.github_client import GitHubRepo
-from tests.conftest import default_board, make_project, run_db
+from tests.conftest import default_board, get_user, make_project, run_db
 
 
 def _post_project(client: TestClient, repositories: list[dict[str, Any]], name: str = "Demo") -> dict[str, Any]:
@@ -447,3 +457,94 @@ def test_default_branch_rejects_blank_and_whitespace_and_strips(client: TestClie
         json={"default_branch": "  trunk  "},
     )
     assert updated_ok.status_code == 200 and updated_ok.json()["default_branch"] == "trunk"
+
+
+def test_add_and_update_repository_convert_integrity_errors_to_409(
+    client: TestClient, monkeypatch: Any
+) -> None:
+    project = _post_project(client, [{"repo_url": _repo_url("acme", "api"), "alias": "API"}])
+    pid = uuid.UUID(project["id"])
+
+    async def noop_check_alias(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    async def race_duplicate_slug() -> None:
+        async def insert_concurrently(*args: Any, **kwargs: Any) -> None:
+            monkeypatch.setattr(repository_service, "_check_alias", noop_check_alias)
+            async with db.session() as other:
+                proj = await other.get_one(Project, pid)
+                await repository_service.add_repository(
+                    other, proj, ProjectRepositoryCreate(repo_url=_repo_url("acme", "web"))
+                )
+
+        monkeypatch.setattr(repository_service, "_check_alias", insert_concurrently)
+        async with db.session() as session:
+            proj = await session.get_one(Project, pid)
+            with pytest.raises(DuplicateRepositoryError):
+                await repository_service.add_repository(
+                    session, proj, ProjectRepositoryCreate(repo_url=_repo_url("acme", "web"))
+                )
+
+    asyncio.run(race_duplicate_slug())
+
+    monkeypatch.setattr(repository_service, "_check_alias", noop_check_alias)
+
+    async def race_duplicate_alias_on_add() -> None:
+        async with db.session() as session:
+            proj = await session.get_one(Project, pid)
+            with pytest.raises(DuplicateAliasError):
+                await repository_service.add_repository(
+                    session, proj, ProjectRepositoryCreate(repo_url=_repo_url("acme", "other"), alias="api")
+                )
+
+    asyncio.run(race_duplicate_alias_on_add())
+
+    async def race_duplicate_alias_on_update() -> None:
+        async with db.session() as session:
+            links = await repository_service.active_repositories(session, pid)
+            web_link = next(item for item in links if item.repo_slug == "acme/web")
+            with pytest.raises(DuplicateAliasError):
+                await repository_service.update_repository(
+                    session, pid, web_link, ProjectRepositoryUpdate(alias="api")
+                )
+
+    asyncio.run(race_duplicate_alias_on_update())
+
+
+def test_concurrent_unlinks_cannot_leave_project_with_zero_active_repositories(
+    client: TestClient, monkeypatch: Any
+) -> None:
+    project = _post_project(
+        client,
+        [{"repo_url": _repo_url("acme", "api")}, {"repo_url": _repo_url("acme", "web")}],
+    )
+    pid = uuid.UUID(project["id"])
+    first_id = uuid.UUID(project["repositories"][0]["id"])
+    second_id = uuid.UUID(project["repositories"][1]["id"])
+    owner_id = get_user().id
+    orig_blockers = repository_service._blockers
+    raced = False
+
+    async def race_during_blockers(session: AsyncSession, project_id: uuid.UUID) -> dict[str, object]:
+        nonlocal raced
+        result = await orig_blockers(session, project_id)
+        if not raced:
+            raced = True
+            async with db.session() as other:
+                other_proj = await other.get_one(Project, pid)
+                other_link = await repository_service.get_repository(other, pid, first_id)
+                await repository_service.unlink_repository(other, other_proj, other_link, owner_id)
+        return result
+
+    monkeypatch.setattr(repository_service, "_blockers", race_during_blockers)
+
+    async def run() -> None:
+        async with db.session() as session:
+            proj = await session.get_one(Project, pid)
+            link = await repository_service.get_repository(session, pid, second_id)
+            with pytest.raises(LastRepositoryError):
+                await repository_service.unlink_repository(session, proj, link, owner_id)
+
+    asyncio.run(run())
+    remaining = client.get(f"/api/v1/projects/{pid}/repositories").json()
+    assert [item["id"] for item in remaining] == [str(second_id)]
