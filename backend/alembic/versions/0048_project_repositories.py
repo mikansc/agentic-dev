@@ -116,7 +116,8 @@ def downgrade() -> None:
     rows = bind.execute(
         sa.text(
             "SELECT project_id, repo_url, default_branch, worktree_setup_command, adr_dir "
-            "FROM project_repositories ORDER BY project_id, position, created_at, id"
+            "FROM project_repositories "
+            "ORDER BY project_id, CASE WHEN unlinked_at IS NULL THEN 0 ELSE 1 END, position, created_at, id"
         )
     ).mappings().all()
     restored: set[object] = set()

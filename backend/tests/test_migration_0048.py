@@ -143,3 +143,33 @@ def test_downgrade_restores_only_the_first_link(tmp_path: Path) -> None:
             "SELECT repo_url, default_branch, worktree_setup_command, adr_dir FROM projects WHERE id = ?", (project,)
         ).fetchone()
     assert row == ("https://github.com/a/primeiro", "main", None, "docs/adr")
+
+
+def test_downgrade_prefers_active_link_over_unlinked_first_position(tmp_path: Path) -> None:
+    db = tmp_path / "m0048_down_active.db"
+    cfg = alembic_config(db)
+    command.upgrade(cfg, "0048")
+    project = _id()
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO projects (id, name) VALUES (?, 'P')", (project,))
+        conn.execute(
+            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, "
+            "adr_dir, position, unlinked_at, created_at, updated_at) "
+            "VALUES (?, ?, 'https://github.com/a/desvinculado', 'a/desvinculado', 'legacy', 'docs/adr', 0, ?, ?, ?)",
+            (_id(), project, NOW, NOW, NOW),
+        )
+        conn.execute(
+            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, "
+            "worktree_setup_command, adr_dir, position, unlinked_at, created_at, updated_at) "
+            "VALUES (?, ?, 'https://github.com/a/ativo', 'a/ativo', 'main', 'uv sync', 'adr', 1, NULL, ?, ?)",
+            (_id(), project, NOW, NOW),
+        )
+        conn.commit()
+
+    command.downgrade(cfg, "0047")
+
+    with sqlite3.connect(db) as conn:
+        row = conn.execute(
+            "SELECT repo_url, default_branch, worktree_setup_command, adr_dir FROM projects WHERE id = ?", (project,)
+        ).fetchone()
+    assert row == ("https://github.com/a/ativo", "main", "uv sync", "adr")
