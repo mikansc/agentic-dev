@@ -102,6 +102,36 @@ describe('Listbox', () => {
     expect(a).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('exposes multiple selection with aria-multiselectable when selectedValues is given', async () => {
+    const user = setupUser();
+    function MultiHarness() {
+      const [selected, setSelected] = useState<string[]>(['b']);
+      return (
+        <ThemeProvider theme={theme}>
+          <Listbox
+            aria-label="Templates"
+            options={OPTIONS}
+            value={null}
+            selectedValues={selected}
+            onChange={(next) => setSelected((current) => (current.includes(next) ? current.filter((v) => v !== next) : [...current, next]))}
+          />
+        </ThemeProvider>
+      );
+    }
+    render(<MultiHarness />);
+    const listbox = screen.getByRole('listbox', { name: 'Templates' });
+    expect(listbox).toHaveAttribute('aria-multiselectable', 'true');
+    expect(screen.getByRole('option', { name: 'Template B' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: 'Template A' })).toHaveAttribute('aria-selected', 'false');
+
+    await user.click(screen.getByRole('option', { name: 'Template A' }));
+    expect(screen.getByRole('option', { name: 'Template A' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: 'Template B' })).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(screen.getByRole('option', { name: 'Template B' }));
+    expect(screen.getByRole('option', { name: 'Template B' })).toHaveAttribute('aria-selected', 'false');
+  });
+
   it('selects an option on click', async () => {
     const user = setupUser();
     const onChange = vi.fn();

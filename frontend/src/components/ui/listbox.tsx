@@ -25,6 +25,8 @@ export interface ListboxProps extends Omit<HTMLAttributes<HTMLUListElement>, 'on
   options: readonly ListboxItem[];
   /** Valor selecionado no modo com roving `tabIndex`. */
   value?: string | null;
+  /** Valores selecionados no modo de seleção múltipla; marca `aria-multiselectable`. */
+  selectedValues?: readonly string[];
   /** Recebe o valor da opção escolhida por clique, Enter/Espaço ou setas. */
   onChange?: (value: string) => void;
   /**
@@ -65,6 +67,7 @@ const ListboxRoot = styled(PlainList)<{ $padding?: number }>`
 export function Listbox({
   options,
   value = null,
+  selectedValues,
   onChange,
   activeIndex,
   onActiveIndexChange,
@@ -76,7 +79,12 @@ export function Listbox({
   ...rest
 }: ListboxProps) {
   const activeDescendant = activeIndex !== undefined;
-  const selectedIndex = activeDescendant ? -1 : options.findIndex((option) => option.value === value);
+  const selectedValuesSet = selectedValues ? new Set(selectedValues) : null;
+  const selectedIndex = activeDescendant
+    ? -1
+    : (selectedValuesSet
+        ? options.findIndex((option) => selectedValuesSet.has(option.value))
+        : options.findIndex((option) => option.value === value));
   const roving = useRovingTabIndex({
     count: options.length,
     selectedIndex,
@@ -91,13 +99,16 @@ export function Listbox({
     <ListboxRoot
       {...rest}
       role="listbox"
+      aria-multiselectable={selectedValues ? true : undefined}
       $gap={$gap}
       $bordered={$bordered}
       $maxHeight={$maxHeight}
       $padding={$padding}
     >
       {options.map((option, index) => {
-        const selected = activeDescendant ? index === activeIndex : option.value === value;
+        const selected = activeDescendant
+          ? index === activeIndex
+          : (selectedValuesSet ? selectedValuesSet.has(option.value) : option.value === value);
         const active = activeDescendant ? index === activeIndex : selected;
         const tabIndex = activeDescendant ? -1 : roving.getTabIndex(index);
 

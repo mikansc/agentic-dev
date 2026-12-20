@@ -5,7 +5,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { theme } from '../../styles/theme';
 import { ProjectContext } from '../layout/ProjectContext';
-import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject , makeProjectRepository} from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardType } from '../../types/api';
 import { Card, CardContent } from './Card';
@@ -162,7 +162,7 @@ describe('CardContent', () => {
   it('shows Closes #XXX as an external GitHub issue link when the project uses GitHub (D6)', () => {
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <CardContent card={makeCard({ epic_id: null, github_issue_number: 123 })} />
       </ProjectContext.Provider>,
@@ -178,7 +178,7 @@ describe('CardContent', () => {
   it('shows Closes #XXX as plain text without a link when the project repo is not GitHub (D6)', () => {
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://gitlab.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://gitlab.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <CardContent card={makeCard({ epic_id: null, github_issue_number: 45 })} />
       </ProjectContext.Provider>,
@@ -192,7 +192,7 @@ describe('CardContent', () => {
   it('shows no Closes reference when github_issue_number is null', () => {
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <CardContent card={makeCard({ epic_id: null, github_issue_number: null })} />
       </ProjectContext.Provider>,
@@ -256,7 +256,7 @@ describe('Card action', () => {
     const pointerDownSpy = vi.fn();
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <div onPointerDown={pointerDownSpy}>
           <Card

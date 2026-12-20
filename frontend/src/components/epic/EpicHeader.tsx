@@ -2,6 +2,7 @@ import { ExternalLink, GitBranch, MessagesSquare } from 'lucide-react';
 import { useContext } from 'react';
 import { useEpicUsage } from '../../hooks/useEpicUsage';
 import { ideaPath } from '../../routes/paths';
+import { primaryRepoUrl } from '../../services/projectRepositories';
 import { repoWebUrl } from '../../services/repoUrl';
 import { IconLink, InlineCode, Muted, PageHeader, Row, Stack, Text } from '../ui';
 import type { Epic, EpicUsage, FeaturePrState } from '../../types/api';
@@ -39,7 +40,8 @@ function EpicUsageLine({ usage }: { usage: EpicUsage }) {
  * archive/delete actions. */
 export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => void }) {
   // The repository is known inside a project page; elsewhere the branch is shown without a link.
-  const repoUrl = useContext(ProjectContext)?.project.repo_url;
+  const project = useContext(ProjectContext)?.project;
+  const repoUrl = project ? primaryRepoUrl(project) : undefined;
   // An archived epic shows only its report, so it does not ask for the consumption.
   const usage = useEpicUsage(epic.project_id, epic.id, epic.archived_at === null).data;
   return (

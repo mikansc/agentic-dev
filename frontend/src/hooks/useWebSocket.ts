@@ -270,6 +270,12 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'CLONE_REQUEST_STATE':
       applyCloneRequestState(client, event);
       break;
+    case 'PROJECT_UPDATED':
+      // The project or one of its repository links changed (epic 1e9a218d, D2).
+      void client.invalidateQueries({ queryKey: queryKeys.project(event.project_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.projects });
+      void client.invalidateQueries({ queryKey: ['repositoryAccess', event.project_id] });
+      break;
     case 'PONG':
       break;
   }

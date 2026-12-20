@@ -6,7 +6,7 @@ import { logStore, taskLogKey } from '../../hooks/logStore';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { ProjectContext } from '../layout/ProjectContext';
-import { makeBoard, makeBoardColumns, makeCard, makeProject, makeRun } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeProject, makeProjectRepository, makeRun } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { LogViewer, RETRYABLE } from './LogViewer';
@@ -548,7 +548,7 @@ describe('LogViewer', () => {
 
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <LogViewer card={makeCard({ github_issue_number: 204 })} onClose={() => {}} />
       </ProjectContext.Provider>,
@@ -566,7 +566,7 @@ describe('LogViewer', () => {
 
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://gitlab.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://gitlab.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <LogViewer card={makeCard({ github_issue_number: 99 })} onClose={() => {}} />
       </ProjectContext.Provider>,
@@ -582,7 +582,7 @@ describe('LogViewer', () => {
 
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <LogViewer card={makeCard({ github_issue_number: null })} onClose={() => {}} />
       </ProjectContext.Provider>,

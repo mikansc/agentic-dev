@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { readRecent, touchRecent } from '../../services/preferences';
-import { makeProject } from '../../test/factories';
+import { makeProject, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { AllProjectsModal } from './AllProjectsModal';
 
@@ -15,7 +15,11 @@ beforeEach(() => {
 
 const projects = [
   makeProject({ id: 'p1', name: 'Demo' }),
-  makeProject({ id: 'p2', name: 'Ágil Board', repo_url: 'https://github.com/acme/agil' }),
+  makeProject({
+    id: 'p2',
+    name: 'Ágil Board',
+    repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/agil', repo_slug: 'acme/agil' })],
+  }),
   ...Array.from({ length: 10 }, (_, i) => makeProject({ id: `x${i}`, name: `Serviço ${i}` })),
 ];
 

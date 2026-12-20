@@ -251,27 +251,65 @@ export interface PipelineStep {
   agent?: AgentSummary;
 }
 
+export interface ProjectRepository {
+  id: string;
+  project_id: string;
+  repo_url: string;
+  repo_slug: string;
+  alias: string | null;
+  /** Display name of the link: alias or owner/repo. */
+  label: string;
+  default_branch: string;
+  /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
+  worktree_setup_command: string | null;
+  /** Where the approved epics' ADRs go in the repository (feature 029). */
+  adr_dir: string;
+  position: number;
+  unlinked_at: string | null;
+  unlinked_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Repository link sent when creating a project or adding one to it. */
+export interface ProjectRepositoryInput {
+  repo_url: string;
+  alias?: string | null;
+  default_branch?: string;
+  worktree_setup_command?: string | null;
+  adr_dir?: string;
+}
+
+/** Fields editable on one repository link (PATCH /projects/{id}/repositories/{repository_id}). */
+export interface ProjectRepositoryUpdate {
+  alias?: string | null;
+  default_branch?: string;
+  /** Empty text or null removes the command. */
+  worktree_setup_command?: string | null;
+  adr_dir?: string;
+}
+
+/** Body of POST /projects: a name, at least one repository link and an optional description. */
+export interface ProjectCreate {
+  name: string;
+  repositories: ProjectRepositoryInput[];
+  description?: string | null;
+}
+
 export interface Project {
   id: string;
   name: string;
   description: string | null;
-  repo_url: string;
-  default_branch: string;
+  /** Active repository links in display order; the first one is the legacy primary repository. */
+  repositories: ProjectRepository[];
   created_at: string;
   updated_at: string;
-  /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
-  worktree_setup_command: string | null;
-  /** Where the approved epics' ADRs go in the repository (feature 029). */
-  adr_dir?: string;
 }
 
 /** Fields editable after creation (PATCH /projects/{id}). */
 export interface ProjectUpdate {
   name?: string;
   description?: string | null;
-  /** Empty text or null removes the command. */
-  worktree_setup_command?: string | null;
-  adr_dir?: string;
 }
 
 /** One item waiting for a free runner slot (feature 028); `position` starts at 1 and is project-wide. */
@@ -665,6 +703,23 @@ export interface RepoTemplateUpdate {
 }
 
 export type RepositoryAccess = 'granted' | 'denied' | 'unknown';
+
+export interface RepositoryAccessItem {
+  repo_url: string;
+  label: string;
+  access: RepositoryAccess;
+}
+
+export interface RepositoryAccessResult {
+  access: RepositoryAccess;
+  repositories: RepositoryAccessItem[];
+}
+
+/** Structured blockers returned by 409 `repository_unlink_blocked`. */
+export interface RepositoryUnlinkBlockers {
+  cards: { card_id: string; key: string }[];
+  epics: { epic_id: string; title: string }[];
+}
 
 export interface GitHubIssue {
   number: number;
@@ -1214,6 +1269,7 @@ export type ServerEvent =
   | CloneRequestStateEvent
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
+  | { type: 'PROJECT_UPDATED'; project_id: string }
   | { type: 'PONG' };
 
 /** Default columns that have a next column, so auto-advance applies (every one but production). */

@@ -115,9 +115,8 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           repoName.trim() ||
           repository.full_name.split('/').pop() ||
           repository.full_name,
-        repo_url: repository.html_url,
         description: description.trim() || undefined,
-        default_branch: repository.default_branch,
+        repositories: [{ repo_url: repository.html_url, default_branch: repository.default_branch }],
       }),
     onSuccess: (project) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects });

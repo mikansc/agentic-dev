@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { TEMPLATES_CREATE_LABEL } from '../routes/paths';
 import { api } from '../services/api';
 import { touchRecent } from '../services/preferences';
-import { makeAppSettings, makeMe, makeOperationsSummary, makeProject } from '../test/factories';
+import { makeAppSettings, makeMe, makeOperationsSummary, makeProject , makeProjectRepository} from '../test/factories';
 import { renderWithProviders } from '../test/utils';
 import type { OperationsSummary, Project } from '../types/api';
 import { HomePage } from './HomePage';
@@ -28,7 +28,11 @@ describe('HomePage', () => {
     mocks(
       [
         makeProject({ id: 'p1', name: 'Alpha' }),
-        makeProject({ id: 'p2', name: 'Beta', repo_url: 'https://github.com/acme/beta' }),
+        makeProject({
+          id: 'p2',
+          name: 'Beta',
+          repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/beta', repo_slug: 'acme/beta' })],
+        }),
       ],
       makeOperationsSummary({
         counts: { running: 2, queued: 0, failed: 0 },
