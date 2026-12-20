@@ -110,6 +110,7 @@ Todos os arquivos `UCXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | UC028 | Controlar Execução de Card e Passos da Cadeia de Agentes | [UC028 - Controlar Execucao de Card e Passos da Cadeia de Agentes.md](./UC028%20-%20Controlar%20Execucao%20de%20Card%20e%20Passos%20da%20Cadeia%20de%20Agentes.md) |
 | UC029 | Gerenciar Handoffs Estruturados Entre Colunas do Card | [UC029 - Gerenciar Handoffs Estruturados Entre Colunas do Card.md](./UC029%20-%20Gerenciar%20Handoffs%20Estruturados%20Entre%20Colunas%20do%20Card.md) |
 | UC030 | Acompanhar Logs, Respostas e Fila de Vagas do Card | [UC030 - Acompanhar Logs, Respostas e Fila de Vagas do Card.md](./UC030%20-%20Acompanhar%20Logs,%20Respostas%20e%20Fila%20de%20Vagas%20do%20Card.md) |
+| UC041 | Consultar Cards Finalizados com Filtros e Paginação | [UC041 - Consultar Cards Finalizados com Filtros e Paginacao.md](./UC041%20-%20Consultar%20Cards%20Finalizados%20com%20Filtros%20e%20Paginacao.md) |
 
 ### Local Runner, Clones e Execução Isolada
 | ID | Caso de Uso | Arquivo |
