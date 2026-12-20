@@ -212,6 +212,18 @@ dos cards de épico.
 Decisão registrada em
 [`specs/014-standalone-cards/adr-0010-standalone-cards.md`](specs/014-standalone-cards/adr-0010-standalone-cards.md).
 
+## Cards finalizados
+
+A seção **Finalizados** (`/projects/<id>/finished`) lista os cards arquivados do projeto, de todos os quadros e
+épicos, incluindo avulsos e cards de épicos ativos ou arquivados, sem incluir cards ativos. Os cards aparecem em
+grade responsiva de três, duas ou uma coluna, do arquivamento mais recente ao mais antigo, com a data de
+finalização em `pt-BR` no fuso do navegador. A paginação carrega 30 cards por vez com **Carregar mais**, que some
+na última página, e o total é anunciado a leitores de tela.
+
+Clicar no card, ou acioná-lo por teclado, abre o detalhe somente leitura com logs, handoffs, respostas, resumo,
+PR e issue e o rótulo **Arquivado**, sem ações de editar, mover, executar ou arquivar; ao fechar, o foco volta ao
+card.
+
 ## Agentes e pipelines
 
 Os agentes são cadastrados uma vez por projeto em **Propriedades → Agentes** (nome, descrição, modelo compatível com CLI `claude`, prompt, skills) e
@@ -428,6 +440,7 @@ leva às configurações da conta, à **Ajuda** e a sair. Cada página tem ender
 | `/projects/<id>/board?epic=<id>` | Kanban filtrado pelos cards de um épico |
 | `/projects/<id>/epics` · `/epics/archive` | Épicos: abas Ativos e Arquivo |
 | `/projects/<id>/epics/<épico>/<aba>` | Épico: abas `produto` (padrão), `tecnico` e `tarefas` |
+| `/projects/<id>/finished` | Finalizados: cards arquivados do projeto em grade paginada, somente leitura |
 | `/projects/<id>/runner` | Configuração do runner |
 | `/projects/<id>/settings` · `/settings/usage` | Propriedades: Geral (nome e descrição editáveis; repositório somente leitura) e Consumo do Claude |
 | `/projects/<id>/settings/agents` | Propriedades: Agentes |
