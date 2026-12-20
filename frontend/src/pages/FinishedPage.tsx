@@ -43,20 +43,29 @@ export function FinishedPage() {
     return <LoadingState label="Carregando cards finalizados…" />;
   }
 
-  if (query.isError) {
-    return (
-      <Notice
-        $tone="danger"
-        role="alert"
-        action={
-          <Button type="button" $size="sm" onClick={() => void query.refetch()}>
-            Tentar novamente
-          </Button>
-        }
-      >
-        {errorMessage(query.error) || 'Não foi possível carregar os cards finalizados.'}
-      </Notice>
-    );
+  // A failed next page or background refetch also sets `isError`; only a failure without any
+  // loaded page replaces the screen, so the grid, total and button already on screen stay visible.
+  const errorNotice = (
+    <Notice
+      $tone="danger"
+      role="alert"
+      action={
+        <Button
+          type="button"
+          $size="sm"
+          onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
+          disabled={query.isFetching}
+        >
+          Tentar novamente
+        </Button>
+      }
+    >
+      {errorMessage(query.error) || 'Não foi possível carregar os cards finalizados.'}
+    </Notice>
+  );
+
+  if (query.isError && query.data === undefined) {
+    return errorNotice;
   }
 
   return (
@@ -64,6 +73,7 @@ export function FinishedPage() {
       <Text as="p" $size="sm" $tone="muted" role="status" aria-live="polite" data-testid="finished-total">
         {total} {total === 1 ? 'card finalizado' : 'cards finalizados'}
       </Text>
+      {query.isError && errorNotice}
       {cards.length === 0 ? (
         <EmptyState
           title="Nenhum card finalizado"

@@ -114,6 +114,38 @@ describe('FinishedPage', () => {
     expect(list).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the loaded grid and retries only the failed next page', async () => {
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValueOnce({
+        items: [archived(), archived({ id: 'c2', key: 'DE-2', title: 'Segunda entrega' })],
+        total: 3,
+        next_offset: 30,
+      })
+      .mockRejectedValueOnce(new Error('Falha na próxima página'))
+      .mockResolvedValueOnce({
+        items: [archived({ id: 'c3', key: 'DE-3', title: 'Terceira entrega' })],
+        total: 3,
+        next_offset: null,
+      });
+    renderWithProviders(<Harness />);
+
+    await user.click(await screen.findByRole('button', { name: 'Carregar mais' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha na próxima página');
+    expect(screen.getByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /DE-2/ })).toBeInTheDocument();
+    expect(screen.getByTestId('finished-total')).toHaveTextContent('3 cards finalizados');
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+
+    expect(await screen.findByRole('button', { name: /DE-3/ })).toBeInTheDocument();
+    expect(list).toHaveBeenNthCalledWith(2, 'p1', { limit: 30, offset: 30 });
+    expect(list).toHaveBeenNthCalledWith(3, 'p1', { limit: 30, offset: 30 });
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('opens the archived card in the read-only LogViewer and returns focus on close', async () => {
     const card = archived({
       id: 'c1',
