@@ -5,10 +5,10 @@ import uuid
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.orm import selectinload
@@ -58,6 +58,7 @@ from app.schemas.usage import (
 )
 from app.schemas.ws_messages import RunUsage
 from app.services.errors import NotFoundError, ValidationFailed
+from app.services.local_days import load_timezone, local_day_range
 
 logger = logging.getLogger(__name__)
 
@@ -470,10 +471,8 @@ def parse_query(
     date_from: date, date_to: date, tz_name: str, agent: str | None, epic_id: str | None = None
 ) -> "tuple[ZoneInfo, AgentKey | None, uuid.UUID | Literal['none'] | None]":
     errors: list[dict[str, Any]] = []
-    tz: ZoneInfo | None = None
-    try:
-        tz = ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, ValueError):
+    tz = load_timezone(tz_name)
+    if tz is None:
         errors.append({"loc": ["query", "tz"], "msg": "Unknown time zone"})
     if date_from > date_to:
         errors.append({"loc": ["query", "from"], "msg": "`from` is after `to`"})
@@ -691,8 +690,7 @@ async def summarize(
 ) -> UsageSummaryRead:
     """Aggregates the usage records of the range in Python, by local day of `tz_name` (research R5)."""
     tz, agent_key, epic = parse_query(date_from, date_to, tz_name, agent, epic_id)
-    start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
-    end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
+    start, end = local_day_range(date_from, date_to, tz)
     conditions = _filters(start, end, project_id, agent_key, source, statuses, epic)
     rows = (
         await session.execute(
@@ -920,8 +918,7 @@ async def list_calls(
 
     `steps_since` looks at the whole project: filters and paging do not move it."""
     tz, agent_key, _ = parse_query(date_from, date_to, tz_name, agent)
-    start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
-    end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
+    start, end = local_day_range(date_from, date_to, tz)
     conditions = _filters(start, end, project_id, agent_key, None, statuses)
     if stage_kind is not None:
         conditions.append(UsageRecord.stage_kind == stage_kind)

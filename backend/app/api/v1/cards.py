@@ -1,4 +1,3 @@
-import re
 import uuid
 
 from fastapi import APIRouter, status
@@ -86,22 +85,20 @@ async def create_project_card(project_id: uuid.UUID, data: TaskCardCreate, sessi
     return await card_service.create_card(session, project_id, data)
 
 
-CARD_KEY = re.compile(r"^([A-Za-z]{2,10})-([1-9][0-9]*)$")
-
-
 @router.get("/projects/{project_id}/cards/by-key/{key}", response_model=TaskCardRead)
 async def get_card_by_key(project_id: uuid.UUID, key: str, session: SessionDep) -> TaskCard:
     """Resolves a readable key such as SPEC-7 within the project (used by the MCP server)."""
-    match = CARD_KEY.match(key.strip())
+    parsed = card_service.parse_card_key(key)
     card = None
-    if match:
+    if parsed is not None:
+        prefix, number = parsed
         card = await session.scalar(
             select(TaskCard)
             .join(KanbanBoard, KanbanBoard.id == TaskCard.board_id)
             .where(
                 TaskCard.project_id == project_id,
-                KanbanBoard.prefix == match.group(1).upper(),
-                TaskCard.number == int(match.group(2)),
+                KanbanBoard.prefix == prefix,
+                TaskCard.number == number,
             )
         )
     if card is None:
