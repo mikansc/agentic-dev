@@ -150,7 +150,7 @@ def test_offline_provisioning_commits_the_template_and_creates_the_project(
     assert _created_repos[full_name.lower()]["private"] is True
     assert commit_paths(full_name) == sorted(FILES)
     assert result.warnings == []
-    link = repository_of(result.project.id)
+    link = repository_of(result.registered.id)
     assert link.default_branch == "main"
     assert link.worktree_setup_command == "npm ci"
     assert link.adr_dir == "docs/adr"

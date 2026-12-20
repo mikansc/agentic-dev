@@ -252,15 +252,15 @@ def test_personal_owner_creates_private_repo_and_commits_files_atomically(
 
     assert result.warnings == []
     assert result.repository.full_name == "admin/widgets"
-    assert result.project.name == "Widgets"
-    assert result.project.description == "Widgets project"
-    link = repository_of(result.project.id)
+    assert result.registered.name == "Widgets"
+    assert result.registered.description == "Widgets project"
+    link = repository_of(result.registered.id)
     assert link.repo_url == "https://github.com/admin/widgets"
     assert link.default_branch == "main"
     assert link.worktree_setup_command == "npm ci"
     assert link.adr_dir == "docs/decisions"
 
-    boards, steps, _ = project_state(result.project.id)
+    boards, steps, _ = project_state(result.registered.id)
     assert len(boards) == 1 and boards[0].is_default is True
     assert len(steps) == 3  # the three project-level default agents
 
@@ -281,7 +281,7 @@ def test_org_owner_uses_the_app_token(client: TestClient, github: respx.MockRout
     assert created.calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
     assert git["tree"].calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
     assert result.repository.owner == "acme"
-    assert repository_of(result.project.id).default_branch == "main"
+    assert repository_of(result.registered.id).default_branch == "main"
     assert project_count() == 1
 
 
@@ -429,7 +429,7 @@ def test_commit_failure_keeps_the_project_and_returns_a_warning(
     result = provision(request(owner=None))
 
     assert [warning.code for warning in result.warnings] == ["template_files_commit_failed"]
-    assert repository_of(result.project.id).repo_url == "https://github.com/admin/widgets"
+    assert repository_of(result.registered.id).repo_url == "https://github.com/admin/widgets"
     assert project_count() == 1
 
 
@@ -453,7 +453,7 @@ def test_rename_failure_keeps_the_created_branch_and_returns_a_warning(
     )
 
     assert [warning.code for warning in result.warnings] == ["branch_rename_failed"]
-    assert repository_of(result.project.id).default_branch == "main"
+    assert repository_of(result.registered.id).default_branch == "main"
     assert result.repository.default_branch == "main"
     assert git["new_commit"].calls.call_count == 1
 
@@ -485,7 +485,7 @@ def test_rename_refusal_is_a_warning_and_never_deletes_the_repository(
     )
 
     assert [warning.code for warning in result.warnings] == ["branch_rename_failed"]
-    assert repository_of(result.project.id).default_branch == "main"
+    assert repository_of(result.registered.id).default_branch == "main"
     assert not deleted.called  # a rename failure is reported, never destructive
     assert project_count() == 1
     assert git["new_commit"].calls.call_count == 1
@@ -509,7 +509,7 @@ def test_successful_rename_commits_on_the_new_branch(client: TestClient, github:
     )
 
     assert body_of(renamed) == {"new_name": "trunk"}
-    assert repository_of(result.project.id).default_branch == "trunk"
+    assert repository_of(result.registered.id).default_branch == "trunk"
     assert git["new_commit"].calls.call_count == 1
     assert result.warnings == []
 
@@ -527,7 +527,7 @@ def test_pat_repository_invisible_to_the_app_warns_with_the_install_url(
     warning = next(w for w in result.warnings if w.code == "github_app_access_missing")
     assert warning.install_url == INSTALL_URL
     assert warning.as_dict()["install_url"] == INSTALL_URL
-    assert repository_of(result.project.id).repo_url == "https://github.com/admin/widgets"
+    assert repository_of(result.registered.id).repo_url == "https://github.com/admin/widgets"
     assert project_count() == 1
 
 
@@ -593,7 +593,7 @@ def test_request_is_normalized_before_the_remote_calls(client: TestClient, githu
 
     assert body_of(created)["name"] == "widgets"
     assert result.repository.full_name == "admin/widgets"
-    assert result.project.name == "Widgets"
+    assert result.registered.name == "Widgets"
 
 
 # ---------- rollback of a provisioning that failed (D12, D16) ----------

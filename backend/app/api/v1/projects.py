@@ -17,7 +17,12 @@ from app.schemas.project import (
     ProjectRepositoryUpdate,
     ProjectUpdate,
 )
-from app.schemas.repo_template import ProjectFromTemplateCreate, ProjectFromTemplateRead
+from app.schemas.repo_template import (
+    ProjectFromTemplateCreate,
+    ProjectFromTemplateRead,
+    ProjectRepositoryFromTemplateCreate,
+    ProjectRepositoryFromTemplateRead,
+)
 from app.schemas.slot_queue import SlotQueueRead
 from app.schemas.pipeline import PipelineRead, PipelineUpdate
 from app.schemas.ws_messages import AgentsChanged, ProjectUpdatedEvent
@@ -127,6 +132,23 @@ async def add_project_repository(
     link = await repository_service.add_repository(session, project, checked)
     await manager.broadcast(project_id, ProjectUpdatedEvent(project_id=project_id))
     return await repository_service.to_read(link)
+
+
+@router.post(
+    "/{project_id}/repositories/from-template",
+    response_model=ProjectRepositoryFromTemplateRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_project_repository_from_template(
+    project_id: uuid.UUID,
+    data: ProjectRepositoryFromTemplateCreate,
+    user: CurrentUserDep,
+    session: SessionDep,
+) -> ProjectRepositoryFromTemplateRead:
+    """Creates a GitHub repository from a template and links it to an existing project (RF-03, D16)."""
+    result = await project_templates.instantiate_project_repository(session, user, project_id, data)
+    await manager.broadcast(project_id, ProjectUpdatedEvent(project_id=project_id))
+    return result
 
 
 @router.patch("/{project_id}/repositories/{repository_id}", response_model=ProjectRepositoryRead)
