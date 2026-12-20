@@ -5,7 +5,7 @@ import { api } from '../services/api';
 import { makeAppSettings, makeBoardColumns, makeCard, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser } from '../test/utils';
 import { FINISHED_SEARCH_DEBOUNCE_MS } from '../hooks/useFinishedFilters';
-import type { ArchivedCardFilters, Project, TaskCard } from '../types/api';
+import type { ArchivedCardFilters, ArchivedCardPage, Project, TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectContext';
 import { LogViewer } from '../components/terminal/LogViewer';
 import { FinishedPage } from './FinishedPage';
@@ -442,6 +442,42 @@ describe('FinishedPage', () => {
   });
 
   it('shows the project empty state, not the filter empty state, when the project has no finalized card', async () => {
+    vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
+    renderWithProviders(<Harness />, { route: `${ROUTE}?q=foo` });
+
+    expect(await screen.findByText('Nenhum card finalizado')).toBeInTheDocument();
+    expect(screen.queryByText('Nenhum card encontrado')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Limpar filtros' })).not.toBeInTheDocument();
+  });
+
+  it('does not claim the filter empty state while the filter options are still loading', async () => {
+    vi.useFakeTimers();
+    const options = deferred<ArchivedCardFilters>();
+    const list = deferred<ArchivedCardPage>();
+    vi.mocked(api.getArchivedCardFilters).mockReturnValue(options.promise);
+    vi.spyOn(api, 'listArchivedCards').mockReturnValue(list.promise);
+    renderWithProviders(<Harness />, { route: `${ROUTE}?q=foo` });
+
+    expect(screen.getByText('Carregando cards finalizados…')).toBeInTheDocument();
+    await act(async () => {
+      list.resolve({ items: [], total: 0, next_offset: null });
+      await list.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText('Nenhum card encontrado')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nenhum card finalizado')).not.toBeInTheDocument();
+    expect(screen.getByText('Carregando cards finalizados…')).toBeInTheDocument();
+
+    await act(async () => {
+      options.resolve(filterOptions());
+      await options.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText('Nenhum card encontrado')).toBeInTheDocument();
+  });
+
+  it('falls back to the project empty state when the filter options endpoint fails', async () => {
+    vi.mocked(api.getArchivedCardFilters).mockRejectedValue(new Error('sem opções'));
     vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
     renderWithProviders(<Harness />, { route: `${ROUTE}?q=foo` });
 

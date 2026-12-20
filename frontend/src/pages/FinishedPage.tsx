@@ -54,8 +54,10 @@ export function FinishedPage() {
 
   const cards = useMemo(() => uniqueCards(query.data?.pages), [query.data]);
   const total = query.data?.pages.at(-1)?.total ?? 0;
+  // Sem a resposta de opções não há como saber se o projeto tem finalizados: o fallback é o
+  // estado de projeto vazio, para não oferecer "Limpar filtros" quando não se sabe se há cards.
   const projectHasFinishedCards =
-    !optionsQuery.data || !isProjectWithoutFinishedCards(optionsQuery.data);
+    !!optionsQuery.data && !isProjectWithoutFinishedCards(optionsQuery.data);
   const filterEmpty = cards.length === 0 && hasActiveFilters && projectHasFinishedCards;
 
   // A failed next page or background refetch also sets `isError`; only a failure without any
@@ -86,6 +88,8 @@ export function FinishedPage() {
         <LoadingState label="Carregando cards finalizados…" />
       ) : query.isError && query.data === undefined ? (
         errorNotice
+      ) : cards.length === 0 && optionsQuery.isPending ? (
+        <LoadingState label="Carregando cards finalizados…" />
       ) : (
         <>
           <Text as="p" $size="sm" $tone="muted" role="status" aria-live="polite" data-testid="finished-total">
