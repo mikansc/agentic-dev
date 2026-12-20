@@ -1,0 +1,88 @@
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { FinishedCard } from '../components/finished/FinishedCard';
+import { useProjectContext } from '../components/layout/ProjectContext';
+import { Button, CardGrid, EmptyState, LoadingState, Notice, Row, Stack, Text } from '../components/ui';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { queryKeys } from '../hooks/useWebSocket';
+import { SECTION_LABELS } from '../routes/paths';
+import { api, errorMessage } from '../services/api';
+import type { ArchivedCardPage, TaskCard } from '../types/api';
+
+export const PAGE_SIZE = 30;
+
+/** Junta as páginas preservando a ordem e removendo cards repetidos entre elas. */
+function uniqueCards(pages: ArchivedCardPage[] | undefined): TaskCard[] {
+  const byId = new Map<string, TaskCard>();
+  for (const page of pages ?? []) {
+    for (const card of page.items) byId.set(card.id, card);
+  }
+  return [...byId.values()];
+}
+
+/**
+ * The project's finalized (archived) cards across all boards and epics (UC041): a read-only,
+ * responsive grid with infinite pagination and the total announced to assistive technology.
+ */
+export function FinishedPage() {
+  const { project, openCard } = useProjectContext();
+  useDocumentTitle(SECTION_LABELS.finished, project.name);
+
+  const query = useInfiniteQuery({
+    queryKey: queryKeys.archivedCards(project.id),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.listArchivedCards(project.id, { limit: PAGE_SIZE, offset: pageParam }),
+    getNextPageParam: (lastPage) => lastPage.next_offset ?? undefined,
+    refetchOnMount: 'always',
+  });
+
+  const cards = useMemo(() => uniqueCards(query.data?.pages), [query.data]);
+  const total = query.data?.pages.at(-1)?.total ?? 0;
+
+  if (query.isLoading) {
+    return <LoadingState label="Carregando cards finalizados…" />;
+  }
+
+  if (query.isError) {
+    return (
+      <Notice
+        $tone="danger"
+        role="alert"
+        action={
+          <Button type="button" $size="sm" onClick={() => void query.refetch()}>
+            Tentar novamente
+          </Button>
+        }
+      >
+        {errorMessage(query.error) || 'Não foi possível carregar os cards finalizados.'}
+      </Notice>
+    );
+  }
+
+  return (
+    <Stack $gap={4}>
+      <Text as="p" $size="sm" $tone="muted" role="status" aria-live="polite" data-testid="finished-total">
+        {total} {total === 1 ? 'card finalizado' : 'cards finalizados'}
+      </Text>
+      {cards.length === 0 ? (
+        <EmptyState
+          title="Nenhum card finalizado"
+          description="Os cards arquivados do projeto aparecerão aqui, de todos os quadros e épicos."
+        />
+      ) : (
+        <CardGrid aria-label="Cards finalizados" $gap={3}>
+          {cards.map((card) => (
+            <FinishedCard key={card.id} card={card} onOpen={openCard} />
+          ))}
+        </CardGrid>
+      )}
+      {query.hasNextPage && (
+        <Row $justify="center">
+          <Button type="button" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+            {query.isFetchingNextPage ? 'Carregando…' : 'Carregar mais'}
+          </Button>
+        </Row>
+      )}
+    </Stack>
+  );
+}
