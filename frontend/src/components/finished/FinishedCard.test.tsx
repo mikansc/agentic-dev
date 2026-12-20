@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { makeCard } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { FinishedCard, formatFinishedAt } from './FinishedCard';
+import { FinishedCard } from './FinishedCard';
 
 const archivedCard = makeCard({
   key: 'DE-42',
@@ -9,6 +9,13 @@ const archivedCard = makeCard({
   is_archived: true,
   archived_at: '2026-12-01T13:45:00Z',
 });
+
+/** Expected pt-BR short date/time in the browser timezone, computed without the function under test. */
+function expectedFinishDate(iso: string): string {
+  const date = new Date(iso);
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${two(date.getDate())}/${two(date.getMonth() + 1)}/${date.getFullYear()}, ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
 
 describe('FinishedCard', () => {
   const user = setupUser();
@@ -22,9 +29,19 @@ describe('FinishedCard', () => {
     const button = screen.getByRole('button', { name: /DE-42/ });
     expect(button).toHaveTextContent('DE-42');
     expect(button).toHaveTextContent('Entregar a grade de finalizados');
-    expect(button).toHaveTextContent(`Finalizado em ${formatFinishedAt('2026-12-01T13:45:00Z')}`);
+    expect(button).toHaveTextContent(`Finalizado em ${expectedFinishDate('2026-12-01T13:45:00Z')}`);
+    expect(button).toHaveTextContent(/Finalizado em \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}$/);
     expect(button.tagName).toBe('BUTTON');
     expect(button).toHaveAttribute('type', 'button');
+  });
+
+  it('shows an em dash when the completion date is missing', () => {
+    renderWithProviders(
+      <ul>
+        <FinishedCard card={{ ...archivedCard, archived_at: null }} onOpen={() => {}} />
+      </ul>,
+    );
+    expect(screen.getByRole('button', { name: /DE-42/ })).toHaveTextContent('Finalizado em —');
   });
 
   it('opens the card on click, receiving focus first', async () => {
