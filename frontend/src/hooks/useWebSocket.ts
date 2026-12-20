@@ -50,6 +50,8 @@ export const queryKeys = {
       : (['archivedCards', projectId, filters] as const),
   /** Options of the finalized-cards filters (epics, requesters, `has_unrequested`) (D4). */
   archivedCardFilters: (projectId: string) => ['archivedCardFilters', projectId] as const,
+  /** Direct card lookup by readable key (`?card=<key>`, D11). */
+  cardByKey: (projectId: string, key: string) => ['cardByKey', projectId, key] as const,
   boards: (projectId: string) => ['boards', projectId] as const,
   boardColumns: (boardId: string) => ['boardColumns', boardId] as const,
   boardPipeline: (boardId: string) => ['boardPipeline', boardId] as const,
@@ -211,6 +213,9 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardHandoffs(event.card_id) });
+      for (const [key, cached] of client.getQueriesData<TaskCard>({ queryKey: ['cardByKey', projectId] })) {
+        if (cached?.id === event.card_id) client.removeQueries({ queryKey: key, exact: true });
+      }
       break;
     case 'CARD_HANDOFF':
       // A new handoff version of the card (feature 027): its tab and the runs that consumed it refetch.
