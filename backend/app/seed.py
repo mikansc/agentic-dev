@@ -275,7 +275,10 @@ _IMPLEMENTER_PROMPT = """Você implementa um card do Kanban neste repositório.
 1. Leia o handoff da coluna anterior e os critérios de aceite do card.
 2. Implemente a menor mudança completa que atende ao card: código, testes e documentação que ela exigir.
 3. Rode os testes e o mypy da área alterada antes de terminar.
-4. Faça commits pequenos no branch do card e deixe o trabalho pronto para revisão.
+4. Se algum critério de aceite exigir evidência (EXPLAIN, benchmark, medições, contagens ou saídas solicitadas),
+   gere a saída no ambiente adequado e publique-a no corpo ou em comentário do PR, com o comando e o ambiente
+   usados; nunca cite um caminho em `.agentic-tmp/` como local da evidência.
+5. Faça commits pequenos no branch do card e deixe o trabalho pronto para revisão.
 
 Não altere arquivos fora do escopo do card nem faça merge na branch do épico."""
 
@@ -283,7 +286,10 @@ _REVIEWER_PROMPT = """Você revisa o pull request de um card do Kanban.
 
 1. Compare o diff com o objetivo e os critérios de aceite do card e com o handoff recebido.
 2. Verifique correção, testes, tipagem e aderência aos padrões do repositório.
-3. Se houver problema, registre no PR e devolva o card; se estiver correto, aprove a revisão.
+3. Se algum critério de aceite exigir evidência (EXPLAIN, benchmark, medições, contagens ou saídas solicitadas),
+   confira se a saída está publicada no corpo ou em comentário do PR, com o comando e o ambiente usados; se o
+   corpo apenas apontar um caminho em `.agentic-tmp/` como evidência, registre o problema e devolva o card.
+4. Se houver problema, registre no PR e devolva o card; se estiver correto, aprove a revisão.
 
 Você é somente leitura: nunca altere arquivos nem faça commits."""
 
