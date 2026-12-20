@@ -155,10 +155,11 @@ def test_defaults_to_the_blank_template_repo_name_and_personal_account(
         "owner": "admin",
     }
     assert body["project"]["name"] == "widgets"  # project_name defaults to repo_name
-    assert body["project"]["repo_url"] == "https://github.com/admin/widgets"
-    assert body["project"]["default_branch"] == "main"
-    assert body["project"]["adr_dir"] == "docs/adr"
-    assert body["project"]["worktree_setup_command"] is None
+    link = body["project"]["repositories"][0]
+    assert link["repo_url"] == "https://github.com/admin/widgets"
+    assert link["default_branch"] == "main"
+    assert link["adr_dir"] == "docs/adr"
+    assert link["worktree_setup_command"] is None
 
     payload = body_of(created)
     assert payload["name"] == "widgets"
@@ -228,9 +229,10 @@ def test_renders_parameters_and_merges_project_default_overrides(
     body = response.json()
     assert body["project"]["name"] == "Orders API"
     assert body["project"]["description"] == "Core orders service"
-    assert body["project"]["default_branch"] == "trunk"
-    assert body["project"]["worktree_setup_command"] is None  # explicit null cleared the template's value
-    assert body["project"]["adr_dir"] == "docs/adr"  # omitted override kept the template's value
+    link = body["project"]["repositories"][0]
+    assert link["default_branch"] == "trunk"
+    assert link["worktree_setup_command"] is None  # explicit null cleared the template's value
+    assert link["adr_dir"] == "docs/adr"  # omitted override kept the template's value
 
     payload = body_of(created)
     assert payload == {
@@ -388,7 +390,7 @@ def test_commit_failure_still_returns_201_and_its_warning(
     body = response.json()
     assert [warning["code"] for warning in body["warnings"]] == ["template_files_commit_failed"]
     assert body["warnings"][0]["detail"]
-    assert body["project"]["repo_url"] == "https://github.com/admin/widgets"
+    assert body["project"]["repositories"][0]["repo_url"] == "https://github.com/admin/widgets"
     assert len(client.get("/api/v1/projects").json()) == 1
 
 

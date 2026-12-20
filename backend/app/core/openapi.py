@@ -47,7 +47,7 @@ TAGS: list[dict[str, str]] = [
     {"name": "tokens", "description": "Personal access tokens; session only."},
     {"name": "github-pat", "description": "The user's personal GitHub token; session only, write-only."},
     {"name": "settings", "description": "Global settings of the instance."},
-    {"name": "projects", "description": "Projects, one GitHub repository each."},
+    {"name": "projects", "description": "Projects and their GitHub repository links."},
     {"name": "repo-templates", "description": "Global repository templates catalog."},
     {"name": "boards", "description": "Kanban boards, their columns, pipelines and handoffs."},
     {"name": "cards", "description": "Cards, their agent chain and logs."},

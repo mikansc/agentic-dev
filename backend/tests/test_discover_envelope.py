@@ -349,7 +349,7 @@ async def test_normalize_envelopes_short_circuit_blank_and_plain_chat_without_ll
     monkeypatch.setattr(structured_output, "acompletion", fail_if_called)
 
     async with db.session() as session:
-        project = Project(name="NormDemo", repo_url="https://github.com/acme/norm")
+        project = Project(name="NormDemo")
         session.add(project)
         await session.commit()
 
@@ -400,7 +400,7 @@ async def test_normalize_envelopes_agent_fallback_and_failed_usage_status(
     reset_database(database_url)
 
     async with db.session() as session:
-        project = Project(name="FallbackDemo", repo_url="https://github.com/acme/fallback")
+        project = Project(name="FallbackDemo")
         profile = ProviderProfile(
             name="AgentAnthropicProfile",
             provider=ProviderKind.ANTHROPIC,

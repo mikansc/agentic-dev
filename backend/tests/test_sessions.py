@@ -18,7 +18,7 @@ from app.services.sessions import SESSION_COOKIE
 from tests.conftest import bearer, expire_session, get_user, issue, make_project, run_db
 
 Login = Callable[..., tuple[TestClient, Any]]
-NEW_PROJECT = {"name": "P", "repo_url": "https://github.com/acme/p"}
+NEW_PROJECT = {"name": "P", "repositories": [{"repo_url": "https://github.com/acme/p"}]}
 
 
 def _session_row(cookie: str) -> UserSession:

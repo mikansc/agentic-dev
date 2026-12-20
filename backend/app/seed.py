@@ -8,7 +8,7 @@ Uso, a partir de `backend/` (com as migrações aplicadas e o `.env` preenchido)
     uv run python -m app.seed --print-secrets  # imprime as credenciais mesmo com --force
 
 O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1`, um Unix socket ou SQLite,
-a menos que `--force` seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final
+a menos que `--force` seja passado: o `--reset` apaga todas as 37 tabelas da aplicação. Ao final
 ele imprime o cookie de sessão e os tokens do administrador, mas somente quando o banco é local e
 `--force` não foi usado, ou quando `--print-secrets` é passado explicitamente (em banco não local,
 junto com `--force`). Se o seed já foi aplicado, use `--reset --print-secrets` para recriá-lo e
@@ -87,6 +87,7 @@ from app.models import (
     PipelineScope,
     PipelineStep,
     Project,
+    ProjectRepository,
     ProviderKind,
     ProviderProfile,
     RepoTemplate,
@@ -160,6 +161,7 @@ RESET_ORDER: tuple[str, ...] = (
     "board_columns",
     "kanban_boards",
     "agents",
+    "project_repositories",
     "projects",
     "app_settings",
     "repo_templates",
@@ -180,6 +182,7 @@ _RESET_NULLS: tuple[str, ...] = (
 # primeiro start) e o log de auditoria não contam como "dados".
 _DATA_TABLES: tuple[str, ...] = (
     "projects",
+    "project_repositories",
     "agents",
     "kanban_boards",
     "epics",
@@ -848,21 +851,35 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
     now = utcnow()
     project_a = Project(
         name="Agentic Dev Exemplo",
-        repo_url="https://github.com/acme/agentic-dev",
         description="Projeto de exemplo para exercitar o fluxo completo de épicos e cards.",
-        default_branch="main",
-        worktree_setup_command="uv sync --locked",
-        adr_dir="docs/adr",
     )
     project_b = Project(
         name="Loja Virtual Exemplo",
-        repo_url="https://github.com/acme/loja-virtual",
         description="Segundo projeto, com outro quadro e um épico já concluído.",
-        default_branch="main",
-        adr_dir="docs/adr",
     )
     session.add_all([project_a, project_b])
     await session.flush()
+    session.add_all(
+        [
+            ProjectRepository(
+                project_id=project_a.id,
+                repo_url="https://github.com/acme/agentic-dev",
+                repo_slug="acme/agentic-dev",
+                default_branch="main",
+                worktree_setup_command="uv sync --locked",
+                adr_dir="docs/adr",
+                position=0,
+            ),
+            ProjectRepository(
+                project_id=project_b.id,
+                repo_url="https://github.com/acme/loja-virtual",
+                repo_slug="acme/loja-virtual",
+                default_branch="main",
+                adr_dir="docs/adr",
+                position=0,
+            ),
+        ]
+    )
     context.projects = {"p1": project_a, "p2": project_b}
 
     boards = {

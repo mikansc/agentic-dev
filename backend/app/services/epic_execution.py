@@ -45,6 +45,7 @@ from app.schemas.ws_messages import EpicAdrFile, EpicDispatch, EpicFinished, Epi
 from app.services import default_agents
 from app.services import boards as board_service
 from app.services import discover_envelope
+from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.discover_envelope import parse_cards_envelope
 from app.services.errors import (
@@ -111,11 +112,12 @@ def _current(decision: TechDecision) -> Any:
 async def adr_files(session: AsyncSession, epic: Epic, project: Project) -> list[EpicAdrFile]:
     """One file per approved decision that has an ADR: `<adr_dir>/<id8>-<key>-<slug>.md` (FR-021, FR-022)."""
     files = []
+    repository = await repository_service.first_active(session, project.id)
     for decision in await _decisions(session, epic.id):
         version = _current(decision)
         if version.adr:
             name = f"{str(epic.id)[:8]}-{decision.key}-{_slug(version.title)}.md"
-            files.append(EpicAdrFile(path=f"{project.adr_dir.rstrip('/')}/{name}", content=version.adr))
+            files.append(EpicAdrFile(path=f"{repository.adr_dir.rstrip('/')}/{name}", content=version.adr))
     return files
 
 
@@ -218,15 +220,16 @@ async def build_dispatch(
 ) -> EpicDispatch:
     """The EPIC_DISPATCH of the epic's pending job (contracts/runner-protocol.md)."""
     action = epic.job_action or PREPARE
+    repository = await repository_service.first_active(session, project.id)
     message = EpicDispatch(
         project_id=project.id,
-        repo_url=project.repo_url,
+        repo_url=repository.repo_url,
         epic_id=epic.id,
         job_id=job_id,
         action=action,
-        base_branch=project.default_branch,
+        base_branch=repository.default_branch,
         feature_branch=epic.feature_branch or feature_branch_name(epic),
-        setup_command=project.worktree_setup_command,
+        setup_command=repository.worktree_setup_command,
     )
     if action in (PREPARE, UPDATE_ADRS):
         message.adrs = await adr_files(session, epic, project)

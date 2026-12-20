@@ -292,7 +292,10 @@ SETUP = "uv sync && npm ci"
 def test_job_dispatch_carries_the_setup_command(client: TestClient) -> None:
     project = make_project(client)
     make_chain(client, project["id"], ("Dev",))
-    assert client.patch(f"/api/v1/projects/{project['id']}", json={"worktree_setup_command": SETUP}).status_code == 200
+    link_id = project["repositories"][0]["id"]
+    assert client.patch(
+        f"/api/v1/projects/{project['id']}/repositories/{link_id}", json={"worktree_setup_command": SETUP}
+    ).status_code == 200
     with client.websocket_connect("/ws/runners") as ws:
         register_runner(ws, project["runner_token"])
         _move_to_doing(client, project["id"])
@@ -303,7 +306,10 @@ def test_job_dispatch_carries_the_setup_command(client: TestClient) -> None:
 def test_resumed_restart_carries_the_setup_command(client: TestClient) -> None:
     project = make_project(client)
     agents = make_chain(client, project["id"], ("Planner", "Coder"))
-    assert client.patch(f"/api/v1/projects/{project['id']}", json={"worktree_setup_command": SETUP}).status_code == 200
+    link_id = project["repositories"][0]["id"]
+    assert client.patch(
+        f"/api/v1/projects/{project['id']}/repositories/{link_id}", json={"worktree_setup_command": SETUP}
+    ).status_code == 200
     card = chain_card(client, project["id"], "failed")
     job = add_card_run(card, 0, agents[0]["id"], "success", output="the plan")
     add_card_run(card, 1, agents[1]["id"], "failed", job_id=job)

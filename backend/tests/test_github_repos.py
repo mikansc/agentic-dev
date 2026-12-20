@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import crypto
 from app.core.current_user import CurrentUser
 from app.core.database import db
-from app.models import GitHubAuthorization, Project
+from app.models import GitHubAuthorization, Project, ProjectRepository
 from app.models.mixins import utcnow
 from app.services import github_auth, repo_access
 from app.services.errors import GitHubAuthorizationRequiredError, RepoAccessDeniedError
@@ -249,7 +249,7 @@ def test_concurrent_refreshes_call_github_once(client: TestClient, github: respx
 # ---------- creating and changing projects ----------
 
 
-NEW = {"name": "Demo", "repo_url": "git@github.com:acme/demo.git"}
+NEW = {"name": "Demo", "repositories": [{"repo_url": "git@github.com:acme/demo.git"}]}
 
 
 def test_create_with_access_stores_the_canonical_url(client: TestClient, github: respx.MockRouter) -> None:
@@ -257,7 +257,7 @@ def test_create_with_access_stores_the_canonical_url(client: TestClient, github:
     github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
     response = client.post("/api/v1/projects", json=NEW)
     assert response.status_code == 201
-    assert response.json()["repo_url"] == "https://github.com/acme/demo"
+    assert response.json()["repositories"][0]["repo_url"] == "https://github.com/acme/demo"
 
 
 @pytest.mark.parametrize("status", [404, 403])
@@ -291,25 +291,38 @@ def test_tokens_use_the_owners_authorization(client: TestClient, github: respx.M
 
 def _project(repo_url: str = "https://github.com/acme/demo") -> str:
     async def work(session: AsyncSession) -> str:
-        project = Project(name="Old", repo_url=repo_url, default_branch="main")
+        project = Project(name="Old")
         session.add(project)
         await session.flush()
+        slug = repo_url.removeprefix("https://github.com/").removesuffix(".git")
+        session.add(
+            ProjectRepository(
+                project_id=project.id,
+                repo_url=repo_url,
+                repo_slug=slug,
+                default_branch="main",
+                position=0,
+            )
+        )
+        await session.commit()
         return str(project.id)
 
     return run_db(work)
 
 
-def test_changing_the_repository_is_checked(client: TestClient, github: respx.MockRouter) -> None:
+def test_adding_a_repository_is_checked(client: TestClient, github: respx.MockRouter) -> None:
     authorize()
     pid = _project()
     github.get(f"{API}/repos/acme/other").mock(return_value=httpx.Response(404))
-    response = client.patch(f"/api/v1/projects/{pid}", json={"repo_url": "https://github.com/acme/other"})
+    response = client.post(
+        f"/api/v1/projects/{pid}/repositories", json={"repo_url": "https://github.com/acme/other"}
+    )
     assert (response.status_code, response.json()["code"]) == (403, "repo_access_denied")
 
 
 def test_other_changes_do_not_call_github(client: TestClient, github: respx.MockRouter) -> None:
     pid = _project()
-    response = client.patch(f"/api/v1/projects/{pid}", json={"name": "Renamed", "repo_url": "https://github.com/acme/demo"})
+    response = client.patch(f"/api/v1/projects/{pid}", json={"name": "Renamed"})
     assert response.status_code == 200
     assert not github.calls
 
@@ -429,7 +442,7 @@ def test_dispatch_granted_goes_and_denied_is_refused(client: TestClient, github:
     github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
     github.get(f"{API}/repos/acme/secret").mock(return_value=httpx.Response(404))
     dispatch(granted)
-    with pytest.raises(RepoAccessDeniedError, match=repo_access.DISPATCH_DENIED):
+    with pytest.raises(RepoAccessDeniedError, match="acme/secret"):
         dispatch(denied)
 
 

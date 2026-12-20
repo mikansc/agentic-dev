@@ -32,10 +32,6 @@ def _slug(url: str) -> str:
     return (url or "").strip().lower()
 
 
-def _columns(table: str) -> set[str]:
-    return {row[1] for row in sa.inspect(op.get_bind()).get_columns(table)}
-
-
 def upgrade() -> None:
     op.create_table(
         "project_repositories",

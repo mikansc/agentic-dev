@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.models import Project
-from app.schemas.github import GitHubIssueList, GitHubLabelList, RepositoryAccess
+from app.schemas.github import GitHubIssueList, GitHubLabelList, RepositoryAccess, RepositoryAccessItem
 from app.schemas.project import (
     ProjectCreate,
     ProjectRead,
@@ -182,10 +182,21 @@ async def update_pipeline(project_id: uuid.UUID, data: PipelineUpdate, session: 
 
 @router.get("/{project_id}/repository-access", response_model=RepositoryAccess)
 async def get_repository_access(project_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> RepositoryAccess:
-    """Whether the user can see the project's repository on GitHub; never fails because of GitHub (FR-029)."""
+    """Whether the user can see each project repository on GitHub, plus the aggregate; never fails because of GitHub (FR-029, D6)."""
     await service.get_project(session, project_id)
-    link = await repository_service.first_active(session, project_id)
-    return RepositoryAccess(access=await repo_access.check_access(session, user, link.repo_url))
+    links = await repository_service.active_repositories(session, project_id)
+    items: list[RepositoryAccessItem] = []
+    for link in links:
+        items.append(
+            RepositoryAccessItem(
+                repo_url=link.repo_url,
+                label=link.label,
+                access=await repo_access.check_access(session, user, link.repo_url),
+            )
+        )
+    accesses = [item.access for item in items]
+    aggregate = "denied" if "denied" in accesses else "unknown" if "unknown" in accesses else "granted"
+    return RepositoryAccess(access=aggregate, repositories=items)
 
 
 @router.get("/{project_id}/github/issues", response_model=GitHubIssueList)

@@ -163,7 +163,8 @@ def test_denied_access_refuses_the_dispatch_in_portuguese(client: TestClient, mo
 
     assert moved.status_code == 403, moved.text
     assert moved.json()["code"] == "repo_access_denied"
-    assert moved.json()["detail"] == repo_access.DISPATCH_DENIED
+    assert "acme/demo" in moved.json()["detail"]
+    assert moved.json()["repositories"] == [{"repo_url": "https://github.com/acme/demo", "label": "acme/demo"}]
     assert retried.status_code == 403 and ran.status_code == 403 and idea.status_code == 403
     assert asked and set(asked) == {project["repo_url"]}
     assert _dispatches(sent) == [] and _dispatches(sent, "DISCOVER_DISPATCH") == []
@@ -265,7 +266,8 @@ def test_denied_by_github_refuses_the_dispatch(client: TestClient, monkeypatch: 
         sent = sync_runner(runner)
 
     assert (moved.status_code, moved.json()["code"]) == (403, "repo_access_denied")
-    assert moved.json()["detail"] == repo_access.DISPATCH_DENIED
+    assert "acme/demo" in moved.json()["detail"]
+    assert moved.json()["repositories"] == [{"repo_url": "https://github.com/acme/demo", "label": "acme/demo"}]
     assert _any_dispatch(sent) == []
 
 

@@ -92,6 +92,7 @@ from app.services.card_chain import ACTIVE_RUN_CARD_STATUSES
 from app.services import discover as discover_service
 from app.services import epic_execution
 from app.services import handoffs as handoff_service
+from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services import provider_profiles as provider_profile_service
 from app.services import runners as runner_service
@@ -1295,9 +1296,10 @@ class Orchestrator:
         actions = list(COLUMN_ACTIONS.get(card.column, []))
         if not isolated and await self._merges_into_feature(session, card):
             actions.append("merge_pull_request")
+        repository = await repository_service.first_active(session, project.id)
         message = JobDispatch(
             project_id=project.id,
-            repo_url=project.repo_url,
+            repo_url=repository.repo_url,
             task_id=card.id,
             job_id=job_id,
             epic_id=card.epic_id,
@@ -1306,7 +1308,7 @@ class Orchestrator:
             board_name=card.board.name,
             branch_name=card.branch_name,
             # Cards of an epic with a feature branch start from it and their PRs target it (R8).
-            base_branch=feature_branch or project.default_branch,
+            base_branch=feature_branch or repository.default_branch,
             title=card.title,
             description=card.description,
             github_issue_number=card.github_issue_number,
@@ -1316,7 +1318,7 @@ class Orchestrator:
             previous_output=previous_output,
             produce_handoff=produce_handoff,
             handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
-            setup_command=project.worktree_setup_command,
+            setup_command=repository.worktree_setup_command,
         )
         runner.active_jobs[job_id] = ActiveJob(JobKind.CARD, card.id, project_id=project.id)
         if not await self.connections.send_to_runner(runner, message):
@@ -2898,9 +2900,10 @@ class Orchestrator:
             await self._fail_discover_job(session, turn.job_id, exc.detail, broadcast=False)
             await self._broadcast_idea_state(session, idea)
             return False
+        repository = await repository_service.first_active(session, project.id)
         message = DiscoverDispatch(
             project_id=project.id,
-            repo_url=project.repo_url,
+            repo_url=repository.repo_url,
             job_id=turn.job_id,
             idea_id=idea.id,
             turn_id=turn.id,
@@ -2908,7 +2911,7 @@ class Orchestrator:
             conversation_kind=idea.kind.value,
             context=await self._technical_context(session, idea),
             project_name=project.name,
-            base_branch=project.default_branch,
+            base_branch=repository.default_branch,
             session_id=turn.resumed_session_id,
             message=discover_service.turn_content(turn, trigger),
             transcript=render_transcript(earlier),

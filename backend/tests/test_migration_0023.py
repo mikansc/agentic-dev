@@ -32,10 +32,21 @@ class Seed:
         self.board = _id()
         self.agent = _id()
         self.number = 0
-        conn.execute(
-            "INSERT INTO projects (id, name, repo_url, default_branch) VALUES (?, 'P', 'https://github.com/a/b', 'main')",
-            (self.project,),
-        )
+        project_columns = {row[1] for row in conn.execute("PRAGMA table_info(projects)")}
+        if "repo_url" in project_columns:
+            conn.execute(
+                "INSERT INTO projects (id, name, repo_url, default_branch) "
+                "VALUES (?, 'P', 'https://github.com/a/b', 'main')",
+                (self.project,),
+            )
+        else:
+            conn.execute("INSERT INTO projects (id, name) VALUES (?, 'P')", (self.project,))
+            conn.execute(
+                "INSERT INTO project_repositories "
+                "(id, project_id, repo_url, repo_slug, default_branch, adr_dir, position) "
+                "VALUES (?, ?, 'https://github.com/a/b', 'a/b', 'main', 'docs/adr', 0)",
+                (_id(), self.project),
+            )
         conn.execute(
             "INSERT INTO kanban_boards (id, project_id, prefix, name, is_default, next_card_number, columns_version) "
             "VALUES (?, ?, 'P', 'P', 1, 10, 0)",

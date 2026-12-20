@@ -121,8 +121,19 @@ async def require_dispatch_access(session: AsyncSession, user: CurrentUser, proj
     project = await session.get(Project, project_id)
     if project is None:
         raise NotFoundError("Project not found")
-    if await _dispatch_access(session, user, project.repo_url) == "denied":
-        raise RepoAccessDeniedError(DISPATCH_DENIED)
+    from app.services import project_repositories as repository_service
+
+    repositories = await repository_service.active_repositories(session, project_id)
+    denied: list[dict[str, str]] = []
+    for repository in repositories:
+        if await _dispatch_access(session, user, repository.repo_url) == "denied":
+            denied.append({"repo_url": repository.repo_url, "label": repository.label})
+    if denied:
+        labels = ", ".join(item["label"] for item in denied)
+        raise RepoAccessDeniedError(
+            f"Você não tem acesso ao repositório '{labels}' no GitHub. Peça acesso ao repositório para disparar agentes neste projeto",
+            repositories=denied,
+        )
 
 
 def clear_cache() -> None:

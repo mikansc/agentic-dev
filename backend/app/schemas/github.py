@@ -40,8 +40,15 @@ class GitHubOwnerList(BaseModel):
     github_authorization_required: bool
 
 
+class RepositoryAccessItem(BaseModel):
+    repo_url: str
+    label: str
+    access: Literal["granted", "denied", "unknown"]
+
+
 class RepositoryAccess(BaseModel):
     access: Literal["granted", "denied", "unknown"]
+    repositories: list[RepositoryAccessItem] = []
 
 
 class GitHubIssueRead(BaseModel):

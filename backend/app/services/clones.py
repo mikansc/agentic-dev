@@ -18,6 +18,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Iterable
 from datetime import datetime
+from typing import cast
 from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import select, update
@@ -25,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
-from app.models import CloneRequest, CloneStatus, Project, Runner, RunnerRepoStat
+from app.models import CloneRequest, CloneStatus, Project, ProjectRepository, Runner, RunnerRepoStat
 from app.models.clone import CLONE_CATEGORY_MAX, CLONE_PHASE_MAX
 from app.models.enums import ACTIVE_CLONE_STATUSES, IN_FLIGHT_CLONE_STATUSES
 from app.models.mixins import utcnow
@@ -40,6 +41,7 @@ from app.schemas.ws_messages import (
     RunnerRescan,
     RunnerRescanProject,
 )
+from app.services import project_repositories as repository_service
 from app.services import runners as runner_service
 from app.services.connection_manager import (
     CLONE_DELETE_TIMEOUT_SECONDS,
@@ -363,40 +365,61 @@ async def clear_external_removals(
 # ---------- the project settings (D11, D12) ----------
 
 
-def repo_name(project: Project) -> str | None:
+def _loaded_repository(project: Project, repository: ProjectRepository | None = None) -> ProjectRepository | None:
+    """The link a legacy single-repository helper reads: the explicit one or the first active loaded link."""
+    if repository is not None:
+        return repository
+    loaded = cast(list[ProjectRepository] | None, project.__dict__.get("repositories"))
+    if loaded:
+        active = [link for link in loaded if link.unlinked_at is None]
+        if active:
+            return sorted(active, key=lambda link: (link.position, link.created_at, link.id))[0]
+    return None
+
+
+def repo_name(project: Project, repository: ProjectRepository | None = None) -> str | None:
     """The repository folder name (`<repo>` of `<root>/<repo>`) the user repeats to force a deletion (D3)."""
+    link = _loaded_repository(project, repository)
+    if link is None:
+        return None
     try:
-        _, repo = parse_repo_url(project.repo_url)
+        _, repo = parse_repo_url(link.repo_url)
     except ValueError:
         return None
     return repo or None
 
 
-def clone_path(runner: Runner, project: Project) -> str | None:
+def clone_path(runner: Runner, project: Project, repository: ProjectRepository | None = None) -> str | None:
     """`<root>/<repo>` on the machine, with the repository's case as `git clone` names the folder."""
     root = runner.system_info.get("root_dir")
     if not isinstance(root, str) or not root:
         return None
-    name = repo_name(project)
+    name = repo_name(project, repository)
     if name is None:
         return None
     return f"{root.rstrip('/')}/{name}"
 
 
-def known_clone_path(runner: Runner, project: Project, stat: RunnerRepoStat | None) -> str | None:
+def known_clone_path(
+    runner: Runner, project: Project, stat: RunnerRepoStat | None, repository: ProjectRepository | None = None
+) -> str | None:
     """The clone's real folder: the one the runner measured (REPO_STATS `path`, #256) or `<root>/<repo>`.
 
     A renamed folder only becomes known after a successful measurement; before that, and for older runners,
     the computed `<root>/<repo>` is still the best answer."""
     if stat is not None and stat.clone_path:
         return stat.clone_path
-    return clone_path(runner, project)
+    return clone_path(runner, project, repository)
 
 
-def off_default_branch(stat: RunnerRepoStat | None, project: Project) -> bool:
+def off_default_branch(
+    stat: RunnerRepoStat | None, project: Project, repository: ProjectRepository | None = None
+) -> bool:
     """The clone is on another branch than the project's default, or on a detached HEAD (RF-29). Only known
     once the runner reported the checkout (`dirty` set): an older runner never warns."""
-    return stat is not None and stat.dirty is not None and stat.branch != project.default_branch
+    link = _loaded_repository(project, repository)
+    default_branch = link.default_branch if link is not None else None
+    return stat is not None and stat.dirty is not None and stat.branch != default_branch
 
 
 async def _latest_request(session: AsyncSession, project_id: uuid.UUID, runner_id: uuid.UUID) -> CloneRequest | None:
@@ -416,14 +439,15 @@ async def machine_state(
     cloned = project.id in served
     latest = await _latest_request(session, project.id, runner.id)
     stat = await session.get(RunnerRepoStat, (runner.id, project.id))
+    repository = await repository_service.first_active(session, project.id)
     # A request awaiting confirmation keeps "Clonar": clicking it confirms the request (RF-09).
     in_flight = latest is not None and latest.status in IN_FLIGHT_CLONE_STATUSES
     return MachineCloneRead(
         runner_id=runner.id,
         runner_name=runner.name,
         online=conn is not None,
-        path=known_clone_path(runner, project, stat),
-        repo_name=repo_name(project),
+        path=known_clone_path(runner, project, stat, repository),
+        repo_name=repo_name(project, repository),
         cloned=cloned,
         clone=CloneRequestRead.model_validate(latest) if latest is not None else None,
         size_bytes=stat.size_bytes if stat is not None else None,
@@ -433,7 +457,7 @@ async def machine_state(
         removal_reason=stat.removal_reason if stat is not None else None,
         dirty=stat.dirty if stat is not None else None,
         branch=stat.branch if stat is not None else None,
-        off_default_branch=off_default_branch(stat, project),
+        off_default_branch=off_default_branch(stat, project, repository),
         can_clone=conn is not None and not cloned and not in_flight,
         can_delete=cloned and conn is not None and conn.supports_clone_delete,
     )
@@ -472,8 +496,9 @@ async def owned_runner(session: AsyncSession, user_id: uuid.UUID, runner_id: uui
 
 async def _send_request(session: AsyncSession, request: CloneRequest, project: Project, conn: RunnerConnection) -> None:
     """CLONE_REQUEST to the machine; a socket that closed on the send fails the request."""
+    repository = await repository_service.first_active(session, project.id)
     message = CloneRequestMsg(
-        request_id=request.id, project_id=project.id, repo_url=public_repo_url(project.repo_url), attempt=request.attempt
+        request_id=request.id, project_id=project.id, repo_url=public_repo_url(repository.repo_url), attempt=request.attempt
     )
     if await manager.send_to_runner(conn, message):
         logger.info("Clone %s of project %s sent to runner %s", request.id, project.id, conn.name)
@@ -520,10 +545,26 @@ async def rescan(
     if conn is None:
         raise NoRunnerError("A máquina está offline")
     targets = [project] if project is not None else await _served_projects(session, conn.projects)
+    links: dict[uuid.UUID, ProjectRepository] = {}
+    if targets:
+        rows = await session.scalars(
+            select(ProjectRepository)
+            .where(
+                ProjectRepository.project_id.in_([target.id for target in targets]),
+                ProjectRepository.unlinked_at.is_(None),
+            )
+            .order_by(ProjectRepository.position, ProjectRepository.created_at, ProjectRepository.id)
+        )
+        for link in rows:
+            links.setdefault(link.project_id, link)
     message = RunnerRescan(
         projects=[
-            RunnerRescanProject(project_id=target.id, repo_url=public_repo_url(target.repo_url))
+            RunnerRescanProject(
+                project_id=target.id,
+                repo_url=public_repo_url(links[target.id].repo_url),
+            )
             for target in targets
+            if target.id in links
         ]
     )
     if not await manager.send_to_runner(conn, message):
@@ -573,15 +614,18 @@ async def _request_deletion(
     connections: ConnectionManager,
     *,
     force: bool,
+    repository: ProjectRepository | None = None,
 ) -> CloneDeleteResult:
     """Sends CLONE_DELETE and waits for its correlated result, dropping the Future on timeout or disconnect
     (D2). A result that arrives after the caller gave up resolves nobody and is discarded by the handler."""
+    link = _loaded_repository(project, repository)
+    assert link is not None
     request_id = uuid.uuid4()
     future = connections.reserve_clone_delete(conn, project.id, request_id)
     message = CloneDelete(
         request_id=request_id,
         project_id=project.id,
-        repo_url=public_repo_url(project.repo_url),
+        repo_url=public_repo_url(link.repo_url),
         force=force,
     )
     if not await connections.send_to_runner(conn, message):
@@ -613,7 +657,8 @@ async def _forget_deleted_clone(
     if stat is not None:
         await session.delete(stat)
     info = dict(runner.system_info or {})
-    slug = runner_service.repo_slug(project.repo_url)
+    repository = await repository_service.first_active(session, project.id)
+    slug = runner_service.repo_slug(repository.repo_url)
     info["projects"] = sorted(str(value) for value in info.get("projects", []) if str(value) != str(project.id))
     repos = list(info.get("repos", []))
     if slug is not None:
@@ -641,7 +686,8 @@ async def delete_clone(
     only yield to `force` with `confirm_name` equal to the repository folder name. `deleted` and `not_found`
     clean the stored state and return the row as it is now (200)."""
     runner = await owned_runner(session, user_id, runner_id)
-    expected = repo_name(project)
+    repository = await repository_service.first_active(session, project.id)
+    expected = repo_name(project, repository)
     if force and (expected is None or (confirm_name or "").strip() != expected):
         raise CloneConfirmNameMismatchError("Para forçar a exclusão, confirme o nome do repositório")
     conn = connections.get_runner(runner.id)
@@ -663,7 +709,7 @@ async def delete_clone(
     if not connections.begin_clone_deletion(runner.id, project.id):
         raise CloneDeleteInProgressError("Já existe uma exclusão do projeto em andamento nessa máquina")
     try:
-        result = await _request_deletion(project, conn, connections, force=force)
+        result = await _request_deletion(project, conn, connections, force=force, repository=repository)
         if result.project_id != project.id:
             raise CloneDeleteFailedError("A máquina respondeu por outro projeto")
         if result.status in ("deleted", "not_found"):
@@ -787,6 +833,7 @@ async def confirmation(
         for c in connections.dispatchable_runners(runner.owner_id)
         if not c.serves(project.id) and c.supports(required)
     ]
+    repository = await repository_service.first_active(session, project.id)
     machines: list[CloneMachineOption] = []
     for conn in conns:
         row = await session.get(Runner, conn.runner_id)
@@ -795,17 +842,17 @@ async def confirmation(
             CloneMachineOption(
                 runner_id=conn.runner_id,
                 runner_name=conn.name,
-                path=known_clone_path(row, project, stat) if row is not None else None,
+                path=known_clone_path(row, project, stat, repository) if row is not None else None,
                 slot_jobs=conn.slot_jobs,
                 max_parallel=conn.max_parallel,
             )
         )
     selected = least_busy(conns)
     try:
-        owner, repo = parse_repo_url(project.repo_url)
+        owner, repo = parse_repo_url(repository.repo_url)
         slug = f"{owner}/{repo}"
     except ValueError:
-        slug = project.repo_url
+        slug = repository.repo_url
     return CloneConfirmationRead(
         request_id=request.id,
         project_id=project.id,

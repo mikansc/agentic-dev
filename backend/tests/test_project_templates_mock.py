@@ -99,8 +99,9 @@ def test_offline_instantiation_creates_the_repository_project_and_commit(
     assert full_name.endswith("/widgets")
     assert body["repository"]["private"] is True
     assert body["project"]["name"] == "widgets"
-    assert body["project"]["repo_url"] == body["repository"]["html_url"]
-    assert body["project"]["default_branch"] == "main"
+    link = body["project"]["repositories"][0]
+    assert link["repo_url"] == body["repository"]["html_url"]
+    assert link["default_branch"] == "main"
 
     created = _created_repos[full_name.lower()]
     assert created["private"] is True

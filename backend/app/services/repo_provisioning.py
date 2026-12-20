@@ -31,9 +31,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.models import Project
+from app.models import Project, ProjectRepository
 from app.models.mixins import utcnow
-from app.schemas.project import MAX_PROJECT_NAME, ProjectCreate, normalize_name
+from app.schemas.project import MAX_PROJECT_NAME, ProjectCreate, ProjectRepositoryCreate, normalize_name
 from app.schemas.repo_template import (
     MAX_REPO_NAME,
     TemplateProjectDefaults,
@@ -165,7 +165,14 @@ def _validated_request(request: ProvisionRequest) -> ProvisionRequest:
 
 
 async def _project_is_saved(session: AsyncSession, repo_url: str) -> bool:
-    return (await session.scalar(select(Project.id).where(Project.repo_url == repo_url))) is not None
+    return (
+        await session.scalar(
+            select(ProjectRepository.id).where(
+                ProjectRepository.repo_url == repo_url,
+                ProjectRepository.unlinked_at.is_(None),
+            )
+        )
+    ) is not None
 
 
 def _leftover_warning(repository: GitHubRepo, reason: BaseException) -> ProvisionWarning:
@@ -436,9 +443,13 @@ async def provision_repository(
             session,
             ProjectCreate(
                 name=request.project_name,
-                repo_url=repository.html_url,
                 description=request.description,
-                default_branch=branch,
+                repositories=[
+                    ProjectRepositoryCreate(
+                        repo_url=repository.html_url,
+                        default_branch=branch,
+                    )
+                ],
             ),
             worktree_setup_command=defaults.worktree_setup_command,
             adr_dir=defaults.adr_dir,
@@ -454,12 +465,12 @@ async def provision_repository(
                 raise wrapped from original
         raise
 
-    access = await repo_access.check_access(session, user, project.repo_url)
+    access = await repo_access.check_access(session, user, repository.html_url)
     if access == "granted":
         # The App has just seen the repository: the project's first screens need no extra round trip.
-        repo_access.remember_access(user.id, project.repo_url, "granted")
+        repo_access.remember_access(user.id, repository.html_url, "granted")
     elif access == "denied":
-        logger.warning("The GitHub App cannot see %s after provisioning", project.repo_url)
+        logger.warning("The GitHub App cannot see %s after provisioning", repository.html_url)
         warnings.append(
             ProvisionWarning(
                 code="github_app_access_missing",
