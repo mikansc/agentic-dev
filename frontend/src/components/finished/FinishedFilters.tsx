@@ -82,7 +82,7 @@ export function FinishedFilters({ filters, options, onChange }: FinishedFiltersP
               {requester.name ?? 'Usuário sem nome'}
             </option>
           ))}
-          {options?.has_unrequested && <option value="none">Sem usuário</option>}
+          {(options?.has_unrequested || filters.user === 'none') && <option value="none">Sem usuário</option>}
           {userMissing && <option value={filters.user ?? ''}>Usuário não encontrado</option>}
         </Select>
       </Label>

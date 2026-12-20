@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useLocation, useNavigationType } from 'react-router';
 import { api } from '../services/api';
 import { makeAppSettings, makeBoardColumns, makeCard, makeProject } from '../test/factories';
@@ -53,6 +53,14 @@ function filterOptions(overrides: Partial<ArchivedCardFilters> = {}): ArchivedCa
 
 function locationParams() {
   return new URLSearchParams(screen.getByTestId('navigation').getAttribute('data-search') ?? '');
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
 }
 
 const archived = (overrides: Partial<TaskCard> = {}) =>
@@ -368,6 +376,29 @@ describe('FinishedPage', () => {
     await waitFor(() => expect(locationParams().get('from')).toBe('2026-12-01'));
     expect(locationParams().get('card')).toBe('c9');
     expect(locationParams().get('board')).toBe('b1');
+  });
+
+  it('keeps ?user=none selected before the options resolve and when has_unrequested is false', async () => {
+    const options = deferred<ArchivedCardFilters>();
+    vi.mocked(api.getArchivedCardFilters).mockReturnValue(options.promise);
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValue({ items: [archived()], total: 1, next_offset: null });
+    renderWithProviders(<Harness />, { route: `${ROUTE}?user=none` });
+
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledWith('p1', { requested_by_id: 'none', limit: 30, offset: 0 });
+    const requester = screen.getByRole('combobox', { name: 'Usuário' });
+    expect(requester).toHaveValue('none');
+    expect(requester).toHaveDisplayValue('Sem usuário');
+
+    await act(async () => {
+      options.resolve(filterOptions({ has_unrequested: false }));
+      await options.promise;
+    });
+    const resolved = screen.getByRole('combobox', { name: 'Usuário' });
+    expect(resolved).toHaveValue('none');
+    expect(resolved).toHaveDisplayValue('Sem usuário');
   });
 
   it('shows the inverted-range message, keeps the fields and leaves the period out of the request', async () => {

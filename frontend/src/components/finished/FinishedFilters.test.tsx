@@ -105,6 +105,27 @@ describe('FinishedFilters', () => {
     ]);
   });
 
+  it('keeps Sem usuário selectable and selected for user=none while options are loading or failed', () => {
+    renderWithProviders(<FinishedFilters filters={values({ user: 'none' })} onChange={vi.fn()} />);
+    const requester = screen.getByRole('combobox', { name: 'Usuário' });
+    expect(within(requester).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Todos',
+      'Sem usuário',
+    ]);
+    expect(requester).toHaveValue('none');
+  });
+
+  it('keeps Sem usuário selected for user=none even when has_unrequested is false', () => {
+    render({ user: 'none' }, { ...options, has_unrequested: false });
+    const requester = screen.getByRole('combobox', { name: 'Usuário' });
+    expect(within(requester).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Todos',
+      'Ana',
+      'Sem usuário',
+    ]);
+    expect(requester).toHaveValue('none');
+  });
+
   it('limits the date fields with max and min and retains an inverted range', () => {
     render({ from: '2026-12-20', to: '2026-12-10' });
     const from = screen.getByLabelText('De');
