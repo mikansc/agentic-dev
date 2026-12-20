@@ -147,6 +147,21 @@ describe('useFinishedFilters', () => {
     expect(params(result.current.search).get('q')).toBe('login');
   });
 
+  it('keeps the pending q debounce when another filter changes within 400 ms', () => {
+    vi.useFakeTimers();
+    const { result } = setup('/projects/p1/finished?card=c1');
+    act(() => result.current.finished.update({ q: 'login' }));
+    act(() => vi.advanceTimersByTime(200));
+    act(() => result.current.finished.update({ epic: EPIC_ID }));
+    const afterEpic = params(result.current.search);
+    expect(afterEpic.get('epic')).toBe(EPIC_ID);
+    expect(afterEpic.get('q')).toBeNull();
+
+    act(() => vi.advanceTimersByTime(200));
+    expect(params(result.current.search).get('q')).toBe('login');
+    expect(result.current.finished.query).toEqual({ q: 'login', epic_id: EPIC_ID });
+  });
+
   it('follows an external URL change without writing the old search back', () => {
     vi.useFakeTimers();
     const { result } = setup('/projects/p1/finished?q=antigo');

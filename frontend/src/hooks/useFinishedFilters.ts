@@ -88,6 +88,12 @@ export function toArchivedCardQuery(filters: FinishedFilterValues): ArchivedCard
  */
 export function useFinishedFilters() {
   const [params, setParams] = useSearchParams();
+  // `useSearchParams` recria o setter a cada mudança de URL; o debounce lê o atual por ref para
+  // não reiniciar a contagem quando outro filtro muda.
+  const setParamsRef = useRef(setParams);
+  useEffect(() => {
+    setParamsRef.current = setParams;
+  }, [setParams]);
   const urlFilters = useMemo(() => parseFinishedFilters(params), [params]);
   const urlQKey = String(urlFilters.q);
   const [qInput, setQInput] = useState(urlQKey);
@@ -107,7 +113,7 @@ export function useFinishedFilters() {
     if (qInput === urlQKey) return;
     const timer = setTimeout(() => {
       writtenQ.current = qInput;
-      setParams(
+      setParamsRef.current(
         (prev) => {
           const next = new URLSearchParams(prev);
           if (qInput) next.set('q', qInput);
@@ -118,7 +124,7 @@ export function useFinishedFilters() {
       );
     }, FINISHED_SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [qInput, urlQKey, setParams]);
+  }, [qInput, urlQKey]);
 
   const update = useCallback(
     (patch: Partial<FinishedFilterValues>) => {
