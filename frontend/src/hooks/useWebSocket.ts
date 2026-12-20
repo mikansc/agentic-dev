@@ -42,6 +42,8 @@ export const queryKeys = {
   pipeline: (id: string) => ['pipeline', id] as const,
   /** Cards of one board of the project, optionally of one epic only (features 026 and 029). */
   board: (projectId: string, boardId: string, epicId?: string) => ['board', projectId, boardId, epicId ?? 'all'] as const,
+  /** Finalized cards of the project, across boards and epics (UC041). */
+  archivedCards: (projectId: string) => ['archivedCards', projectId] as const,
   boards: (projectId: string) => ['boards', projectId] as const,
   boardColumns: (boardId: string) => ['boardColumns', boardId] as const,
   boardPipeline: (boardId: string) => ['boardPipeline', boardId] as const,
@@ -185,6 +187,10 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       }
       // The chain view's statuses and allowed actions follow the card (feature 016).
       void client.invalidateQueries({ queryKey: queryKeys.cardChain(card.id) });
+      // A card that just got archived leaves the boards and enters the finalized list (UC041).
+      if (card.is_archived) {
+        void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+      }
       break;
     }
     case 'CARD_DELETED':
@@ -192,6 +198,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
         client.setQueryData<TaskCard[]>(key, (old) => old?.filter((c) => c.id !== event.card_id));
       }
       dropFromEpics(client, projectId, event.card_id, null);
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
@@ -334,6 +341,7 @@ export function useWebSocket(projectId: string | undefined): { connected: boolea
       onOpen: () => {
         // Resync anything missed while disconnected.
         void queryClient.invalidateQueries({ queryKey: ['board', projectId] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.slotQueue(projectId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners });
       },

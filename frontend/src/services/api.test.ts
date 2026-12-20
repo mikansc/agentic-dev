@@ -138,6 +138,22 @@ describe('agent calls (registro de chamadas, D7)', () => {
   });
 });
 
+describe('listArchivedCards', () => {
+  it('requests the finalized cards of the project with limit and offset', async () => {
+    let requested = '';
+    const page = { items: [makeCard({ is_archived: true, archived_at: '2026-12-01T10:00:00Z' })], total: 31, next_offset: 30 };
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requested = http.getUri(config);
+      return { data: page, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    const response = await api.listArchivedCards('p1', { limit: 30, offset: 30 });
+    const url = new URL(requested, 'http://localhost');
+    expect(url.pathname).toMatch(/\/projects\/p1\/cards\/archived$/);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ limit: '30', offset: '30' });
+    expect(response).toEqual(page);
+  });
+});
+
 describe('moveCard', () => {
   function captureRequests() {
     const requests: { method?: string; url: URL; body: unknown }[] = [];

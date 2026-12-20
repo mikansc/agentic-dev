@@ -363,6 +363,13 @@ export interface TaskCard {
   updated_at: string;
 }
 
+/** One page of the project's finalized cards, newest archive first (UC041). */
+export interface ArchivedCardPage {
+  items: TaskCard[];
+  total: number;
+  next_offset: number | null;
+}
+
 /** Body of the card form: creating a card, or the fields of an edit (feature 014). */
 export interface CardInput {
   title: string;

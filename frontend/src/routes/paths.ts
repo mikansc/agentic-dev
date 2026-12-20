@@ -1,4 +1,4 @@
-export type Section = 'board' | 'discover' | 'epics' | 'settings';
+export type Section = 'board' | 'discover' | 'epics' | 'finished' | 'settings';
 export type EpicsTab = 'active' | 'archive';
 /** Tabs of one epic's page (feature 029). */
 export type EpicTab = 'produto' | 'tecnico' | 'tarefas';
@@ -12,6 +12,7 @@ export const SECTION_LABELS: Record<Section, string> = {
   board: 'Kanban',
   discover: 'Discover',
   epics: 'Épicos',
+  finished: 'Finalizados',
   settings: 'Propriedades',
 };
 
