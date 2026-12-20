@@ -43,6 +43,16 @@ a fonte de verdade; a especificação em prosa não prevalece sobre eles.
   ADR ou `specs/**/contracts/`).
 - Ao corrigir um código de erro ou campo, conferir também `specs/**/contracts/` do mesmo épico.
 
+## Evidências exigidas por critérios de aceite
+
+- Evidência exigida por critério de aceite (EXPLAIN, benchmark, medições, contagens ou saídas
+  solicitadas) é entregável do PR: publique a saída relevante no corpo ou em comentário do PR, com o
+  comando e o ambiente usados, e nunca cite um caminho em `.agentic-tmp/` como local da evidência.
+- `.agentic-tmp/` é apenas rascunho temporário e não é entregável; o corpo do PR não pode afirmar
+  que a evidência existe ali.
+- Na revisão, PR cujo corpo apenas aponte um caminho em `.agentic-tmp/` como evidência é rejeitado
+  até que a saída bruta seja publicada no corpo do PR ou em comentário.
+
 ## Checklist de saída de PR de docs
 
 - Para cada endpoint/tool documentado, confrontar a tabela de exceções com os `raise` da
@@ -55,3 +65,6 @@ a fonte de verdade; a especificação em prosa não prevalece sobre eles.
   feature não tiver UI, dizer isso explicitamente em vez de citar botão ou ícone.
 - Verificar se os caminhos de referência existem e se índices e contagens (por exemplo, total de
   tools MCP) estão atualizados.
+- Se algum critério de aceite exigir evidência (EXPLAIN, benchmark, medições, contagens ou saídas
+  solicitadas), conferir que a saída está publicada no corpo ou em comentário do PR, com comando e
+  ambiente, e que o corpo não a remete a um caminho em `.agentic-tmp/`.
