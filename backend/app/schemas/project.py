@@ -44,6 +44,16 @@ def _validate_adr_dir(value: str | None) -> str:
     return value
 
 
+def validate_default_branch(value: str) -> str:
+    """Normalizes a default branch and refuses names GitHub would reject; public for provisioning (D11)."""
+    value = value.strip()
+    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        raise ValueError("default_branch must not be blank or contain whitespace/control characters")
+    if len(value) > MAX_DEFAULT_BRANCH:
+        raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")
+    return value
+
+
 class ProjectRepositoryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -54,6 +64,7 @@ class ProjectRepositoryCreate(BaseModel):
     adr_dir: str = Field(default="docs/adr", max_length=200)
 
     _check_repo = field_validator("repo_url")(_validate_repo_url)
+    _check_default_branch = field_validator("default_branch")(validate_default_branch)
     _check_description = field_validator("worktree_setup_command", mode="before")(_normalize_description)
     _check_adr_dir = field_validator("adr_dir")(_validate_adr_dir)
 
@@ -86,13 +97,13 @@ class ProjectRepositoryUpdate(BaseModel):
         value = value.strip()
         return value or None
 
-    @field_validator("default_branch", "adr_dir")
+    @field_validator("default_branch")
     @classmethod
-    def _check_not_null(cls, value: str | None, info: object) -> str | None:
-        # Explicit null on these NOT NULL fields is refused; omitted fields stay untouched.
+    def _check_default_branch(cls, value: str | None) -> str:
+        # Explicit null on this NOT NULL field is refused; omitted fields stay untouched.
         if value is None:
-            raise ValueError("must not be null")
-        return value
+            raise ValueError("default_branch must not be null")
+        return validate_default_branch(value)
 
     @field_validator("adr_dir")
     @classmethod

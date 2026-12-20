@@ -409,3 +409,41 @@ def test_repository_routes_validate_project_and_link_scope(client: TestClient) -
     assert link["project_id"] == first["id"]
     # The default board exists independently of repository links (legacy flows keep working).
     assert default_board(client, first["id"])["project_id"] == first["id"]
+
+
+def test_default_branch_rejects_blank_and_whitespace_and_strips(client: TestClient) -> None:
+    for invalid in ("   ", "\t\n", "main branch"):
+        created = client.post(
+            "/api/v1/projects",
+            json={"name": "BlankBranch", "repositories": [{"repo_url": _repo_url("acme", "api"), "default_branch": invalid}]},
+        )
+        assert created.status_code == 422, (invalid, created.text)
+
+    project = _post_project(client, [{"repo_url": _repo_url("acme", "api"), "default_branch": "  main  "}])
+    pid = project["id"]
+    link_id = project["repositories"][0]["id"]
+    assert project["repositories"][0]["default_branch"] == "main"
+
+    for invalid in ("   ", "feat branch"):
+        added = client.post(
+            f"/api/v1/projects/{pid}/repositories",
+            json={"repo_url": _repo_url("acme", "web"), "default_branch": invalid},
+        )
+        assert added.status_code == 422, (invalid, added.text)
+        updated = client.patch(
+            f"/api/v1/projects/{pid}/repositories/{link_id}",
+            json={"default_branch": invalid},
+        )
+        assert updated.status_code == 422, (invalid, updated.text)
+
+    added_ok = client.post(
+        f"/api/v1/projects/{pid}/repositories",
+        json={"repo_url": _repo_url("acme", "web"), "default_branch": "  develop  "},
+    )
+    assert added_ok.status_code == 201 and added_ok.json()["default_branch"] == "develop"
+
+    updated_ok = client.patch(
+        f"/api/v1/projects/{pid}/repositories/{link_id}",
+        json={"default_branch": "  trunk  "},
+    )
+    assert updated_ok.status_code == 200 and updated_ok.json()["default_branch"] == "trunk"
