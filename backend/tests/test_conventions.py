@@ -2,7 +2,9 @@
 (.agents/rules/backend-tests.md): checked on the source of every test module, like the ESLint guards of the frontend."""
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,6 +26,44 @@ def violations(source: str) -> list[str]:
     if APP_CLIENT.search(source):
         found.append("TestClient(<client>.app): use login_as, anonymous_client or other_client(client)")
     return found
+
+
+def _query_param_names(route: Any) -> set[str]:
+    """The public query names (aliases) of an APIRoute."""
+    names: set[str] = set()
+    for param in route.dependant.query_params:
+        field_info = getattr(param, "field_info", None)
+        names.add(getattr(field_info, "alias", None) or getattr(param, "alias", None) or param.name)
+    return names
+
+
+def period_query_routes(routes: Iterable[Any], prefix: str = "") -> set[str]:
+    """Public path templates (with mounted prefixes) of routes accepting `from` or `to` in the query."""
+    found: set[str] = set()
+    for route in routes:
+        original = getattr(route, "original_router", None)
+        if original is not None:
+            context = getattr(route, "include_context", None)
+            found |= period_query_routes(original.routes, prefix + (getattr(context, "prefix", None) or ""))
+            continue
+        if getattr(route, "dependant", None) is None:
+            continue
+        if {"from", "to"} & _query_param_names(route):
+            found.add(prefix + route.path)
+    return found
+
+
+def test_routes_with_period_query_have_extreme_date_coverage() -> None:
+    from app.main import create_app
+    from tests.test_extreme_dates import COVERED_ROUTES
+
+    discovered = period_query_routes(create_app().routes)
+    assert discovered, "the app should have routes accepting `from`/`to`"
+    uncovered = discovered - set(COVERED_ROUTES)
+    assert uncovered == set(), (
+        "routes with query `from`/`to` need extreme-date 422 coverage in tests/test_extreme_dates.py "
+        f"(COVERED_ROUTES): {sorted(uncovered)}"
+    )
 
 
 def test_every_test_module_follows_the_conventions() -> None:
