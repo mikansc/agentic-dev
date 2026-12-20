@@ -378,6 +378,43 @@ describe('FinishedPage', () => {
     expect(locationParams().get('board')).toBe('b1');
   });
 
+  it('restarts from the first page when returning to a previously paginated filter', async () => {
+    vi.mocked(api.getArchivedCardFilters).mockResolvedValue(filterOptions());
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValueOnce({ items: [archived()], total: 2, next_offset: 30 })
+      .mockResolvedValueOnce({
+        items: [archived({ id: 'c2', key: 'DE-2', title: 'Segunda entrega' })],
+        total: 2,
+        next_offset: null,
+      })
+      .mockResolvedValueOnce({ items: [archived()], total: 1, next_offset: null })
+      .mockResolvedValueOnce({ items: [archived()], total: 2, next_offset: 30 })
+      .mockResolvedValueOnce({
+        items: [archived({ id: 'c2', key: 'DE-2', title: 'Segunda entrega' })],
+        total: 2,
+        next_offset: null,
+      });
+    renderWithProviders(<Harness />, { route: ROUTE });
+
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Carregar mais' }));
+    expect(await screen.findByRole('button', { name: /DE-2/ })).toBeInTheDocument();
+    expect(list).toHaveBeenNthCalledWith(2, 'p1', { limit: 30, offset: 30 });
+
+    const requester = screen.getByRole('combobox', { name: 'Usuário' });
+    await user.selectOptions(requester, USER_ID);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.getByTestId('finished-total')).toHaveTextContent('1 card finalizado'));
+
+    await user.selectOptions(requester, '');
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+    expect(list).toHaveBeenNthCalledWith(4, 'p1', { limit: 30, offset: 0 });
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /DE-2/ })).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(4);
+  });
+
   it('keeps ?user=none selected before the options resolve and when has_unrequested is false', async () => {
     const options = deferred<ArchivedCardFilters>();
     vi.mocked(api.getArchivedCardFilters).mockReturnValue(options.promise);

@@ -1,5 +1,5 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef } from 'react';
 import { FinishedCard } from '../components/finished/FinishedCard';
 import { FinishedFilters } from '../components/finished/FinishedFilters';
 import { useProjectContext } from '../components/layout/ProjectContext';
@@ -43,14 +43,31 @@ export function FinishedPage() {
     queryFn: () => api.getArchivedCardFilters(project.id),
   });
 
+  const queryClient = useQueryClient();
+  const archivedQueryKey = useMemo(
+    () => queryKeys.archivedCards(project.id, filterQuery),
+    [project.id, filterQuery],
+  );
+  const previousArchivedKey = useRef<readonly unknown[] | null>(null);
+
   const query = useInfiniteQuery({
-    queryKey: queryKeys.archivedCards(project.id, filterQuery),
+    queryKey: archivedQueryKey,
     initialPageParam: 0,
     queryFn: ({ pageParam }) =>
       api.listArchivedCards(project.id, { ...filterQuery, limit: PAGE_SIZE, offset: pageParam }),
     getNextPageParam: (lastPage) => lastPage.next_offset ?? undefined,
     refetchOnMount: 'always',
   });
+
+  // Cada mudança de filtro começa em offset 0: a variante anterior perde as páginas acumuladas,
+  // então voltar a ela não restaura páginas antigas nem refaz cada uma delas.
+  useEffect(() => {
+    const previous = previousArchivedKey.current;
+    previousArchivedKey.current = archivedQueryKey;
+    if (previous && JSON.stringify(previous) !== JSON.stringify(archivedQueryKey)) {
+      queryClient.removeQueries({ queryKey: previous, exact: true });
+    }
+  }, [archivedQueryKey, queryClient]);
 
   const cards = useMemo(() => uniqueCards(query.data?.pages), [query.data]);
   const total = query.data?.pages.at(-1)?.total ?? 0;
