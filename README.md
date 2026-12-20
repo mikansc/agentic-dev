@@ -74,7 +74,7 @@ As opções `--token`, `--server-url` e `--root` do `start` antigo foram removid
 [`runner/README.md`](runner/README.md).
 
 A pasta raiz é a dos clones: cada projeto é atendido a partir de `<raiz>/<repo>` (o nome do repositório,
-como o `git clone` cria), cujo `origin` precisa ser o repositório do projeto (HTTPS ou SSH). Sem o clone, ou com
+como o `git clone` cria), cujo `origin` precisa ser o primeiro vínculo ativo do projeto (HTTPS ou SSH). Sem o clone, ou com
 um `origin` de outro repositório, o job falha antes de qualquer agente com o comando `git clone` a rodar.
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
@@ -111,6 +111,58 @@ Os dados de exemplo incluem dois projetos com quadros e agentes, quatro épicos 
 status variados, três handoffs, execuções com logs, registros de consumo e dois runners. O teste em
 `backend/tests/test_seed.py` garante que o seed cobre todas as tabelas e é idempotente.
 
+## Projetos e vínculos de repositório
+
+Um projeto pode ter **um ou mais repositórios GitHub vinculados** (tabela `project_repositories`). Ao criar um
+projeto em **Novo projeto**, o `RepoPicker` permite selecionar vários repositórios; cada um vira um chip e
+ganha campos próprios de rótulo (opcional; em branco, usa `owner/repo`) e branch base (`main` por padrão). O
+frontend envia `POST /api/v1/projects` com `repositories: [{ repo_url, alias, default_branch, ... }]` (mínimo
+de um item, sem slugs ou rótulos repetidos). O backend valida o formato de cada URL, confere acesso via GitHub
+App por repositório e grava a URL canônica `html_url`. Repositório repetido responde `409 duplicate_repository`;
+rótulo repetido no mesmo projeto (sem diferenciar maiúsculas) responde `409 duplicate_alias`; sem nenhum
+repositório, o schema recusa com `422 validation_error` e o serviço guarda `repository_required`. A criação
+continua atômica: projeto, vínculos, quadro Kanban padrão e agentes/pipelines nascem juntos.
+
+Em **Propriedades → Geral**, a seção **Repositórios** lista os vínculos ativos e permite **Adicionar
+repositório**, **Editar** e **Desvincular**:
+
+- A URL do repositório é imutável depois de criada; em cada vínculo editam-se apenas rótulo, branch base,
+  comando de setup da cópia de trabalho e diretório de ADRs (`PATCH /api/v1/projects/{id}/repositories/{repository_id}`).
+- **Desvincular** (`DELETE /api/v1/projects/{id}/repositories/{repository_id}`) é lógico: o vínculo fica
+  somente leitura (`unlinked_at`, `unlinked_by_id`), preserva rótulo, configuração e histórico, e deixa de
+  aparecer em `GET /projects/{id}/repositories` e em `ProjectRead.repositories`. O último vínculo ativo não
+  pode ser removido (`409 last_repository`). Se houver cards não arquivados ou épicos que não estejam concluídos
+  nem arquivados no projeto, a remoção é bloqueada com `409 repository_unlink_blocked` e a resposta traz
+  `blockers.cards` (com `card_id` e `key`) e `blockers.epics` (com `epic_id` e `title`); a interface lista esses
+  bloqueios no diálogo de confirmação. Enquanto os cards e épicos não guardam repositório próprio, o bloqueio é
+  conservador e considera o projeto inteiro.
+- Incluir de novo o mesmo repositório (`POST /api/v1/projects/{id}/repositories`) reativa o vínculo
+  desvinculado existente, com o mesmo id, posição e histórico, aplicando a configuração editável enviada e
+  revalidando o rótulo; se o slug nunca existiu, cria um vínculo novo. Editar ou desvincular um vínculo já
+  desvinculado responde `409 repository_unlinked`.
+- Toda mudança de vínculo publica `PROJECT_UPDATED` (`{ type: "PROJECT_UPDATED", project_id }`) aos sockets do
+  projeto; a tela recarrega projeto, lista de projetos e acesso aos repositórios.
+- `GET /api/v1/projects/{id}/repository-access` verifica todos os vínculos ativos e devolve `access` agregado
+  (`denied` > `unknown` > `granted`) e `repositories` com o acesso de cada vínculo; o despacho de agentes é
+  recusado se algum vínculo ativo estiver sem acesso (`403 repo_access_denied` com a lista em
+  `repositories`).
+
+Os leitores legados que ainda não operam por repositório (quadros, cards, épicos, clones, consumo, importação
+de issues, labels e provisionamento) resolvem os dados do projeto pelo **primeiro vínculo ativo**; um projeto
+com um único vínculo mantém exatamente o comportamento anterior. A execução de jobs, clones e épicos por
+repositório (por exemplo, uma worktree por vínculo) ainda não existe, e `POST /projects/{id}/repositories/from-template`
+está fora do escopo atual.
+
+Pelo MCP, `create_project` recebe `repositories`, `update_project` altera apenas nome e descrição, e os vínculos
+são geridos por `list_project_repositories`, `add_project_repository`, `update_project_repository` e
+`unlink_project_repository`.
+
+**Atualizando para vínculos de repositório:** a migração `0048` cria `project_repositories` e converte cada
+projeto existente em um vínculo ativo com o **mesmo UUID do projeto**, copiando `repo_url`, `default_branch`,
+`worktree_setup_command` e `adr_dir`; as quatro colunas saem de `projects`. O `downgrade` recria as colunas e
+restaura apenas o primeiro vínculo de cada projeto. `ProjectRead` não expõe mais os campos antigos de
+repositório: passam a vir em `repositories`, o que exige atualizar clientes REST.
+
 ## Épicos: da ideia à main
 
 Todo o trabalho de uma ideia vive num **épico** (aba **Épicos**, `/projects/<id>/epics`), com três abas:
@@ -128,8 +180,9 @@ Todo o trabalho de uma ideia vive num **épico** (aba **Épicos**, `/projects/<i
    nova versão e as que o agente mudou fora do escopo aparecem com o selo "alterada nesta rodada" e o diff.
    Enviar para revisão num épico já aprovado invalida a aprovação, sem mexer nos cards.
 4. **Aprovar épico**: com todas em Aprovado, escolha o quadro dos cards. O runner cria a feature branch
-   `epic/<id8>-<slug>` a partir da main, grava uma ADR por decisão que tenha ADR em `<adr_dir>/<id8>-<D>-<slug>.md`
-   ("Diretório de ADRs" nas configurações do projeto ou `adr_dir` em `update_project`; padrão `docs/adr`), faz push e abre o **PR de feature em rascunho**. Em seguida o
+   `epic/<id8>-<slug>` a partir da branch base do primeiro vínculo ativo, grava uma ADR por decisão que tenha ADR
+   em `<adr_dir>/<id8>-<D>-<slug>.md` (configurado por vínculo em **Propriedades → Geral → Repositórios** ou
+   `adr_dir` em `add_project_repository`/`update_project_repository`; padrão `docs/adr`), faz push e abre o **PR de feature em rascunho**. Em seguida o
    agente do pipeline **Geração de cards** (preset "Gerador de cards") cria os cards no Backlog do quadro
    escolhido, cada um com os requisitos e decisões que implementa. Uma reaprovação só atualiza as ADRs; os cards
    das decisões alteradas saem em **Gerar cards para as mudanças**. Se algo falhar, a aba Tarefas mostra o
@@ -367,15 +420,15 @@ rodam em `<data-dir>/worktrees/<projeto>/epics/<épico>`, com a feature branch d
 branch do card estiver em checkout no seu clone, o runner desanexa o clone (detached HEAD) quando ele está
 limpo e avisa no log; com mudanças pendentes, o job falha explicando o que fazer.
 
-Em **Propriedades → Geral → Execução no runner**:
-
-- **Jobs em paralelo por runner** (1 a 8, padrão 2): quantos jobs de card e de épico cada runner executa ao
-  mesmo tempo. Mudar o valor vale na hora, sem reiniciar o runner. Turnos do Discover e da conversa técnica e
-  as checagens do PR de feature não ocupam vaga.
-- **Comando de setup da cópia de trabalho** (opcional): roda dentro de cada worktree nova, antes dos agentes,
-  com a saída no log (ex.: `npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .`). Recebe `AGENTIC_WORKTREE` e
-  `AGENTIC_ORIGIN_REPO`, tem limite de 30 minutos e roda de novo quando o comando muda. Se falhar, o job falha
-  sem rodar agentes e o setup é refeito na próxima tentativa.
+O **limite de jobs em paralelo por máquina** (1 a 8, padrão 2) fica na página do runner: quantos jobs de card
+e de épico cada máquina executa ao mesmo tempo. Mudar o valor vale na hora, sem reiniciar o runner. Turnos do
+Discover e da conversa técnica e as checagens do PR de feature não ocupam vaga. O **comando de setup da cópia
+de trabalho** (opcional) é configurado por vínculo em **Propriedades → Geral → Repositórios**: roda dentro de
+cada worktree nova, antes dos agentes, com a saída no log (ex.: `npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .`).
+Recebe `AGENTIC_WORKTREE` e `AGENTIC_ORIGIN_REPO`, tem limite de 30 minutos e roda de novo quando o comando
+muda. Se falhar, o job falha sem rodar agentes e o setup é refeito na próxima tentativa. Enquanto a execução
+por repositório não existe, o runner usa a branch base, o setup e o diretório de ADRs do primeiro vínculo ativo
+do projeto.
 
 Sem vaga, cards (de todos os quadros) e jobs de épico ficam **Aguardando vaga (Nº)**, numa fila única do projeto por
 ordem de chegada, e começam sozinhos quando uma vaga libera. O card que avança por auto-avanço usa a vaga que
@@ -429,7 +482,7 @@ leva às configurações da conta, à **Ajuda** e a sair. Cada página tem ender
 | `/projects/<id>/epics` · `/epics/archive` | Épicos: abas Ativos e Arquivo |
 | `/projects/<id>/epics/<épico>/<aba>` | Épico: abas `produto` (padrão), `tecnico` e `tarefas` |
 | `/projects/<id>/runner` | Configuração do runner |
-| `/projects/<id>/settings` · `/settings/usage` | Propriedades: Geral (nome e descrição editáveis; repositório somente leitura) e Consumo do Claude |
+| `/projects/<id>/settings` · `/settings/usage` | Propriedades: Geral (nome, descrição, seção **Repositórios** com adicionar/editar/desvincular vínculos e **Máquinas**) e Consumo do Claude |
 | `/projects/<id>/settings/agents` | Propriedades: Agentes |
 | `/projects/<id>/settings/pipelines` · `/pipelines/technical` · `/pipelines/card_generation` | Propriedades: Pipelines, abas Discover, Técnico e Geração de cards |
 | `/projects/<id>/settings/boards` · `/boards/<PREFIXO>` | Propriedades: Quadros Kanban e a edição de um quadro |
@@ -493,8 +546,11 @@ Cada pessoa entra com a própria conta do GitHub, por um GitHub App (feature 012
 - O primeiro administrador (*root*) vem de `AGENTIC_ROOT_ADMIN_EMAIL` e é criado quando não há nenhum
   administrador. Ele não pode ser rebaixado nem desativado.
 - A aba **Auditoria** registra logins (inclusive recusados, com o motivo) e toda mudança de usuários.
-- Ao criar um projeto, o repositório é escolhido numa lista dos repositórios que você acessa nas instalações
-  do App. Ao abrir um projeto cujo repositório você não acessa, aparece um aviso (o projeto continua usável).
+- Ao criar um projeto, um ou mais repositórios são escolhidos numa lista dos repositórios que você acessa nas
+  instalações do App (com chips para revisar a seleção e rótulo/branch base por repositório); os vínculos podem
+  ser adicionados, editados ou desvinculados depois em **Propriedades → Geral → Repositórios**. Ao abrir um
+  projeto cujo repositório você não acessa, aparece um aviso (o projeto continua usável); com vários vínculos,
+  o aviso considera o acesso agregado a todos eles.
 - O App pede **Account → Email addresses: Read**, **Repository → Metadata: Read** e **Repository → Issues: Read**,
   esta última para importar issues no Discover. Para criar repositórios em organizações e enviar arquivos às
   instalações do App, também são necessárias **Repository → Administration: Read & Write** e
@@ -615,7 +671,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 67 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 71 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -698,8 +754,8 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (67).** Distribuição por módulo: `read.py` (17), `boards.py` (1), `discover.py` (9),
-`epics.py` (10), `kanban.py` (14), `config.py` (8), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_epics` (ativos ou
+**Operações (71).** Distribuição por módulo: `read.py` (18), `boards.py` (1), `discover.py` (9),
+`epics.py` (10), `kanban.py` (14), `config.py` (11), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),
@@ -722,9 +778,14 @@ agente específico da cadeia do card), `update_card_handoff`. As
 operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido, o quadro padrão) e `card_id`
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Notas: `list_notes` (ativas por padrão; aceita
 `archived` ou `all`, com filtros por projeto e paginação), `get_note`, `create_note`, `update_note`,
-`archive_note` e `reopen_note`. Configuração: `create_project`,
+`archive_note` e `reopen_note`. Configuração: `create_project` (nome, `repositories` com ao menos um item —
+`repo_url`, `alias`, `default_branch`, `worktree_setup_command` e `adr_dir` — e descrição opcional),
 `create_project_from_template` (repositório privado a partir de um template de `list_repo_templates`; omitido,
-o template embutido `em branco`), `update_project`,
+o template embutido `em branco`), `update_project` (somente `name` e `description`),
+`list_project_repositories` (em Leitura), `add_project_repository` (inclui ou reativa o mesmo slug),
+`update_project_repository` (rótulo, branch base, setup e diretório de ADRs; URL imutável; string vazia limpa
+campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolve `conflito` com `last_repository`,
+`repository_unlink_blocked` e os bloqueios, ou `repository_unlinked`),
 `create_agent` e `update_agent` (modelo compatível com `harness="claude"` por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual
 e `clear_model=true` volta ao padrão), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
@@ -734,8 +795,12 @@ card fica em `get_card_handoff` e `update_card_handoff`. As operações de entre
 feature 029.
 
 As regras são as da interface (decisões aprovadas antes de aprovar o épico, PRD editável só em planejamento,
-runner offline…), e as recusas chegam ao assistente como `<categoria>: <mensagem>` (`nao_encontrado`,
-`validacao`, `conflito`, `sem_permissao`, `nao_autenticado`, `indisponivel`). Listas são paginadas (`limit`,
+runner offline, unicidade de repositório e rótulo, bloqueios de desvinculação…), e as recusas chegam ao
+assistente como `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`, `conflito`, `sem_permissao`,
+`nao_autenticado`, `indisponivel`); entre os códigos de conflito estão `duplicate_repository`,
+`duplicate_alias`, `last_repository`, `repository_unlink_blocked` (com `blockers`) e `repository_unlinked`, e
+sem acesso a algum repositório o despacho/criação recusa com `sem_permissao` (`repo_access_denied` com
+`repositories`). Listas são paginadas (`limit`,
 `offset`, `next_offset`) e textos longos vêm cortados em 20.000 caracteres. `archive_epic`, `delete_agent`,
 `delete_card` e `discard_idea` exigem `confirm=true`. Nenhuma resposta traz o token do runner.
 

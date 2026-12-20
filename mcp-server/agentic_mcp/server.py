@@ -7,10 +7,10 @@ from agentic_mcp.config import Settings
 from agentic_mcp.tools import boards, config, discover, epics, kanban, notes, read, templates
 
 INSTRUCTIONS = """\
-O Agentic Dev organiza o trabalho em projetos (um repositório GitHub cada). Para descobrir os templates de \
+O Agentic Dev organiza o trabalho em projetos (com um ou mais repositórios GitHub vinculados). Para descobrir os templates de \
 repositório disponíveis, com os parâmetros, os padrões do projeto e os caminhos dos arquivos de cada um, use \
 `list_repo_templates`; para criar o repositório e o projeto juntos a partir de um template, use \
-`create_project_from_template` (template por nome ou UUID; omitido, "em branco"). O trabalho de uma ideia vive num \
+`create_project_from_template` (template por nome ou UUID; omitido, "em branco"). Para projetos sem template, `create_project` aceita `repositories`; os vínculos podem ser consultados em `list_project_repositories` e editados com `add_project_repository`, `update_project_repository` e `unlink_project_repository`. O trabalho de uma ideia vive num \
 épico: PRD, épico técnico (decisões de engenharia ligadas aos requisitos do PRD), cards no Kanban, progresso e \
 relatório. O caminho é ideia → PRD → épico: `create_idea`, converse com o agente (`send_idea_message`, \
 `answer_idea_questions`, consultando `get_idea` até `active_turn` ficar nulo), gere o PRD com `close_idea` e crie \

@@ -10,7 +10,7 @@ import respx
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Project
+from app.models import Project, ProjectRepository
 from app.services.github_issues import (
     MAX_FILTER_LABELS,
     MAX_LABEL_LENGTH,
@@ -49,9 +49,20 @@ def search_json(items: list[dict[str, Any]], total: int | None = None, incomplet
 
 def project(repo_url: str = "https://github.com/acme/demo") -> str:
     async def work(session: AsyncSession) -> str:
-        row = Project(name="Demo", repo_url=repo_url, default_branch="main")
+        row = Project(name="Demo")
         session.add(row)
         await session.flush()
+        slug = repo_url.removeprefix("https://github.com/").removesuffix(".git").lower()
+        session.add(
+            ProjectRepository(
+                project_id=row.id,
+                repo_url=repo_url,
+                repo_slug=slug,
+                default_branch="main",
+                position=0,
+            )
+        )
+        await session.commit()
         return str(row.id)
 
     return run_db(work)

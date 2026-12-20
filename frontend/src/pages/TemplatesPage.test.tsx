@@ -374,9 +374,8 @@ describe('TemplatesPage', () => {
     await waitFor(() =>
       expect(link).toHaveBeenCalledWith({
         name: 'Widgets App',
-        repo_url: 'https://github.com/alice/widgets',
         description: undefined,
-        default_branch: 'main',
+        repositories: [{ repo_url: 'https://github.com/alice/widgets', default_branch: 'main' }],
       }),
     );
     expect(location()).toBe('/projects/p9/board');

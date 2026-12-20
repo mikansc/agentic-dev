@@ -66,6 +66,10 @@ import type {
   MachineClone,
   Project,
   ProjectClones,
+  ProjectCreate,
+  ProjectRepository,
+  ProjectRepositoryInput,
+  ProjectRepositoryUpdate,
   ProjectFromTemplateCreate,
   ProjectFromTemplateResult,
   RepoTemplate,
@@ -271,9 +275,16 @@ export const api = {
   rescanRunner: (id: string) => data<RunnerMachine>(http.post(`/runners/${id}/rescan`)),
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
-  createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>
-    data<Project>(http.post('/projects', body)),
+  createProject: (body: ProjectCreate) => data<Project>(http.post('/projects', body)),
   updateProject: (id: string, body: ProjectUpdate) => data<Project>(http.patch(`/projects/${id}`, body)),
+  listProjectRepositories: (projectId: string) =>
+    data<ProjectRepository[]>(http.get(`/projects/${projectId}/repositories`)),
+  addProjectRepository: (projectId: string, body: ProjectRepositoryInput) =>
+    data<ProjectRepository>(http.post(`/projects/${projectId}/repositories`, body)),
+  updateProjectRepository: (projectId: string, repositoryId: string, body: ProjectRepositoryUpdate) =>
+    data<ProjectRepository>(http.patch(`/projects/${projectId}/repositories/${repositoryId}`, body)),
+  unlinkProjectRepository: (projectId: string, repositoryId: string) =>
+    http.delete(`/projects/${projectId}/repositories/${repositoryId}`).then(() => undefined),
 
   getSlotQueue: (id: string) => data<SlotQueue>(http.get(`/projects/${id}/slot-queue`)),
   /** The project's clone on each of the current user's machines (epic 3a00a718, D12). */

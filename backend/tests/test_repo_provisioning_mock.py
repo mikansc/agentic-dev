@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import crypto
 from app.core.config import get_settings
 from app.core.current_user import CurrentUser
-from app.models import Project, UserGitHubPat
+from app.models import Project, ProjectRepository, UserGitHubPat
 from app.models.mixins import utcnow
 from app.schemas.repo_template import TemplateProjectDefaults
 from app.services import github_auth, projects, repo_provisioning
@@ -117,6 +117,19 @@ def project_count() -> int:
     return run_db(work)
 
 
+def repository_of(project_id: Any) -> ProjectRepository:
+    async def work(session: AsyncSession) -> ProjectRepository:
+        link = await session.scalar(
+            select(ProjectRepository).where(
+                ProjectRepository.project_id == project_id, ProjectRepository.unlinked_at.is_(None)
+            )
+        )
+        assert link is not None
+        return link
+
+    return run_db(work)
+
+
 def commit_paths(full_name: str) -> list[str]:
     state = _repo_git[full_name.lower()]
     entries = state["trees"][state["tree_sha"]]
@@ -137,9 +150,10 @@ def test_offline_provisioning_commits_the_template_and_creates_the_project(
     assert _created_repos[full_name.lower()]["private"] is True
     assert commit_paths(full_name) == sorted(FILES)
     assert result.warnings == []
-    assert result.project.default_branch == "main"
-    assert result.project.worktree_setup_command == "npm ci"
-    assert result.project.adr_dir == "docs/adr"
+    link = repository_of(result.project.id)
+    assert link.default_branch == "main"
+    assert link.worktree_setup_command == "npm ci"
+    assert link.adr_dir == "docs/adr"
     assert project_count() == 1
 
 

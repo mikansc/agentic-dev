@@ -3,6 +3,7 @@ import { Download, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { primaryDefaultBranch, primaryRepoUrl } from '../../services/projectRepositories';
 import {
   Button,
   DividedSection,
@@ -113,7 +114,8 @@ export function repoNameFromUrl(repoUrl: string): string | null {
 }
 
 function expectedRepoName(project: Project, machine: MachineClone): string | null {
-  return machine.repo_name ?? repoNameFromPath(machine.path) ?? repoNameFromUrl(project.repo_url);
+  const repoUrl = primaryRepoUrl(project);
+  return machine.repo_name ?? repoNameFromPath(machine.path) ?? (repoUrl ? repoNameFromUrl(repoUrl) : null);
 }
 
 /** One "Verificar agora" per online machine when the screen opens (D5), never again for the same machine. */
@@ -142,7 +144,7 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
   const rescan = useMutation({ mutationFn: () => api.rescanMachine(project.id, machine.runner_id) });
   const cloning = isActive(machine);
   const failed = !machine.cloned && !cloning && machine.clone?.status === 'failed' ? machine.clone.message : null;
-  const warnings = checkoutWarnings(machine, project.default_branch);
+  const warnings = checkoutWarnings(machine, primaryDefaultBranch(project));
   const removal = removalWarning(machine);
   const size = cloneSizeText(machine);
   return (

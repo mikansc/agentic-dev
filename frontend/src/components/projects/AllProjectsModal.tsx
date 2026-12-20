@@ -6,6 +6,7 @@ import { useOpenProject } from '../../hooks/useOpenProject';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { primaryRepoUrl } from '../../services/projectRepositories';
 import { down } from '../../styles/theme';
 import { normalize } from '../../utils/text';
 import {
@@ -91,7 +92,9 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((project) => (
+              {filtered.map((project) => {
+                const repoUrl = primaryRepoUrl(project) ?? '';
+                return (
                 <tr
                   key={project.id}
                   aria-current={project.id === currentId ? 'true' : undefined}
@@ -116,13 +119,14 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
                       </Badge>
                     )}
                   </Td>
-                  <Td title={project.repo_url}>
+                  <Td title={repoUrl}>
                     <Text as="div" $mono $tone="muted" $truncate>
-                      {project.repo_url}
+                      {repoUrl}
                     </Text>
                   </Td>
                 </tr>
-              ))}
+                );
+              })}
               {filtered.length === 0 && (
                 <tr>
                   <Td colSpan={2}>

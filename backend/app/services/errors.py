@@ -212,10 +212,47 @@ class GitHubUnavailableError(DomainError):
 
 
 class RepoAccessDeniedError(DomainError):
-    """The user cannot see the repository through the GitHub App (FR-028)."""
+    """The user cannot see the repository through the GitHub App (FR-028); `repositories` names the refused URLs."""
 
     status_code = 403
     code = "repo_access_denied"
+
+
+class DuplicateRepositoryError(ConflictError):
+    """The repository is already linked to the project, or repeated in the request (D21)."""
+
+    code = "duplicate_repository"
+
+
+class DuplicateAliasError(ConflictError):
+    """Another active link of the project already uses the alias, case-insensitively (D1, D21)."""
+
+    code = "duplicate_alias"
+
+
+class LastRepositoryError(ConflictError):
+    """The project must keep at least one active repository link (D15, D21)."""
+
+    code = "last_repository"
+
+
+class RepositoryUnlinkBlockedError(ConflictError):
+    """Unarchived cards or open/incomplete epics still reference the link (D15, D21); `blockers` lists them."""
+
+    code = "repository_unlink_blocked"
+
+
+class RepositoryRequiredError(DomainError):
+    """A project must be created with at least one repository (D2, D21)."""
+
+    status_code = 422
+    code = "repository_required"
+
+
+class RepositoryUnlinkedError(ConflictError):
+    """The repository link is unlinked and read-only until the same repository is added again (D15, D21)."""
+
+    code = "repository_unlinked"
 
 
 class GitHubIssuesPermissionError(DomainError):

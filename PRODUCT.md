@@ -11,13 +11,13 @@ web
 - **Usuários primários:** Desenvolvedores solo e times de engenharia de software que auto-hospedam sua própria instância do plano de controle para coordenar desenvolvimento agêntico sobre repositórios GitHub da equipe ou pessoais.
 - **Papéis na instância:**
   - **Administradores:** Gerenciam a lista fechada de usuários autorizados e auditoria de acessos (`/settings/users`), configurações globais da instância (`/settings/globals`), perfis de provedor cifrados e catálogo central de modelos/harnesses (`/settings/models`), além de exclusão definitiva de épicos.
-  - **Membros:** Criam e operam projetos vinculados ao GitHub, conduzem conversas no Discover e no Refinamento Técnico, aprovam PRDs e decisões técnicas, gerenciam quadros Kanban, agentes e pipelines do projeto, acompanham consumo e operam suas próprias máquinas de Runner (`/runner`) e tokens pessoais (`/settings/tokens`).
+  - **Membros:** Criam e operam projetos vinculados a um ou mais repositórios GitHub, gerenciam esses vínculos (rótulo, branch base, setup e ADRs por repositório, com desvínculo lógico seguro), conduzem conversas no Discover e no Refinamento Técnico, aprovam PRDs e decisões técnicas, gerenciam quadros Kanban, agentes e pipelines do projeto, acompanham consumo e operam suas próprias máquinas de Runner (`/runner`) e tokens pessoais (`/settings/tokens`).
 
 ## Product Purpose
 
 O **Agentic Dev** é um plano de controle web self-hosted para orquestração de desenvolvimento de software agêntico vinculado ao GitHub. Ele existe para levar ideias brutas até código mergeado na `main` com governança explícita de produto e arquitetura — encadeando descoberta estruturada, especificação numerada, decisões técnicas revisáveis com ADRs e execução paralela de agentes locais em quadros Kanban reativos.
 
-Sucesso significa transformar trabalho de engenharia em um fluxo rastreável, seguro e auditável de ponta a ponta (do PRD ao Pull Request), combinando automação por múltiplos harnesses CLI com aprovação humana nos marcos críticos, observabilidade em tempo real e visibilidade clara de tokens e custo estimado.
+Sucesso significa transformar trabalho de engenharia em um fluxo rastreável, seguro e auditável de ponta a ponta (do PRD ao Pull Request), combinando automação por múltiplos harnesses CLI com aprovação humana nos marcos críticos, observabilidade em tempo real e visibilidade clara de tokens e custo estimado. Um projeto pode representar vários repositórios vinculados (por exemplo, API, frontend e biblioteca compartilhada), cada um com rótulo e configuração próprios, sem perder o histórico ao desvincular e reativar um repositório.
 
 ## Positioning
 
@@ -29,7 +29,7 @@ Sucesso significa transformar trabalho de engenharia em um fluxo rastreável, se
 
 - **Superfícies em uso conjunto:** Aplicação web desktop/navegador (`frontend/` em React 19 + Vite, rotas `/projects/:projectId/*`, `/runner` e `/settings/*`), daemon CLI local `agentic-runner` em máquinas macOS/Linux (`~/.agentic-runner/`) e clientes externos via Servidor MCP (`agentic-mcp`, remoto em `/mcp` ou local via `stdio` em ferramentas como Claude Code, Cursor e Claude Desktop).
 - **Artefatos e rituais reais do fluxo:**
-  - Repositórios GitHub conectados via GitHub App (incluindo importação de issues para o Discover) e clones locais de origem em `<raiz>/<repo>`.
+  - Repositórios GitHub conectados via GitHub App (um ou mais vínculos ativos por projeto, com importação de issues para o Discover) e clones locais de origem em `<raiz>/<repo>`; a criação seleciona vários repositórios no `RepoPicker` e a gestão de vínculos fica em **Propriedades → Geral → Repositórios**, com desvínculo lógico bloqueado enquanto houver cards não arquivados ou épicos em andamento e reativação pelo mesmo slug.
   - Conversas iterativas de refinamento (*grilling*) com bloqueio do chat livre enquanto houver perguntas estruturadas pendentes e retomada de sessão (`--resume`) entre turnos.
   - Múltiplos quadros Kanban por projeto com prefixos imutáveis (ex.: `SPEC-7`), colunas fixas de entrada/saída (`Backlog` e `Production`) e até 12 colunas configuráveis com cadeias de agentes, `auto_advance`, parada/reinício por passo da cadeia e produção/consumo de `<handoff>`.
   - Execução paralela isolada em git worktrees dedicadas por card, épico e conversa (`<data-dir>/worktrees/<projeto>/...`), com fila única por projeto (`Aguardando vaga`) e comando opcional de setup de worktree.
@@ -40,8 +40,8 @@ Sucesso significa transformar trabalho de engenharia em um fluxo rastreável, se
 
 - **Stack e restrições arquiteturais invioláveis (Constitution):**
   - **Frontend:** React 19, TypeScript em modo estrito, React Router, TanStack Query, `@dnd-kit`, Recharts e **Styled Components** com tema modular. **Tailwind CSS é estritamente proibido.**
-  - **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2.0 assíncrono, Alembic, PostgreSQL 16, Pydantic v2, `Instructor` + `LiteLLM` para normalização estruturada.
-  - **Local Runner & MCP:** CLI Python (`Typer`, `websockets`, `rich`) e servidor MCP Python com 67 operações equivalentes às regras de negócio da interface web, cobrindo leitura, quadros, Discover, épicos, Kanban, configuração, notas e templates de repositório.
+  - **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2.0 assíncrono, Alembic, PostgreSQL 16, Pydantic v2, `Instructor` + `LiteLLM` para normalização estruturada. Os vínculos de repositório vivem em `project_repositories` (com migração `0048` dos projetos existentes para um vínculo de mesmo UUID), mantendo as colunas antigas fora de `projects`.
+  - **Local Runner & MCP:** CLI Python (`Typer`, `websockets`, `rich`) e servidor MCP Python com 71 operações equivalentes às regras de negócio da interface web, cobrindo leitura, quadros, Discover, épicos, Kanban, configuração (incluindo criação e gestão de vínculos de repositório), notas e templates de repositório.
 - **Segurança, autenticação e permissões:**
   - Autenticação exclusiva via GitHub App com lista fechada cadastrada por administradores (sem cadastro público nem senha; primeiro administrador definido por `AGENTIC_ROOT_ADMIN_EMAIL`).
   - Tokens pessoais (`agd_pat_...`) segregados por escopo (`read`, `write`, `runner`) e credenciais de provedores cifradas com Fernet (somente escrita, nunca reexibidas).

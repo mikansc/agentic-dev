@@ -1,6 +1,7 @@
 import { CircleDot } from 'lucide-react';
 import { useContext, type SyntheticEvent } from 'react';
 import { githubIssueUrl } from '../../services/githubIssue';
+import { primaryRepoUrl } from '../../services/projectRepositories';
 import { ProjectContext } from '../layout/ProjectContext';
 import { IconLink, Text } from '../ui';
 
@@ -13,7 +14,8 @@ function stopCardInteraction(event: SyntheticEvent) {
  * enclosing project has a GitHub repository URL and falling back to plain text otherwise (D6).
  */
 export function CardIssueRef({ issueNumber }: { issueNumber: number | null }) {
-  const repoUrl = useContext(ProjectContext)?.project.repo_url;
+  const project = useContext(ProjectContext)?.project;
+  const repoUrl = project ? primaryRepoUrl(project) : undefined;
   if (issueNumber === null || !Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
     return null;
   }

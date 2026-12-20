@@ -63,7 +63,7 @@ describe('ProjectLayout header', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('shows the location bar with the project name once, not the repository URL (H1)', async () => {
-    const { header, nav } = await renderLayout(makeProject({ repo_url: 'https://github.com/acme/demo' }));
+    const { header, nav } = await renderLayout(makeProject());
     expect(within(nav).getByRole('link', { name: 'Demo' })).toHaveAttribute('href', '/projects/p1/board');
     expect(within(header).queryByText(/github\.com\/acme\/demo/)).not.toBeInTheDocument();
   });

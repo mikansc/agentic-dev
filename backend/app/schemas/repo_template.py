@@ -13,6 +13,7 @@ from app.schemas.project import (
     _validate_adr_dir,
     normalize_name,
 )
+from app.schemas.project import validate_default_branch as validate_default_branch
 
 BUILTIN_TEMPLATE_VARIABLES: frozenset[str] = frozenset(
     {"repo_name", "owner", "project_name", "description", "default_branch"}
@@ -30,16 +31,6 @@ MAX_FILE_BYTES = 256 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024
 
 TemplateParameterType = Literal["string", "boolean", "select"]
-
-
-def validate_default_branch(value: str) -> str:
-    """Normalizes a default branch and refuses names GitHub would reject; public for provisioning (D11)."""
-    value = value.strip()
-    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
-        raise ValueError("default_branch must not be blank or contain whitespace/control characters")
-    if len(value) > MAX_DEFAULT_BRANCH:
-        raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")
-    return value
 
 
 def _validate_template_name(value: str) -> str:

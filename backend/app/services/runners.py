@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.harnesses import cli_harnesses
-from app.models import Project, Runner, RunnerRepoStat, TokenScope
+from app.models import Project, ProjectRepository, Runner, RunnerRepoStat, TokenScope
 from app.models.enums import ModelHarness
 from app.models.mixins import utcnow
 from app.schemas.runner import RunnerProject, RunnerRead, RunnerRemovedProject
@@ -70,8 +70,13 @@ async def served_projects(session: AsyncSession, repos: Iterable[str]) -> frozen
     wanted = {slug for slug in map(repo_slug, repos) if slug is not None}
     if not wanted:
         return frozenset()
-    rows = await session.execute(select(Project.id, Project.repo_url))
-    return frozenset(project_id for project_id, url in rows if repo_slug(url) in wanted)
+    rows = await session.execute(
+        select(ProjectRepository.project_id).where(
+            ProjectRepository.unlinked_at.is_(None),
+            ProjectRepository.repo_slug.in_(wanted),
+        )
+    )
+    return frozenset(rows.scalars())
 
 
 def normalize_harnesses(raw: Iterable[str] | None, *, protocol_version: int) -> list[str]:
@@ -242,9 +247,17 @@ async def read_runners(
     }
     wanted = (set().union(*served.values()) if served else set()) | {project_id for _, project_id in removed}
     projects_by_id: dict[uuid.UUID, Project] = {}
+    repositories_by_project: dict[uuid.UUID, ProjectRepository] = {}
     if wanted:
         project_rows = await session.scalars(select(Project).where(Project.id.in_(wanted)))
         projects_by_id = {project.id: project for project in project_rows}
+        link_rows = await session.scalars(
+            select(ProjectRepository)
+            .where(ProjectRepository.project_id.in_(wanted), ProjectRepository.unlinked_at.is_(None))
+            .order_by(ProjectRepository.position, ProjectRepository.created_at, ProjectRepository.id)
+        )
+        for link in link_rows:
+            repositories_by_project.setdefault(link.project_id, link)
     timeout = get_settings().heartbeat_timeout_seconds
     now = time.monotonic()
     result = []
@@ -261,8 +274,14 @@ async def read_runners(
                 RunnerProject(
                     id=pid,
                     name=projects_by_id[pid].name,
-                    repo_name=_repo_name(projects_by_id[pid].repo_url),
-                    path=known_clone_path(runner, projects_by_id[pid], stats.get((runner.id, pid))),
+                    repo_name=(
+                        _repo_name(repositories_by_project[pid].repo_url)
+                        if pid in repositories_by_project
+                        else None
+                    ),
+                    path=known_clone_path(
+                        runner, projects_by_id[pid], stats.get((runner.id, pid)), repositories_by_project.get(pid)
+                    ),
                     size_bytes=stats[(runner.id, pid)].size_bytes if (runner.id, pid) in stats else None,
                     worktrees_size_bytes=(
                         stats[(runner.id, pid)].worktrees_size_bytes if (runner.id, pid) in stats else None
@@ -271,7 +290,9 @@ async def read_runners(
                     last_activity_at=_last_activity(stats.get((runner.id, pid)), projects_by_id[pid]),
                     dirty=stats[(runner.id, pid)].dirty if (runner.id, pid) in stats else None,
                     branch=stats[(runner.id, pid)].branch if (runner.id, pid) in stats else None,
-                    off_default_branch=off_default_branch(stats.get((runner.id, pid)), projects_by_id[pid]),
+                    off_default_branch=off_default_branch(
+                        stats.get((runner.id, pid)), projects_by_id[pid], repositories_by_project.get(pid)
+                    ),
                     can_delete=(
                         online
                         and protocol_version is not None
@@ -292,7 +313,9 @@ async def read_runners(
                 RunnerRemovedProject(
                     id=pid,
                     name=project.name,
-                    path=known_clone_path(runner, project, stat),
+                    path=known_clone_path(
+                        runner, project, stat, repositories_by_project.get(pid)
+                    ),
                     removed_externally_at=stat.removed_externally_at,
                     removal_reason=stat.removal_reason,
                 )
