@@ -89,6 +89,9 @@ describe('ProjectRepositories', () => {
     );
     setup(project);
 
+    const list = screen.getByRole('list');
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+
     const apiItem = listItem('api');
     expect(within(apiItem).getByText('acme/api')).toBeInTheDocument();
     expect(within(apiItem).getByText('git@github.com:acme/api.git')).toBeInTheDocument();

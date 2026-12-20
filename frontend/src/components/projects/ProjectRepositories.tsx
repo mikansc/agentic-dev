@@ -322,7 +322,7 @@ export function ProjectRepositories({ project }: { project: Project }) {
           </Button>
         }
       />
-      <Stack $gap={2}>
+      <PlainList $gap={2}>
         {repositories.map((link) => (
           <InsetCard as="li" key={link.id} $gap={2} $padding={3}>
             <Row $justify="space-between" $align="flex-start" $gap={2}>
@@ -367,7 +367,7 @@ export function ProjectRepositories({ project }: { project: Project }) {
             </Row>
           </InsetCard>
         ))}
-      </Stack>
+      </PlainList>
       {editing && (
         <RepositoryFormModal
           project={project}
