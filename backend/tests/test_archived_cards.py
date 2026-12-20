@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import KanbanBoard, TaskCard
+from app.models import TaskCard, User
 from tests.conftest import default_board, login_as, make_epic, make_project, make_user, run_db, set_card
 
 API = "/api/v1"
@@ -73,6 +73,22 @@ def _seed_archived(
         return [card.id for card in cards]
 
     return run_db(work)
+
+
+def _filters(client: TestClient, project_id: str) -> dict[str, Any]:
+    response = client.get(f"{API}/projects/{project_id}/cards/archived/filters")
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def _set_user_name(user_id: uuid.UUID, name: str | None) -> None:
+    async def work(session: AsyncSession) -> None:
+        user = await session.get(User, user_id)
+        assert user is not None
+        user.name = name
+
+    run_db(work)
 
 
 def test_lists_only_archived_cards_of_the_project_across_boards_and_epics(client: TestClient) -> None:
@@ -391,3 +407,116 @@ def test_member_can_list_archived_cards(client: TestClient, login_as: Any) -> No
     response = member_client.get(f"{API}/projects/{project_id}/cards/archived")
     assert response.status_code == 200, response.text
     assert [item["id"] for item in response.json()["items"]] == [card["id"]]
+
+def test_filters_lists_only_epics_with_archived_cards_active_first_by_title(
+    client: TestClient,
+) -> None:
+    project_id = _project(client)
+    other_project_id = _project(client, name="Other")
+    at = datetime(2026, 1, 10, 12, tzinfo=UTC)
+    active_zebra = make_epic(client, project_id, title="Zebra")
+    active_alfa = make_epic(client, project_id, title="Alfa")
+    archived_bbb = make_epic(client, project_id, title="Bbb")
+    archived_aaa = make_epic(client, project_id, title="Aaa")
+    without_archived = make_epic(client, project_id, title="Sem arquivados")
+    other_epic = make_epic(client, other_project_id, title="Outro projeto")
+
+    for epic in (active_zebra, active_alfa, archived_bbb, archived_aaa):
+        card = _create(client, project_id, f"Card {epic['title']}", epic_id=epic["id"])
+        _archive(card["id"], at)
+    _create(client, project_id, "Ativo sem arquivar", epic_id=without_archived["id"])
+    other_card = _create(client, other_project_id, "Outro", epic_id=other_epic["id"])
+    _archive(other_card["id"], at)
+    _archive_epic(client, project_id, archived_bbb["id"])
+    _archive_epic(client, project_id, archived_aaa["id"])
+
+    epics = _filters(client, project_id)["epics"]
+    assert [epic["title"] for epic in epics] == ["Alfa", "Zebra", "Aaa", "Bbb"]
+    assert [epic["archived"] for epic in epics] == [False, False, True, True]
+    assert all(set(epic) == {"id", "title", "archived"} for epic in epics)
+    assert {epic["id"] for epic in epics} == {
+        active_zebra["id"],
+        active_alfa["id"],
+        archived_bbb["id"],
+        archived_aaa["id"],
+    }
+
+
+def test_filters_requesters_are_distinct_ordered_by_label_and_never_email(
+    client: TestClient,
+) -> None:
+    project_id = _project(client)
+    other_project_id = _project(client, name="Other")
+    at = datetime(2026, 1, 10, 12, tzinfo=UTC)
+    ana = make_user(github_login="ana-login", email="ana-secret@example.com")
+    bruno = make_user(github_login="aaa-login", email="bruno-secret@example.com")
+    _set_user_name(bruno.id, "Bruno")
+    carla = make_user(github_login="zzz-login", email="carla-secret@example.com")
+    _set_user_name(carla.id, "Carla")
+    zelia = make_user(github_login="aaa-first", email="zelia-secret@example.com")
+    _set_user_name(zelia.id, "Zélia")
+    active_only = make_user(github_login="ativo", email="ativo-secret@example.com")
+    other_user = make_user(github_login="outro", email="outro-secret@example.com")
+
+    for requester in (zelia, bruno, ana, carla, bruno):
+        card = _create(client, project_id, f"Card de {requester.id}")
+        _archive(card["id"], at, requested_by_id=requester.id)
+    active_card = _create(client, project_id, "Ativo")
+    set_card(active_card["id"], requested_by_id=active_only.id)
+    other_card = _create(client, other_project_id, "Outro projeto")
+    _archive(other_card["id"], at, requested_by_id=other_user.id)
+    unrequested = _create(client, project_id, "Sem solicitante")
+    _archive(unrequested["id"], at)
+
+    response = client.get(f"{API}/projects/{project_id}/cards/archived/filters")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["requesters"] == [
+        {"id": str(ana.id), "name": "ana-login"},
+        {"id": str(bruno.id), "name": "Bruno"},
+        {"id": str(carla.id), "name": "Carla"},
+        {"id": str(zelia.id), "name": "Zélia"},
+    ]
+    assert all(set(requester) == {"id", "name"} for requester in payload["requesters"])
+    assert "secret@example.com" not in response.text
+    assert payload["has_unrequested"] is True
+
+
+def test_filters_has_unrequested_considers_only_archived_cards(client: TestClient) -> None:
+    project_with = _project(client)
+    project_without = _project(client, name="Com solicitante")
+    requester = make_user(github_login="requester")
+    at = datetime(2026, 1, 10, 12, tzinfo=UTC)
+
+    unrequested = _create(client, project_with, "Sem solicitante")
+    _archive(unrequested["id"], at)
+    requested = _create(client, project_without, "Com solicitante")
+    _archive(requested["id"], at, requested_by_id=requester.id)
+    _create(client, project_without, "Ativo sem solicitante")
+
+    assert _filters(client, project_with)["has_unrequested"] is True
+    assert _filters(client, project_without)["has_unrequested"] is False
+
+
+def test_filters_are_empty_when_the_project_has_no_archived_cards(client: TestClient) -> None:
+    project_id = _project(client)
+    _create(client, project_id, "Ainda ativo")
+    assert _filters(client, project_id) == {"epics": [], "requesters": [], "has_unrequested": False}
+
+
+def test_filters_unknown_project_is_404(client: TestClient) -> None:
+    response = client.get(f"{API}/projects/{uuid.uuid4()}/cards/archived/filters")
+    assert response.status_code == 404, response.text
+
+
+def test_member_can_read_archived_card_filters(client: TestClient, login_as: Any) -> None:
+    project_id = _project(client)
+    at = datetime(2026, 1, 10, 12, tzinfo=UTC)
+    card = _create(client, project_id, "Finalizado")
+    _archive(card["id"], at)
+
+    member_client, _ = login_as(role="member")
+    response = member_client.get(f"{API}/projects/{project_id}/cards/archived/filters")
+    assert response.status_code == 200, response.text
+    assert response.json()["has_unrequested"] is True
+

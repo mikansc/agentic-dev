@@ -14,6 +14,7 @@ from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffs
 from app.schemas.task_card import (
     AgenticExecutionUpdate,
     AgentRunLogRead,
+    ArchivedCardFilters,
     ArchivedCardPage,
     CardMove,
     StepActionRequest,
@@ -120,6 +121,18 @@ async def list_archived_cards(
         offset=offset,
     )
     return await archived_card_service.list_archived_cards(session, project_id, filters)
+
+
+@router.get("/projects/{project_id}/cards/archived/filters", response_model=ArchivedCardFilters)
+async def list_archived_card_filters(
+    project_id: uuid.UUID, session: SessionDep
+) -> ArchivedCardFilters:
+    """Epics and requesters that have finalized cards in the project, plus `has_unrequested` (D4).
+
+    Computed over every archived card of the project, without cascading; any authenticated user can read.
+    """
+    await project_service.get_project(session, project_id)
+    return await archived_card_service.list_archived_filters(session, project_id)
 
 
 @router.get("/projects/{project_id}/cards/by-key/{key}", response_model=TaskCardRead)

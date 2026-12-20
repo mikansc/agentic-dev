@@ -6,11 +6,17 @@ from datetime import date, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import KanbanBoard, TaskCard
-from app.schemas.task_card import ArchivedCardPage, TaskCardRead
+from app.models import Epic, KanbanBoard, TaskCard, User
+from app.schemas.task_card import (
+    ArchivedCardFilters,
+    ArchivedCardPage,
+    ArchivedEpicOption,
+    RequestedByRead,
+    TaskCardRead,
+)
 from app.services import cards as card_service
 from app.services.errors import ValidationFailed
 from app.services.local_days import load_timezone, start_of_local_day
@@ -219,4 +225,65 @@ async def list_archived_cards(
         items=[TaskCardRead.model_validate(card) for card in page],
         total=total,
         next_offset=filters.offset + filters.limit if len(rows) > filters.limit else None,
+    )
+
+def _requester_label(user: User) -> str | None:
+    return user.name or user.github_login
+
+
+def _requester_sort_key(user: User) -> tuple[bool, str, str, str]:
+    label = _requester_label(user)
+    return (label is None, (label or "").casefold(), label or "", str(user.id))
+
+
+async def list_archived_filters(
+    session: AsyncSession, project_id: uuid.UUID
+) -> ArchivedCardFilters:
+    """Epics and requesters with finalized cards in the project, plus unrequested presence (D4).
+
+    Always computed over every archived card of the project, without cascading: a filter choice
+    stays available while the user narrows the listing.
+    """
+    archived = (TaskCard.project_id == project_id, TaskCard.is_archived.is_(True))
+    epic_rows = (
+        await session.execute(
+            select(Epic.id, Epic.title, Epic.archived_at)
+            .where(
+                Epic.project_id == project_id,
+                exists(select(TaskCard.id).where(TaskCard.epic_id == Epic.id, *archived)),
+            )
+            .order_by(
+                case((Epic.archived_at.is_not(None), 1), else_=0),
+                func.lower(Epic.title),
+                Epic.title,
+                Epic.id,
+            )
+        )
+    ).all()
+    users = (
+        await session.scalars(
+            select(User).where(
+                exists(
+                    select(TaskCard.id).where(TaskCard.requested_by_id == User.id, *archived)
+                )
+            )
+        )
+    ).all()
+    has_unrequested = (
+        await session.scalar(
+            select(TaskCard.id)
+            .where(*archived, TaskCard.requested_by_id.is_(None))
+            .limit(1)
+        )
+    ) is not None
+    return ArchivedCardFilters(
+        epics=[
+            ArchivedEpicOption(id=epic_id, title=title, archived=archived_at is not None)
+            for epic_id, title, archived_at in epic_rows
+        ],
+        requesters=[
+            RequestedByRead(id=user.id, name=_requester_label(user))
+            for user in sorted(users, key=_requester_sort_key)
+        ],
+        has_unrequested=has_unrequested,
     )
