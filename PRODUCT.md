@@ -59,7 +59,7 @@ Sucesso significa transformar trabalho de engenharia em um fluxo rastreável, se
 
 - **Documentação e contratos reais:** `README.md`, `runner/README.md`, `mcp-server/README.md`, `deploy/README.md`, `docs/releases/` e `.specify/memory/constitution.md`.
 - **Histórico de especificações e arquitetura:** 35 especificações de features e ADRs numeradas em `specs/001-core-platform/` a `specs/035-multi-cli-harnesses/`.
-- **Implementação web existente:** SPA funcional em `frontend/src/` com 18 páginas cobrindo autenticação GitHub, quadros Kanban, Discover/revisão de PRD, Épicos (Produto, Técnico e Tarefas), máquinas do Runner, Propriedades do projeto (Geral, Consumo, Agentes, Pipelines, Quadros) e Configurações da conta (Globais, Modelos, Tokens, Usuários/Auditoria).
+- **Implementação web existente:** SPA funcional em `frontend/src/` com 19 páginas cobrindo autenticação GitHub, quadros Kanban, Discover/revisão de PRD, Épicos (Produto, Técnico e Tarefas), Finalizados (cards arquivados do projeto em grade paginada, somente leitura), máquinas do Runner, Propriedades do projeto (Geral, Consumo, Agentes, Pipelines, Quadros) e Configurações da conta (Globais, Modelos, Tokens, Usuários/Auditoria).
 - **Ausências explícitas (não fabricar):** Não há logotipo/marca gráfica dedicada, ativos fotográficos ou ilustrações proprietárias, depoimentos de clientes, estudos de caso externos, benchmarks públicos de mercado ou tabelas de preços. Trabalhos futuros não devem inventar provas sociais, clientes ou métricas comerciais.
 
 ## Product Principles

@@ -4,7 +4,7 @@
 - **ID:** US043
 - **Épico / Domínio:** Quadros Kanban, Cards, Cadeias e Handoffs
 - **Prioridade:** P1
-- **Superfícies:** API REST (`GET /api/v1/projects/{project_id}/cards/archived`, `GET /api/v1/projects/{project_id}/cards/archived/filters`). Não há UI neste branch e as rotas não são expostas no MCP.
+- **Superfícies:** API REST (`GET /api/v1/projects/{project_id}/cards/archived`, `GET /api/v1/projects/{project_id}/cards/archived/filters`) e UI web na seção **Finalizados** (`/projects/<id>/finished`), que lista os cards arquivados do projeto em grade paginada somente leitura e abre o detalhe do card; a busca e os filtros da API não estão expostos na UI, e as rotas não são expostas no MCP (`frontend/src/routes/AppRoutes.tsx:66`, `frontend/src/pages/FinishedPage.tsx`, `frontend/src/components/finished/FinishedCard.tsx`, `frontend/src/components/terminal/LogViewer.tsx`).
 - **Casos de Uso Relacionados:** [UC041](../use-cases/UC041%20-%20Consultar%20Cards%20Finalizados%20com%20Filtros%20e%20Paginacao.md)
 
 ## 2. História de Usuário
@@ -74,5 +74,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** listagem paginada e filtrada no SQL com ordem determinística, busca por título/chave, período local com DST, filtros UUID/`none`, opções sem cascata e sem e-mail, acesso de membro, erros `404`/`422`, migração e modelo com o mesmo índice parcial.
-- **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/archived_cards.py`, `backend/app/schemas/task_card.py`, `backend/app/services/local_days.py`, `backend/app/services/cards.py`, `backend/app/models/task_card.py`, `backend/alembic/versions/0048_card_archived_index.py`, `backend/tests/test_archived_cards.py`, `backend/tests/test_migration_0048.py`.
+- **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/archived_cards.py`, `backend/app/schemas/task_card.py`, `backend/app/services/local_days.py`, `backend/app/services/cards.py`, `backend/app/models/task_card.py`, `backend/alembic/versions/0048_card_archived_index.py`, `backend/tests/test_archived_cards.py`, `backend/tests/test_migration_0048.py`, `frontend/src/routes/AppRoutes.tsx`, `frontend/src/pages/FinishedPage.tsx`, `frontend/src/components/finished/FinishedCard.tsx`, `frontend/src/components/terminal/LogViewer.tsx`.
 - **Specs e ADRs Associados:** `docs/adr/1f24db16-D2-endpoint-paginado-get-projects-project-i.md`, `docs/adr/1f24db16-D3-busca-por-titulo-sem-acento-e-por-chave.md`, `docs/adr/1f24db16-D4-opcoes-dos-filtros-em-endpoint-proprio-s.md`, `docs/adr/1f24db16-D5-periodo-em-dias-locais-from-to-tz-com-li.md`, `docs/adr/1f24db16-D6-indice-parcial-project-id-archived-at-id.md`.

@@ -208,6 +208,99 @@ describe('LogViewer', () => {
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['running', 'doing'],
+    ['waiting_clone', 'backlog'],
+    ['failed', 'doing'],
+    ['idle', 'backlog'],
+    ['success', 'production'],
+  ] as const)('offers no card action for an archived card that is %s (in %s)', async (status, column) => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const chain = vi.spyOn(api, 'getCardChain').mockResolvedValue({
+      card_id: 'card-1',
+      column,
+      column_name: column,
+      card_status: status,
+      current_job_id: null,
+      resume_step_index: null,
+      isolated_step_index: null,
+      steps: [
+        {
+          step_index: 0,
+          agent_id: 'agent-1',
+          agent: { name: 'Coder', model: null, skills: [], can_write: true },
+          agent_version: 1,
+          chain_previous: false,
+          latest_run: null,
+          status: 'failed',
+          can_restart: true,
+          can_stop: false,
+          can_run: false,
+          restart_blocked_reason: null,
+          run_blocked_reason: null,
+        },
+        {
+          step_index: 1,
+          agent_id: 'agent-2',
+          agent: { name: 'Runner', model: null, skills: [], can_write: false },
+          agent_version: 1,
+          chain_previous: false,
+          latest_run: null,
+          status: 'not_run',
+          can_restart: false,
+          can_stop: false,
+          can_run: true,
+          restart_blocked_reason: null,
+          run_blocked_reason: null,
+        },
+        {
+          step_index: 2,
+          agent_id: 'agent-3',
+          agent: { name: 'Stopper', model: null, skills: [], can_write: false },
+          agent_version: 1,
+          chain_previous: false,
+          latest_run: null,
+          status: 'running',
+          can_restart: false,
+          can_stop: true,
+          can_run: false,
+          restart_blocked_reason: null,
+          run_blocked_reason: null,
+        },
+      ],
+    });
+    withColumnAgents();
+    renderWithProviders(
+      <LogViewer
+        card={makeCard({ is_archived: true, status, column, agentic_execution: true, epic_id: 'e1' })}
+        onClose={() => {}}
+      />,
+      pipelineClient({ doing: columnAgents }),
+    );
+
+    expect(await screen.findByRole('list', { name: 'Agentes da coluna' })).toBeInTheDocument();
+    expect(chain).toHaveBeenCalledWith('card-1');
+    expect(screen.getByText('Arquivado')).toBeInTheDocument();
+    for (const action of [
+      /editar/i,
+      /excluir/i,
+      /mover para outro quadro/i,
+      /executar agentes/i,
+      /interromper/i,
+      /cancelar espera/i,
+      /tentar novamente/i,
+      /confirmar deploy e arquivar/i,
+      /executar agente/i,
+      /reiniciar agente/i,
+      /parar agente/i,
+    ]) {
+      expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole('combobox', { name: 'Tipo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeInTheDocument();
+  });
+
   it('shows the agentic execution checkbox for a non-archived card in any column (RF-19, D12)', () => {
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);

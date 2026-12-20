@@ -231,6 +231,22 @@ describe('applyServerEvent', () => {
     expect(logStore.get(taskLogKey('card-9'))).toEqual([{ stream: 'stdout', chunk: 'hi\n' }]);
   });
 
+  it('refreshes the finalized cards when a card is archived or deleted', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.archivedCards('p1'), { pages: [], pageParams: [] });
+    const stale = () => client.getQueryState(queryKeys.archivedCards('p1'))?.isInvalidated;
+
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ title: 'Ainda ativo' }) });
+    expect(stale()).toBe(false);
+
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ is_archived: true, archived_at: '2026-12-01T10:00:00Z' }) });
+    expect(stale()).toBe(true);
+
+    client.setQueryData(queryKeys.archivedCards('p1'), { pages: [], pageParams: [] });
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: 'e1' });
+    expect(stale()).toBe(true);
+  });
+
   it('refreshes the epic, the lists and the boards on EPIC_UPDATED and EPIC_DELETED', () => {
     const client = new QueryClient();
     for (const key of [queryKeys.epic('p1', 'e1'), queryKeys.epics('p1'), queryKeys.archivedEpics('p1'), queryKeys.board('p1', 'b1')]) {

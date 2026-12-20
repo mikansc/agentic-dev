@@ -207,7 +207,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       {card.description && <Markdown>{card.description}</Markdown>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}
       {card.last_error && <ErrorText>{card.last_error}</ErrorText>}
-      {!isEpic && <CardChain cardId={card.id} />}
+      {!isEpic && <CardChain cardId={card.id} readOnly={card.is_archived} />}
       <Tabs
         label="Detalhes do card"
         panelId="card-detail"
@@ -254,18 +254,18 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
             <Play size={14} /> Executar agentes
           </Button>
         )}
-        {card.status === 'running' && (
+        {!card.is_archived && card.status === 'running' && (
           <Button $variant="danger" onClick={() => action.mutate('cancel')} disabled={action.isPending}>
             <Square size={14} /> Interromper
           </Button>
         )}
-        {card.status === 'waiting_clone' && (
+        {!card.is_archived && card.status === 'waiting_clone' && (
           // Leaves the wait only: the clone goes on (RF-23).
           <Button $variant="danger" onClick={() => action.mutate('cancel')} disabled={action.isPending}>
             <Square size={14} /> Cancelar espera
           </Button>
         )}
-        {!isEpic && RETRYABLE.has(card.status) && (
+        {!card.is_archived && !isEpic && RETRYABLE.has(card.status) && (
           <Button onClick={() => action.mutate('retry')} disabled={action.isPending}>
             <RotateCcw size={14} /> Tentar novamente
           </Button>

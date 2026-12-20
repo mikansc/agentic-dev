@@ -7,6 +7,7 @@ import type {
   AgentRunLog,
   AppSettings,
   AppSettingsUpdate,
+  ArchivedCardPage,
   Board,
   BoardColumns,
   BoardPipeline,
@@ -377,6 +378,9 @@ export const api = {
       }),
     ),
   listEpicCards: (epicId: string) => data<TaskCard[]>(http.get(`/epics/${epicId}/cards`)),
+  /** Finalized cards of the project, across boards and epics, newest archive first (UC041). */
+  listArchivedCards: (projectId: string, params: { limit?: number; offset?: number } = {}) =>
+    data<ArchivedCardPage>(http.get(`/projects/${projectId}/cards/archived`, { params })),
   createProjectCard: (projectId: string, body: CardInput) =>
     data<TaskCard>(http.post(`/projects/${projectId}/cards`, body)),
   createEpicCard: (epicId: string, body: { title: string; description: string }) =>
