@@ -4,7 +4,7 @@
 - **ID:** UC041
 - **Domínio:** Quadros Kanban e Cards
 - **Objetivo:** Consultar os cards finalizados (`is_archived = true`) de um projeto em todos os seus quadros e épicos, com busca por título ou chave, período em dias locais, filtros por épico e solicitante, contagem total e paginação determinística, além de obter as opções de filtro calculadas apenas sobre os arquivados do projeto.
-- **Superfícies de Acesso:** API REST (`GET /api/v1/projects/{project_id}/cards/archived`, `GET /api/v1/projects/{project_id}/cards/archived/filters`). Não há UI neste branch e as rotas não são expostas no MCP.
+- **Superfícies de Acesso:** API REST (`GET /api/v1/projects/{project_id}/cards/archived`, `GET /api/v1/projects/{project_id}/cards/archived/filters`) e UI web na seção **Finalizados** (`/projects/<id>/finished`), que lista os cards arquivados do projeto em grade paginada somente leitura e abre o detalhe do card; a busca e os filtros da API não estão expostos na UI, e as rotas não são expostas no MCP (`frontend/src/routes/AppRoutes.tsx:66`, `frontend/src/pages/FinishedPage.tsx`, `frontend/src/components/finished/FinishedCard.tsx`, `frontend/src/components/terminal/LogViewer.tsx`).
 
 ## 2. Atores e Permissões
 - **Ator Principal:** Usuário autenticado (membro ou administrador) com acesso de leitura aos cards do projeto.
@@ -55,7 +55,7 @@
 - **RN08:** O índice parcial `ix_task_cards_project_archived` em `(project_id, archived_at, id) WHERE is_archived` atende listagem e ordenação sem passo extra de sort (`backend/app/models/task_card.py:35`, `backend/alembic/versions/0048_card_archived_index.py:26`, `backend/tests/test_migration_0048.py:20`).
 
 ## 9. Contratos e Referências Técnicas
-- **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/projects/{project_id}/cards/archived`, `GET /api/v1/projects/{project_id}/cards/archived/filters`. Sem tool MCP e sem UI neste branch.
+- **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/projects/{project_id}/cards/archived`, `GET /api/v1/projects/{project_id}/cards/archived/filters`. Sem tool MCP; a UI web (`/projects/<id>/finished`) usa apenas a listagem paginada, sem busca nem filtros.
 - **Modelos / Tabelas Principais:** `task_cards` (índice parcial `ix_task_cards_project_archived`), `kanban_boards`, `epics`, `users`. Respostas: `ArchivedCardPage`, `TaskCardRead`, `RequestedByRead`, `ArchivedCardFilters`, `ArchivedEpicOption`.
-- **Arquivos de Referência no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/archived_cards.py`, `backend/app/schemas/task_card.py`, `backend/app/services/local_days.py`, `backend/app/services/cards.py`, `backend/app/models/task_card.py`, `backend/alembic/versions/0048_card_archived_index.py`, `backend/tests/test_archived_cards.py`, `backend/tests/test_migration_0048.py`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/archived_cards.py`, `backend/app/schemas/task_card.py`, `backend/app/services/local_days.py`, `backend/app/services/cards.py`, `backend/app/models/task_card.py`, `backend/alembic/versions/0048_card_archived_index.py`, `backend/tests/test_archived_cards.py`, `backend/tests/test_migration_0048.py`, `frontend/src/routes/AppRoutes.tsx`, `frontend/src/pages/FinishedPage.tsx`, `frontend/src/components/finished/FinishedCard.tsx`, `frontend/src/components/terminal/LogViewer.tsx`.
 - **Specs e ADRs Relacionados:** `docs/adr/1f24db16-D2-endpoint-paginado-get-projects-project-i.md`, `docs/adr/1f24db16-D3-busca-por-titulo-sem-acento-e-por-chave.md`, `docs/adr/1f24db16-D4-opcoes-dos-filtros-em-endpoint-proprio-s.md`, `docs/adr/1f24db16-D5-periodo-em-dias-locais-from-to-tz-com-li.md`, `docs/adr/1f24db16-D6-indice-parcial-project-id-archived-at-id.md`.
