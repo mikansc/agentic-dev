@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { wsUrl } from '../services/api';
 import type {
   AgentRun,
+  ArchivedCardQuery,
   CloneConfirmation,
   CloneRequestStateEvent,
   Epic,
@@ -42,8 +43,13 @@ export const queryKeys = {
   pipeline: (id: string) => ['pipeline', id] as const,
   /** Cards of one board of the project, optionally of one epic only (features 026 and 029). */
   board: (projectId: string, boardId: string, epicId?: string) => ['board', projectId, boardId, epicId ?? 'all'] as const,
-  /** Finalized cards of the project, across boards and epics (UC041). */
-  archivedCards: (projectId: string) => ['archivedCards', projectId] as const,
+  /** Finalized cards of the project, across boards and epics (UC041); filters narrow the key. */
+  archivedCards: (projectId: string, filters?: ArchivedCardQuery) =>
+    filters === undefined
+      ? (['archivedCards', projectId] as const)
+      : (['archivedCards', projectId, filters] as const),
+  /** Options of the finalized-cards filters (epics, requesters, `has_unrequested`) (D4). */
+  archivedCardFilters: (projectId: string) => ['archivedCardFilters', projectId] as const,
   boards: (projectId: string) => ['boards', projectId] as const,
   boardColumns: (boardId: string) => ['boardColumns', boardId] as const,
   boardPipeline: (boardId: string) => ['boardPipeline', boardId] as const,

@@ -152,6 +152,56 @@ describe('listArchivedCards', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ limit: '30', offset: '30' });
     expect(response).toEqual(page);
   });
+
+  it('forwards the search, local period, epic and requester filters as query params', async () => {
+    let requested = '';
+    const page = { items: [], total: 0, next_offset: null };
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requested = http.getUri(config);
+      return { data: page, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.listArchivedCards('p1', {
+      q: 'login',
+      from: '2026-12-01',
+      to: '2026-12-15',
+      tz: 'America/Sao_Paulo',
+      epic_id: 'e1',
+      requested_by_id: 'none',
+      limit: 30,
+      offset: 30,
+    });
+    const url = new URL(requested, 'http://localhost');
+    expect(url.pathname).toMatch(/\/projects\/p1\/cards\/archived$/);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      q: 'login',
+      from: '2026-12-01',
+      to: '2026-12-15',
+      tz: 'America/Sao_Paulo',
+      epic_id: 'e1',
+      requested_by_id: 'none',
+      limit: '30',
+      offset: '30',
+    });
+  });
+});
+
+describe('getArchivedCardFilters', () => {
+  it('requests the filter options of the project', async () => {
+    let requested = '';
+    const options = {
+      epics: [{ id: 'e1', title: 'Autenticação', archived: false }],
+      requesters: [{ id: 'u1', name: 'Ana' }],
+      has_unrequested: true,
+    };
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requested = http.getUri(config);
+      return { data: options, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    const response = await api.getArchivedCardFilters('p1');
+    const url = new URL(requested, 'http://localhost');
+    expect(url.pathname).toMatch(/\/projects\/p1\/cards\/archived\/filters$/);
+    expect(response).toEqual(options);
+  });
 });
 
 describe('moveCard', () => {

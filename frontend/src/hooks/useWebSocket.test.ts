@@ -247,6 +247,16 @@ describe('applyServerEvent', () => {
     expect(stale()).toBe(true);
   });
 
+  it('invalidates the filtered variants of the finalized cards through the base key', () => {
+    const client = new QueryClient();
+    const filtered = queryKeys.archivedCards('p1', { q: 'login' });
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    const stale = () => client.getQueryState(filtered)?.isInvalidated;
+
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: null });
+    expect(stale()).toBe(true);
+  });
+
   it('refreshes the epic, the lists and the boards on EPIC_UPDATED and EPIC_DELETED', () => {
     const client = new QueryClient();
     for (const key of [queryKeys.epic('p1', 'e1'), queryKeys.epics('p1'), queryKeys.archivedEpics('p1'), queryKeys.board('p1', 'b1')]) {
