@@ -5,7 +5,7 @@ Calls without a cost are measured in tokens only: their cost is never estimated.
 """
 
 import uuid
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -17,6 +17,7 @@ from app.schemas.usage import AgentCallGroupList, AgentCallGroupRead, CandidateS
 from app.services import candidate_signals as limits
 from app.services import triage as triage_service
 from app.services.errors import ValidationFailed
+from app.services.local_days import load_timezone, local_day_range
 from app.services.usage import parse_query
 
 GroupKey = tuple[str | None, str | None, uuid.UUID | None, str | None]
@@ -31,15 +32,17 @@ GROUP_COLUMNS = (UsageRecord.stage_kind, UsageRecord.stage_key, UsageRecord.agen
 def _period(date_from: date | None, date_to: date | None, tz_name: str) -> list[ColumnElement[bool]]:
     """The conditions of the optional period: whole local days, like the call list."""
     if date_from is None and date_to is None:
-        parse_query(date.min, date.min, tz_name, None)  # only validates the time zone
+        if load_timezone(tz_name) is None:
+            raise ValidationFailed(
+                "Invalid usage query", errors=[{"loc": ["query", "tz"], "msg": "Unknown time zone"}]
+            )
         return []
     if date_from is None or date_to is None:
         raise ValidationFailed(
             "Invalid usage query", errors=[{"loc": ["query", "from" if date_from is None else "to"], "msg": "`from` and `to` go together"}]
         )
     tz, _, _ = parse_query(date_from, date_to, tz_name, None)
-    start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
-    end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
+    start, end = local_day_range(date_from, date_to, tz)
     return [UsageRecord.occurred_at >= start, UsageRecord.occurred_at < end]
 
 
