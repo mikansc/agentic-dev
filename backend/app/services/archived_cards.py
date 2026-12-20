@@ -3,7 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select
@@ -24,8 +24,10 @@ from app.services.local_days import load_timezone, start_of_local_day
 NONE_FILTER = "none"
 FilterValue = uuid.UUID | Literal["none"]
 
-# Explicit accent folding shared by SQL and Python: SQLite has no `unaccent`, and `lower()` only
-# folds ASCII. Every character maps to its lowercase ASCII counterpart (D3).
+# Explicit accent and ASCII case folding shared by SQL and Python: SQLite has no `unaccent`, its
+# `lower()` folds only ASCII, and Python's `str.lower()` folds Unicode, so neither side relies on
+# `lower()`. Every mapped character becomes its lowercase ASCII counterpart; characters outside the
+# map only match exactly (D3).
 _ACCENT_MAP: dict[str, str] = {
     "á": "a",
     "à": "a",
@@ -82,19 +84,23 @@ _ACCENT_MAP: dict[str, str] = {
     "ñ": "n",
     "Ñ": "n",
 }
-_SEARCH_TABLE = str.maketrans(_ACCENT_MAP)
+_ASCII_CASE_MAP: dict[str, str] = {
+    chr(code): chr(code + 32) for code in range(ord("A"), ord("Z") + 1)
+}
+_FOLD_MAP: dict[str, str] = {**_ACCENT_MAP, **_ASCII_CASE_MAP}
+_SEARCH_TABLE = str.maketrans(_FOLD_MAP)
 
 
 def normalize_search_text(text: str) -> str:
     """Case and accent folded text, matching what the SQL expression computes."""
-    return text.translate(_SEARCH_TABLE).lower()
+    return text.translate(_SEARCH_TABLE)
 
 
 def _folded_title() -> ColumnElement[str]:
     expression: Any = TaskCard.title
-    for accented, plain in _ACCENT_MAP.items():
-        expression = func.replace(expression, accented, plain)
-    return func.lower(expression)
+    for source, target in _FOLD_MAP.items():
+        expression = func.replace(expression, source, target)
+    return cast(ColumnElement[str], expression)
 
 
 @dataclass(frozen=True)
@@ -147,6 +153,21 @@ def parse_archived_filters(
         errors.append({"loc": ["query", "tz"], "msg": "`tz` is required with `from` or `to`"})
     if date_from is not None and date_to is not None and date_from > date_to:
         errors.append({"loc": ["query", "from"], "msg": "`from` must not be after `to`"})
+    if tz is not None:
+        if date_from is not None:
+            try:
+                start_of_local_day(date_from, tz)
+            except OverflowError:
+                errors.append(
+                    {"loc": ["query", "from"], "msg": "`from` is outside the supported date range"}
+                )
+        if date_to is not None:
+            try:
+                start_of_local_day(date_to + timedelta(days=1), tz)
+            except OverflowError:
+                errors.append(
+                    {"loc": ["query", "to"], "msg": "`to` is outside the supported date range"}
+                )
     if errors:
         raise ValidationFailed("Invalid archived cards query", errors=errors)
     term = q.strip() if q is not None else ""

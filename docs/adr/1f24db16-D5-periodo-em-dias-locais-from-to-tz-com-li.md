@@ -7,7 +7,7 @@ O RF-09 pede “De” e “Até” inclusivos, pelo dia local do usuário, sobre
 - `from` e `to`, no formato `YYYY-MM-DD`, ambos opcionais.
 - `tz`, fuso IANA, obrigatório com qualquer data.
 - O backend converte o intervalo para UTC com `ZoneInfo`: de `from` às 00:00 até o dia seguinte a `to` às 00:00, fim exclusivo. A conversão de `services/usage.py` vira uma função comum.
-- `from` depois de `to`, ou fuso desconhecido: 422.
+- `from` depois de `to`, fuso desconhecido ou data fora do intervalo convertível para UTC: 422.
 
 ## Consequências
 - Limites inclusivos e horário de verão corretos, com o mesmo contrato do consumo.

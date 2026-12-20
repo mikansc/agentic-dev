@@ -220,6 +220,20 @@ def test_q_matches_title_ignoring_case_and_accents(
     assert page["total"] == len(expected_titles)
 
 
+def test_q_matches_letters_outside_the_fold_map_only_exactly(client: TestClient) -> None:
+    project_id = _project(client)
+    at = datetime(2026, 1, 10, 12, tzinfo=UTC)
+    for title in ("Ømega", "Omega"):
+        _archive(_create(client, project_id, title)["id"], at)
+
+    exact = _list(client, project_id, q="Ømega")
+    assert [item["title"] for item in exact["items"]] == ["Ømega"]
+
+    # `ø` is outside the explicit map on both SQL and Python, so case does not fold either side.
+    lowered = _list(client, project_id, q="ømega")
+    assert lowered["items"] == []
+
+
 def test_q_matches_exact_card_key_ignoring_case(client: TestClient) -> None:
     project_id = _project(client)
     at = datetime(2026, 1, 10, 12, tzinfo=UTC)
@@ -319,6 +333,19 @@ def test_invalid_period_or_timezone_is_422(client: TestClient, params: dict[str,
     assert response.status_code == 422, response.text
 
 
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"to": "9999-12-31", "tz": "UTC"},
+        {"from": "0001-01-01", "tz": "Asia/Tokyo"},
+    ],
+)
+def test_out_of_range_dates_are_422(client: TestClient, params: dict[str, str]) -> None:
+    project_id = _project(client)
+    response = client.get(f"{API}/projects/{project_id}/cards/archived", params=params)
+    assert response.status_code == 422, response.text
+
+
 def test_epic_and_requester_filters_accept_uuid_and_none(client: TestClient) -> None:
     project_id = _project(client)
     epic_one = make_epic(client, project_id, title="Um")
@@ -333,16 +360,19 @@ def test_epic_and_requester_filters_accept_uuid_and_none(client: TestClient) -> 
     _archive(one["id"], at, requested_by_id=first_user.id)
     two = _create(client, project_id, "Do dois", epic_id=epic_two["id"])
     _archive(two["id"], at, requested_by_id=second_user.id)
+    without_requester = _create(client, project_id, "Sem solicitante")
+    _archive(without_requester["id"], at)
 
     by_epic = _list(client, project_id, epic_id=epic_one["id"])
     assert [item["id"] for item in by_epic["items"]] == [one["id"]]
     no_epic = _list(client, project_id, epic_id="none")
-    assert {item["id"] for item in no_epic["items"]} == {standalone["id"]}
+    assert {item["id"] for item in no_epic["items"]} == {standalone["id"], without_requester["id"]}
 
     by_requester = _list(client, project_id, requested_by_id=first_user.id)
     assert {item["id"] for item in by_requester["items"]} == {standalone["id"], one["id"]}
     unrequested = _list(client, project_id, requested_by_id="none")
-    assert unrequested["total"] == 0
+    assert [item["id"] for item in unrequested["items"]] == [without_requester["id"]]
+    assert unrequested["total"] == 1
 
 
 def test_well_formed_nonexistent_uuid_filters_return_an_empty_page(client: TestClient) -> None:

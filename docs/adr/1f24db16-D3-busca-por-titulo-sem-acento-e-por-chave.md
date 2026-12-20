@@ -4,7 +4,7 @@
 O RF-08 pede busca por título e por chave, ignorando maiúsculas e acentos. A produção roda em Postgres (Neon) e a suíte padrão em SQLite. No SQLite, `lower()` só trata ASCII e não existe `unaccent`. O projeto não usa nenhuma extensão do Postgres.
 
 ## Decisão
-- Remover os acentos com um mapa único de letras latinas acentuadas, aplicado ao termo em Python e à coluna `title` no SQL (`lower()` sobre `replace()` aninhados gerados do mapa).
+- Remover os acentos e dobrar maiúsculas ASCII com um mapa único (letras latinas acentuadas e A–Z), aplicado ao termo em Python e à coluna `title` no SQL (`replace()` aninhados gerados do mapa, sem `lower()`).
 - Casar o título com `contains(..., autoescape=True)`.
 - Casar a chave só por igualdade de prefixo e número, quando o termo inteiro tem forma de chave. A regex `CARD_KEY` passa a ser compartilhada com `get_card_by_key`.
 

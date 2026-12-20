@@ -26,51 +26,51 @@
 ### CA02 - Buscar por título sem caixa/acento ou por chave exata
 - **Dado** cards arquivados com títulos acentuados e chaves legíveis,
 - **Quando** o usuário envia `q` com título em outra caixa/acentuação, com a chave exata em minúsculas, ou com `%`/`_`,
-- **Então** o título casa ignorando caixa e acentos pelo mapa explícito, a chave exata casa ignorando caixa, `%` e `_` são literais, e `q` vazio ou só com espaços não filtra (`backend/app/services/archived_cards.py:165`, `backend/tests/test_archived_cards.py:210`, `backend/tests/test_archived_cards.py:223`, `backend/tests/test_archived_cards.py:236`, `backend/tests/test_archived_cards.py:250`).
+- **Então** o título casa ignorando caixa ASCII e acentos pelo mapa explícito (sem `lower()`, e letras fora do mapa só casam exatamente), a chave exata casa ignorando caixa, `%` e `_` são literais, e `q` vazio ou só com espaços não filtra (`backend/app/services/archived_cards.py:186`, `backend/tests/test_archived_cards.py:210`, `backend/tests/test_archived_cards.py:223`, `backend/tests/test_archived_cards.py:237`, `backend/tests/test_archived_cards.py:250`, `backend/tests/test_archived_cards.py:264`).
 
 ### CA03 - Filtrar período em dias locais inclusivos
 - **Dado** cards arquivados em instantes UTC próximos à virada do dia local,
 - **Quando** o usuário envia `from` e/ou `to` com `tz` IANA (inclusive em dia de transição de horário de verão),
-- **Então** o filtro inclui o dia local inteiro em `[início de from, início do dia seguinte a to)`, aceita apenas `from` ou apenas `to`, e rejeita `422` para data/fuso inválido, `tz` ausente com data e `from > to` (`backend/app/services/archived_cards.py:126`, `backend/app/services/local_days.py:15`, `backend/tests/test_archived_cards.py:259`, `backend/tests/test_archived_cards.py:288`, `backend/tests/test_archived_cards.py:316`).
+- **Então** o filtro inclui o dia local inteiro em `[início de from, início do dia seguinte a to)`, aceita apenas `from` ou apenas `to`, e rejeita `422` para data/fuso inválido, `tz` ausente com data, `from > to` e datas fora do intervalo convertível para UTC (`backend/app/services/archived_cards.py:132`, `backend/app/services/archived_cards.py:156`, `backend/app/services/local_days.py:15`, `backend/tests/test_archived_cards.py:273`, `backend/tests/test_archived_cards.py:302`, `backend/tests/test_archived_cards.py:330`, `backend/tests/test_archived_cards.py:343`).
 
 ### CA04 - Filtrar por épico e solicitante, inclusive `none`
 - **Dado** cards arquivados com e sem épico e com e sem solicitante,
 - **Quando** o usuário envia `epic_id` e/ou `requested_by_id` com UUID ou `none`, isolados ou combinados com os demais filtros,
-- **Então** os filtros são combinados em AND no SQL, `none` seleciona `IS NULL`, UUID bem formado inexistente devolve página vazia `200`, e valor malformado devolve `422` (`backend/app/services/archived_cards.py:112`, `backend/app/services/archived_cards.py:180`, `backend/tests/test_archived_cards.py:322`, `backend/tests/test_archived_cards.py:348`, `backend/tests/test_archived_cards.py:359`, `backend/tests/test_archived_cards.py:365`).
+- **Então** os filtros são combinados em AND no SQL, `none` seleciona `IS NULL`, UUID bem formado inexistente devolve página vazia `200`, e valor malformado devolve `422` (`backend/app/services/archived_cards.py:118`, `backend/app/services/archived_cards.py:201`, `backend/tests/test_archived_cards.py:349`, `backend/tests/test_archived_cards.py:378`, `backend/tests/test_archived_cards.py:389`, `backend/tests/test_archived_cards.py:395`).
 
 ### CA05 - Paginar com total e ordem determinística
 - **Dado** mais de 30 cards arquivados, inclusive com `archived_at` empatado,
 - **Quando** o usuário percorre as páginas com `limit` (1–100, padrão 30) e `offset` (≥ 0),
-- **Então** `total` reflete os filtros, a ordem é `archived_at DESC, id DESC`, `next_offset` aponta para a próxima página ou é `null` no fim, e não há lacunas nem duplicatas entre páginas (`backend/app/api/v1/cards.py:103`, `backend/app/services/archived_cards.py:206`, `backend/tests/test_archived_cards.py:142`, `backend/tests/test_archived_cards.py:168`, `backend/tests/test_archived_cards.py:195`).
+- **Então** `total` reflete os filtros, a ordem é `archived_at DESC, id DESC`, `next_offset` aponta para a próxima página ou é `null` no fim, e não há lacunas nem duplicatas entre páginas (`backend/app/api/v1/cards.py:103`, `backend/app/services/archived_cards.py:227`, `backend/tests/test_archived_cards.py:142`, `backend/tests/test_archived_cards.py:168`, `backend/tests/test_archived_cards.py:195`).
 
 ### CA06 - Obter opções dos filtros sem cascata e sem e-mail
 - **Dado** um projeto com arquivados em épicos ativos e arquivados, solicitantes distintos (com `name` ou apenas `github_login`) e cards sem solicitante,
 - **Quando** o usuário chama `GET /api/v1/projects/{project_id}/cards/archived/filters`,
-- **Então** recebe apenas épicos com card arquivado (ativos antes dos arquivados, ordenados por título), solicitantes distintos ordenados pelo rótulo `name` ou `github_login` sem nunca expor `email`, e `has_unrequested` conforme existência de arquivado sem solicitante; as opções não variam com filtros da listagem (`backend/app/services/archived_cards.py:239`, `backend/tests/test_archived_cards.py:411`, `backend/tests/test_archived_cards.py:445`, `backend/tests/test_archived_cards.py:485`, `backend/tests/test_archived_cards.py:501`).
+- **Então** recebe apenas épicos com card arquivado (ativos antes dos arquivados, ordenados por título), solicitantes distintos ordenados pelo rótulo `name` ou `github_login` sem nunca expor `email`, e `has_unrequested` conforme existência de arquivado sem solicitante; as opções não variam com filtros da listagem (`backend/app/services/archived_cards.py:260`, `backend/tests/test_archived_cards.py:441`, `backend/tests/test_archived_cards.py:475`, `backend/tests/test_archived_cards.py:515`, `backend/tests/test_archived_cards.py:531`).
 
 ### CA07 - Acesso e erros de projeto/parâmetros
 - **Dado** um projeto existente ou inexistente e um usuário membro sem `users.manage`,
 - **Quando** o membro chama a listagem ou as opções, ou qualquer usuário informa projeto inexistente/query inválida,
-- **Então** o membro recebe `200` nas duas rotas, projeto inexistente responde `404 not_found`, e parâmetros inválidos respondem `422` (`backend/app/api/v1/cards.py:93`, `backend/app/api/v1/cards.py:126`, `backend/tests/test_archived_cards.py:395`, `backend/tests/test_archived_cards.py:400`, `backend/tests/test_archived_cards.py:507`, `backend/tests/test_archived_cards.py:512`).
+- **Então** o membro recebe `200` nas duas rotas, projeto inexistente responde `404 not_found`, e parâmetros inválidos respondem `422` (`backend/app/api/v1/cards.py:93`, `backend/app/api/v1/cards.py:126`, `backend/tests/test_archived_cards.py:425`, `backend/tests/test_archived_cards.py:430`, `backend/tests/test_archived_cards.py:537`, `backend/tests/test_archived_cards.py:542`).
 
 ## 5. Regras e Restrições de Negócio
-- **RN01:** A listagem sempre parte de `project_id` + `is_archived = true`, sem o filtro de épico ativo do Kanban; inclui avulsos e cards de épicos ativos e arquivados (`backend/app/services/archived_cards.py:180`, `backend/tests/test_archived_cards.py:94`).
-- **RN02:** Filtros, `count` e paginação rodam no SQL; cada página faz duas consultas (`count` e itens com `limit + 1`) e ordena por `archived_at DESC, id DESC` (`backend/app/services/archived_cards.py:206`).
-- **RN03:** `limit` é 1–100 (padrão 30), `offset` ≥ 0, e `next_offset = offset + limit` somente quando há linha extra (`backend/app/api/v1/cards.py:103`, `backend/app/services/archived_cards.py:227`).
-- **RN04:** O mapa de acentos é explícito e compartilhado entre SQL e Python; `%` e `_` são literais e `q` em branco não filtra (`backend/app/services/archived_cards.py:29`, `backend/app/services/archived_cards.py:165`).
-- **RN05:** `from`/`to` são dias locais inclusivos no fuso `tz` (obrigatório com data) convertidos para UTC; `from > to` é `422` (`backend/app/services/archived_cards.py:142`, `backend/app/services/local_days.py:15`).
-- **RN06:** `epic_id` e `requested_by_id` aceitam UUID ou o literal `none` (`IS NULL`); UUID inexistente bem formado devolve página vazia (`backend/app/services/archived_cards.py:112`, `backend/app/services/archived_cards.py:185`).
-- **RN07:** As opções são sempre calculadas sobre todos os arquivados do projeto, sem cascata; `requesters` usa `name` ou `github_login` e nunca `email` (`backend/app/services/archived_cards.py:239`, `backend/tests/test_archived_cards.py:445`).
-- **RN08:** O acesso acompanha as leituras de cards: qualquer usuário autenticado, sem `require(...)`/`users.manage` (`backend/app/api/v1/cards.py:93`, `backend/app/api/v1/cards.py:126`, `backend/tests/test_archived_cards.py:400`, `backend/tests/test_archived_cards.py:512`).
+- **RN01:** A listagem sempre parte de `project_id` + `is_archived = true`, sem o filtro de épico ativo do Kanban; inclui avulsos e cards de épicos ativos e arquivados (`backend/app/services/archived_cards.py:201`, `backend/tests/test_archived_cards.py:94`).
+- **RN02:** Filtros, `count` e paginação rodam no SQL; cada página faz duas consultas (`count` e itens com `limit + 1`) e ordena por `archived_at DESC, id DESC` (`backend/app/services/archived_cards.py:227`).
+- **RN03:** `limit` é 1–100 (padrão 30), `offset` ≥ 0, e `next_offset = offset + limit` somente quando há linha extra (`backend/app/api/v1/cards.py:103`, `backend/app/services/archived_cards.py:248`).
+- **RN04:** O mapa de acentos e caixa ASCII é explícito e compartilhado entre SQL e Python, sem `lower()`; `%` e `_` são literais e `q` em branco não filtra (`backend/app/services/archived_cards.py:31`, `backend/app/services/archived_cards.py:186`, `backend/tests/test_archived_cards.py:223`).
+- **RN05:** `from`/`to` são dias locais inclusivos no fuso `tz` (obrigatório com data) convertidos para UTC; `from > to` e datas fora do intervalo convertível são `422` (`backend/app/services/archived_cards.py:148`, `backend/app/services/archived_cards.py:156`, `backend/app/services/local_days.py:15`, `backend/tests/test_archived_cards.py:343`).
+- **RN06:** `epic_id` e `requested_by_id` aceitam UUID ou o literal `none` (`IS NULL`); UUID inexistente bem formado devolve página vazia (`backend/app/services/archived_cards.py:118`, `backend/app/services/archived_cards.py:206`).
+- **RN07:** As opções são sempre calculadas sobre todos os arquivados do projeto, sem cascata; `requesters` usa `name` ou `github_login` e nunca `email` (`backend/app/services/archived_cards.py:260`, `backend/tests/test_archived_cards.py:475`).
+- **RN08:** O acesso acompanha as leituras de cards: qualquer usuário autenticado, sem `require(...)`/`users.manage` (`backend/app/api/v1/cards.py:93`, `backend/app/api/v1/cards.py:126`, `backend/tests/test_archived_cards.py:430`, `backend/tests/test_archived_cards.py:542`).
 - **RN09:** O índice parcial `ix_task_cards_project_archived` em `(project_id, archived_at, id) WHERE is_archived` atende a listagem e a ordem sem sort adicional (`backend/app/models/task_card.py:35`, `backend/alembic/versions/0048_card_archived_index.py:26`, `backend/tests/test_migration_0048.py:20`).
 
 ## 6. Cenários de Borda e Segurança
-- **CB01 - Projeto inexistente:** ambas as rotas respondem `404 not_found` (`backend/app/services/projects.py:27`, `backend/tests/test_archived_cards.py:395`, `backend/tests/test_archived_cards.py:507`).
-- **CB02 - UUID inexistente bem formado:** `epic_id` ou `requested_by_id` válidos sem correspondência retornam `200` com página vazia, distinguindo-se de UUID malformado (`422`) (`backend/tests/test_archived_cards.py:348`, `backend/tests/test_archived_cards.py:359`).
+- **CB01 - Projeto inexistente:** ambas as rotas respondem `404 not_found` (`backend/app/services/projects.py:27`, `backend/tests/test_archived_cards.py:425`, `backend/tests/test_archived_cards.py:537`).
+- **CB02 - UUID inexistente bem formado:** `epic_id` ou `requested_by_id` válidos sem correspondência retornam `200` com página vazia, distinguindo-se de UUID malformado (`422`) (`backend/tests/test_archived_cards.py:378`, `backend/tests/test_archived_cards.py:389`).
 - **CB03 - Sem sessão:** requisição sem credencial válida recebe `401 unauthenticated` do `AuthMiddleware` (`backend/app/core/auth.py:50`).
-- **CB04 - Wildcards e acentos:** `%` e `_` em `q` são literais, e a busca casa acentos e caixa nos dois sentidos (`backend/tests/test_archived_cards.py:210`, `backend/tests/test_archived_cards.py:236`).
-- **CB05 - Virada de dia e horário de verão:** os limites UTC do dia local respeitam o fuso e dias de 23/25 horas (`backend/tests/test_archived_cards.py:259`, `backend/tests/test_archived_cards.py:288`).
-- **CB06 - Privacidade dos solicitantes:** `requested_by` e as opções expõem apenas `id` e `name` (nome ou login GitHub), nunca `email` (`backend/tests/test_archived_cards.py:94`, `backend/tests/test_archived_cards.py:445`).
+- **CB04 - Wildcards e acentos:** `%` e `_` em `q` são literais, e a busca casa acentos e caixa nos dois sentidos (`backend/tests/test_archived_cards.py:210`, `backend/tests/test_archived_cards.py:250`).
+- **CB05 - Virada de dia e horário de verão:** os limites UTC do dia local respeitam o fuso e dias de 23/25 horas (`backend/tests/test_archived_cards.py:273`, `backend/tests/test_archived_cards.py:302`).
+- **CB06 - Privacidade dos solicitantes:** `requested_by` e as opções expõem apenas `id` e `name` (nome ou login GitHub), nunca `email` (`backend/tests/test_archived_cards.py:94`, `backend/tests/test_archived_cards.py:475`).
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** listagem paginada e filtrada no SQL com ordem determinística, busca por título/chave, período local com DST, filtros UUID/`none`, opções sem cascata e sem e-mail, acesso de membro, erros `404`/`422`, migração e modelo com o mesmo índice parcial.
