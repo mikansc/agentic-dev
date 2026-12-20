@@ -163,7 +163,11 @@ describe('FinishedPage', () => {
       { job_id: 'j', column: 'doing', seq: 1, stream: 'stdout', chunk: 'linha do log final\n', created_at: '' },
     ]);
     vi.spyOn(api, 'getCardHandoffs').mockResolvedValue({
-      producers: [{ key: 'doing', name: 'Doing' }],
+      // "review" has no handoff yet, so Criar handoff would be offered if the card were editable.
+      producers: [
+        { key: 'doing', name: 'Doing' },
+        { key: 'review', name: 'Review' },
+      ],
       columns: [
         {
           column_key: 'doing',
@@ -216,6 +220,8 @@ describe('FinishedPage', () => {
     expect(await within(dialog).findByText('linha do log final')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('tab', { name: 'Handoff' }));
     expect(await within(dialog).findByText('Handoff final')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: /criar handoff/i })).not.toBeInTheDocument();
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
