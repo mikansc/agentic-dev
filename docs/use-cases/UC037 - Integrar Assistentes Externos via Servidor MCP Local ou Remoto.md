@@ -21,7 +21,7 @@
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
-  - Operação executada entre as **67 tools** disponíveis (Leitura, Quadros, Discover, Épicos, Kanban, Notas, Configuração e Templates), com listas paginadas (`items`, `total`, `offset`, `limit`, `next_offset`), textos longos truncados com segurança em `20.000` caracteres (`truncated: true`, `truncated_note`) e sanitização garantindo ausência de campos de token/hash.
+  - Operação executada entre as **71 tools** disponíveis (Leitura, Quadros, Discover, Épicos, Kanban, Notas, Configuração e Templates), com listas paginadas (`items`, `total`, `offset`, `limit`, `next_offset`), textos longos truncados com segurança em `20.000` caracteres (`truncated: true`, `truncated_note`) e sanitização garantindo ausência de campos de token/hash.
 - **Em caso de falha:**
   - Erros HTTP são traduzidos para `ToolError` semântico no formato `<categoria>: <mensagem>` (`nao_encontrado`, `validacao`, `conflito`, `sem_permissao`, `nao_autenticado`, `indisponivel`).
 
@@ -55,7 +55,7 @@
 | `indisponivel` (`5xx` / rede) | Backend inacessível (modo stdio) ou falha no GitHub | Informa indisponibilidade temporária. |
 
 ## 8. Regras de Negócio
-- **RN01:** Todas as 67 operações do servidor MCP reutilizam exatamente as mesmas regras de negócio da API REST `/api/v1`, sem acesso direto ao banco de dados.
+- **RN01:** Todas as 71 operações do servidor MCP reutilizam exatamente as mesmas regras de negócio da API REST `/api/v1`, sem acesso direto ao banco de dados.
 - **RN02:** O transporte HTTP `/mcp` aceita exclusivamente requisições `POST` stateless com resposta JSON (`GET /mcp` não abre stream SSE permanente).
 - **RN03:** Listagens são paginadas e campos textuais longos são limitados a `20.000` caracteres por resposta para preservar o contexto do assistente.
 - **RN04:** Operações irreversíveis expostas no MCP (`archive_epic`, `delete_agent`, `delete_card`, `discard_idea`) exigem `confirm=true`.
@@ -64,7 +64,7 @@
 - **RN07:** `create_project_from_template` aceita o template por nome ou UUID (`template_id`), nunca ambos; omitido, usa o template embutido `"em branco"`, e o resultado inclui `runner_setup` com instruções para gerar o token de runner na interface.
 
 ## 9. Contratos e Referências Técnicas
-- **Endpoints / Tools / Comandos / Mensagens WS:** `POST /mcp`, comando `agentic-mcp`, 67 tools em `read.py` (17), `boards.py` (1), `discover.py` (9), `epics.py` (10), `kanban.py` (14), `config.py` (8), `notes.py` (6), `templates.py` (2).
+- **Endpoints / Tools / Comandos / Mensagens WS:** `POST /mcp`, comando `agentic-mcp`, 71 tools em `read.py` (18), `boards.py` (1), `discover.py` (9), `epics.py` (10), `kanban.py` (14), `config.py` (11), `notes.py` (6), `templates.py` (2).
 - **Modelos / Tabelas Principais:** `personal_access_tokens`, `repo_templates`, `user_github_pats` (nunca exposta ao MCP) e todas as entidades de projeto/épico/Kanban/Discover operadas via `/api/v1`.
 - **Arquivos de Referência no Código:** `mcp-server/agentic_mcp/server.py`, `mcp-server/agentic_mcp/http.py`, `mcp-server/agentic_mcp/cli.py`, `mcp-server/agentic_mcp/client.py`, `mcp-server/agentic_mcp/results.py`, `mcp-server/agentic_mcp/tools/_common.py`, `mcp-server/agentic_mcp/tools/read.py`, `mcp-server/agentic_mcp/tools/boards.py`, `mcp-server/agentic_mcp/tools/discover.py`, `mcp-server/agentic_mcp/tools/epics.py`, `mcp-server/agentic_mcp/tools/kanban.py`, `mcp-server/agentic_mcp/tools/config.py`, `mcp-server/agentic_mcp/tools/notes.py`, `mcp-server/agentic_mcp/tools/templates.py`, `backend/app/main.py`.
 - **Specs e ADRs Relacionados:** `specs/010-agentic-dev-mcp-server/spec.md`, `specs/010-agentic-dev-mcp-server/adr-0007-personal-access-tokens.md`, `specs/011-remote-mcp-endpoint/spec.md`, `specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md`, `docs/adr/0e59abf6-D4-contrato-mcp-de-criacao-edicao-e-leitura.md`, `docs/adr/dbea89f9-D6-tool-mcp-set-column-handoff-com-aviso-ca.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`, `docs/adr/fefb9785-D2-unicidade-do-card-epico-por-epico-e-regr.md`, `docs/adr/fefb9785-D3-bloqueio-total-de-agentes-automatico-e-m.md`, `docs/adr/fefb9785-D5-conclusao-do-epico-na-entrada-do-card-ep.md`, `docs/adr/49b8092f-D8-exposicao-opcional-e-retrocompativel-de.md`, `docs/adr/449a84ee-D7-novas-tools-mcp-list-repo-templates-e-cr.md`.

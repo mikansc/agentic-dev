@@ -24,6 +24,7 @@ READ_TOOLS = {
     "get_current_user",
     "list_projects",
     "get_project",
+    "list_project_repositories",
     "list_epics",
     "get_epic",
     "get_epic_report",
@@ -73,6 +74,9 @@ CONFIG_TOOLS = {
     "create_project",
     "create_project_from_template",
     "update_project",
+    "add_project_repository",
+    "update_project_repository",
+    "unlink_project_repository",
     "create_agent",
     "update_agent",
     "delete_agent",
@@ -139,6 +143,7 @@ READ_CALLS = [
     Call("get_current_user", {}, "GET", "/me"),
     Call("list_projects", {}, "GET", "/projects", response=[]),
     Call("get_project", {"project_id": P}, "GET", f"/projects/{P}"),
+    Call("list_project_repositories", {"project_id": P}, "GET", f"/projects/{P}/repositories", response=[]),
     Call("get_global_settings", {}, "GET", "/settings"),
     Call("list_epics", {"project_id": P}, "GET", f"/projects/{P}/epics", response=[]),
     Call("list_epics", {"project_id": P, "archived": True}, "GET", f"/projects/{P}/epics/archived", response=[]),
@@ -506,10 +511,50 @@ KANBAN_CALLS = [
 CONFIG_CALLS = [
     Call(
         "create_project",
-        {"name": "Demo", "repo_url": "https://github.com/acme/demo"},
+        {"name": "Demo", "repositories": [{"repo_url": "https://github.com/acme/demo"}]},
         "POST",
         "/projects",
-        body={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": "main"},
+        body={
+            "name": "Demo",
+            "repositories": [
+                {"repo_url": "https://github.com/acme/demo", "default_branch": "main", "adr_dir": "docs/adr"}
+            ],
+        },
+    ),
+    Call(
+        "create_project",
+        {
+            "name": "Demo",
+            "description": "Multi",
+            "repositories": [
+                {
+                    "repo_url": "https://github.com/acme/api",
+                    "alias": "api",
+                    "worktree_setup_command": "uv sync",
+                },
+                {"repo_url": "https://github.com/acme/web", "default_branch": "develop"},
+            ],
+        },
+        "POST",
+        "/projects",
+        body={
+            "name": "Demo",
+            "description": "Multi",
+            "repositories": [
+                {
+                    "repo_url": "https://github.com/acme/api",
+                    "alias": "api",
+                    "default_branch": "main",
+                    "worktree_setup_command": "uv sync",
+                    "adr_dir": "docs/adr",
+                },
+                {
+                    "repo_url": "https://github.com/acme/web",
+                    "default_branch": "develop",
+                    "adr_dir": "docs/adr",
+                },
+            ],
+        },
     ),
     Call(
         "update_project",
@@ -520,17 +565,43 @@ CONFIG_CALLS = [
     ),
     Call(
         "update_project",
-        {"project_id": P, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
+        {"project_id": P, "name": "Renomeado"},
         "PATCH",
         f"/projects/{P}",
-        body={"worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
+        body={"name": "Renomeado"},
     ),
     Call(
-        "update_project",
-        {"project_id": P, "worktree_setup_command": ""},
+        "add_project_repository",
+        {"project_id": P, "repo_url": "https://github.com/acme/web", "alias": "web"},
+        "POST",
+        f"/projects/{P}/repositories",
+        body={
+            "repo_url": "https://github.com/acme/web",
+            "alias": "web",
+            "default_branch": "main",
+            "adr_dir": "docs/adr",
+        },
+    ),
+    Call(
+        "update_project_repository",
+        {"project_id": P, "repository_id": "r1", "alias": "backend", "default_branch": "trunk"},
         "PATCH",
-        f"/projects/{P}",
-        body={"worktree_setup_command": ""},
+        f"/projects/{P}/repositories/r1",
+        body={"alias": "backend", "default_branch": "trunk"},
+    ),
+    Call(
+        "update_project_repository",
+        {"project_id": P, "repository_id": "r1", "worktree_setup_command": "", "adr_dir": "docs/decisions"},
+        "PATCH",
+        f"/projects/{P}/repositories/r1",
+        body={"worktree_setup_command": "", "adr_dir": "docs/decisions"},
+    ),
+    Call(
+        "unlink_project_repository",
+        {"project_id": P, "repository_id": "r1"},
+        "DELETE",
+        f"/projects/{P}/repositories/r1",
+        response=None,
     ),
     Call(
         "create_agent",
@@ -838,9 +909,19 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
         "id": P,
         "name": "Demo",
         "description": None,
-        "repo_url": "https://github.com/acme/demo",
-        "default_branch": "main",
-        "worktree_setup_command": "uv sync && npm ci",
+        "repositories": [
+            {
+                "id": "r1",
+                "repo_url": "https://github.com/acme/demo",
+                "repo_slug": "acme/demo",
+                "alias": None,
+                "label": "acme/demo",
+                "default_branch": "main",
+                "worktree_setup_command": "uv sync && npm ci",
+                "adr_dir": "docs/adr",
+                "position": 0,
+            }
+        ],
         "created_at": "2026-10-25T00:00:00Z",
         "updated_at": "2026-10-25T00:00:00Z",
     }
@@ -848,14 +929,7 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
     _, text = await call(mcp, "list_projects", {"limit": 2})
     page = json.loads(text)
     assert (page["total"], page["limit"], page["next_offset"]) == (3, 2, 2)
-    fields = (
-        "id",
-        "name",
-        "description",
-        "repo_url",
-        "default_branch",
-        "worktree_setup_command",
-    )
+    fields = ("id", "name", "description", "repositories")
     assert page["items"][0] == {k: project[k] for k in fields}
 
 
@@ -1064,8 +1138,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_67_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 67
+async def test_catalog_has_71_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 71
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1286,7 +1360,7 @@ async def test_create_project_hides_the_runner_token(mcp: Client, mock_api: Mock
         "POST /projects",
         {"id": P, "name": "Demo", "runner_token": "proj_tok_SECRET", "runner_token_prefix": "proj_tok_SEC"},
     )
-    is_error, text = await call(mcp, "create_project", {"name": "Demo", "repo_url": "https://github.com/acme/demo"})
+    is_error, text = await call(mcp, "create_project", {"name": "Demo", "repositories": [{"repo_url": "https://github.com/acme/demo"}]})
     assert not is_error
     assert "proj_tok_SECRET" not in text and "runner_token" not in text
     assert "Tokens de acesso" in json.loads(text)["runner_setup"]
@@ -1368,9 +1442,9 @@ async def test_create_project_from_template_schema_defaults_and_descriptions(mcp
         assert term in description, term
 
 
-async def test_create_project_still_requires_repo_url(mcp: Client, mock_api: MockApi) -> None:
+async def test_create_project_still_requires_repositories(mcp: Client, mock_api: MockApi) -> None:
     schema = (await tools(mcp))["create_project"].input_schema
-    assert set(schema["required"]) == {"name", "repo_url"}
+    assert set(schema["required"]) == {"name", "repositories"}
     is_error, _ = await call(mcp, "create_project", {"name": "Demo"})
     assert is_error
     assert mock_api.requests == []
