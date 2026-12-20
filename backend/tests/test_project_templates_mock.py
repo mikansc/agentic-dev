@@ -122,3 +122,76 @@ def test_offline_repo_options_come_from_the_simulator(
     assert body["source"] == "github"
     assert "Node" in body["gitignore_templates"]
     assert "mit" in [license["key"] for license in body["licenses"]]
+
+
+def _seed_existing_project_id() -> str:
+    from app.schemas.project import ProjectCreate, ProjectRepositoryCreate
+    from app.services import projects
+
+    async def create(session: AsyncSession) -> str:
+        project = await projects.create_project(
+            session,
+            ProjectCreate(
+                name="Existing App",
+                repositories=[ProjectRepositoryCreate(repo_url="https://github.com/acme/core")],
+            ),
+        )
+        return str(project.id)
+
+    return run_db(create)
+
+
+def test_offline_instantiation_in_existing_project_creates_commit_and_link(
+    client: TestClient, mock_github_enabled: None
+) -> None:
+    pid = _seed_existing_project_id()
+    store_pat()
+    authorize_app()
+
+    response = client.post(
+        f"/api/v1/projects/{pid}/repositories/from-template",
+        json={
+            "repo_name": "billing",
+            "alias": "billing",
+            "gitignore_template": "Node",
+            "license_template": "mit",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["warnings"] == []
+    assert body["repository"]["alias"] == "billing"
+    full_name = body["github"]["full_name"]
+    assert full_name.endswith("/billing")
+
+    state = _repo_git[full_name.lower()]
+    committed = sorted(entry["path"] for entry in state["trees"][state["tree_sha"]])
+    assert committed == sorted(BLANK_FILES)
+    links = client.get(f"/api/v1/projects/{pid}/repositories").json()
+    assert [l["alias"] for l in links] == [None, "billing"]
+
+
+def test_offline_existing_project_link_failure_rolls_back_repository_and_keeps_links(
+    client: TestClient, mock_github_enabled: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import project_repositories
+
+    pid = _seed_existing_project_id()
+    store_pat()
+    authorize_app()
+
+    async def failing_add(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("link persistence failed")
+
+    monkeypatch.setattr(project_repositories, "add_repository", failing_add)
+
+    with pytest.raises(RuntimeError, match="link persistence failed"):
+        client.post(
+            f"/api/v1/projects/{pid}/repositories/from-template",
+            json={"repo_name": "billing", "alias": "billing"},
+        )
+
+    assert _created_repos == {}
+    assert _repo_git == {}
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 1
