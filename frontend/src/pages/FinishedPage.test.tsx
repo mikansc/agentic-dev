@@ -1,23 +1,58 @@
 import { useState } from 'react';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useLocation, useNavigationType } from 'react-router';
 import { api } from '../services/api';
 import { makeAppSettings, makeBoardColumns, makeCard, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser } from '../test/utils';
-import type { Project, TaskCard } from '../types/api';
+import { FINISHED_SEARCH_DEBOUNCE_MS } from '../hooks/useFinishedFilters';
+import type { ArchivedCardFilters, Project, TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectContext';
 import { LogViewer } from '../components/terminal/LogViewer';
 import { FinishedPage } from './FinishedPage';
 
 let user: ReturnType<typeof setupUser>;
 
+function NavigationProbe() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  return (
+    <output data-testid="navigation" data-search={location.search} data-type={navigationType}>
+      {location.search}
+    </output>
+  );
+}
+
 function Harness({ project = makeProject() }: { project?: Project }) {
   const [open, setOpen] = useState<TaskCard | null>(null);
   return (
     <ProjectContext.Provider value={{ project, connected: true, openCard: setOpen }}>
       <FinishedPage />
+      <NavigationProbe />
       {open && <LogViewer key={open.id} card={open} onClose={() => setOpen(null)} />}
     </ProjectContext.Provider>
   );
+}
+
+const ROUTE = '/projects/p1/finished';
+const EPIC_ACTIVE = '11111111-1111-4111-8111-111111111111';
+const EPIC_ARCHIVED = '22222222-2222-4222-8222-222222222222';
+const USER_ID = '33333333-3333-4333-8333-333333333333';
+const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+function filterOptions(overrides: Partial<ArchivedCardFilters> = {}): ArchivedCardFilters {
+  return {
+    epics: [
+      { id: EPIC_ACTIVE, title: 'Autenticação', archived: false },
+      { id: EPIC_ARCHIVED, title: 'Legado', archived: true },
+    ],
+    requesters: [{ id: USER_ID, name: 'Ana' }],
+    has_unrequested: true,
+    ...overrides,
+  };
+}
+
+function locationParams() {
+  return new URLSearchParams(screen.getByTestId('navigation').getAttribute('data-search') ?? '');
 }
 
 const archived = (overrides: Partial<TaskCard> = {}) =>
@@ -50,6 +85,11 @@ beforeEach(() => {
     steps: [],
   });
   vi.spyOn(api, 'getCardHandoffs').mockResolvedValue({ producers: [], columns: [] });
+  vi.spyOn(api, 'getArchivedCardFilters').mockResolvedValue({
+    epics: [],
+    requesters: [],
+    has_unrequested: false,
+  });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -61,7 +101,7 @@ describe('FinishedPage', () => {
       total: 2,
       next_offset: null,
     });
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness />, { route: ROUTE });
 
     expect(screen.getByText('Carregando cards finalizados…')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
@@ -81,7 +121,7 @@ describe('FinishedPage', () => {
         total: 3,
         next_offset: null,
       });
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness />, { route: ROUTE });
 
     await user.click(await screen.findByRole('button', { name: 'Carregar mais' }));
     expect(await screen.findByRole('button', { name: /DE-3/ })).toBeInTheDocument();
@@ -94,7 +134,7 @@ describe('FinishedPage', () => {
 
   it('shows its own empty state and no pagination when the project has no finalized card', async () => {
     vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness />, { route: ROUTE });
 
     expect(await screen.findByText('Nenhum card finalizado')).toBeInTheDocument();
     expect(screen.getByTestId('finished-total')).toHaveTextContent('0 cards finalizados');
@@ -106,7 +146,7 @@ describe('FinishedPage', () => {
       .spyOn(api, 'listArchivedCards')
       .mockRejectedValueOnce(new Error('Sem conexão'))
       .mockResolvedValueOnce({ items: [archived()], total: 1, next_offset: null });
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness />, { route: ROUTE });
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Sem conexão');
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
@@ -128,7 +168,7 @@ describe('FinishedPage', () => {
         total: 3,
         next_offset: null,
       });
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness />, { route: ROUTE });
 
     await user.click(await screen.findByRole('button', { name: 'Carregar mais' }));
 
@@ -187,7 +227,7 @@ describe('FinishedPage', () => {
         },
       ],
     });
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness />, { route: ROUTE });
 
     const cardButton = await screen.findByRole('button', { name: /DE-7/ });
     await user.click(cardButton);
@@ -230,7 +270,7 @@ describe('FinishedPage', () => {
 
   it('returns focus to the card when closed with the close button', async () => {
     vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [archived()], total: 1, next_offset: null });
-    renderWithProviders(<Harness />);
+    renderWithProviders(<Harness />, { route: ROUTE });
 
     const cardButton = await screen.findByRole('button', { name: /DE-1/ });
     await user.click(cardButton);
@@ -238,5 +278,234 @@ describe('FinishedPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Fechar' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(cardButton).toHaveFocus();
+  });
+
+
+  it('restores the filters from the URL and queries the server once with normalized params', async () => {
+    vi.mocked(api.getArchivedCardFilters).mockResolvedValue(filterOptions());
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValue({ items: [archived()], total: 1, next_offset: null });
+    const { client } = renderWithProviders(<Harness />, {
+      route: `${ROUTE}?q=login&from=2026-12-01&to=2026-12-10&epic=${EPIC_ACTIVE}&user=${USER_ID}&card=c9`,
+    });
+
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledWith('p1', {
+      q: 'login',
+      from: '2026-12-01',
+      to: '2026-12-10',
+      tz: tz(),
+      epic_id: EPIC_ACTIVE,
+      requested_by_id: USER_ID,
+      limit: 30,
+      offset: 0,
+    });
+    expect(screen.getByRole('searchbox', { name: 'Buscar' })).toHaveValue('login');
+    expect(screen.getByLabelText('De')).toHaveValue('2026-12-01');
+    expect(screen.getByLabelText('Até')).toHaveValue('2026-12-10');
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: 'Épico' })).toHaveValue(EPIC_ACTIVE);
+      expect(screen.getByRole('combobox', { name: 'Usuário' })).toHaveValue(USER_ID);
+    });
+
+    const keys = client
+      .getQueryCache()
+      .findAll({ queryKey: ['archivedCards'] })
+      .map((query) => query.queryKey);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toHaveLength(3);
+    expect(keys[0]?.[2]).not.toHaveProperty('card');
+  });
+
+  it('combines filters, returns to the first page on each change and preserves card, board and epic', async () => {
+    vi.mocked(api.getArchivedCardFilters).mockResolvedValue(filterOptions());
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValueOnce({ items: [archived()], total: 2, next_offset: 30 })
+      .mockResolvedValueOnce({
+        items: [archived({ id: 'c2', key: 'DE-2', title: 'Segunda entrega' })],
+        total: 2,
+        next_offset: null,
+      })
+      .mockResolvedValueOnce({ items: [archived()], total: 1, next_offset: null })
+      .mockResolvedValueOnce({ items: [archived()], total: 1, next_offset: null });
+    renderWithProviders(<Harness />, { route: `${ROUTE}?card=c9&board=b1&epic=${EPIC_ARCHIVED}` });
+
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Carregar mais' }));
+    expect(await screen.findByRole('button', { name: /DE-2/ })).toBeInTheDocument();
+    expect(list).toHaveBeenNthCalledWith(2, 'p1', { epic_id: EPIC_ARCHIVED, limit: 30, offset: 30 });
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Usuário' }), USER_ID);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    expect(list).toHaveBeenNthCalledWith(3, 'p1', {
+      epic_id: EPIC_ARCHIVED,
+      requested_by_id: USER_ID,
+      limit: 30,
+      offset: 0,
+    });
+    await waitFor(() => expect(screen.getByTestId('finished-total')).toHaveTextContent('1 card finalizado'));
+    await waitFor(() => {
+      const params = locationParams();
+      expect(params.get('card')).toBe('c9');
+      expect(params.get('board')).toBe('b1');
+      expect(params.get('epic')).toBe(EPIC_ARCHIVED);
+      expect(params.get('user')).toBe(USER_ID);
+    });
+
+    fireEvent.change(screen.getByLabelText('De'), { target: { value: '2026-12-01' } });
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(4));
+    expect(list).toHaveBeenNthCalledWith(4, 'p1', {
+      from: '2026-12-01',
+      tz: tz(),
+      epic_id: EPIC_ARCHIVED,
+      requested_by_id: USER_ID,
+      limit: 30,
+      offset: 0,
+    });
+    await waitFor(() => expect(locationParams().get('from')).toBe('2026-12-01'));
+    expect(locationParams().get('card')).toBe('c9');
+    expect(locationParams().get('board')).toBe('b1');
+  });
+
+  it('shows the inverted-range message, keeps the fields and leaves the period out of the request', async () => {
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValue({ items: [archived()], total: 1, next_offset: null });
+    renderWithProviders(<Harness />, { route: `${ROUTE}?from=2026-12-20&to=2026-12-10` });
+
+    const message = await screen.findByText('A data inicial é posterior à final');
+    expect(screen.getByLabelText('De')).toHaveValue('2026-12-20');
+    expect(screen.getByLabelText('Até')).toHaveValue('2026-12-10');
+    expect(screen.getByLabelText('De')).toHaveAttribute('aria-describedby', message.id);
+    expect(screen.getByLabelText('Até')).toHaveAttribute('aria-describedby', message.id);
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledWith('p1', { limit: 30, offset: 0 });
+  });
+
+  it('shows the filter empty state with Limpar filtros and clears filters preserving other params', async () => {
+    vi.mocked(api.getArchivedCardFilters).mockResolvedValue(filterOptions());
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValueOnce({ items: [], total: 0, next_offset: null })
+      .mockResolvedValueOnce({ items: [archived()], total: 1, next_offset: null });
+    renderWithProviders(<Harness />, { route: `${ROUTE}?q=nao-existe&card=c9&board=b1&epic=${EPIC_ARCHIVED}` });
+
+    expect(await screen.findByText('Nenhum card encontrado')).toBeInTheDocument();
+    expect(screen.getByTestId('finished-total')).toHaveTextContent('0 cards finalizados');
+    expect(screen.queryByText('Nenhum card finalizado')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenNthCalledWith(2, 'p1', { limit: 30, offset: 0 });
+    await waitFor(() => {
+      const params = locationParams();
+      expect(params.get('card')).toBe('c9');
+      expect(params.get('board')).toBe('b1');
+      for (const key of ['q', 'from', 'to', 'epic', 'user']) expect(params.has(key)).toBe(false);
+    });
+    expect(screen.getByRole('searchbox', { name: 'Buscar' })).toHaveValue('');
+  });
+
+  it('shows the project empty state, not the filter empty state, when the project has no finalized card', async () => {
+    vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
+    renderWithProviders(<Harness />, { route: `${ROUTE}?q=foo` });
+
+    expect(await screen.findByText('Nenhum card finalizado')).toBeInTheDocument();
+    expect(screen.queryByText('Nenhum card encontrado')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Limpar filtros' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the grid available when the filter options endpoint fails', async () => {
+    vi.mocked(api.getArchivedCardFilters).mockRejectedValue(new Error('sem opções'));
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValue({ items: [archived()], total: 1, next_offset: null });
+    renderWithProviders(<Harness />, { route: ROUTE });
+
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores malformed URL values and labels unknown UUIDs as not found', async () => {
+    const unknownEpic = '99999999-9999-4999-8999-999999999999';
+    const unknownUser = '88888888-8888-4888-8888-888888888888';
+    vi.mocked(api.getArchivedCardFilters).mockResolvedValue(filterOptions());
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValue({ items: [archived()], total: 1, next_offset: null });
+    renderWithProviders(<Harness />, {
+      route: `${ROUTE}?q=login&from=2026-02-30&to=15-12-2026&epic=${unknownEpic}&user=${unknownUser}&card=c9`,
+    });
+
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    expect(screen.getByLabelText('De')).toHaveValue('');
+    expect(screen.getByLabelText('Até')).toHaveValue('');
+    expect(screen.getByRole('searchbox', { name: 'Buscar' })).toHaveValue('login');
+    await waitFor(() => {
+      expect(screen.getByRole('combobox', { name: 'Épico' })).toHaveDisplayValue('Épico não encontrado');
+      expect(screen.getByRole('combobox', { name: 'Usuário' })).toHaveDisplayValue('Usuário não encontrado');
+    });
+    expect(list).toHaveBeenCalledWith('p1', {
+      q: 'login',
+      epic_id: unknownEpic,
+      requested_by_id: unknownUser,
+      limit: 30,
+      offset: 0,
+    });
+  });
+});
+
+describe('FinishedPage search debounce', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    user = setupUser({ advanceTimers: vi.advanceTimersByTime });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('writes q to the URL after 400 ms with replace, preserves params and makes a single request', async () => {
+    vi.mocked(api.getArchivedCardFilters).mockResolvedValue(filterOptions());
+    const list = vi
+      .spyOn(api, 'listArchivedCards')
+      .mockResolvedValueOnce({ items: [archived()], total: 2, next_offset: null })
+      .mockResolvedValueOnce({
+        items: [archived({ id: 'c2', key: 'DE-9', title: 'Login corrigido' })],
+        total: 1,
+        next_offset: null,
+      });
+    renderWithProviders(<Harness />, { route: `${ROUTE}?card=c9&board=b1&epic=${EPIC_ACTIVE}` });
+
+    expect(await screen.findByRole('button', { name: /DE-1/ })).toBeInTheDocument();
+    const navigation = screen.getByTestId('navigation');
+    expect(navigation).toHaveAttribute('data-type', 'POP');
+
+    await user.type(screen.getByRole('searchbox', { name: 'Buscar' }), 'login');
+    await vi.advanceTimersByTimeAsync(FINISHED_SEARCH_DEBOUNCE_MS - 1);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(navigation).toHaveAttribute('data-type', 'POP');
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await screen.findByRole('button', { name: /DE-9/ })).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenNthCalledWith(2, 'p1', {
+      q: 'login',
+      epic_id: EPIC_ACTIVE,
+      limit: 30,
+      offset: 0,
+    });
+    expect(navigation).toHaveAttribute('data-type', 'REPLACE');
+    const params = locationParams();
+    expect(params.get('q')).toBe('login');
+    expect(params.get('card')).toBe('c9');
+    expect(params.get('board')).toBe('b1');
+    expect(params.get('epic')).toBe(EPIC_ACTIVE);
+    expect(screen.getByTestId('finished-total')).toHaveTextContent('1 card finalizado');
   });
 });

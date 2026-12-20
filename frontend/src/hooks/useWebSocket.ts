@@ -196,6 +196,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       // A card that just got archived leaves the boards and enters the finalized list (UC041).
       if (card.is_archived) {
         void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+        void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       }
       break;
     }
@@ -205,6 +206,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       }
       dropFromEpics(client, projectId, event.card_id, null);
       void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
@@ -348,6 +350,7 @@ export function useWebSocket(projectId: string | undefined): { connected: boolea
         // Resync anything missed while disconnected.
         void queryClient.invalidateQueries({ queryKey: ['board', projectId] });
         void queryClient.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.slotQueue(projectId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners });
       },
