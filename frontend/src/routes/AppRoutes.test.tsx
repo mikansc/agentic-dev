@@ -169,6 +169,7 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate()]);
     vi.spyOn(api, 'listGitHubOwners').mockResolvedValue(makeGitHubOwnerList());
     vi.spyOn(api, 'getGitHubRepoOptions').mockResolvedValue(makeRepoOptions());
+    vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -216,6 +217,23 @@ describe('AppRoutes', () => {
   it('sends the bare project path to the board', async () => {
     await renderApp('/projects/p1');
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
+  });
+
+  it('opens the Finalizados section at /projects/:projectId/finished', async () => {
+    vi.spyOn(api, 'listArchivedCards').mockResolvedValue({
+      items: [makeCard({ id: 'f1', key: 'DE-9', title: 'Card arquivado', is_archived: true, archived_at: '2026-12-01T12:00:00Z' })],
+      total: 1,
+      next_offset: null,
+    });
+    await renderApp('/projects/p1/finished');
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Finalizados' })).toBeInTheDocument();
+    expect(location()).toBe('/projects/p1/finished');
+    expect(await screen.findByRole('button', { name: /DE-9/ })).toBeInTheDocument();
+    const sidebar = screen.getByRole('navigation', { name: 'Seções do projeto' });
+    expect(within(sidebar).getByRole('link', { name: 'Finalizados' })).toHaveAttribute('aria-current', 'page');
+    expect(api.listArchivedCards).toHaveBeenCalledWith('p1', { limit: 30, offset: 0 });
+    await waitFor(() => expect(document.title).toBe('Finalizados · Alpha · Agentic Dev'));
   });
 
   it('opens the destination board with the card in the drawer from ?board=&card= (D5)', async () => {
