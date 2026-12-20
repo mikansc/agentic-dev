@@ -247,6 +247,18 @@ describe('applyServerEvent', () => {
     expect(stale()).toBe(true);
   });
 
+  it('invalidates the filtered variants of the finalized cards through the base key and their filter options', () => {
+    const client = new QueryClient();
+    const filtered = queryKeys.archivedCards('p1', { q: 'login' });
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    client.setQueryData(queryKeys.archivedCardFilters('p1'), { epics: [], requesters: [], has_unrequested: false });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: null });
+    expect(stale(filtered)).toBe(true);
+    expect(stale(queryKeys.archivedCardFilters('p1'))).toBe(true);
+  });
+
   it('refreshes the epic, the lists and the boards on EPIC_UPDATED and EPIC_DELETED', () => {
     const client = new QueryClient();
     for (const key of [queryKeys.epic('p1', 'e1'), queryKeys.epics('p1'), queryKeys.archivedEpics('p1'), queryKeys.board('p1', 'b1')]) {
@@ -266,6 +278,30 @@ describe('applyServerEvent', () => {
 
     applyServerEvent(client, 'p1', { type: 'EPIC_DELETED', epic_id: 'e1' });
     expect(client.getQueryData(queryKeys.epic('p1', 'e1'))).toBeUndefined();
+  });
+
+  it('invalidates the finalized lists and their options on EPIC_UPDATED and EPIC_DELETED', () => {
+    const client = new QueryClient();
+    const filtered = queryKeys.archivedCards('p1', { epic_id: 'e1' });
+    const filters = queryKeys.archivedCardFilters('p1');
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    client.setQueryData(filters, { epics: [], requesters: [], has_unrequested: false });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+
+    applyServerEvent(client, 'p1', {
+      type: 'EPIC_UPDATED',
+      epic_id: 'e1',
+      status: 'executing',
+      archived: true,
+      product_in_review: false,
+    });
+    expect(stale(filters)).toBe(true);
+
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    client.setQueryData(filters, { epics: [], requesters: [], has_unrequested: false });
+    applyServerEvent(client, 'p1', { type: 'EPIC_DELETED', epic_id: 'e1' });
+    expect(stale(filtered)).toBe(true);
+    expect(stale(filters)).toBe(true);
   });
 
   it('refreshes the idea list and the idea on DISCOVER_UPDATED', () => {

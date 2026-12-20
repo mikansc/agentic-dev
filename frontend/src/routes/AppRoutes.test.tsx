@@ -170,6 +170,11 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'listGitHubOwners').mockResolvedValue(makeGitHubOwnerList());
     vi.spyOn(api, 'getGitHubRepoOptions').mockResolvedValue(makeRepoOptions());
     vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
+    vi.spyOn(api, 'getArchivedCardFilters').mockResolvedValue({
+      epics: [],
+      requesters: [],
+      has_unrequested: false,
+    });
   });
   afterEach(() => vi.restoreAllMocks());
 
