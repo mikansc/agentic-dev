@@ -56,6 +56,7 @@ from app.models.model_catalog import ModelCatalogEntry
 from app.models.note import NOTE_TEXT_MAX, Note
 from app.models.personal_token import PersonalAccessToken
 from app.models.project import Project
+from app.models.project_repository import ProjectRepository
 from app.models.provider_profile import ProviderProfile
 from app.models.repo_template import RepoTemplate
 from app.models.runner import Runner
@@ -121,6 +122,7 @@ __all__ = [
     "PipelineScope",
     "PipelineStep",
     "Project",
+    "ProjectRepository",
     "ProviderKind",
     "ProviderProfile",
     "RepoTemplate",
