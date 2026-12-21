@@ -27,6 +27,8 @@ from app.services.runners import repo_slug as slug_of_url
 
 # What a workspace folder may not contain (D4): anything but letters, digits, dots, dashes and underscores.
 _FOLDER_UNSAFE = re.compile(r"[^a-z0-9._-]+")
+# Matches runner's `FOLDER_PATTERN` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`).
+_FOLDER_MAX_LENGTH = 100
 
 
 async def active_repositories(session: AsyncSession, project_id: uuid.UUID) -> list[ProjectRepository]:
@@ -61,9 +63,10 @@ async def first_active(session: AsyncSession, project_id: uuid.UUID) -> ProjectR
     return link
 
 
-def _safe_folder(name: str) -> str:
-    """`name` reduced to `[a-z0-9._-]`, without leading dots or dashes, so it is a plain child folder."""
-    return _FOLDER_UNSAFE.sub("-", name.lower()).strip(".-") or "repo"
+def _safe_folder(name: str, *, max_length: int = _FOLDER_MAX_LENGTH) -> str:
+    """`name` reduced to `[a-z0-9._-]`, without leading or trailing `._-`, capped at `max_length`."""
+    sanitized = _FOLDER_UNSAFE.sub("-", name.lower()).strip("._-")
+    return sanitized[:max_length].rstrip("._-") or "repo"
 
 
 def workspace_folders(links: list[ProjectRepository]) -> dict[uuid.UUID, str]:
@@ -78,7 +81,9 @@ def workspace_folders(links: list[ProjectRepository]) -> dict[uuid.UUID, str]:
         base = names[link.id] if names[link.id] not in shared else _safe_folder(link.repo_slug.replace("/", "-"))
         folder, n = base, 2
         while folder in taken:
-            folder, n = f"{base}-{n}", n + 1
+            suffix = f"-{n}"
+            prefix = base[: _FOLDER_MAX_LENGTH - len(suffix)].rstrip("._-") or "repo"
+            folder, n = f"{prefix}{suffix}", n + 1
         taken.add(folder)
         folders[link.id] = folder
     return folders

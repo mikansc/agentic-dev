@@ -36,7 +36,15 @@ logger = logging.getLogger(__name__)
 Log = Callable[[str, str], Awaitable[None]]
 
 # A workspace folder is a plain child of the common folder: no separators, no leading dot, no `..` (D4).
+FOLDER_MAX_LENGTH = 100
 FOLDER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+_FOLDER_UNSAFE = re.compile(r"[^a-z0-9._-]+")
+
+
+def safe_folder(name: str, *, max_length: int = FOLDER_MAX_LENGTH) -> str:
+    """`name` reduced to `[a-z0-9._-]`, without leading or trailing `._-`, capped at `max_length`."""
+    sanitized = _FOLDER_UNSAFE.sub("-", name.lower()).strip("._-")
+    return sanitized[:max_length].rstrip("._-") or "repo"
 
 
 class WorkspaceError(RuntimeError):

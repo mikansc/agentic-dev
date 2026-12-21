@@ -43,6 +43,7 @@ from agentic_runner.discover_worktree import (
     PlanningWorkspace,
     WorkspaceRepository,
     discover_workspace_path,
+    safe_folder,
     valid_folder,
 )
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
@@ -435,7 +436,7 @@ def discover_repositories(job: dict[str, Any]) -> list[dict[str, str]]:
             "repo_url": repo_url,
             "base_branch": str(job.get("base_branch") or ""),
             "label": name,
-            "folder": name.lower(),
+            "folder": safe_folder(name),
         }
     ]
 

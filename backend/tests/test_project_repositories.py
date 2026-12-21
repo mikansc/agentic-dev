@@ -548,3 +548,32 @@ def test_concurrent_unlinks_cannot_leave_project_with_zero_active_repositories(
     asyncio.run(run())
     remaining = client.get(f"/api/v1/projects/{pid}/repositories").json()
     assert [item["id"] for item in remaining] == [str(second_id)]
+
+
+def test_workspace_folders_match_runner_folder_pattern() -> None:
+    """R1: folders must match the runner's `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$` pattern, including leading
+    underscores, names longer than 100 chars, and collision suffixes on 100-char bases."""
+    import re
+
+    folder_pattern = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+    long_repo = "a" * 100
+    links = [
+        ProjectRepository(id=uuid.uuid4(), repo_slug="acme/_tools"),
+        ProjectRepository(id=uuid.uuid4(), repo_slug="acme/.github"),
+        ProjectRepository(id=uuid.uuid4(), repo_slug="acme/___"),
+        ProjectRepository(id=uuid.uuid4(), repo_slug=f"owner-one/{long_repo}"),
+        ProjectRepository(id=uuid.uuid4(), repo_slug=f"owner-two/{long_repo}"),
+        ProjectRepository(id=uuid.uuid4(), repo_slug=f"{'o' * 39}/{'r' * 100}"),
+        ProjectRepository(id=uuid.uuid4(), repo_slug=f"{'o' * 39}/{'r' * 99}x"),
+        ProjectRepository(id=uuid.uuid4(), repo_slug=f"{'p' * 39}/{'z' * 60}"),
+        ProjectRepository(id=uuid.uuid4(), repo_slug=f"{'p' * 39}/{'z' * 60}"),
+    ]
+
+    folders = repository_service.workspace_folders(links)
+
+    assert folders[links[0].id] == "tools"
+    assert folders[links[1].id] == "github"
+    assert folders[links[2].id] == "repo"
+    assert len(set(folders.values())) == len(links)
+    for folder in folders.values():
+        assert folder_pattern.match(folder), f"invalid folder: {folder!r} (len={len(folder)})"

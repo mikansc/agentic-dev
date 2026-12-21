@@ -23,6 +23,7 @@ from agentic_runner.executor import (
     build_card_prompt,
     build_discover_prompt,
     build_pr_body,
+    discover_repositories,
     render_command,
     render_discover_command,
 )
@@ -2142,3 +2143,21 @@ async def test_card_job_uses_repository_id_for_worktree_and_clone_used(repo: Pat
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
     assert (data_dir / "worktrees" / repo_id / "cards" / job["task_id"]).is_dir()
     assert used == [(repo_id, repo)]
+
+
+@pytest.mark.parametrize(
+    ("repo_url", "expected"),
+    [
+        ("https://github.com/acme/_tools", "tools"),
+        ("https://github.com/acme/.github", "github"),
+        ("https://github.com/acme/-dash", "dash"),
+        (f"https://github.com/acme/{'a' * 120}", "a" * 100),
+    ],
+)
+def test_discover_repositories_legacy_fallback_sanitizes_folder(repo_url: str, expected: str) -> None:
+    """R1: legacy dispatches without `repositories` must still yield folders valid under `FOLDER_PATTERN`."""
+    from agentic_runner.discover_worktree import valid_folder
+
+    [entry] = discover_repositories(discover_job(repo_url=repo_url))
+    assert entry["folder"] == expected
+    assert valid_folder(entry["folder"])
