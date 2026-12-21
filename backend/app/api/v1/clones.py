@@ -194,7 +194,11 @@ async def confirm_clone(
     elif request.status == CloneStatus.FAILED:
         link = await session.get(ProjectRepository, request.repository_id)
         await orchestrator.fail_waiting_clone(
-            user.id, project.id, clone_service.failure_error(request, link.label if link else None)
+            user.id,
+            project.id,
+            clone_service.failure_error(request, link.label if link else None),
+            repository_ids=[request.repository_id],
+            batch=request.batch_id is not None,
         )
     return request
 
@@ -208,7 +212,16 @@ async def refuse_clone(
     project = await project_service.get_project(session, project_id)
     request = await clone_service.refuse(session, user.id, project, request_id)
     await _notify(user.id, project.id, request)
-    await orchestrator.fail_waiting_clone(user.id, project.id, clone_service.REFUSED_MESSAGE)
+    # A refused batch ends every repository it still awaited: the items waiting on any of them fail (R2).
+    batch_rows = await clone_service.batch_requests(session, request.batch_id) if request.batch_id else []
+    refused = [r.repository_id for r in batch_rows if r.status == CloneStatus.REFUSED] or [request.repository_id]
+    await orchestrator.fail_waiting_clone(
+        user.id,
+        project.id,
+        clone_service.REFUSED_MESSAGE,
+        repository_ids=refused,
+        batch=request.batch_id is not None,
+    )
     return request
 
 

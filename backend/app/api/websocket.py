@@ -153,6 +153,17 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
                     externally_removed.append((link.project_id, repo_id))
         # A clone that reappeared (new clone, a clone made by hand, rescan) clears its warning (D6).
         await clone_service.clear_external_removals(session, conn.runner_id, added_repos)
+        # Items wait for a specific repository (R1): a new clone of a project the machine already served
+        # can still be the one they wait for.
+        projects_with_new_clones = (
+            frozenset(
+                await session.scalars(
+                    select(ProjectRepository.project_id).where(ProjectRepository.id.in_(added_repos))
+                )
+            )
+            if added_repos
+            else frozenset()
+        )
     conn.projects = projects
     conn.repositories = repositories
     harnesses_changed = False
@@ -168,7 +179,7 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
     if added_repos or harnesses_changed:
         for repo_id in sorted(added_repos):
             await settle_found_clone(conn, repo_id)
-        for project_id in sorted(added):
+        for project_id in sorted(added | projects_with_new_clones):
             await orchestrator.requeue_waiting_clone(conn.owner_id, project_id)
             await orchestrator.resume_waiting_discover_turns(conn.owner_id, project_id)
         await orchestrator.drain_queue(conn.owner_id)
@@ -260,6 +271,8 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
             conn.owner_id,
             request.project_id,
             clone_service.failure_error(request, repo_label),
+            repository_ids=[request.repository_id],
+            batch=request.batch_id is not None,
         )
 
 

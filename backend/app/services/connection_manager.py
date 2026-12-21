@@ -313,8 +313,13 @@ class ConnectionManager:
         any_machine: bool = False,
         harnesses: Iterable[str] = (),
         min_protocol: int | None = None,
+        repository: bool = False,
     ) -> list[RunnerConnection]:
-        """The owner's machines online with the required clone(s) and supporting `harnesses` (D3)."""
+        """The owner's machines online with the required clone(s) and supporting `harnesses` (D3).
+
+        A single `target` is a project, served by a machine with any of its clones, or, with `repository`, a
+        repository link, served only by a machine with that very clone: a card runs in its target repository,
+        and a legacy link whose id is the project's must not match a machine with another clone of it (R1)."""
         required = frozenset(harnesses)
         machines = [
             c
@@ -322,7 +327,11 @@ class ConnectionManager:
             if c.supports(required) and (min_protocol is None or c.protocol_version >= min_protocol)
         ]
         if isinstance(target, uuid.UUID):
-            serving = [c for c in machines if c.serves(target) or c.serves_repository(target)]
+            serving = [
+                c
+                for c in machines
+                if c.serves_repository(target) or (not repository and c.serves(target))
+            ]
         else:
             wanted = frozenset(target)
             serving = [c for c in machines if c.serves_all(wanted)]
@@ -336,6 +345,7 @@ class ConnectionManager:
         any_machine: bool = False,
         harnesses: Iterable[str] = (),
         min_protocol: int | None = None,
+        repository: bool = False,
     ) -> bool:
         """Whether the owner has a compatible machine online with the required clone(s)."""
         return bool(
@@ -345,6 +355,7 @@ class ConnectionManager:
                 any_machine=any_machine,
                 harnesses=harnesses,
                 min_protocol=min_protocol,
+                repository=repository,
             )
         )
 
@@ -355,13 +366,14 @@ class ConnectionManager:
         *,
         harnesses: Iterable[str] = (),
         min_protocol: int | None = None,
+        repository: bool = False,
     ) -> bool:
         """Whether the owner has a compatible machine online taking jobs but none has all required clones."""
         required = frozenset(harnesses)
         return self.has_compatible_runner(
             owner_id, required, min_protocol=min_protocol
         ) and not self.has_runner_for(
-            owner_id, target, harnesses=required, min_protocol=min_protocol
+            owner_id, target, harnesses=required, min_protocol=min_protocol, repository=repository
         )
 
     def pick_runner(
@@ -373,6 +385,7 @@ class ConnectionManager:
         any_machine: bool = False,
         harnesses: Iterable[str] = (),
         min_protocol: int | None = None,
+        repository: bool = False,
     ) -> RunnerConnection | None:
         """The owner's machine to dispatch a job to (D1, D3, D6, D17)."""
         conns = self.candidates(
@@ -381,6 +394,7 @@ class ConnectionManager:
             any_machine=any_machine,
             harnesses=harnesses,
             min_protocol=min_protocol,
+            repository=repository,
         )
         if not slots:
             return min(conns, key=lambda c: len(c.active_jobs), default=None)

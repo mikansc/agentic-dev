@@ -10,7 +10,16 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 from app.core.database import db
-from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, PipelineStep, TaskCard, User
+from app.models import (
+    AgentRun,
+    AgentRunStatus,
+    CardStatus,
+    PipelineScope,
+    PipelineStep,
+    ProjectRepository,
+    TaskCard,
+    User,
+)
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -240,8 +249,19 @@ async def _admin_id() -> uuid.UUID:
         return (await session.execute(select(User.id).where(User.github_login == "admin"))).scalar_one()
 
 
+async def _repository_ids(project_id: str) -> frozenset[uuid.UUID]:
+    async with db.session() as session:
+        rows = await session.scalars(
+            select(ProjectRepository.id).where(
+                ProjectRepository.project_id == uuid.UUID(project_id), ProjectRepository.unlinked_at.is_(None)
+            )
+        )
+        return frozenset(rows)
+
+
 async def _runner_of_admin(socket: FakeSocket, project_id: str) -> RunnerConnection:
-    """The admin's machine, serving the project: the owner the write token's dispatches go to."""
+    """The admin's machine, with the project's clones: the owner the write token's dispatches go to. A card runs
+    in its target repository, so the machine holds the repository links' clones, not just the project."""
     return RunnerConnection(
         socket=socket,
         runner_id=uuid.uuid4(),
@@ -249,6 +269,7 @@ async def _runner_of_admin(socket: FakeSocket, project_id: str) -> RunnerConnect
         token_id=uuid.uuid4(),
         name="fake",
         projects=frozenset({uuid.UUID(project_id)}),
+        repositories=await _repository_ids(project_id),
     )
 
 

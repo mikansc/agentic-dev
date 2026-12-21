@@ -892,6 +892,22 @@ async def owner_request(
     return await session.scalar(stmt.order_by(CloneRequest.created_at, CloneRequest.id).limit(1))
 
 
+async def owner_batch_request(session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID) -> CloneRequest | None:
+    """The oldest active request of a batch of the owner for the project, on any of their machines (D5, D14)."""
+    return await session.scalar(
+        select(CloneRequest)
+        .join(Runner, Runner.id == CloneRequest.runner_id)
+        .where(
+            Runner.owner_id == owner_id,
+            CloneRequest.project_id == project_id,
+            CloneRequest.batch_id.is_not(None),
+            CloneRequest.status.in_(ACTIVE_CLONE_STATUSES),
+        )
+        .order_by(CloneRequest.created_at, CloneRequest.id)
+        .limit(1)
+    )
+
+
 async def batch_requests(session: AsyncSession, batch_id: uuid.UUID) -> list[CloneRequest]:
     rows = await session.scalars(
         select(CloneRequest).where(CloneRequest.batch_id == batch_id).order_by(CloneRequest.created_at, CloneRequest.id)
@@ -986,18 +1002,7 @@ async def open_for_dispatch(
             return request, True
 
         # Multi-repository batch (D5, D14): requires v16+ machine.
-        existing_batch_req = await session.scalar(
-            select(CloneRequest)
-            .join(Runner, Runner.id == CloneRequest.runner_id)
-            .where(
-                Runner.owner_id == owner_id,
-                CloneRequest.project_id == project_id,
-                CloneRequest.batch_id.is_not(None),
-                CloneRequest.status.in_(ACTIVE_CLONE_STATUSES),
-            )
-            .order_by(CloneRequest.created_at, CloneRequest.id)
-            .limit(1)
-        )
+        existing_batch_req = await owner_batch_request(session, owner_id, project_id)
         if existing_batch_req is not None:
             if required and existing_batch_req.status == CloneStatus.AWAITING_CONFIRMATION:
                 _request_harnesses[existing_batch_req.id] = (
@@ -1257,6 +1262,27 @@ async def confirm(
                 req.finished_at = utcnow()
             else:
                 req.status = CloneStatus.PENDING
+        batch_id = awaiting[0].batch_id
+        if batch_id is not None:
+            # The batch was opened for what the pre-selected machine lacked; the modal counts, per machine, every
+            # repository of the project it lacks (UC032). Confirming on another machine clones all of them, in
+            # the same batch (R6).
+            in_batch = {r.repository_id for r in requests}
+            for link in await repository_service.active_repositories(session, project.id):
+                if link.id in in_batch or conn.serves_repository(link.id):
+                    continue
+                if await owner_request(session, user_id, project.id, repository_id=link.id) is not None:
+                    continue
+                extra = CloneRequest(
+                    project_id=project.id,
+                    repository_id=link.id,
+                    batch_id=batch_id,
+                    runner_id=runner.id,
+                    requested_by_id=user_id,
+                    status=CloneStatus.PENDING,
+                )
+                session.add(extra)
+                awaiting.append(extra)
         try:
             await session.commit()
         except IntegrityError:
