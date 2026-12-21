@@ -98,6 +98,24 @@ describe('EpicHeader per repository (epic 1e9a218d, D13)', () => {
     expect(screen.getByRole('link', { name: 'web: PR em rascunho' })).toHaveAttribute('href', WEB_PR);
     expect(screen.getByRole('link', { name: 'api: PR em rascunho' })).toHaveAttribute('href', PR);
   });
+
+  it('keeps the branch of a repository that left the affected set while planning', () => {
+    // The preview lists only web (a new branch); api, with the branch and the PR, left the set.
+    render(
+      makeEpic({
+        status: 'planning',
+        feature_branch: 'epic/1a2b3c4d-auth',
+        repositories: [
+          makeEpicRepository({ repository_id: 'r2', label: 'web', repo_url: 'https://github.com/acme/web', status: null }),
+        ],
+        feature_prs: [prOf('open')],
+      }),
+    );
+    const [link] = screen.getAllByRole('link', { name: /epic\/1a2b3c4d-auth/ });
+    expect(screen.getAllByRole('link', { name: /epic\/1a2b3c4d-auth/ })).toHaveLength(1);
+    // Not the project's primary repository (acme/demo), where the branch may not exist.
+    expect(link).toHaveAttribute('href', 'https://github.com/acme/api/tree/epic/1a2b3c4d-auth');
+  });
 });
 
 describe('EpicHeader with the product in review (recomeçar conversas, D6)', () => {

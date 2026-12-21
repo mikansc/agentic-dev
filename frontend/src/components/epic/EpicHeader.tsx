@@ -42,8 +42,15 @@ export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => 
   const project = useContext(ProjectContext)?.project;
   const repoUrl = project ? primaryRepoUrl(project) : undefined;
   const branch = epic.feature_branch;
-  const branches = branch ? epic.repositories.filter((repo) => repo.has_branch) : [];
   const prs = epic.feature_prs ?? [];
+  // While planning, `repositories` is only the approval's preview: a repository with a feature PR has the
+  // branch even when it left the affected set, so its link stays.
+  const branches = branch
+    ? [
+        ...epic.repositories.filter((repo) => repo.has_branch),
+        ...prs.filter((pr) => !epic.repositories.some((repo) => repo.has_branch && repo.repository_id === pr.repository_id)),
+      ]
+    : [];
   const labelled = prs.length > 1;
   // An archived epic shows only its report, so it does not ask for the consumption.
   const usage = useEpicUsage(epic.project_id, epic.id, epic.archived_at === null).data;
