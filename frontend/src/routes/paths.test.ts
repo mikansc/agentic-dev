@@ -129,10 +129,11 @@ describe('properties and boards (feature 026)', () => {
     expect(boardPath('a', 'SPEC')).toBe('/projects/a/board?board=SPEC');
   });
 
-  it('adds the open card to the board address (D5)', () => {
-    expect(boardCardPath('a', 'c1')).toBe('/projects/a/board?card=c1');
-    expect(boardCardPath('a', 'c1', null)).toBe('/projects/a/board?card=c1');
-    expect(boardCardPath('a', 'c1', 'SPEC')).toBe('/projects/a/board?board=SPEC&card=c1');
+  it('adds the open card key to the board address (D5, D11)', () => {
+    expect(boardCardPath('a', 'AD-1')).toBe('/projects/a/board?card=AD-1');
+    expect(boardCardPath('a', 'AD-1', null)).toBe('/projects/a/board?card=AD-1');
+    expect(boardCardPath('a', 'SPEC-1', 'SPEC')).toBe('/projects/a/board?board=SPEC&card=SPEC-1');
+    expect(boardCardPath('a', 'DEV/1', 'DEV')).toBe('/projects/a/board?board=DEV&card=DEV%2F1');
   });
 });
 
