@@ -30,7 +30,7 @@
 - Em filtros sincronizados na URL, efeitos com `setTimeout`/`setInterval` NÃO DEVEM depender de setters instáveis de `useSearchParams`/`useNavigate` (gate `hooks/no-router-setter-in-timer-effect`); e ao trocar a chave normalizada de `useInfiniteQuery` filtrado, descarte a variante anterior do cache (`removeQueries({ queryKey: previous, exact: true })`). Siga a seção "Filtros sincronizados na URL" de [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md).
 
 ## 5. Testes do Frontend (`frontend/`)
-- Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md).
+- Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md), incluindo expectativa independente da implementação, asserção no estado que renderiza e verificação negativa para correções e guardas de UI; o gate `tests/no-tautological-expect` (`npm run lint`) bloqueia chamadas idênticas nos dois lados de `expect`/`expect.soft`.
 
 ## 6. Testes do Backend (`backend/`)
 - Siga as convenções de testes (banco compartilhado pelo worker, clientes extras, trabalho em segundo plano, paralelismo e regressão) em [.agents/rules/backend-tests.md](./.agents/rules/backend-tests.md); `backend/tests/test_conventions.py` trava as que quebram outros testes.

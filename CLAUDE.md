@@ -5,7 +5,7 @@ Consulte e siga todas as diretrizes definidas em [AGENTS.md](./AGENTS.md):
 - Uso obrigatório do `graphify` para consultas de arquitetura e contexto do código.
 - Uso obrigatório do `rtk` para otimização e execução de comandos de terminal.
 - Design System em `frontend/`: reutilize obrigatoriamente `frontend/src/components/ui/` e os tokens de `frontend/src/styles/theme.ts` conforme [.agents/rules/frontend-design-system.md](./.agents/rules/frontend-design-system.md); é proibido criar `styled-components` redundantes ou usar valores CSS brutos (validado por `npm run lint`).
-- Testes em `frontend/`: siga [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md); testes de regressão exigem verificação negativa (falham sem a correção) e observam o estado/cache real quando a UI o mascara.
+- Testes em `frontend/`: siga [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md); testes de regressão e guardas de UI exigem verificação negativa (falham sem a correção/guarda), expectativa independente da implementação (travada por `tests/no-tautological-expect` no `npm run lint`), asserção no estado que renderiza e observação do estado/cache real quando a UI o mascara.
 - Testes em `backend/`: siga [.agents/rules/backend-tests.md](./.agents/rules/backend-tests.md); o engine do banco é compartilhado pelos testes de cada worker e clientes extras usam o loop do app (`login_as`, `anonymous_client`, `other_client`), regras travadas por `backend/tests/test_conventions.py` (validado por `uv run pytest`).
 
 <!-- rtk-instructions v2 -->
