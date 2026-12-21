@@ -618,6 +618,11 @@ def test_dispatch_partial_denial_records_audit_and_logs(
     assert len(records) == 1
     assert getattr(records[0], "project_id") == pid
     assert getattr(records[0], "action") == "cards.run"
+    # The formatted line (what a plain handler prints) carries the fields, not only the LogRecord extras.
+    assert records[0].getMessage() == (
+        f"dispatch_access_denied project_id={pid} project_name='Old' actor_id={user.id} action=cards.run "
+        "repositories=https://github.com/acme/api,https://github.com/acme/web"
+    )
 
 
 def test_dispatch_parallel_401_serializes_session_cleanup(client: TestClient, github: respx.MockRouter) -> None:

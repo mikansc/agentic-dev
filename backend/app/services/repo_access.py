@@ -173,8 +173,15 @@ async def require_dispatch_access(
             details=details,
         )
         await session.commit()
+        # Stable name first, then key=value fields, so the formatted line carries the project, actor, action
+        # and denied repositories (the backend has no formatter that prints `extra`).
         logger.warning(
-            "dispatch_access_denied",
+            "dispatch_access_denied project_id=%s project_name=%r actor_id=%s action=%s repositories=%s",
+            project_id,
+            project.name,
+            user.id,
+            action,
+            ",".join(item["repo_url"] for item in denied),
             extra={
                 "event": "dispatch_access_denied",
                 "actor_id": str(user.id),
