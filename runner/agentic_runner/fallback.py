@@ -90,7 +90,7 @@ EXCLUSION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "permission_denied",
         re.compile(
             r"(?:"
-            r"\bpermission[_\s]denied\b|"
+            r"\bpermission[_\s-]denied\b|"
             r"\bdenied\s+\d+\s+action\(s\)|"
             r"\btool\s+permission\s+denied\b|"
             r"\bexige\s+agente\s+com\s+escrita\b"
@@ -275,6 +275,10 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
     ),
 )
 
+_REASON_PRIORITY: dict[FallbackReasonCode, int] = {
+    reason_code: index for index, (reason_code, _patterns) in enumerate(ALLOWLIST_PATTERNS)
+}
+
 _ELIGIBLE_SUBTYPES: dict[str, FallbackReasonCode] = {
     "resource_exhausted": "quota_or_rate_limit",
     "rate_limit": "quota_or_rate_limit",
@@ -370,25 +374,39 @@ def classify_failure_text(
             return None
 
     # Phase 2a: exact structured subtype/code match when present (e.g. `UNAVAILABLE`, `RESOURCE_EXHAUSTED`).
+    subtype_trigger: FallbackTrigger | None = None
     if error_subtype:
-        normalized_sub = redact_text(error_subtype, secrets).strip().lower()
+        cleaned_sub = redact_text(error_subtype, secrets).strip()
+        normalized_sub = cleaned_sub.lower()
         if normalized_sub in _ELIGIBLE_SUBTYPES:
             reason_code = _ELIGIBLE_SUBTYPES[normalized_sub]
-            excerpt = next((p for p in parts if p != error_subtype.strip()), error_subtype.strip())
-            return FallbackTrigger(reason_code=reason_code, summary_pt_br=_sanitize_summary(reason_code, excerpt))
+            excerpt = next((p for p in parts if p != cleaned_sub), cleaned_sub)
+            subtype_trigger = FallbackTrigger(
+                reason_code=reason_code,
+                summary_pt_br=_sanitize_summary(reason_code, excerpt),
+            )
 
     # Phase 2b: ordered allowlist regex match.
+    pattern_trigger: FallbackTrigger | None = None
     for reason_code, patterns in ALLOWLIST_PATTERNS:
         for pattern in patterns:
             match = pattern.search(corpus)
             if match is not None:
                 excerpt = _extract_matching_line(parts, pattern) or match.group(0)
-                return FallbackTrigger(
+                pattern_trigger = FallbackTrigger(
                     reason_code=reason_code,
                     summary_pt_br=_sanitize_summary(reason_code, excerpt),
                 )
+                break
+        if pattern_trigger is not None:
+            break
 
-    return None
+    # Respect D12 category precedence across both Phase 2a and Phase 2b matches.
+    if subtype_trigger is not None and pattern_trigger is not None:
+        if _REASON_PRIORITY[pattern_trigger.reason_code] < _REASON_PRIORITY[subtype_trigger.reason_code]:
+            return pattern_trigger
+        return subtype_trigger
+    return subtype_trigger or pattern_trigger
 
 
 def _extract_matching_line(parts: Sequence[str], pattern: re.Pattern[str]) -> str | None:

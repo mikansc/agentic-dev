@@ -281,5 +281,16 @@
     "id": "rf11_auth_provider_unauthorized",
     "error_text": "Anthropic API: Unauthorized",
     "expected": "auth_invalid_or_expired"
+  },
+  {
+    "id": "rf11_precedence_phase2b_quota_over_api_error_subtype",
+    "error_subtype": "api_error",
+    "error_text": "HTTP 429 Too Many Requests",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "rf12_exclusion_permission_denied_hyphen",
+    "error_text": "permission-denied: HTTP 429 Too Many Requests",
+    "expected": null
   }
 ]
