@@ -26,6 +26,7 @@
 ## 4. Hooks, efeitos de reset e queries paginadas (`frontend/`)
 - Efeitos que resetam estado local DEVEM depender de uma chave estável (não da identidade de objeto/array) e ler o snapshot atual via `useEffectEvent`; siga [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md) e o gate `hooks/no-identity-dep-reset`.
 - Com `useInfiniteQuery`, erro de tela cheia só quando não há dados (`isError && data === undefined`); com dados, mantenha a lista e mostre o erro em `Notice` inline, com retry `isFetchNextPageError ? fetchNextPage() : refetch()` desabilitado durante `isFetching`; siga a seção "Erro de próxima página em `useInfiniteQuery`" de [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md).
+- Em filtros sincronizados na URL, efeitos com `setTimeout`/`setInterval` NÃO DEVEM depender de setters instáveis de `useSearchParams`/`useNavigate` (gate `hooks/no-router-setter-in-timer-effect`); e ao trocar a chave normalizada de `useInfiniteQuery` filtrado, descarte a variante anterior do cache (`removeQueries({ queryKey: previous, exact: true })`). Siga a seção "Filtros sincronizados na URL" de [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md).
 
 ## 5. Testes do Frontend (`frontend/`)
 - Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md).

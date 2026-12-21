@@ -1,11 +1,11 @@
 ---
 trigger: always_on
-description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset) e para erro de próxima página em useInfiniteQuery.
+description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset), erro de próxima página em useInfiniteQuery e filtros sincronizados na URL (gate hooks/no-router-setter-in-timer-effect).
 ---
 
 # Hooks, efeitos de reset e queries paginadas (`frontend/`)
 
-Aplicam-se a todo código em `frontend/src/`. O gate `hooks/no-identity-dep-reset` (erro em `npm run lint`) bloqueia efeitos que resetam estado local usando objeto/array/referência instável nas dependências.
+Aplicam-se a todo código em `frontend/src/`. Os gates `hooks/no-identity-dep-reset` e `hooks/no-router-setter-in-timer-effect` (erro em `npm run lint`) bloqueiam, respectivamente, efeitos que resetam estado local com objeto/array/referência instável e efeitos com timer que dependem de setters instáveis de router.
 
 ## Chave estável para efeitos que resetam estado
 
@@ -70,3 +70,35 @@ if (query.isError && !hasData) return <Notice $tone="danger" role="alert" action
 Referência: `frontend/src/components/discover/NotesSourceScreen.tsx` e `frontend/src/components/discover/IssuesSourceScreen.tsx`.
 
 Todo teste de erro de paginação **DEVE** cobrir a falha da página N>1, a preservação dos itens já carregados e o `offset` chamado no retry (ex.: `expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1 }))`), com verificação negativa conforme [frontend-tests.md](./frontend-tests.md).
+
+## Filtros sincronizados na URL
+
+### Debounce e timers que gravam na URL
+
+Efeitos (`useEffect`/`useLayoutEffect`) com `setTimeout`/`setInterval` que gravam filtros na URL **NÃO DEVEM** depender da identidade de `setSearchParams`/`setParams`/`navigate` (nem de `useCallback` que dependa deles). O setter de `useSearchParams` é recriado a cada mudança de URL; incluí-lo nas dependências reinicia o debounce quando outro filtro muda.
+
+- Leia o setter atual via `useRef` (atualizado em efeito separado) ou `useEffectEvent` e dependa apenas do valor digitado e do valor atual da URL.
+- O gate ESLint `hooks/no-router-setter-in-timer-effect` (em `frontend/eslint/hooks/rules/no-router-setter-in-timer-effect.js`) falha em `npm run lint` quando um efeito com `setTimeout`/`setInterval` inclui setter de `useSearchParams`/`useNavigate` (ou `useCallback` dependente dele) nas dependências.
+- Quando reiniciar o timer a cada navegação for intencional, registre a justificativa imediatamente antes do efeito com o marcador `// router-setter-timer-exception: <motivo>` (ou `identidade do setter intencional`).
+- Todo debounce de URL **DEVE** ter teste com fake timers que altera outro filtro/parâmetro dentro da janela do debounce e prova que o timer não foi reiniciado (referência: `frontend/src/hooks/useFinishedFilters.test.tsx`).
+
+### Paginação infinita filtrada
+
+Quando a chave normalizada de `useInfiniteQuery` muda ao trocar filtros, descarte a variante anterior do cache para que voltar a um filtro comece em `offset: 0` sem restaurar páginas antigas nem refazer cada página acumulada:
+
+```tsx
+const queryKey = useMemo(() => queryKeys.notesList(filterParams), [filterParams]);
+const previousKey = useRef<readonly unknown[] | null>(null);
+
+useEffect(() => {
+  const previous = previousKey.current;
+  previousKey.current = queryKey;
+  if (previous && JSON.stringify(previous) !== JSON.stringify(queryKey)) {
+    queryClient.removeQueries({ queryKey: previous, exact: true });
+  }
+}, [queryKey, queryClient]);
+```
+
+- Referências: `frontend/src/pages/FinishedPage.tsx`, `frontend/src/pages/NotesPage.tsx` e `frontend/src/components/discover/NotesSourceScreen.tsx`.
+- **Exceção conhecida:** `frontend/src/components/discover/IssuesSourceScreen.tsx` mantém `staleTime` de 60 s sem descarte para evitar rate limit da API do GitHub; não aplique descarte lá sem revisar esse contrato.
+- Todo `useInfiniteQuery` com filtros **DEVE** ter teste de regressão: carregar página 2, trocar o filtro, voltar ao filtro anterior com refetch pendente e verificar chamada com `offset: 0`, cache com no máximo 1 página e ausência do item da página 2 (com verificação negativa conforme [frontend-tests.md](./frontend-tests.md)).
