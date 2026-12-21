@@ -80,7 +80,7 @@ import type {
   RunnerUpdate,
   PipelineStep,
   ProjectUpdate,
-  RepositoryAccess,
+  RepositoryAccessResult,
   RestartPreview,
   SlotQueue,
   StructuredOutputTestResult,
@@ -221,7 +221,7 @@ export const api = {
   createProjectFromTemplate: (body: ProjectFromTemplateCreate) =>
     data<ProjectFromTemplateResult>(http.post('/projects/from-template', body)),
   getRepositoryAccess: (projectId: string) =>
-    data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
+    data<RepositoryAccessResult>(http.get(`/projects/${projectId}/repository-access`)),
   listGitHubLabels: (projectId: string, signal?: AbortSignal) =>
     data<GitHubLabelList>(http.get(`/projects/${projectId}/github/labels`, { signal })),
   // Repeated `labels` params, as FastAPI reads lists.

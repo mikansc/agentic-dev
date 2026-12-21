@@ -1,4 +1,4 @@
-import { errorCode, errorMessage } from '../../services/api';
+import { errorCode, errorField, errorMessage } from '../../services/api';
 
 /** pt-BR fallback messages for repository-related error codes (D21). */
 export const REPOSITORY_ERRORS: Record<string, string> = {
@@ -20,4 +20,23 @@ export function repositoryErrorMessage(error: unknown, errors: Record<string, st
   const message = errorMessage(error);
   const mapped = code ? errors[code] : undefined;
   return mapped && (!message || message === code) ? mapped : message;
+}
+
+/** Maps dispatch errors, naming denied repositories and the next step on `repo_access_denied` (D20, D21). */
+export function dispatchErrorMessage(error: unknown): string {
+  if (errorCode(error) === 'repo_access_denied') {
+    const message = errorMessage(error);
+    if (message && message !== 'repo_access_denied' && message.includes('Peça acesso')) {
+      return message;
+    }
+    const repositories = errorField<Array<{ label?: string; repo_url?: string }>>(error, 'repositories');
+    if (Array.isArray(repositories) && repositories.length > 0) {
+      const names = repositories.map((item) => item.label || item.repo_url).filter(Boolean).join(', ');
+      if (names) {
+        return `Você não tem acesso no GitHub a: ${names}. Peça acesso a esses repositórios para disparar agentes neste projeto.`;
+      }
+    }
+    return 'Você não tem acesso no GitHub a um ou mais repositórios do projeto. Peça acesso a esses repositórios para disparar agentes neste projeto.';
+  }
+  return errorMessage(error);
 }

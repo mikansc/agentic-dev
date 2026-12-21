@@ -43,6 +43,11 @@ export function ProjectLayout() {
     else if (notFound) remove(projectId);
   }, [ready, loaded, notFound, projectId, touch, remove]);
 
+  const deniedLabels =
+    repoAccess.data?.access === 'denied'
+      ? repoAccess.data.repositories.filter((item) => item.access === 'denied').map((item) => item.label)
+      : [];
+
   if (notFound) return <ProjectNotFound />;
   if (project.error) return <ErrorText>{errorMessage(project.error)}</ErrorText>;
   if (!loaded) return <LoadingState label="Carregando projeto…" />;
@@ -67,9 +72,11 @@ export function ProjectLayout() {
             </Text>
           )}
         </header>
-        {repoAccess.data === 'denied' && (
+        {repoAccess.data?.access === 'denied' && (
           <Notice $tone="warning" role="status">
-            Você não tem acesso a este repositório no GitHub.
+            {deniedLabels.length > 0
+              ? `Você não tem acesso no GitHub a: ${deniedLabels.join(', ')}. Peça acesso a esses repositórios para disparar agentes neste projeto.`
+              : 'Você não tem acesso no GitHub a um ou mais repositórios deste projeto. Peça acesso para disparar agentes neste projeto.'}
           </Notice>
         )}
         <Outlet />
