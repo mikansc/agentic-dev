@@ -222,13 +222,24 @@ export const api = {
     data<ProjectFromTemplateResult>(http.post('/projects/from-template', body)),
   getRepositoryAccess: (projectId: string) =>
     data<RepositoryAccessResult>(http.get(`/projects/${projectId}/repository-access`)),
-  listGitHubLabels: (projectId: string, signal?: AbortSignal) =>
-    data<GitHubLabelList>(http.get(`/projects/${projectId}/github/labels`, { signal })),
+  listGitHubLabels: (projectId: string, repositoryId?: string, signal?: AbortSignal) =>
+    data<GitHubLabelList>(
+      http.get(`/projects/${projectId}/github/labels`, {
+        params: repositoryId ? { repository_id: repositoryId } : undefined,
+        signal,
+      }),
+    ),
   // Repeated `labels` params, as FastAPI reads lists.
-  listGitHubIssues: (projectId: string, page: number, filters: GitHubIssueFilters, signal?: AbortSignal) =>
+  listGitHubIssues: (
+    projectId: string,
+    page: number,
+    filters: GitHubIssueFilters,
+    repositoryId?: string,
+    signal?: AbortSignal,
+  ) =>
     data<GitHubIssuePage>(
       http.get(`/projects/${projectId}/github/issues`, {
-        params: { page, ...filters },
+        params: { page, ...(repositoryId ? { repository_id: repositoryId } : {}), ...filters },
         paramsSerializer: { indexes: null },
         signal,
       }),
