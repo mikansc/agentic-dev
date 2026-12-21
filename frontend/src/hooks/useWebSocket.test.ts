@@ -201,6 +201,36 @@ describe('applyServerEvent', () => {
     expect(client.getQueryData(queryKeys.cardRuns('card-1'))).toBeUndefined();
   });
 
+  it('refreshes the epic list and progress of a deleted card without the epic cached (issue #431)', () => {
+    const client = new QueryClient();
+    for (const key of [queryKeys.epics('p1'), queryKeys.epicProgress('p1', 'e1'), queryKeys.epicReport('p1', 'e1')]) {
+      client.setQueryData(key, {});
+    }
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: 'e1' });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+    expect(
+      [queryKeys.epics('p1'), queryKeys.epicProgress('p1', 'e1'), queryKeys.epicReport('p1', 'e1')].map(stale),
+    ).toEqual([true, true, true]);
+  });
+
+  it('updates the card opened by key on CARD_UPDATED, leaving other cards alone (issue #431)', () => {
+    const client = new QueryClient();
+    const other = makeCard({ id: 'other', key: 'AG-2' });
+    client.setQueryData(queryKeys.cardByKey('p1', 'AG-1'), makeCard({ key: 'AG-1' }));
+    client.setQueryData(queryKeys.cardByKey('p1', 'AG-2'), other);
+
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ key: 'AG-1', column: 'review' }) });
+    expect(client.getQueryData<TaskCard>(queryKeys.cardByKey('p1', 'AG-1'))?.column).toBe('review');
+    expect(client.getQueryData(queryKeys.cardByKey('p1', 'AG-2'))).toBe(other);
+  });
+
+  it('drops the usage of a deleted epic (issue #431)', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.epicUsage('p1', 'e1'), {});
+    applyServerEvent(client, 'p1', { type: 'EPIC_DELETED', epic_id: 'e1' });
+    expect(client.getQueryState(queryKeys.epicUsage('p1', 'e1'))).toBeUndefined();
+  });
+
   it('refreshes the chain view of a card on its events', () => {
     const client = new QueryClient();
     client.setQueryData(queryKeys.cardChain('card-1'), { steps: [] });
