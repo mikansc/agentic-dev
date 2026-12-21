@@ -221,6 +221,23 @@ async def finish(
     request.message = message
     request.finished_at = utcnow()
     await session.commit()
+    if not succeeded:
+        logger.warning(
+            "clone_failed request_id=%s project_id=%s repository_id=%s runner_id=%s category=%s",
+            request.id,
+            request.project_id,
+            request.repository_id,
+            request.runner_id,
+            request.category,
+            extra={
+                "event": "clone_failed",
+                "request_id": str(request.id),
+                "project_id": str(request.project_id),
+                "repository_id": str(request.repository_id),
+                "runner_id": str(request.runner_id),
+                "category": request.category,
+            },
+        )
     return request
 
 
@@ -240,6 +257,22 @@ async def fail(session: AsyncSession, request: CloneRequest, category: str, mess
     request.message = message
     request.finished_at = utcnow()
     await session.commit()
+    logger.warning(
+        "clone_failed request_id=%s project_id=%s repository_id=%s runner_id=%s category=%s",
+        request.id,
+        request.project_id,
+        request.repository_id,
+        request.runner_id,
+        request.category,
+        extra={
+            "event": "clone_failed",
+            "request_id": str(request.id),
+            "project_id": str(request.project_id),
+            "repository_id": str(request.repository_id),
+            "runner_id": str(request.runner_id),
+            "category": request.category,
+        },
+    )
 
 
 async def fail_in_flight(session: AsyncSession, runner_id: uuid.UUID) -> list[CloneRequest]:

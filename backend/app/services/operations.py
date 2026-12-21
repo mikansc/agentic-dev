@@ -7,16 +7,40 @@ usage aggregation of feature 020.
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Epic, Project, TaskCard
-from app.models.enums import CardStatus
+from app.models import (
+    AuditEvent,
+    CloneRequest,
+    DiscoverTurn,
+    Epic,
+    EpicRepository,
+    Project,
+    ProjectRepository,
+    TaskCard,
+    UsageRecord,
+)
+from app.models.enums import (
+    AuditEventType,
+    CardStatus,
+    CloneStatus,
+    DiscoverTurnStatus,
+    EpicStatus,
+    PrepareStatus,
+)
+from app.models.mixins import utcnow
 from app.schemas.operations import (
     ActivityItem,
+    MultiRepoClones,
+    MultiRepoCostSplit,
+    MultiRepoEpics,
+    MultiRepoOperationsRead,
+    MultiRepoPreparation,
+    MultiRepoProjects,
     OperationsCounts,
     OperationsSummaryRead,
     ProjectOperations,
@@ -165,4 +189,178 @@ async def summarize(
     )
 
 
-__all__ = ["summarize", "STATE_BY_STATUS", "RECENT_LIMIT"]
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _pct(part: int | float, total: int | float) -> float:
+    if total <= 0:
+        return 0.0
+    return round((part / total) * 100.0, 2)
+
+
+async def multi_repo_metrics(session: AsyncSession, *, days: int = 30) -> MultiRepoOperationsRead:
+    """Multi-repository operational indicators over the last `days` days (D19, RF-23, RNF-03)."""
+    until = utcnow()
+    since = until - timedelta(days=days)
+
+    # 1. Projects (active and created in period) with 2+ active repositories.
+    active_counts = (
+        await session.execute(
+            select(ProjectRepository.project_id, func.count())
+            .where(ProjectRepository.unlinked_at.is_(None))
+            .group_by(ProjectRepository.project_id)
+        )
+    ).all()
+    repo_count_by_project = {pid: int(cnt) for pid, cnt in active_counts}
+
+    all_projects = (await session.execute(select(Project.id, Project.created_at))).all()
+    active_total = len(all_projects)
+    active_multi = sum(1 for pid, _ in all_projects if repo_count_by_project.get(pid, 0) >= 2)
+    created_projects = [pid for pid, created_at in all_projects if _as_utc(created_at) >= since]
+    created_total = len(created_projects)
+    created_multi = sum(1 for pid in created_projects if repo_count_by_project.get(pid, 0) >= 2)
+
+    # 2. Epics completed in the period with 2+ repositories in epic_repositories.
+    completed_epic_ids = list(
+        (
+            await session.execute(
+                select(Epic.id).where(Epic.status == EpicStatus.COMPLETED, Epic.updated_at >= since)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    completed_total = len(completed_epic_ids)
+    completed_multi = 0
+    if completed_epic_ids:
+        epic_repo_counts = (
+            await session.execute(
+                select(EpicRepository.epic_id, func.count())
+                .where(EpicRepository.epic_id.in_(completed_epic_ids))
+                .group_by(EpicRepository.epic_id)
+            )
+        ).all()
+        completed_multi = sum(1 for _, cnt in epic_repo_counts if int(cnt) >= 2)
+
+    # 3. Preparation partial failures and recoveries in the period.
+    prep_rows = (
+        await session.execute(
+            select(EpicRepository.epic_id, EpicRepository.prepare_status, EpicRepository.failures).where(
+                EpicRepository.updated_at >= since
+            )
+        )
+    ).all()
+    partial_failure_epics = {
+        epic_id
+        for epic_id, status, failures in prep_rows
+        if failures > 0 or status == PrepareStatus.FAILED
+    }
+    recoveries = sum(1 for _, status, failures in prep_rows if failures > 0 and status == PrepareStatus.DONE)
+
+    # 4. Clone waits and failures (planning DiscoverTurn + cards/CloneRequest).
+    planning_waiting = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(DiscoverTurn)
+            .where(DiscoverTurn.status == DiscoverTurnStatus.WAITING_CLONE, DiscoverTurn.started_at >= since)
+        )
+        or 0
+    )
+    planning_failed_errors = (
+        await session.execute(
+            select(DiscoverTurn.error).where(
+                DiscoverTurn.status == DiscoverTurnStatus.FAILED,
+                DiscoverTurn.started_at >= since,
+                DiscoverTurn.error.is_not(None),
+            )
+        )
+    ).scalars().all()
+    planning_failed = sum(1 for err in planning_failed_errors if err is not None and "clon" in err.lower())
+    cards_waiting = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(TaskCard)
+            .where(
+                TaskCard.is_archived.is_(False),
+                TaskCard.status == CardStatus.WAITING_CLONE,
+                TaskCard.updated_at >= since,
+            )
+        )
+        or 0
+    )
+    cards_failed = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(CloneRequest)
+            .where(CloneRequest.status == CloneStatus.FAILED, CloneRequest.created_at >= since)
+        )
+        or 0
+    )
+
+    # 5. Partial permission blocks recorded in audit_events.
+    dispatch_access_denied = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(AuditEvent)
+            .where(AuditEvent.type == AuditEventType.DISPATCH_ACCESS_DENIED, AuditEvent.created_at >= since)
+        )
+        or 0
+    )
+
+    # 6. Cost split between project-level planning (repository_id IS NULL) and repository runs.
+    cost_rows = (
+        await session.execute(
+            select(UsageRecord.repository_id.is_(None), func.coalesce(func.sum(UsageRecord.cost_usd), 0))
+            .where(UsageRecord.occurred_at >= since)
+            .group_by(UsageRecord.repository_id.is_(None))
+        )
+    ).all()
+    planning_cost = 0.0
+    repositories_cost = 0.0
+    for is_planning, cost_sum in cost_rows:
+        if is_planning:
+            planning_cost = float(cost_sum or 0.0)
+        else:
+            repositories_cost = float(cost_sum or 0.0)
+    total_cost = planning_cost + repositories_cost
+
+    return MultiRepoOperationsRead(
+        days=days,
+        since=since,
+        until=until,
+        projects=MultiRepoProjects(
+            active_total=active_total,
+            active_multi_repo=active_multi,
+            active_multi_repo_pct=_pct(active_multi, active_total),
+            created_total=created_total,
+            created_multi_repo=created_multi,
+            created_multi_repo_pct=_pct(created_multi, created_total),
+        ),
+        epics=MultiRepoEpics(
+            completed_total=completed_total,
+            completed_multi_repo=completed_multi,
+            completed_multi_repo_pct=_pct(completed_multi, completed_total),
+        ),
+        preparation=MultiRepoPreparation(
+            partial_failures=len(partial_failure_epics),
+            recoveries=recoveries,
+        ),
+        clones=MultiRepoClones(
+            planning_waiting=planning_waiting,
+            planning_failed=planning_failed,
+            cards_waiting=cards_waiting,
+            cards_failed=cards_failed,
+        ),
+        dispatch_access_denied=dispatch_access_denied,
+        cost_split=MultiRepoCostSplit(
+            planning_cost_usd=round(planning_cost, 6),
+            repositories_cost_usd=round(repositories_cost, 6),
+            total_cost_usd=round(total_cost, 6),
+            planning_pct=_pct(planning_cost, total_cost),
+            repositories_pct=_pct(repositories_cost, total_cost),
+        ),
+    )
+
+
+__all__ = ["summarize", "multi_repo_metrics", "STATE_BY_STATUS", "RECENT_LIMIT"]

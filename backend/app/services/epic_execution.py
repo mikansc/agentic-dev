@@ -419,6 +419,22 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
         row.prepare_error = None
         row.prepared_revision = epic.approved_revision
         row.finished_at = utcnow()
+        if row.failures > 0:
+            logger.info(
+                "epic_prepare_recovered epic_id=%s project_id=%s repository_id=%s label=%r failures=%d",
+                epic.id,
+                epic.project_id,
+                row.repository_id,
+                row.repository.label,
+                row.failures,
+                extra={
+                    "event": "epic_prepare_recovered",
+                    "epic_id": str(epic.id),
+                    "project_id": str(epic.project_id),
+                    "repository_id": str(row.repository_id),
+                    "failures": row.failures,
+                },
+            )
         if action == PREPARE:
             epic.feature_branch = feature_branch_name(epic)
             row.feature_pr_url = msg.pr_url or row.feature_pr_url
@@ -494,6 +510,21 @@ async def _fail_job(session: AsyncSession, epic: Epic, error: str) -> None:
         row.prepare_error = error
         row.failures += 1
         row.finished_at = utcnow()
+        logger.warning(
+            "epic_prepare_partial_failure epic_id=%s project_id=%s repository_id=%s label=%r failures=%d",
+            epic.id,
+            epic.project_id,
+            row.repository_id,
+            row.repository.label,
+            row.failures,
+            extra={
+                "event": "epic_prepare_partial_failure",
+                "epic_id": str(epic.id),
+                "project_id": str(epic.project_id),
+                "repository_id": str(row.repository_id),
+                "failures": row.failures,
+            },
+        )
         error = preparation_error(row.repository.label, error)
     _fail(epic, error)
 
