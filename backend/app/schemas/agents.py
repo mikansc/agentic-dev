@@ -25,6 +25,12 @@ def _strip_required(value: str) -> str:
     return value
 
 
+def _blank_to_none(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return value if value.strip() else None
+
+
 def _unique_skills(skills: list[str]) -> list[str]:
     cleaned = [s.strip() for s in skills if s.strip()]
     if len(set(cleaned)) != len(cleaned):
@@ -49,10 +55,14 @@ class AgentCreate(BaseModel):
     can_write: bool = False
     # One of the model's `available_efforts`; `None` means the agent runs without an explicit effort (D2).
     effort: str | None = None
+    # Optional single fallback model (any CLI harness) and its reasoning effort (epic f80aaa16, D1).
+    fallback_model_id: uuid.UUID | None = None
+    fallback_effort: str | None = None
     is_global: bool = False
 
     strip_text = field_validator("name", "prompt")(_strip_required)
     clean_skills = field_validator("skills")(_unique_skills)
+    normalize_command = field_validator("command")(_blank_to_none)
 
 
 class AgentUpdate(BaseModel):
@@ -69,6 +79,9 @@ class AgentUpdate(BaseModel):
     can_write: bool | None = None
     # Accepted as null to clear the effort (D2).
     effort: str | None = None
+    # Accepted as null to clear the fallback model or effort (epic f80aaa16, D1).
+    fallback_model_id: uuid.UUID | None = None
+    fallback_effort: str | None = None
     is_global: bool | None = None
 
     @field_validator("name", "prompt")
@@ -80,6 +93,8 @@ class AgentUpdate(BaseModel):
     @classmethod
     def _skills(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else _unique_skills(value)
+
+    normalize_command = field_validator("command")(_blank_to_none)
 
 
 class Usage(BaseModel):
@@ -111,6 +126,9 @@ class AgentRead(BaseModel):
     command: str | None
     can_write: bool
     effort: str | None
+    fallback_model_id: uuid.UUID | None
+    fallback_model: ModelRef | None
+    fallback_effort: str | None
     version: int
     usage_count: int = 0
     created_at: datetime
