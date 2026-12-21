@@ -52,6 +52,7 @@ from app.models import (
     PipelineScope,
     PipelineStep,
     Project,
+    ProjectRepository,
     TaskCard,
     TechDecision,
     User,
@@ -543,7 +544,7 @@ class Orchestrator:
                     target, by_repo = (
                         (item.project_id, False)
                         if epic_job
-                        else await self._dispatch_target(session, item.project_id)
+                        else await self._dispatch_target(session, item)
                     )
                     if isinstance(item, TaskCard) and item.status == CardStatus.QUEUED:
                         # A queued card waits for a machine of the owner; one online without the target
@@ -581,7 +582,7 @@ class Orchestrator:
                 leftover: list[TaskCard] = []
                 for card in await self._owner_cards(session, owner_id, (CardStatus.QUEUED,)):
                     card_harnesses = await self._card_required_harnesses(session, card)
-                    card_target, card_by_repo = await self._dispatch_target(session, card.project_id)
+                    card_target, card_by_repo = await self._dispatch_target(session, card)
                     if self.connections.has_runner_for(
                         owner_id, card_target, harnesses=card_harnesses, repository=card_by_repo
                     ):
@@ -949,7 +950,7 @@ class Orchestrator:
                 return
             # The job runs in the target repository (`_send_card_job`): a machine with only another
             # repository of the project cannot take it (R1).
-            target, by_repo = await self._dispatch_target(session, card.project_id)
+            target, by_repo = await self._dispatch_target(session, card)
             if self.connections.needs_clone(owner_id, target, harnesses=harnesses, repository=by_repo):
                 await self._wait_for_clone(session, card, owner_id, start_index, required_harnesses=harnesses)
                 return
@@ -1019,14 +1020,26 @@ class Orchestrator:
         )
 
     @staticmethod
-    async def _dispatch_target(session: AsyncSession, project_id: uuid.UUID) -> tuple[uuid.UUID, bool]:
-        """The repository a card job runs in, and whether it is a repository link: the project's first active
-        link (`_send_card_job`). The machine is chosen by this clone, not by any clone of the project (R1). A
-        project without active links falls back to its own id, served by any clone of it."""
+    async def _card_repository(session: AsyncSession, card: TaskCard) -> ProjectRepository:
+        """The repository link a card job runs in: the card's own link, falling back to the project's
+        first active link only when the card has none (D7)."""
+        if card.repository_id is not None:
+            repo = card.repository or await session.get(ProjectRepository, card.repository_id)
+            if repo is not None:
+                return repo
+        return await repository_service.first_active(session, card.project_id)
+
+    @staticmethod
+    async def _dispatch_target(session: AsyncSession, card: TaskCard) -> tuple[uuid.UUID, bool]:
+        """The repository a card job runs in, and whether it is a repository link: the card's own link
+        (`_send_card_job`). The machine is chosen by this clone, not by any clone of the project (R1, D7).
+        A project without active links falls back to its own id, served by any clone of it."""
+        if card.repository_id is not None:
+            return card.repository_id, True
         try:
-            return (await repository_service.first_active(session, project_id)).id, True
+            return (await repository_service.first_active(session, card.project_id)).id, True
         except NotFoundError:
-            return project_id, False
+            return card.project_id, False
 
     async def _enqueue_card(self, session: AsyncSession, card: TaskCard, status: CardStatus, start_index: int) -> None:
         """The card waits for a runner (`queued`), a clone (`waiting_clone`) or a slot (`waiting_slot`) at the
@@ -1049,7 +1062,7 @@ class Orchestrator:
     ) -> None:
         """The requester has a machine online but none with the repository's clone (D1, D5)."""
         await self._enqueue_card(session, card, CardStatus.WAITING_CLONE, start_index)
-        repo = await repository_service.first_active(session, card.project_id)
+        repo = await self._card_repository(session, card)
         request, created = await clone_service.open_for_dispatch(
             session,
             owner_id,
@@ -1087,7 +1100,7 @@ class Orchestrator:
             await self._enqueue_card(session, card, CardStatus.QUEUED, 0)
             return
         harnesses = await self._card_required_harnesses(session, card)
-        target, by_repo = await self._dispatch_target(session, card.project_id)
+        target, by_repo = await self._dispatch_target(session, card)
         if self.connections.needs_clone(owner_id, target, harnesses=harnesses, repository=by_repo):
             await self._wait_for_clone(session, card, owner_id, 0, required_harnesses=harnesses)
             return
@@ -1298,25 +1311,27 @@ class Orchestrator:
         repository remains: with one, the clone can still arrive and the cards keep waiting (D19). The retry of
         such a card passes through the clone detection again and opens a new request (D10)."""
         async with db.session() as session:
-            target, _ = await self._dispatch_target(session, project_id)
-            if target != repository_id:
+            all_waiting = await self._waiting_clone(session, owner_id, project_id)
+            cards: list[TaskCard] = []
+            for card in all_waiting:
+                target, _ = await self._dispatch_target(session, card)
+                if target == repository_id:
+                    cards.append(card)
+            if not cards:
                 return
             other = await clone_service.owner_request(session, owner_id, project_id, repository_id=repository_id)
             if other is not None:
-                waiting = await self._waiting_clone(session, owner_id, project_id)
                 logger.info(
                     "Project %s has another active clone request: %d waiting card(s) keep waiting",
-                    project_id, len(waiting),
+                    project_id, len(cards),
                 )
                 return
-            cards = await self._waiting_clone(session, owner_id, project_id)
             for card in cards:
                 self._mark_runner_disconnected(card, clone_service.RUNNER_LOST_MESSAGE)
                 card.queued_at = None
-            if cards:
-                await session.commit()
-                for card in cards:
-                    await self.broadcast_card(card)
+            await session.commit()
+            for card in cards:
+                await self.broadcast_card(card)
         logger.info(
             "Clone of project %s lost with its machine: %d waiting card(s) fail as runner_disconnected",
             project_id, len(cards),
@@ -1390,7 +1405,7 @@ class Orchestrator:
         actions = list(COLUMN_ACTIONS.get(card.column, []))
         if not isolated and await self._merges_into_feature(session, card):
             actions.append("merge_pull_request")
-        repository = await repository_service.first_active(session, project.id)
+        repository = await self._card_repository(session, card)
         message = JobDispatch(
             project_id=project.id,
             repository_id=repository.id,
@@ -2556,7 +2571,7 @@ class Orchestrator:
                 logger.info("Ignoring stale JOB_FINISHED for card %s", card.id)
                 return
             # The machine ran a job of this repository: /runners/me shows it as the last activity (D7).
-            repo = await repository_service.first_active(session, card.project_id)
+            repo = await self._card_repository(session, card)
             await runner_service.touch_last_used(session, conn.runner_id, repo.id)
             card.current_job_id = None
             card.current_runner_id = None

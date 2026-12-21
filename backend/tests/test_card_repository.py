@@ -257,3 +257,70 @@ def test_changing_the_repository_of_a_card_with_issue_requires_the_issue(client:
         client, card["id"], repository_id=web_link["id"], github_issue_number="https://github.com/acme/web/issues/3"
     )
     assert moved.status_code == 200 and moved.json()["github_issue_number"] == 3
+
+
+def test_card_issue_ref_uses_the_card_repository(client: TestClient) -> None:
+    project = _two_repo_project(client)
+    api_link, web_link = project["repositories"]
+    card = _post_card(client, project["id"], repository_id=web_link["id"], github_issue_number=42).json()
+    assert card["issue"] == {
+        "number": 42,
+        "repository_id": web_link["id"],
+        "repository_slug": "acme/web",
+        "url": "https://github.com/acme/web/issues/42",
+    }
+
+    without_issue = _post_card(client, project["id"], repository_id=api_link["id"]).json()
+    assert without_issue["issue"] is None
+
+    epic = client.post(f"{API}/projects/{project['id']}/epics", json={"title": "Épico"}).json()
+    controller_id = epic["controller_card_id"] if "controller_card_id" in epic else None
+    if controller_id is not None:
+        controller = client.get(f"{API}/cards/{controller_id}").json()
+    else:
+        board = client.get(f"{API}/projects/{project['id']}/board").json()
+        controller = next(c for c in board if c["type"] == "epic" and c["epic_id"] == epic["id"])
+    assert controller["repository"] is None and controller["issue"] is None
+
+
+def test_dispatch_uses_the_card_repository_and_needs_only_its_clone(client: TestClient) -> None:
+    from tests.conftest import RUNNER_REPOS, issue_token, machine_online, make_chain, sync_runner
+    from tests.test_dispatch_requester import _dispatches, _move
+
+    project = make_project(
+        client,
+        repositories=[
+            {
+                "repo_url": "https://github.com/acme/api",
+                "default_branch": "develop",
+                "worktree_setup_command": "uv sync",
+            },
+            {
+                "repo_url": "https://github.com/acme/web",
+                "default_branch": "trunk",
+                "worktree_setup_command": "npm ci",
+            },
+        ],
+    )
+    make_chain(client, project["id"], ("Dev",))
+    api_link, web_link = project["repositories"]
+    web_card = _post_card(client, project["id"], repository_id=web_link["id"], github_issue_number=11).json()
+    api_card = _post_card(client, project["id"], repository_id=api_link["id"]).json()
+
+    token = issue_token(client, name=f"web-only-{uuid.uuid4().hex[:8]}")["token"]
+    RUNNER_REPOS[token] = ["acme/web"]
+    with machine_online(client, token, "web-only") as runner:
+        sync_runner(runner)
+        _move(client, web_card, "doing")
+        jobs = _dispatches(sync_runner(runner))
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job["repository_id"] == web_link["id"]
+        assert job["repo_url"] == "https://github.com/acme/web"
+        assert job["base_branch"] == "trunk"
+        assert job["setup_command"] == "npm ci"
+        assert job["github_issue_number"] == 11
+
+        _move(client, api_card, "doing")
+        assert _dispatches(sync_runner(runner)) == []
+        assert client.get(f"{API}/cards/{api_card['id']}").json()["status"] == "waiting_clone"

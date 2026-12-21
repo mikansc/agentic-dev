@@ -177,6 +177,15 @@ class CardRepositoryRead(BaseModel):
         return {"id": value.id, "label": value.label, "slug": value.repo_slug, "unlinked": value.unlinked_at is not None}
 
 
+class CardIssueRef(BaseModel):
+    """GitHub issue linked to a card, resolved in the card's repository (D7)."""
+
+    number: int
+    repository_id: uuid.UUID
+    repository_slug: str
+    url: str
+
+
 class TaskCardRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -212,6 +221,7 @@ class TaskCardRead(BaseModel):
     requirement_refs: list[str] = []
     decision_keys: list[str] = []
     github_issue_number: int | None = None
+    issue: CardIssueRef | None = None
     pr_url: str | None = None
     pr_merged_at: datetime | None = None
     merge_conflict_at: datetime | None = None

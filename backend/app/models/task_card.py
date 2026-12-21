@@ -153,6 +153,21 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
         return link if isinstance(link, ProjectRepository) and link.id == self.repository_id else None
 
     @property
+    def issue(self) -> dict[str, object] | None:
+        """Issue reference resolved against the card's repository link when loaded; None otherwise (D7)."""
+        if self.github_issue_number is None:
+            return None
+        link = self.repository
+        if link is None:
+            return None
+        return {
+            "number": self.github_issue_number,
+            "repository_id": link.id,
+            "repository_slug": link.repo_slug,
+            "url": f"https://github.com/{link.repo_slug}/issues/{self.github_issue_number}",
+        }
+
+    @property
     def key(self) -> str:
         """Readable key, e.g. SPEC-7 (derived: the prefix never changes)."""
         return f"{self.board.prefix}-{self.number}"
