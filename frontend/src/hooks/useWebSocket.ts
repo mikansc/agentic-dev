@@ -142,13 +142,13 @@ export const queryKeyInvalidationMatrix = {
     // CARD_UPDATED only when the card got archived.
     events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' },
   },
-  cardByKey: { sources: ['card'], events: { CARD_DELETED: 'remove' } },
+  cardByKey: { sources: ['card'], events: { CARD_UPDATED: 'set', CARD_DELETED: 'remove' } },
   boards: { sources: ['board'], events: { BOARDS_UPDATED: 'invalidate' } },
   boardColumns: { sources: ['board'], events: { BOARDS_UPDATED: 'invalidate' } },
   boardPipeline: { sources: ['board', 'agent'], events: { BOARDS_UPDATED: 'invalidate', AGENTS_CHANGED: 'invalidate' } },
   epics: {
     sources: ['epic', 'card'],
-    // Card events only refresh it through the card's epic, or the cached epic that held the card.
+    // Card events refresh it through the card's epic, and the cached epic a relinked card left.
     events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' },
   },
   archivedEpics: { sources: ['epic'], events: { EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' } },
@@ -163,7 +163,7 @@ export const queryKeyInvalidationMatrix = {
   decisionVersions: { sources: ['epicDecision'], events: {}, reason: OWN_MUTATIONS },
   epicUsage: {
     sources: ['epic', 'card', 'agentCall'],
-    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate' },
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
   },
   epicReport: {
     sources: ['epic', 'card'],
@@ -302,6 +302,10 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       }
       // The chain view's statuses and allowed actions follow the card (feature 016).
       void client.invalidateQueries({ queryKey: queryKeys.cardChain(card.id) });
+      // The drawer opened by key (`?card=<key>`) shows the card as it is now.
+      for (const [key, cached] of client.getQueriesData<TaskCard>({ queryKey: ['cardByKey', projectId] })) {
+        if (cached?.id === card.id) client.setQueryData<TaskCard>(key, card);
+      }
       // A card that just got archived leaves the boards and enters the finalized list (UC041).
       if (card.is_archived) {
         void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
@@ -314,6 +318,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
         client.setQueryData<TaskCard[]>(key, (old) => old?.filter((c) => c.id !== event.card_id));
       }
       dropFromEpics(client, projectId, event.card_id, null);
+      // The epic's counts and progress change even when the epic itself is not cached.
+      if (event.epic_id) invalidateEpicDerived(client, projectId, event.epic_id);
       void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
@@ -350,6 +356,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       client.removeQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
       client.removeQueries({ queryKey: queryKeys.epicProgress(projectId, event.epic_id) });
       client.removeQueries({ queryKey: queryKeys.epicReport(projectId, event.epic_id) });
+      client.removeQueries({ queryKey: queryKeys.epicUsage(projectId, event.epic_id) });
       void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
