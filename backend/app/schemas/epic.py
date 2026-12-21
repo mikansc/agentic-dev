@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from app.models.enums import EpicStatus, FeaturePrState
+from app.models.enums import EpicStatus, FeaturePrState, PrepareAction, PrepareStatus
 from app.schemas.task_card import TaskCardRead
 from app.schemas.tech_decision import TechDecisionRead, TechRoundRead
 
@@ -89,6 +89,31 @@ class EpicSummary(BaseModel):
         return self.archived_by is not None and self.archived_by_id is None
 
 
+class EpicRepositoryRead(BaseModel):
+    """An affected repository of the epic (epic 1e9a218d, D11): while planning, the preview of what the approval
+    prepares (`status` null); afterwards, its preparation state, error, feature PR and cards."""
+
+    repository_id: uuid.UUID
+    label: str
+    repo_url: str
+    default_branch: str
+    adr_dir: str
+    position: int
+    # Null in the planning preview: nothing was prepared yet.
+    status: PrepareStatus | None = None
+    # `prepare` creates the feature branch; `update_adrs` updates the ADRs of a branch that already exists.
+    action: PrepareAction
+    error: str | None = None
+    # The epic's feature branch exists in this repository: its cards start from it (D13).
+    has_branch: bool = False
+    feature_pr_url: str | None = None
+    feature_pr_state: FeaturePrState | None = None
+    attempts: int = 0
+    failures: int = 0
+    cards_total: int = 0
+    cards_done: int = 0
+
+
 class EpicRead(EpicSummary):
     prd: str
     prd_approved_at: datetime | None
@@ -107,6 +132,10 @@ class EpicRead(EpicSummary):
     # The epic job queued (waiting for a runner, a slot or the project's clone) or running (US4, D2).
     job_action: Literal["prepare", "update_adrs", "generate_cards"] | None = None
     job_state: Literal["queued", "waiting_clone", "running"] | None = None
+    # The repository the queued or running prepare/update_adrs job works on (D12).
+    job_repository_id: uuid.UUID | None = None
+    # Affected repositories: the approval's preview while planning, then their preparation (D11).
+    repositories: list[EpicRepositoryRead] = Field(default_factory=list)
     completed_at: datetime | None
     # The discover idea this epic was confirmed from (feature 019).
     source_idea_id: uuid.UUID | None = None
@@ -127,9 +156,18 @@ class ColumnCount(BaseModel):
     count: int
 
 
+class RepositoryCount(BaseModel):
+    repository_id: uuid.UUID
+    label: str
+    total: int
+    done: int
+
+
 class EpicProgress(BaseModel):
-    """How far the epic's cards went: total, archived (done) and active cards per board column."""
+    """How far the epic's cards went: total, archived (done), active cards per board column and cards per
+    repository (D11)."""
 
     total: int
     done: int
     by_column: list[ColumnCount]
+    by_repository: list[RepositoryCount] = Field(default_factory=list)

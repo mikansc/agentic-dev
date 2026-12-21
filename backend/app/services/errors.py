@@ -256,6 +256,13 @@ class RepositoryUnlinkedError(ConflictError):
     code = "repository_unlinked"
 
 
+class NoAffectedRepositoriesError(ConflictError):
+    """No active decision of the epic cites a repository of the project, so the approval has nothing to prepare
+    (epic 1e9a218d, D10, D21): the decisions must be reviewed to name the affected repositories."""
+
+    code = "no_affected_repositories"
+
+
 class IssueRepositoryMismatchError(ValidationFailed):
     """The issue URL points to another repository than the card's (D7, D21)."""
 

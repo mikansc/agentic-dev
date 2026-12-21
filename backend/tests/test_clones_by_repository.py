@@ -28,7 +28,8 @@ from tests.test_discover_waiting_clone import idea_body
 from tests.test_dispatch_requester import _card, _dispatches, _move
 from tests.test_epic_execution import dispatches as epic_dispatches
 from tests.test_epic_execution import finish as finish_epic_job
-from tests.test_epic_technical import approve, epic_url, refined_epic
+from tests.test_epic_repositories import decision, refined
+from tests.test_epic_technical import approve, epic_url
 from tests.test_waiting_clone import card_of, clone_requests
 from tests.test_websocket_protocol import wait_for
 
@@ -283,7 +284,7 @@ def test_multi_repo_card_generation_with_only_v15_machines_fails_as_runner_outda
         repositories=[{"repo_url": f"https://github.com/{API}"}, {"repo_url": f"https://github.com/{WEB}"}],
     )
     with runner_online(client, project) as runner:
-        epic, _ = refined_epic(client, project, runner)
+        epic, _ = refined(client, project, runner, [decision("API e web", [API, WEB])])
     approved = approve(client, epic)
     assert approved.status_code == 200, approved.text
     with _v15_machine(client, "old", [API, WEB]) as old:
