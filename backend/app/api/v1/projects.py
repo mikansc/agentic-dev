@@ -110,9 +110,17 @@ async def update_project(
 
 
 @router.get("/{project_id}/repositories", response_model=list[ProjectRepositoryRead])
-async def list_project_repositories(project_id: uuid.UUID, session: SessionDep) -> list[ProjectRepositoryRead]:
+async def list_project_repositories(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    include_unlinked: bool = False,
+) -> list[ProjectRepositoryRead]:
     await service.get_project(session, project_id)
-    links = await repository_service.active_repositories(session, project_id)
+    links = (
+        await repository_service.all_repositories(session, project_id)
+        if include_unlinked
+        else await repository_service.active_repositories(session, project_id)
+    )
     return [await repository_service.to_read(link) for link in links]
 
 

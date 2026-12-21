@@ -120,18 +120,21 @@ describe('applyServerEvent', () => {
     ]);
   });
 
-  it('refreshes the project, the project list and the repository access on PROJECT_UPDATED', () => {
+  it('refreshes the project, the project list, repositories and the repository access on PROJECT_UPDATED', () => {
     const client = new QueryClient();
     const keys = [
       queryKeys.project('p1'),
       queryKeys.projects,
+      queryKeys.projectRepositories('p1'),
+      queryKeys.projectAllRepositories('p1'),
+      queryKeys.projectAllRepositories('p2'),
       ['repositoryAccess', 'p1'],
       ['repositoryAccess', 'p2'],
     ];
     for (const key of keys) client.setQueryData(key, {});
     applyServerEvent(client, 'p1', { type: 'PROJECT_UPDATED', project_id: 'p1' });
     const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
-    expect(keys.map(stale)).toEqual([true, true, true, false]);
+    expect(keys.map(stale)).toEqual([true, true, true, true, false, true, false]);
   });
 
   it('refetches the user\'s runners on RUNNER_STATUS', () => {
