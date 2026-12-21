@@ -134,7 +134,7 @@ describe('AgentCatalog', () => {
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
       await user.click(await screen.findByRole('button', { name: /novo agente/i }));
-      await screen.findByRole('option', { name: 'Sonnet Rápido · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Sonnet Rápido · claude' });
       expect(options()).toEqual(['modelo padrão', 'Opus Principal · claude', 'Sonnet Rápido · claude']);
       expect(screen.getByLabelText('Modelo')).toHaveValue('');
     });
@@ -148,7 +148,7 @@ describe('AgentCatalog', () => {
       await user.click(await screen.findByRole('button', { name: /novo agente/i }));
       await user.type(screen.getByLabelText('Nome'), 'Analyst');
       await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'x');
-      await screen.findByRole('option', { name: 'Opus Principal · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Opus Principal · claude' });
       await user.selectOptions(screen.getByLabelText('Modelo'), 'opus');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -177,7 +177,7 @@ describe('AgentCatalog', () => {
       await user.click(await screen.findByRole('button', { name: /novo agente/i }));
       await user.type(screen.getByLabelText('Nome'), 'Analyst');
       await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'x');
-      await screen.findByRole('option', { name: 'Sonnet Rápido · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Sonnet Rápido · claude' });
       await user.selectOptions(screen.getByLabelText('Modelo'), 'sonnet');
       expect(screen.getByRole('status')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /salvar agente/i })).toBeEnabled();
@@ -191,7 +191,7 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
       const update = await openEdit();
 
-      await screen.findByRole('option', { name: 'Opus Principal · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Opus Principal · claude' });
       expect(screen.getByLabelText('Modelo')).toHaveValue('sonnet');
       await user.selectOptions(screen.getByLabelText('Modelo'), '');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
@@ -204,7 +204,7 @@ describe('AgentCatalog', () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
       await openEdit();
 
-      await screen.findByRole('option', { name: 'Opus Principal · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Opus Principal · claude' });
       expect(options()).toEqual(['modelo padrão', 'Opus Principal · claude', 'Sonnet Rápido · claude']);
     });
 

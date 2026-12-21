@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
@@ -159,7 +159,7 @@ describe('AgentForm', () => {
       const onClose = vi.fn();
       renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />);
 
-      await screen.findByRole('option', { name: 'Claude Sonnet · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Claude Sonnet · claude' });
       const select = screen.getByLabelText('Modelo') as HTMLSelectElement;
       expect(Array.from(select.options).map((o) => o.text)).toEqual([
         'modelo padrão',
@@ -199,7 +199,7 @@ describe('AgentForm', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       await renderNew();
 
-      await screen.findByRole('option', { name: 'Opus Principal · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Opus Principal · claude' });
       expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
       await user.selectOptions(screen.getByLabelText('Modelo'), 'opus');
 
@@ -222,7 +222,7 @@ describe('AgentForm', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       await renderNew();
 
-      await screen.findByRole('option', { name: 'Sem níveis · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Sem níveis · claude' });
       expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
       await user.selectOptions(screen.getByLabelText('Modelo'), 'plain');
       expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
@@ -236,7 +236,7 @@ describe('AgentForm', () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, restricted]);
       await renderNew();
 
-      await screen.findByRole('option', { name: 'Restrito · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Restrito · claude' });
       const model = screen.getByLabelText('Modelo');
       await user.selectOptions(model, 'opus');
       await user.selectOptions(screen.getByLabelText('Esforço'), 'high');
@@ -279,7 +279,7 @@ describe('AgentForm', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={vi.fn()} />);
 
-      await screen.findByRole('option', { name: 'Restrito · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Restrito · claude' });
       expect(screen.getByLabelText('Esforço')).toHaveValue('high');
       await user.selectOptions(screen.getByLabelText('Modelo'), 'restricted');
       expect(screen.getByLabelText('Esforço')).toHaveValue('');
