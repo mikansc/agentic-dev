@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { ModelsPage } from '../../pages/ModelsPage';
 import { api } from '../../services/api';
-import { makeMe, makeModel, makeProviderProfile } from '../../test/factories';
+import { makeAppSettings, makeMe, makeModel, makeProviderProfile } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CatalogModel } from '../../types/api';
 import { DEFAULT_HARNESSES } from './modelRules';
@@ -11,6 +11,7 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
 });
 
 function renderPage(models: CatalogModel[], permissions: 'admin' | 'member' = 'admin') {

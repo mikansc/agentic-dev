@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeMe } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from './Board';
@@ -15,6 +15,8 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+  vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
 });
 
 // The drag itself needs layout APIs jsdom does not implement: capture the DndContext callback instead, so the
