@@ -82,7 +82,7 @@ import type {
   RunnerUpdate,
   PipelineStep,
   ProjectUpdate,
-  RepositoryAccess,
+  RepositoryAccessResult,
   RestartPreview,
   SlotQueue,
   StructuredOutputTestResult,
@@ -226,14 +226,25 @@ export const api = {
   createProjectRepositoryFromTemplate: (projectId: string, body: ProjectRepositoryFromTemplateCreate) =>
     data<ProjectRepositoryFromTemplateResult>(http.post(`/projects/${projectId}/repositories/from-template`, body)),
   getRepositoryAccess: (projectId: string) =>
-    data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
-  listGitHubLabels: (projectId: string, signal?: AbortSignal) =>
-    data<GitHubLabelList>(http.get(`/projects/${projectId}/github/labels`, { signal })),
+    data<RepositoryAccessResult>(http.get(`/projects/${projectId}/repository-access`)),
+  listGitHubLabels: (projectId: string, repositoryId?: string, signal?: AbortSignal) =>
+    data<GitHubLabelList>(
+      http.get(`/projects/${projectId}/github/labels`, {
+        params: repositoryId ? { repository_id: repositoryId } : undefined,
+        signal,
+      }),
+    ),
   // Repeated `labels` params, as FastAPI reads lists.
-  listGitHubIssues: (projectId: string, page: number, filters: GitHubIssueFilters, signal?: AbortSignal) =>
+  listGitHubIssues: (
+    projectId: string,
+    page: number,
+    filters: GitHubIssueFilters,
+    repositoryId?: string,
+    signal?: AbortSignal,
+  ) =>
     data<GitHubIssuePage>(
       http.get(`/projects/${projectId}/github/issues`, {
-        params: { page, ...filters },
+        params: { page, ...(repositoryId ? { repository_id: repositoryId } : {}), ...filters },
         paramsSerializer: { indexes: null },
         signal,
       }),

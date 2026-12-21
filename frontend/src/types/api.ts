@@ -749,6 +749,7 @@ export interface GitHubIssue {
   created_at: string;
   comments: number;
   body: string | null;
+  repository: string;
 }
 
 export interface GitHubIssuePage {

@@ -259,6 +259,7 @@ class AuditEventType(StrEnum):
     USER_DISABLED = "user_disabled"
     USER_REACTIVATED = "user_reactivated"
     ROOT_CREATED = "root_created"
+    DISPATCH_ACCESS_DENIED = "dispatch_access_denied"
 
 
 # ---------- discover (feature 019) ----------

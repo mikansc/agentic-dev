@@ -26,8 +26,8 @@
 ## 5. Fluxo Principal
 1. O usuário acessa a aba **Discover** (`/projects/:id/discover`), que exibe `IdeaComposer` e a lista paginada de ideias de produto (`GET /api/v1/projects/{project_id}/ideas`).
 2. O usuário descreve a ideia manualmente no campo de texto (rascunho preservado localmente) ou clica em **Importar ideias** para abrir `ImportIdeasModal`.
-3. Se escolher importar de **Issues do GitHub** (`IssuesSourceScreen`), o frontend consulta primeiro `GET /api/v1/projects/{project_id}/github/labels` (sonda de permissão `Issues: Read`) e depois `GET /api/v1/projects/{project_id}/github/issues` com busca por título (até 128 chars, debounce 400ms), filtro de até 10 labels, ordenação (`desc`/`asc`) e paginação infinita.
-4. Ao clicar em **Importar** em uma issue, `formatIssueIdea` preenche o texto no compositor com título, número/link e corpo da issue (comentários não são importados).
+3. Se escolher importar de **Issues do GitHub** (`IssuesSourceScreen`), o usuário seleciona o repositório ativo (pré-preenchido quando há um único vínculo; obrigatório quando há mais de um; trocar de repositório limpa labels e filtros imediatamente). Em seguida, o frontend consulta `GET /api/v1/projects/{project_id}/github/labels?repository_id=...` (sonda de permissão `Issues: Read`) e depois `GET /api/v1/projects/{project_id}/github/issues?repository_id=...` com busca por título (até 128 chars, debounce 400ms), filtro de até 10 labels, ordenação (`desc`/`asc`) e paginação infinita (`GitHubIssueRead` inclui `repository`).
+4. Ao clicar em **Importar** em uma issue, `formatIssueIdea` preenche o texto no compositor com título na 1ª linha, `owner/repo#N` na 2ª linha, URL na 3ª linha e corpo opcional separado por linha em branco (comentários não são importados).
 5. O usuário clica em **Iniciar refinamento**, enviando `POST /api/v1/projects/{project_id}/ideas` com `{text}`.
 6. O backend valida acesso ao repositório (`require_dispatch_access`), verifica prontidão do pipeline/agente de Discover e do runner compatível do usuário (`check_discover_ready`), cria a ideia, a 1ª mensagem e o 1º turno, comita e despacha `DISCOVER_DISPATCH` ao runner.
 7. A interface navega para `/projects/:id/discover/:ideaId` exibindo `ThinkingIndicator` enquanto o agente processa.
@@ -42,7 +42,9 @@
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|
 | `403 github_issues_permission_missing` | GitHub App não tem `Issues: Read` aprovado na instalação | Modal explica a permissão pendente na instalação sem travar a criação manual de ideias. |
-| `403 repo_access_denied` | Usuário não acessa o repositório no GitHub App | Recusa criação/disparo da ideia. |
+| `403 repo_access_denied` | Usuário não acessa algum vínculo ativo do projeto no GitHub App | Recusa criação/disparo da ideia nomeando os repositórios negados (`repositories`) e registra auditoria `DISPATCH_ACCESS_DENIED`. |
+| `409 repository_unlinked` | `repository_id` aponta para vínculo já desvinculado | Recusa a listagem de issues/labels. |
+| `422 repository_required` | Projeto com mais de um vínculo ativo e `repository_id` omitido | Exige informar `repository_id` para listar issues/labels. |
 | `409 github_authorization_required` | Token OAuth do usuário inválido/expirado | Exibe componente `GitHubReauthorize`. |
 | `409 discover_agent_missing` | Pipeline Discover sem agente compatível | Informa erro e orienta configurar agente Discover em Pipelines. |
 | `409 runner_offline` | Usuário não possui runner online (nem em `waiting_clone`) | Bloqueia início do refinamento informando que não há fila offline no Discover. |

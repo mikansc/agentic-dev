@@ -271,6 +271,26 @@ def test_denied_by_github_refuses_the_dispatch(client: TestClient, monkeypatch: 
     assert _any_dispatch(sent) == []
 
 
+def test_denied_by_github_refuses_discover_restart_and_retry_turn(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(client)
+    authorize()
+    with runner_online(client, project) as runner:
+        idea = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"}).json()
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        agent_message_id = next(m["id"] for m in client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] if m["author"] == "agent")
+        turn_id = idea["active_turn"]["id"]
+
+        _real_gate(monkeypatch, "denied")
+        restarted = client.post(f"/api/v1/ideas/{idea['id']}/messages/{agent_message_id}/restart")
+        retried = client.post(f"/api/v1/ideas/{idea['id']}/turns/{turn_id}/retry")
+
+    assert (restarted.status_code, restarted.json()["code"]) == (403, "repo_access_denied")
+    assert (retried.status_code, retried.json()["code"]) == (403, "repo_access_denied")
+
+
 def test_without_github_authorization_every_dispatch_is_refused(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

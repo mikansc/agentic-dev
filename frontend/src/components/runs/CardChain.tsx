@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link2, Play, RotateCcw, Square } from 'lucide-react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import type { CardStatus, ChainStep, ChainStepStatus } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 import { Button, ErrorText, InsetCard, Muted, PlainList, Row } from '../ui';
@@ -114,7 +115,7 @@ export function CardChain({ cardId }: { cardId: string }) {
       {isolatedStepIndex !== null && (
         <Muted>O agente {isolatedStepIndex + 1} executa quando o runner conectar</Muted>
       )}
-      {action.error && <ErrorText role="alert">{errorMessage(action.error)}</ErrorText>}
+      {action.error && <ErrorText role="alert">{dispatchErrorMessage(action.error)}</ErrorText>}
     </section>
   );
 }

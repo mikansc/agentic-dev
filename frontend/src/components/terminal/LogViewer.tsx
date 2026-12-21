@@ -5,7 +5,8 @@ import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/log
 import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { api, errorMessage } from '../../services/api';
+import { api } from '../../services/api';
+import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import { Button, CheckboxField, ErrorText, InlineCode, Label, Markdown, Modal, Muted, Notice, Row, Select, Tabs } from '../ui';
 import {
   CARD_TYPE_LABELS,
@@ -100,7 +101,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       setCard(updated);
       void queryClient.invalidateQueries({ queryKey: ['board', card.project_id] });
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => setError(dispatchErrorMessage(err)),
   });
 
   // The dedicated endpoint changes the flag from any non-archived column (D5); the answer is the saved card.
@@ -111,7 +112,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       setCard(updated);
       upsertBoardCard(queryClient, updated);
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => setError(dispatchErrorMessage(err)),
   });
 
   // The type is independent of the job (D3, D7): the PATCH carries only `type` and the saved card
@@ -123,7 +124,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       setCard(updated);
       upsertBoardCard(queryClient, updated);
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => setError(dispatchErrorMessage(err)),
   });
 
   // Manual dispatch of the column chain (D6): a new execution that leaves the card's flag as it is.
@@ -134,7 +135,7 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
       setCard(updated);
       upsertBoardCard(queryClient, updated);
     },
-    onError: (err) => setError(errorMessage(err)),
+    onError: (err) => setError(dispatchErrorMessage(err)),
   });
 
   return (

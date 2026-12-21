@@ -16,6 +16,7 @@ from app.services.errors import (
     DuplicateRepositoryError,
     LastRepositoryError,
     NotFoundError,
+    RepositoryRequiredError,
     RepositoryUnlinkBlockedError,
     RepositoryUnlinkedError,
     ValidationFailed,
@@ -62,6 +63,25 @@ async def get_repository(
     if link is None or link.project_id != project_id:
         raise NotFoundError("Project repository not found")
     return link
+
+
+async def resolve_active_repository(
+    session: AsyncSession, project_id: uuid.UUID, repository_id: uuid.UUID | None = None
+) -> ProjectRepository:
+    """Resolves a single active repository link, requiring `repository_id` when the project has more than one."""
+    if repository_id is not None:
+        link = await get_repository(session, project_id, repository_id)
+        if link.unlinked_at is not None:
+            raise RepositoryUnlinkedError(
+                f"O vínculo '{link.label}' está desvinculado e somente leitura. Inclua o repositório novamente para consultá-lo."
+            )
+        return link
+    links = await active_repositories(session, project_id)
+    if not links:
+        raise NotFoundError("Project has no active repository")
+    if len(links) > 1:
+        raise RepositoryRequiredError("Selecione um repositório para consultar issues e labels.")
+    return links[0]
 
 
 async def to_read(link: ProjectRepository) -> ProjectRepositoryRead:

@@ -5,6 +5,7 @@ import { useBoards } from '../../hooks/useBoards';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { epicBoardPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
+import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import {
   Button,
   ErrorText,
@@ -105,7 +106,7 @@ function Preparation({ epic }: { epic: Epic }) {
             </Button>
           </Row>
         )}
-        {retry.error && <ErrorText role="alert">{errorMessage(retry.error)}</ErrorText>}
+        {retry.error && <ErrorText role="alert">{dispatchErrorMessage(retry.error)}</ErrorText>}
         <EpicJobLog epicId={epic.id} />
       </Stack>
     );
@@ -119,7 +120,7 @@ function Preparation({ epic }: { epic: Epic }) {
             <Sparkles size={14} aria-hidden /> Gerar cards para as mudanças
           </Button>
         </Row>
-        {generate.error && <ErrorText role="alert">{errorMessage(generate.error)}</ErrorText>}
+        {generate.error && <ErrorText role="alert">{dispatchErrorMessage(generate.error)}</ErrorText>}
       </Stack>
     );
   }
