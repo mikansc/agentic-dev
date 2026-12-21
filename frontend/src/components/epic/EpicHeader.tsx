@@ -12,9 +12,8 @@ import { EpicActions } from './EpicActions';
 import { EpicStatusBadge } from './EpicStatusBadge';
 import { PRODUCT_REVIEW_TEXT } from './ProductReviewNotice';
 
-/** The feature PR's state as the user follows it: draft while cards run, ready once they are all done (US5). */
-export function featurePrLabel(epic: Epic): string {
-  const state: FeaturePrState | null | undefined = epic.feature_pr_state;
+/** A feature PR's state as the user follows it: draft while cards run, ready once they are all done (US5). */
+export function featurePrLabel(epic: Epic, state: FeaturePrState | null | undefined): string {
   if (state === 'merged') return 'PR mergeado';
   if (state === 'closed') return 'PR fechado sem merge';
   if (epic.status === 'completed') return 'PR pronto para merge';
@@ -36,12 +35,16 @@ function EpicUsageLine({ usage }: { usage: EpicUsage }) {
   );
 }
 
-/** Title, objective, state (and "Produto em revisão"), links (source idea, feature branch, feature PR) and the
- * archive/delete actions. */
+/** Title, objective, state (and "Produto em revisão"), links (source idea, the feature branch and PR of each
+ * prepared repository, epic 1e9a218d, D13) and the archive/delete actions. */
 export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => void }) {
-  // The repository is known inside a project page; elsewhere the branch is shown without a link.
+  // Without per-repository rows, the branch links to the project's repository, when known.
   const project = useContext(ProjectContext)?.project;
   const repoUrl = project ? primaryRepoUrl(project) : undefined;
+  const branch = epic.feature_branch;
+  const branches = branch ? epic.repositories.filter((repo) => repo.has_branch) : [];
+  const prs = epic.feature_prs ?? [];
+  const labelled = prs.length > 1;
   // An archived epic shows only its report, so it does not ask for the consumption.
   const usage = useEpicUsage(epic.project_id, epic.id, epic.archived_at === null).data;
   return (
@@ -73,25 +76,37 @@ export function EpicHeader({ epic, onDeleted }: { epic: Epic; onDeleted?: () => 
             <MessagesSquare size={13} aria-hidden /> Ver conversa de origem
           </IconLink>
         )}
-        {epic.feature_branch &&
+        {branch &&
+          branches.length > 0 &&
+          branches.map((repo) => (
+            <IconLink key={repo.repository_id} href={`${repoWebUrl(repo.repo_url)}/tree/${branch}`} external>
+              <GitBranch size={13} aria-hidden /> {branches.length > 1 && `${repo.label}: `}
+              <InlineCode>{branch}</InlineCode>
+            </IconLink>
+          ))}
+        {branch &&
+          branches.length === 0 &&
           (repoUrl ? (
-            <IconLink href={`${repoWebUrl(repoUrl)}/tree/${epic.feature_branch}`} external>
-              <GitBranch size={13} aria-hidden /> <InlineCode>{epic.feature_branch}</InlineCode>
+            <IconLink href={`${repoWebUrl(repoUrl)}/tree/${branch}`} external>
+              <GitBranch size={13} aria-hidden /> <InlineCode>{branch}</InlineCode>
             </IconLink>
           ) : (
             <Muted>
-              <GitBranch size={13} aria-hidden /> <InlineCode>{epic.feature_branch}</InlineCode>
+              <GitBranch size={13} aria-hidden /> <InlineCode>{branch}</InlineCode>
             </Muted>
           ))}
-        {epic.feature_pr_url && (
-          <IconLink href={epic.feature_pr_url} external>
-            <ExternalLink size={13} aria-hidden />{' '}
-            {epic.feature_pr_state === 'closed' ? (
-              <Text $tone="warning">{featurePrLabel(epic)}</Text>
-            ) : (
-              featurePrLabel(epic)
-            )}
-          </IconLink>
+        {prs.map(
+          (pr) =>
+            pr.url && (
+              <IconLink key={pr.repository_id} href={pr.url} external>
+                <ExternalLink size={13} aria-hidden /> {labelled && `${pr.label}: `}
+                {pr.state === 'closed' ? (
+                  <Text $tone="warning">{featurePrLabel(epic, pr.state)}</Text>
+                ) : (
+                  featurePrLabel(epic, pr.state)
+                )}
+              </IconLink>
+            ),
         )}
         {epic.status === 'completed' && epic.completed_at && (
           <Muted>Concluído em {new Date(epic.completed_at).toLocaleString('pt-BR')}</Muted>

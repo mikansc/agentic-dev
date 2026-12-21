@@ -445,6 +445,43 @@ export type FeaturePrState = 'open' | 'closed' | 'merged';
 /** The epic job pending or in flight on a runner (feature 029, US4). */
 export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards';
 export type EpicJobState = 'queued' | 'waiting_clone' | 'running';
+/** Where an affected repository's preparation is (epic 1e9a218d, D11). */
+export type RepositoryPrepareStatus = 'pending' | 'running' | 'done' | 'failed';
+/** `prepare` creates the feature branch; `update_adrs` updates the ADRs of a branch that already exists. */
+export type RepositoryPrepareAction = 'prepare' | 'update_adrs';
+
+/** The epic's feature PR in one affected repository (D11, D13). */
+export interface FeaturePr {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  url: string | null;
+  state: FeaturePrState | null;
+}
+
+/**
+ * An affected repository of the epic (D11): while planning, the approval's preview (`status` null); afterwards,
+ * its preparation state, error, feature PR and cards.
+ */
+export interface EpicRepository {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  default_branch: string;
+  adr_dir: string;
+  position: number;
+  status: RepositoryPrepareStatus | null;
+  action: RepositoryPrepareAction;
+  error: string | null;
+  /** The epic's feature branch exists in this repository: its cards start from it. */
+  has_branch: boolean;
+  feature_pr_url: string | null;
+  feature_pr_state: FeaturePrState | null;
+  attempts: number;
+  failures: number;
+  cards_total: number;
+  cards_done: number;
+}
 
 export interface EpicSummary {
   id: string;
@@ -453,8 +490,8 @@ export interface EpicSummary {
   objective: string;
   status: EpicStatus;
   approved_at?: string | null;
-  feature_pr_url?: string | null;
-  feature_pr_state?: FeaturePrState | null;
+  /** One per affected repository with a feature PR; absent in report snapshots taken before D11. */
+  feature_prs?: FeaturePr[];
   /** Cards of the epic, and how many are done (archived after Production). */
   cards_total: number;
   cards_done: number;
@@ -532,6 +569,10 @@ export interface Epic extends EpicSummary {
   /** The epic job waiting for a runner or slot (`queued`) or running; null when none. */
   job_action: EpicJobAction | null;
   job_state: EpicJobState | null;
+  /** The repository the queued or running prepare/update_adrs job works on (D12). */
+  job_repository_id: string | null;
+  /** Affected repositories: the approval's preview while planning, then their preparation (D11). */
+  repositories: EpicRepository[];
   /** Idea whose Discover conversation produced this epic (feature 019). */
   source_idea_id: string | null;
   technical_conversation_id: string | null;
@@ -553,6 +594,8 @@ export interface EpicProgress {
   total: number;
   done: number;
   by_column: { board_id: string; board_name: string; column: ColumnKey; column_name: string; count: number }[];
+  /** Cards per repository (D11). */
+  by_repository: { repository_id: string; label: string; total: number; done: number }[];
 }
 
 export interface AgentRunLog {

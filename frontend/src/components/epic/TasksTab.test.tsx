@@ -1,8 +1,8 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { epicLogKey, logStore } from '../../hooks/logStore';
 import { api } from '../../services/api';
-import { makeBoard, makeCard, makeEpic } from '../../test/factories';
+import { makeBoard, makeCard, makeEpic, makeEpicRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Epic } from '../../types/api';
 import { TasksTab } from './TasksTab';
@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 beforeEach(() => {
-  vi.spyOn(api, 'getEpicProgress').mockResolvedValue({ total: 0, done: 0, by_column: [] });
+  vi.spyOn(api, 'getEpicProgress').mockResolvedValue({ total: 0, done: 0, by_column: [], by_repository: [] });
   vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
 });
 
@@ -85,7 +85,7 @@ describe('TasksTab board resolution and child-only progress (D7)', () => {
       makeBoard({ id: 'b1', is_default: true, prefix: 'DEF', name: 'Principal' }),
       makeBoard({ id: 'b2', is_default: false, prefix: 'SPEC', name: 'Specs' }),
     ]);
-    vi.spyOn(api, 'getEpicProgress').mockResolvedValue({ total: 0, done: 0, by_column: [] });
+    vi.spyOn(api, 'getEpicProgress').mockResolvedValue({ total: 0, done: 0, by_column: [], by_repository: [] });
 
     render(
       makeEpic({
@@ -111,6 +111,7 @@ describe('TasksTab board resolution and child-only progress (D7)', () => {
       total: 2,
       done: 1,
       by_column: [{ board_id: 'b2', board_name: 'Specs', column: 'doing', column_name: 'Doing', count: 1 }],
+      by_repository: [],
     });
 
     render(
@@ -127,5 +128,106 @@ describe('TasksTab board resolution and child-only progress (D7)', () => {
     expect(await screen.findByRole('progressbar', { name: '1 de 2 cards concluídos' })).toBeInTheDocument();
     expect(screen.getByRole('table', { name: 'Cards por coluna' })).toHaveTextContent('SpecsDoing1');
     expect(screen.getByRole('link', { name: /Abrir no Kanban/ })).toHaveAttribute('href', '/projects/p1/board?board=SPEC&epic=e1');
+  });
+});
+
+describe('TasksTab per repository (epic 1e9a218d, D12, D20)', () => {
+  const api_ = makeEpicRepository({ label: 'api' });
+  const web = makeEpicRepository({ repository_id: 'r2', label: 'web', repo_url: 'https://github.com/acme/web' });
+
+  it('shows one step per repository, then the card generation', () => {
+    render(
+      makeEpic({
+        status: 'preparing',
+        job_action: 'prepare',
+        job_state: 'running',
+        job_repository_id: 'r2',
+        repositories: [
+          { ...api_, status: 'done', has_branch: true },
+          { ...web, status: 'running' },
+        ],
+      }),
+    );
+    const steps = screen.getAllByRole('listitem');
+    expect(steps.map((s) => s.textContent?.trim())).toEqual([
+      'api: criando branch e ADRs',
+      'web: criando branch e ADRs',
+      'Gerando cards',
+    ]);
+    expect(steps.map((s) => s.getAttribute('data-state'))).toEqual(['done', 'current', 'todo']);
+  });
+
+  it('names the repository whose clone the job waits for', () => {
+    render(
+      makeEpic({
+        status: 'preparing',
+        job_action: 'update_adrs',
+        job_state: 'waiting_clone',
+        job_repository_id: 'r2',
+        cards_generated_revision: 1,
+        repositories: [
+          { ...api_, status: 'done', action: 'update_adrs', has_branch: true },
+          { ...web, status: 'pending', action: 'update_adrs', has_branch: true },
+        ],
+      }),
+    );
+    expect(screen.getByText('Aguardando o clone de web…')).toBeInTheDocument();
+    expect(screen.getByText('web: atualizando ADRs').closest('li')).toHaveAttribute('aria-current', 'step');
+    expect(screen.queryByText('Gerando cards')).not.toBeInTheDocument();
+  });
+
+  it('names the failed repository, keeps the done ones and retries', async () => {
+    const retry = vi.spyOn(api, 'retryEpicPreparation').mockResolvedValue(makeEpic({ status: 'preparing' }));
+    render(
+      makeEpic({
+        status: 'prepare_failed',
+        job_action: 'prepare',
+        job_repository_id: 'r2',
+        prepare_error: 'Falha ao preparar web: git push recusado',
+        repositories: [
+          { ...api_, status: 'done', has_branch: true },
+          { ...web, status: 'failed', error: 'git push recusado', failures: 1 },
+        ],
+      }),
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Falha ao preparar web: git push recusado');
+    expect(screen.getByText('web: criando branch e ADRs').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(screen.getByText('api: criando branch e ADRs').closest('li')).toHaveAttribute('data-state', 'done');
+    expect(screen.getByText('Os repositórios concluídos não são preparados de novo.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Tentar de novo/ }));
+    expect(retry).toHaveBeenCalledWith('p1', 'e1');
+  });
+
+  it('lists the feature PRs and the cards per repository', async () => {
+    vi.spyOn(api, 'getEpicProgress').mockResolvedValue({
+      total: 3,
+      done: 1,
+      by_column: [],
+      by_repository: [
+        { repository_id: 'r1', label: 'api', total: 2, done: 1 },
+        { repository_id: 'r2', label: 'web', total: 1, done: 0 },
+      ],
+    });
+    render(
+      makeEpic({
+        status: 'executing',
+        repositories: [
+          { ...api_, status: 'done', has_branch: true, feature_pr_url: 'https://github.com/acme/api/pull/1', feature_pr_state: 'open' },
+          { ...web, status: 'done', has_branch: true, feature_pr_url: 'https://github.com/acme/web/pull/2', feature_pr_state: 'merged' },
+        ],
+      }),
+    );
+    const prs = screen.getByRole('region', { name: 'PRs de feature' });
+    expect(within(prs).getByRole('link', { name: 'api: PR em rascunho' })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/api/pull/1',
+    );
+    expect(within(prs).getByRole('link', { name: 'web: PR mergeado' })).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Cards por repositório' });
+    expect(within(table).getAllByRole('row').map((row) => row.textContent)).toEqual([
+      'RepositórioConcluídosCards',
+      'api12',
+      'web01',
+    ]);
   });
 });
