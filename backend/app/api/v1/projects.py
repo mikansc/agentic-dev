@@ -193,6 +193,7 @@ async def list_github_issues(
     project_id: uuid.UUID,
     user: CurrentUserDep,
     session: SessionDep,
+    repository_id: uuid.UUID | None = None,
     page: Annotated[int, Query(ge=1, le=github_issues.MAX_PAGE)] = 1,
     q: Annotated[str, Query(max_length=github_issues.MAX_TERM_LENGTH)] = "",
     labels: Annotated[
@@ -201,15 +202,20 @@ async def list_github_issues(
     ] = [],
     order: SearchOrder = "desc",
 ) -> GitHubIssueList:
-    """Open issues of the project's repository, read with the user's own GitHub access (D1, D2)."""
+    """Open issues of the chosen (or sole active) repository, read with the user's own GitHub access (D1, D2, D17)."""
     await service.get_project(session, project_id)
-    link = await repository_service.first_active(session, project_id)
+    link = await repository_service.resolve_active_repository(session, project_id, repository_id)
     return await github_issues.list_issues(session, user, link.repo_url, page, q, labels, order)
 
 
 @router.get("/{project_id}/github/labels", response_model=GitHubLabelList)
-async def list_github_labels(project_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> GitHubLabelList:
-    """Labels of the project's repository, the options of the issues filter (D1)."""
+async def list_github_labels(
+    project_id: uuid.UUID,
+    user: CurrentUserDep,
+    session: SessionDep,
+    repository_id: uuid.UUID | None = None,
+) -> GitHubLabelList:
+    """Labels of the chosen (or sole active) repository, the options of the issues filter (D1, D17)."""
     await service.get_project(session, project_id)
-    link = await repository_service.first_active(session, project_id)
+    link = await repository_service.resolve_active_repository(session, project_id, repository_id)
     return await github_issues.list_labels(session, user, link.repo_url)

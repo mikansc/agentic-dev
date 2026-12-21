@@ -59,6 +59,7 @@ class GitHubIssueRead(BaseModel):
     created_at: str
     comments: int
     body: str | None
+    repository: str
 
 
 class GitHubIssueList(BaseModel):
