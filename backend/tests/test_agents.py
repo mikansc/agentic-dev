@@ -952,6 +952,26 @@ def test_agent_snapshot_includes_fallback_fields(client: TestClient) -> None:
     project = make_project(client)
     primary = make_model(client, "Primary Title", "claude-sonnet-4")
     fallback = make_model(client, "Fallback Title", "gemini-2.5-pro", harness="agy", available_efforts=["medium"])
+    secret_token = "sk-ant-fallback-secret-token"
+    profile_resp = client.post(
+        "/api/v1/provider-profiles",
+        json={
+            "name": "Anthropic FB Profile",
+            "provider": "anthropic",
+            "base_url": "https://proxy.example.com",
+            "token": secret_token,
+        },
+    )
+    assert profile_resp.status_code == 201, profile_resp.text
+    profile = profile_resp.json()
+    fallback_with_profile = make_model(
+        client,
+        "Fallback CLI With Profile",
+        "claude-opus-4",
+        harness="claude",
+        provider_profile_id=profile["id"],
+        available_efforts=["high"],
+    )
 
     without_fb = make_agent(client, project["id"], name="NoFallback", model_id=primary["id"])
     with_fb = client.post(
@@ -964,14 +984,27 @@ def test_agent_snapshot_includes_fallback_fields(client: TestClient) -> None:
             "fallback_effort": "medium",
         },
     ).json()
+    with_fb_profile = client.post(
+        f"/api/v1/projects/{project['id']}/agents",
+        json={
+            "name": "WithFallbackProfile",
+            "prompt": "p",
+            "model_id": primary["id"],
+            "fallback_model_id": fallback_with_profile["id"],
+            "fallback_effort": "high",
+        },
+    ).json()
 
-    async def load_snapshots(session: AsyncSession) -> tuple[dict[str, Any], dict[str, Any]]:
+    async def load_snapshots(
+        session: AsyncSession,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         a1 = await session.get(Agent, uuid.UUID(without_fb["id"]))
         a2 = await session.get(Agent, uuid.UUID(with_fb["id"]))
-        assert a1 is not None and a2 is not None
-        return a1.snapshot(), a2.snapshot()
+        a3 = await session.get(Agent, uuid.UUID(with_fb_profile["id"]))
+        assert a1 is not None and a2 is not None and a3 is not None
+        return a1.snapshot(), a2.snapshot(), a3.snapshot()
 
-    snap_without, snap_with = run_db(load_snapshots)
+    snap_without, snap_with, snap_with_profile = run_db(load_snapshots)
     assert snap_without["model_title"] == "Primary Title"
     assert snap_without["fallback_model"] is None
     assert snap_without["fallback_model_title"] is None
@@ -985,6 +1018,15 @@ def test_agent_snapshot_includes_fallback_fields(client: TestClient) -> None:
     assert snap_with["fallback_harness"] == "agy"
     assert snap_with["fallback_effort"] == "medium"
     assert snap_with["fallback_provider_profile_id"] is None
+
+    assert snap_with_profile["model_title"] == "Primary Title"
+    assert snap_with_profile["fallback_model"] == "claude-opus-4"
+    assert snap_with_profile["fallback_model_title"] == "Fallback CLI With Profile"
+    assert snap_with_profile["fallback_harness"] == "claude"
+    assert snap_with_profile["fallback_effort"] == "high"
+    assert snap_with_profile["fallback_provider_profile_id"] == profile["id"]
+    assert secret_token not in repr(snap_with_profile)
+    assert all("token" not in key.lower() for key in snap_with_profile)
 
 
 def test_duplicate_and_promote_preserve_fallback(client: TestClient) -> None:
