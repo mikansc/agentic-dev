@@ -203,3 +203,57 @@ def test_board_default_repository_must_be_an_active_link_of_the_project(client: 
         return stored.default_repository_id
 
     assert run_db(stored_default) == uuid.UUID(api_link["id"])
+
+
+# ---------- issue in the card's repository ----------
+
+
+def test_issue_number_resolves_in_the_card_repository_and_foreign_url_is_refused(client: TestClient) -> None:
+    project = _two_repo_project(client)
+    api_link, web_link = project["repositories"]
+
+    by_number = _post_card(client, project["id"], repository_id=api_link["id"], github_issue_number="#7")
+    assert by_number.status_code == 201 and by_number.json()["github_issue_number"] == 7
+
+    same_repo = _post_card(
+        client, project["id"], repository_id=web_link["id"], github_issue_number="https://github.com/Acme/Web/issues/8"
+    )
+    assert same_repo.status_code == 201, same_repo.text
+    assert same_repo.json()["github_issue_number"] == 8
+
+    foreign = _post_card(
+        client, project["id"], repository_id=api_link["id"], github_issue_number="https://github.com/acme/web/issues/9"
+    )
+    assert foreign.status_code == 422 and foreign.json()["code"] == "issue_repository_mismatch"
+
+    edit_foreign = _patch(client, by_number.json()["id"], github_issue_number="https://github.com/acme/web/issues/9")
+    assert edit_foreign.status_code == 422 and edit_foreign.json()["code"] == "issue_repository_mismatch"
+    assert client.get(f"{API}/cards/{by_number.json()['id']}").json()["github_issue_number"] == 7
+
+
+def test_changing_the_repository_of_a_card_with_issue_requires_the_issue(client: TestClient) -> None:
+    project = _two_repo_project(client)
+    api_link, web_link = project["repositories"]
+    card = _post_card(client, project["id"], repository_id=api_link["id"], github_issue_number=7).json()
+
+    missing = _patch(client, card["id"], repository_id=web_link["id"])
+    assert missing.status_code == 422 and missing.json()["code"] == "validation_error"
+    assert client.get(f"{API}/cards/{card['id']}").json()["repository_id"] == api_link["id"]
+
+    # A URL of the old repository is checked against the new one.
+    old_url = _patch(
+        client, card["id"], repository_id=web_link["id"], github_issue_number="https://github.com/acme/api/issues/7"
+    )
+    assert old_url.status_code == 422 and old_url.json()["code"] == "issue_repository_mismatch"
+
+    cleared = _patch(client, card["id"], repository_id=web_link["id"], github_issue_number=None)
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["repository_id"] == web_link["id"] and cleared.json()["github_issue_number"] is None
+
+    # Without an issue, the repository changes alone; with a new issue of the new repository too.
+    back = _patch(client, card["id"], repository_id=api_link["id"])
+    assert back.status_code == 200, back.text
+    moved = _patch(
+        client, card["id"], repository_id=web_link["id"], github_issue_number="https://github.com/acme/web/issues/3"
+    )
+    assert moved.status_code == 200 and moved.json()["github_issue_number"] == 3

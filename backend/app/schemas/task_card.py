@@ -3,13 +3,13 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, field_validator, model_validator
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, CardType, LogStream
 
 _GITHUB_ISSUE_PLAIN_RE = re.compile(r"^#?([1-9][0-9]*)$")
 _GITHUB_ISSUE_URL_RE = re.compile(
-    r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/([1-9][0-9]*)(?:/)?(?:[?#].*)?$"
+    r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)(?:/)?(?:[?#].*)?$"
 )
 
 
@@ -35,12 +35,38 @@ def _parse_github_issue_number(value: Any) -> int | None:
             return None
         match = _GITHUB_ISSUE_PLAIN_RE.match(text) or _GITHUB_ISSUE_URL_RE.match(text)
         if match is not None:
-            return int(match.group(1))
+            return int(match.group(match.lastindex or 1))
         raise ValueError("github_issue_number must be a positive integer, '#123', or a GitHub issue URL")
     raise ValueError("github_issue_number must be a positive integer or GitHub issue URL")
 
 
-class TaskCardCreate(BaseModel):
+def _github_issue_repository(value: Any) -> str | None:
+    """Lower-case owner/repo of an issue given by URL; None for a number, `#N`, blank or null."""
+    if not isinstance(value, str):
+        return None
+    match = _GITHUB_ISSUE_URL_RE.match(value.strip())
+    return match.group(1).lower() if match is not None else None
+
+
+class _IssueRepository(BaseModel):
+    """Keeps the repository of an issue given by URL, checked against the card's repository (D7)."""
+
+    _github_issue_repository: str | None = PrivateAttr(default=None)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _issue_repository(cls, data: Any, handler: ModelWrapValidatorHandler[Any]) -> Any:
+        model = handler(data)
+        if isinstance(data, dict):
+            model._github_issue_repository = _github_issue_repository(data.get("github_issue_number"))
+        return model
+
+    @property
+    def github_issue_repository(self) -> str | None:
+        return self._github_issue_repository
+
+
+class TaskCardCreate(_IssueRepository):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=300)
@@ -70,7 +96,7 @@ class TaskCardCreate(BaseModel):
         return _parse_github_issue_number(value)
 
 
-class TaskCardUpdate(BaseModel):
+class TaskCardUpdate(_IssueRepository):
     """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card unless the
     resulting `type` is `epic` (which requires a linked epic), and `github_issue_number: null`
     clears the linked GitHub issue.

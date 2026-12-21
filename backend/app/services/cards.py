@@ -23,6 +23,7 @@ from app.services.errors import (
     CardNotEditableError,
     EpicCardAlreadyExistsError,
     EpicStateError,
+    IssueRepositoryMismatchError,
     NotFoundError,
     ValidationFailed,
 )
@@ -117,6 +118,30 @@ async def _target_repository(
     return False, None
 
 
+def _ensure_issue_in_repository(issue_repository: str | None, repository: ProjectRepository | None) -> None:
+    """An issue given by URL must live in the card's repository; numbers always resolve in it (D7)."""
+    if issue_repository is None or repository is None:
+        return
+    if issue_repository != repository.repo_slug.lower():
+        raise IssueRepositoryMismatchError(
+            f"A issue informada é do repositório '{issue_repository}', mas o card é do repositório "
+            f"'{repository.label}'. Informe uma issue de '{repository.repo_slug}'.",
+            errors=[{"loc": ["body", "github_issue_number"], "msg": "issue_repository_mismatch"}],
+        )
+
+
+def _ensure_issue_follows_repository(card: TaskCard, data: TaskCardUpdate) -> None:
+    """Moving a card with an issue to another repository needs the issue decided in the same request:
+    `github_issue_number` null or an issue of the new repository (D7)."""
+    if card.github_issue_number is None or "github_issue_number" in data.model_fields_set:
+        return
+    raise ValidationFailed(
+        "O card tem uma issue vinculada ao repositório atual. Ao trocar de repositório, informe a issue do "
+        "novo repositório ou remova o vínculo (github_issue_number nulo).",
+        errors=[{"loc": ["body", "github_issue_number"], "msg": "required when repository_id changes"}],
+    )
+
+
 async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCardCreate) -> TaskCard:
     """New card at the end of the board's Backlog (the default board when none is given), standalone
     or linked to `data.epic_id`."""
@@ -133,6 +158,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         if data.type == CardType.EPIC
         else await repository_service.resolve_card_repository(session, project_id, board, data.repository_id)
     )
+    _ensure_issue_in_repository(data.github_issue_repository, repository)
     issue_number = data.github_issue_number
     assert issue_number is None or isinstance(issue_number, int)
     card = TaskCard(
@@ -195,6 +221,13 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
         await _ensure_unique_epic_controller(session, target_epic_id, exclude_card_id=card.id)
 
     repository_changes, repository = await _target_repository(session, card, target_type, data)
+    if repository_changes and card.repository_id is not None and repository is not None:
+        _ensure_issue_follows_repository(card, data)
+    if "github_issue_number" in fields and data.github_issue_repository is not None:
+        current = card.repository or (
+            await session.get(ProjectRepository, card.repository_id) if card.repository_id is not None else None
+        )
+        _ensure_issue_in_repository(data.github_issue_repository, repository if repository_changes else current)
 
     if repository_changes:
         # Both the key and the relationship: the card read shows the new label before any reload.

@@ -256,6 +256,12 @@ class RepositoryUnlinkedError(ConflictError):
     code = "repository_unlinked"
 
 
+class IssueRepositoryMismatchError(ValidationFailed):
+    """The issue URL points to another repository than the card's (D7, D21)."""
+
+    code = "issue_repository_mismatch"
+
+
 class GitHubIssuesPermissionError(DomainError):
     """GitHub refused the labels of the repository: the App lacks Issues: Read on this installation (D4)."""
 
