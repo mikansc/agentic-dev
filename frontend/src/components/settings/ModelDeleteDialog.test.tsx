@@ -84,6 +84,65 @@ describe('ModelDeleteDialog', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
+  it('says agents go back to the default model when they use it as primary', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue(USAGES);
+    renderDialog();
+
+    expect(
+      await screen.findByText(
+        'A exclusão afeta 2 agentes em 2 projetos: eles voltam ao modelo padrão e têm a versão incrementada.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('requires the title for a model used only as fallback and says the fallback is cleared', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue([
+      makeModelUsage({
+          project_id: null,
+          project_name: null,
+          agent_id: 'g1',
+          agent_name: 'GlobalBackup',
+          role: 'fallback',
+      }),
+      makeModelUsage({ agent_id: 'a1', agent_name: 'Backup', role: 'fallback' }),
+    ]);
+    const remove = vi.spyOn(api, 'deleteModel').mockResolvedValue(undefined);
+    renderDialog(makeModel({ usage_count: 2 }));
+
+    const input = await screen.findByLabelText('Digite o título do modelo para confirmar');
+    expect(
+      screen.getByText(
+        'A exclusão afeta 2 agentes em 1 projeto e globais: eles ficam sem modelo de fallback e têm a versão incrementada.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/voltam ao modelo padrão/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Globais: GlobalBackup (fallback)',
+      'Alpha: Backup (fallback)',
+    ]);
+    expect(screen.queryByRole('button', { name: 'Excluir' })).not.toBeInTheDocument();
+
+    await user.type(input, 'Sonnet');
+    await user.click(screen.getByRole('button', { name: 'Excluir definitivamente' }));
+    expect(remove).toHaveBeenCalledWith('m1', 'Sonnet');
+  });
+
+  it('describes both effects when some agents use the model as primary and others as fallback', async () => {
+    vi.spyOn(api, 'getModelUsage').mockResolvedValue([
+      makeModelUsage({ agent_id: 'a1', agent_name: 'Dev' }),
+      makeModelUsage({ agent_id: 'a2', agent_name: 'Backup', role: 'fallback' }),
+    ]);
+    renderDialog();
+
+    expect(
+      await screen.findByText(
+        'A exclusão afeta 2 agentes em 1 projeto: quem o usa como modelo principal volta ao modelo padrão, ' +
+          'quem o usa como fallback fica sem modelo de fallback, e todos têm a versão incrementada.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Alpha: Dev, Backup (fallback)']);
+  });
+
   it('decides by the API, not by a stale usage_count', async () => {
     vi.spyOn(api, 'getModelUsage').mockResolvedValue(USAGES);
     renderDialog(makeModel({ usage_count: 0 }));

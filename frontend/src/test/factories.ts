@@ -298,7 +298,7 @@ export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): P
 }
 
 export function makeModelUsage(overrides: Partial<CatalogModelUsage> = {}): CatalogModelUsage {
-  return { project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev', ...overrides };
+  return { project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev', role: 'primary', ...overrides };
 }
 
 /** A project served by a machine, with its clone measured on demand (epic 2866c246, D7). */
