@@ -83,6 +83,7 @@ CONFIG_TOOLS = {
     "set_pipeline",
     "set_column_auto_advance",
     "set_column_handoff",
+    "set_board_default_repository",
 }
 DISCOVER_READ_TOOLS = {"list_ideas", "get_idea"}
 DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
@@ -1174,7 +1175,7 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
 
 
 async def test_catalog_has_71_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 71
+    assert len(await tools(mcp)) == 72
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1649,7 +1650,7 @@ async def test_update_card_type_null_alone_is_refused_as_omitted(mcp: Client, mo
     is_error, text = await call(mcp, "update_card", {"card_id": C, "type": None})
     assert is_error
     assert text.startswith(
-        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number ou clear_github_issue=true"
+        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id"
     )
     assert mock_api.requests == []
 
@@ -1661,6 +1662,37 @@ async def test_github_issue_number_is_documented_and_422_becomes_validacao(mcp: 
         assert "github_issue_number" in catalog[name].input_schema["properties"], name
     assert "clear_github_issue" in (catalog["update_card"].description or "")
     assert "clear_github_issue" in catalog["update_card"].input_schema["properties"]
+
+
+async def test_card_repository_and_board_default_accept_id_or_label(mcp: Client, mock_api: MockApi) -> None:
+    repo_id = "00000000-0000-0000-0000-0000000000aa"
+    board_id = "00000000-0000-0000-0000-0000000000bb"
+    repos = [{"id": repo_id, "label": "API", "repo_slug": "acme/api", "alias": "API", "unlinked_at": None}]
+    mock_api.respond(f"GET /projects/{P}/repositories", repos)
+    mock_api.respond(f"POST /projects/{P}/cards", {"id": C, "project_id": P, "repository_id": repo_id}, status=201)
+    is_error, _ = await call(mcp, "create_card", {"project_id": P, "title": "Card", "repository_id": "API"})
+    assert not is_error
+    assert mock_api.last.path == f"/projects/{P}/cards"
+    assert mock_api.last.body["repository_id"] == repo_id
+
+    mock_api.respond(f"GET /cards/{C}", {"id": C, "project_id": P})
+    mock_api.respond(f"PATCH /cards/{C}", {"id": C, "project_id": P, "repository_id": repo_id})
+    is_error, _ = await call(mcp, "update_card", {"card_id": C, "repository_id": "acme/api"})
+    assert not is_error
+    assert mock_api.last.path == f"/cards/{C}"
+    assert mock_api.last.body == {"repository_id": repo_id}
+
+    mock_api.respond(f"GET /projects/{P}/boards", [{"id": board_id, "is_default": True}])
+    mock_api.respond(f"PATCH /boards/{board_id}", {"id": board_id, "default_repository_id": repo_id})
+    is_error, _ = await call(mcp, "set_board_default_repository", {"project_id": P, "repository_id": "API"})
+    assert not is_error
+    assert mock_api.last.path == f"/boards/{board_id}"
+    assert mock_api.last.body == {"default_repository_id": repo_id}
+
+    mock_api.respond(f"PATCH /boards/{board_id}", {"id": board_id, "default_repository_id": None})
+    is_error, _ = await call(mcp, "set_board_default_repository", {"project_id": P, "clear": True})
+    assert not is_error
+    assert mock_api.last.body == {"default_repository_id": None}
 
     mock_api.respond(
         f"POST /projects/{P}/cards",

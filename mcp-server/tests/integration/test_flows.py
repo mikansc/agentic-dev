@@ -732,12 +732,14 @@ async def test_reads_are_fast_with_50_epics_and_500_cards(env: Env) -> None:
     board = await _default_board(env, project["id"])
     columns = ("backlog", "todo", "doing", "review", "staging")
     async with db.session() as session:
+        repo_id = uuid.UUID(project["repositories"][0]["id"])
         for n in range(500):
             epic = epics[n % 50]
             session.add(
                 TaskCard(
                     project_id=uuid.UUID(project["id"]),
                     board_id=uuid.UUID(board["id"]),
+                    repository_id=repo_id,
                     number=51 + n,
                     epic_id=uuid.UUID(epic["id"]),
                     title=f"Card {n}",
