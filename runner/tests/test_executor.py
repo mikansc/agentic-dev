@@ -1033,9 +1033,59 @@ def test_technical_prompt_carries_the_epic_context() -> None:
     assert "## Resumo técnico atual\nResumo" in full
     assert "### D1 — OAuth (v2; RF-01)" in full and "### D2 — Logs (v1; transversal)" in full
     assert "## Escopo desta rodada de revisão\n- D1: E o refresh token?" in full
+    assert "Repositórios:" not in full
+    assert "## Repositórios disponíveis" not in full
     assert full.index("## PRD do épico") < full.index("## Mensagem do usuário")
     # A product idea has no epic context.
     assert "## PRD do épico" not in build_discover_prompt(discover_job(), with_context=True)
+
+
+def test_technical_prompt_renders_available_and_decision_repositories() -> None:
+    job = {
+        **discover_job(),
+        "conversation_kind": "technical",
+        "context": {
+            "prd": "# PRD",
+            "repositories": [
+                {"label": "Backend", "slug": "acme/api", "folder": "api", "base_branch": "main"},
+                {"label": "acme/web", "slug": "acme/web", "folder": "web", "base_branch": "develop"},
+            ],
+            "technical_summary": "Resumo",
+            "decisions": [
+                {
+                    "key": "D1",
+                    "version": 1,
+                    "title": "API Auth",
+                    "description": "d",
+                    "requirement_refs": ["RF-01"],
+                    "repositories": [
+                        {"id": "1", "label": "Backend", "unlinked": False},
+                        {"id": "2", "label": "acme/old", "unlinked": True},
+                    ],
+                    "cross_cutting": False,
+                    "tradeoffs": "t",
+                    "impacts": "i",
+                },
+                {
+                    "key": "D2",
+                    "version": 1,
+                    "title": "Padrão de logs",
+                    "description": "d",
+                    "requirement_refs": [],
+                    "repositories": [],
+                    "cross_cutting": True,
+                    "tradeoffs": "t",
+                    "impacts": "i",
+                },
+            ],
+        },
+    }
+    full = build_discover_prompt(job, with_context=True)
+    assert "## Repositórios disponíveis" in full
+    assert "- Backend (`acme/api`; pasta: `api/`; branch base: `main`)" in full
+    assert "- acme/web (`acme/web`; pasta: `web/`; branch base: `develop`)" in full
+    assert "Repositórios: Backend, acme/old (desvinculado)" in full
+    assert "Repositórios: Projeto (nível do projeto)" in full
 
 
 async def test_submit_routes_discover_dispatch(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

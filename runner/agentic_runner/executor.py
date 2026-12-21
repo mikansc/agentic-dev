@@ -453,8 +453,18 @@ def render_workspace_repositories(repositories: Sequence[Mapping[str, str]]) -> 
 
 
 def render_technical_context(context: dict[str, Any]) -> str:
-    """The epic a technical conversation refines (feature 029): PRD, summary and current decisions."""
+    """The epic a technical conversation refines (feature 029): PRD, repositories, summary and current decisions."""
     parts = [f"## PRD do épico\n{context.get('prd') or '(vazio)'}"]
+    repositories = context.get("repositories") or []
+    if repositories:
+        lines = ["## Repositórios disponíveis"]
+        for repo in repositories:
+            label = repo.get("label") or repo.get("slug") or repo.get("folder") or ""
+            slug = repo.get("slug") or ""
+            folder = repo.get("folder") or ""
+            base_branch = repo.get("base_branch") or ""
+            lines.append(f"- {label} (`{slug}`; pasta: `{folder}/`; branch base: `{base_branch}`)")
+        parts.append("\n".join(lines))
     if context.get("technical_summary"):
         parts.append(f"## Resumo técnico atual\n{context['technical_summary']}")
     decisions = context.get("decisions") or []
@@ -463,6 +473,16 @@ def render_technical_context(context: dict[str, Any]) -> str:
         for d in decisions:
             refs = "transversal" if d.get("cross_cutting") else ", ".join(d.get("requirement_refs") or [])
             lines.append(f"### {d['key']} — {d['title']} (v{d.get('version', 1)}; {refs})")
+            if "repositories" in d:
+                repos = d.get("repositories") or []
+                if repos:
+                    repo_labels = [
+                        f"{r['label']} (desvinculado)" if r.get("unlinked") else str(r["label"])
+                        for r in repos
+                    ]
+                    lines.append(f"Repositórios: {', '.join(repo_labels)}")
+                else:
+                    lines.append("Repositórios: Projeto (nível do projeto)")
             lines.append(d.get("description", ""))
             lines.append(f"Trade-offs: {d.get('tradeoffs', '')}")
             lines.append(f"Impactos: {d.get('impacts', '')}")
