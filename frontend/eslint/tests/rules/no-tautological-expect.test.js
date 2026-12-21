@@ -98,6 +98,10 @@ ruleTester.run('no-tautological-expect', rule, {
       name: 'accepts both sides awaited at root when nested await differs',
       code: `expect(await fn(await getPromise())).toBe(await fn(getPromise()));`,
     },
+    {
+      name: 'accepts parenthesized generic instantiations with different type arguments',
+      code: `expect((fn<string>)(x)).toBe((fn<number>)(x));`,
+    },
   ],
   invalid: [
     {
@@ -146,6 +150,11 @@ ruleTester.run('no-tautological-expect', rule, {
     {
       name: 'reports identical call wrapped in TypeScript type assertions',
       code: `expect(format(value) as string).toBe(format(value)!);`,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'reports identical parenthesized generic instantiations',
+      code: `expect((fn<string>)(x)).toBe((fn<string>)(x));`,
       errors: [{ messageId: 'tautologicalExpect' }],
     },
     {

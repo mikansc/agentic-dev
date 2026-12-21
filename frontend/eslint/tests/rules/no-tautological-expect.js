@@ -3,7 +3,6 @@ const TS_WRAPPERS = new Set([
   'TSTypeAssertion',
   'TSSatisfiesExpression',
   'TSNonNullExpression',
-  'TSInstantiationExpression',
   'ChainExpression',
   'ParenthesizedExpression',
 ]);
