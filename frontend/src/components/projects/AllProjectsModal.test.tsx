@@ -49,7 +49,7 @@ describe('AllProjectsModal', () => {
     expect(screen.getByRole('dialog', { name: 'Todos os projetos' })).toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: 'Buscar projeto por nome' })).toHaveFocus();
     await screen.findByText('Ágil Board');
-    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nome', 'Repositório']);
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Nome', 'Repositórios']);
     expect(rows()).toHaveLength(12);
     expect(within(rows()[0]!).getByText('Atual')).toBeInTheDocument();
   });
@@ -59,6 +59,23 @@ describe('AllProjectsModal', () => {
     const url = await screen.findByText('https://github.com/acme/agil');
     expect(url.tagName).toBe('DIV');
     expect(url).toHaveStyle({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
+  });
+
+  it('shows all repository labels in the title tooltip for multi-repository projects', async () => {
+    vi.spyOn(api, 'listProjects').mockResolvedValue([
+      makeProject({
+        id: 'p-multi',
+        name: 'Suite',
+        repositories: [
+          makeProjectRepository({ id: 'r1', label: 'api' }),
+          makeProjectRepository({ id: 'r2', label: 'web' }),
+          makeProjectRepository({ id: 'r3', label: 'worker' }),
+        ],
+      }),
+    ]);
+    renderModal();
+    const summary = await screen.findByText('3 repositórios · api, web…');
+    expect(summary.closest('td')).toHaveAttribute('title', 'api, web, worker');
   });
 
   it('keeps the focus on the search once the list arrives', async () => {
