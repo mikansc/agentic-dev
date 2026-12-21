@@ -1,0 +1,67 @@
+"""Tests for the mirrored backend conservative fallback classifier and Runner parity (RF-11, RF-12, D3, D14)."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.services.fallback_errors import MAX_SUMMARY_CHARS, classify_failure_text, classify_pre_v16_failure
+
+BACKEND_FIXTURE = Path(__file__).parent / "fixtures" / "fallback_cases.json"
+RUNNER_FIXTURE = Path(__file__).resolve().parents[2] / "runner" / "tests" / "fixtures" / "fallback_cases.json"
+SHARED_CASES: list[dict[str, Any]] = json.loads(BACKEND_FIXTURE.read_text(encoding="utf-8"))
+
+
+def test_shared_fixture_matches_runner_copy() -> None:
+    assert BACKEND_FIXTURE.read_text(encoding="utf-8") == RUNNER_FIXTURE.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", SHARED_CASES, ids=[c["id"] for c in SHARED_CASES])
+def test_shared_fallback_cases(case: dict[str, Any]) -> None:
+    trigger = classify_failure_text(
+        error_subtype=case.get("error_subtype"),
+        error_details=case.get("error_details", ()),
+        error_text=case.get("error_text"),
+        stderr_text=case.get("stderr_text"),
+        output_text=case.get("output_text"),
+        cancelled=bool(case.get("cancelled", False)),
+        permission_denied=bool(case.get("permission_denied", False)),
+        verdict_error=bool(case.get("verdict_error", False)),
+        connection_lost=bool(case.get("connection_lost", False)),
+        environment_error=bool(case.get("environment_error", False)),
+        format_error=bool(case.get("format_error", False)),
+    )
+    expected = case["expected"]
+    if expected is None:
+        assert trigger is None
+    else:
+        assert trigger is not None
+        assert trigger.reason_code == expected
+        assert trigger.summary_pt_br
+        assert len(trigger.summary_pt_br) <= MAX_SUMMARY_CHARS
+
+
+def test_pre_v16_failure_classification_and_exclusions() -> None:
+    eligible = classify_pre_v16_failure(error="HTTP 429 Too Many Requests", output="")
+    assert eligible is not None
+    assert eligible.reason_code == "quota_or_rate_limit"
+
+    assert classify_pre_v16_failure(error="HTTP 429 Too Many Requests", outcome="error") is None
+    assert classify_pre_v16_failure(error="HTTP 503 Service Unavailable", permission_denied=True) is None
+    assert classify_pre_v16_failure(error="rate_limit_error", format_error=True) is None
+    assert classify_pre_v16_failure(error="overloaded_error", cancelled=True) is None
+    assert classify_pre_v16_failure(error="model_not_found", connection_lost=True) is None
+    assert classify_pre_v16_failure(error="Agent exited with code 1", output="generic failure") is None
+
+
+def test_summary_redacts_secret_like_tokens_and_truncates() -> None:
+    api_key = "sk-ant-api03-1234567890abcdef1234567890"
+    trigger = classify_pre_v16_failure(
+        error=f"HTTP 401 Unauthorized using {api_key} " + ("z" * 400),
+    )
+    assert trigger is not None
+    assert trigger.reason_code == "auth_invalid_or_expired"
+    assert api_key not in trigger.summary_pt_br
+    assert "***" in trigger.summary_pt_br
+    assert len(trigger.summary_pt_br) <= MAX_SUMMARY_CHARS
