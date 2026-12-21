@@ -385,6 +385,7 @@ describe('clone helpers', () => {
         },
       ],
     });
+    const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue(machine());
     const rescanRepo = vi.spyOn(api, 'rescanRepositoryMachine').mockResolvedValue(machine());
     const cloneRepo = vi.spyOn(api, 'cloneRepository').mockResolvedValue(machine({ can_clone: false, clone: cloning(10) }));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -395,11 +396,18 @@ describe('clone helpers', () => {
     expect(screen.getByText('acme/backend')).toBeInTheDocument();
     expect(screen.getByText('frontend')).toBeInTheDocument();
     expect(screen.getByText('acme/frontend')).toBeInTheDocument();
-    expect(rescanRepo).toHaveBeenCalledWith('p1', 'repo-1', 'r1');
-    expect(rescanRepo).toHaveBeenCalledWith('p1', 'repo-2', 'r1');
+    // Opening the screen scans each machine once, covering all its repositories, not once per repository (R3).
+    await waitFor(() => expect(rescan).toHaveBeenCalledWith('p1', 'r1'));
+    expect(rescan).toHaveBeenCalledTimes(1);
+    expect(rescanRepo).not.toHaveBeenCalled();
 
     const backendGroup = screen.getByLabelText('Máquinas de backend');
     await user.click(within(backendGroup).getByRole('button', { name: 'Clonar' }));
     expect(cloneRepo).toHaveBeenCalledWith('p1', 'repo-1', 'r1');
+    // "Verificar agora" on a row still scans that repository only.
+    const frontendGroup = screen.getByLabelText('Máquinas de frontend');
+    await user.click(within(frontendGroup).getByRole('button', { name: RESCAN_LABEL }));
+    expect(rescanRepo).toHaveBeenCalledWith('p1', 'repo-2', 'r1');
+    expect(rescanRepo).toHaveBeenCalledTimes(1);
   });
 });

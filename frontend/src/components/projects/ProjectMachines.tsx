@@ -119,7 +119,11 @@ function expectedRepoName(project: Project, machine: MachineClone, repoUrl?: str
   return machine.repo_name ?? repoNameFromPath(machine.path) ?? (fallbackUrl ? repoNameFromUrl(fallbackUrl) : null);
 }
 
-/** One "Verificar agora" per online machine/repository when the screen opens (D5), never again for the same key. */
+/**
+ * One "Verificar agora" per online machine when the screen opens (D5), never again for the same machine. The
+ * machine's rescan covers every repository of the project, so a project with N repositories costs one scan per
+ * machine, not N (R3); the per-repository rescan stays on the row's "Verificar agora" button.
+ */
 function useRescanOnOpen(
   projectId: string,
   repositories: RepositoryClones[] | undefined,
@@ -130,18 +134,8 @@ function useRescanOnOpen(
     requested.current.clear();
   }, [projectId]);
   useEffect(() => {
-    if (repositories && repositories.length > 0) {
-      for (const repo of repositories) {
-        for (const machine of repo.machines) {
-          const key = `${repo.repository_id}:${machine.runner_id}`;
-          if (!machine.online || requested.current.has(key)) continue;
-          requested.current.add(key);
-          void api.rescanRepositoryMachine(projectId, repo.repository_id, machine.runner_id).catch(() => undefined);
-        }
-      }
-      return;
-    }
-    for (const machine of machines ?? []) {
+    const rows = repositories && repositories.length > 0 ? repositories.flatMap((repo) => repo.machines) : (machines ?? []);
+    for (const machine of rows) {
       if (!machine.online || requested.current.has(machine.runner_id)) continue;
       requested.current.add(machine.runner_id);
       void api.rescanMachine(projectId, machine.runner_id).catch(() => undefined);
