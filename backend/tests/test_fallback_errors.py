@@ -65,3 +65,22 @@ def test_summary_redacts_secret_like_tokens_and_truncates() -> None:
     assert api_key not in trigger.summary_pt_br
     assert "***" in trigger.summary_pt_br
     assert len(trigger.summary_pt_br) <= MAX_SUMMARY_CHARS
+
+
+def test_summary_redacts_google_keys_headers_query_and_url_creds() -> None:
+    google_key = "AIzaSyD1234567890abcdefghijklmnopqrstuv"
+    bearer = "eyJhbGciOiJIUzI1NiJ9.payload.sig"
+    basic = "dXNlcjpwYXNz"
+    trigger = classify_pre_v16_failure(
+        error=(
+            f"HTTP 401 Unauthorized {google_key} Authorization: Bearer {bearer} "
+            f"Authorization: Basic {basic} https://user:s3cr3t@host/v1?key=k1&api_key=k2&access_token=t1&token=t2"
+        ),
+    )
+    assert trigger is not None
+    assert trigger.reason_code == "auth_invalid_or_expired"
+    for leaked in (google_key, bearer, basic, "user:s3cr3t", "k1", "k2", "t1", "t2"):
+        assert leaked not in trigger.summary_pt_br
+    assert "Authorization: Bearer ***" in trigger.summary_pt_br
+    assert "Authorization: Basic ***" in trigger.summary_pt_br
+    assert "https://***@host/v1?key=***" in trigger.summary_pt_br

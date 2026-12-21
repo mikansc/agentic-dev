@@ -24,6 +24,7 @@ REDACTED = "***"
 _SECRET_LIKE = re.compile(
     r"(?:"
     r"sk-[A-Za-z0-9_-]{16,}|"
+    r"AIza[0-9A-Za-z_-]{35,}|"
     r"gh[pousr]_[A-Za-z0-9]{20,}|"
     r"github_pat_[A-Za-z0-9_]{20,}|"
     r"glpat-[A-Za-z0-9_-]{16,}|"
@@ -32,6 +33,13 @@ _SECRET_LIKE = re.compile(
     r"agd_pat_[A-Za-z0-9]{8,}"
     r")"
 )
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)(\bauthorization[\"']?\s*[:=]\s*[\"']?(?:bearer|basic)\s+)[^\s\"',;)}\]]+"
+)
+_QUERY_SECRET_RE = re.compile(
+    r"(?i)([?&](?:api_?key|access_token|token|key)=)[^&\s\"'#)]+"
+)
+_URL_CRED_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+:[^/\s@]+)@")
 
 # Canonical descriptions emitted in PT-BR for UI and operational telemetry.
 REASON_LABELS_PT_BR: dict[FallbackReasonCode, str] = {
@@ -291,11 +299,14 @@ class FallbackTrigger:
 
 
 def redact_text(text: str, secrets: Sequence[str] = ()) -> str:
-    """Redact explicit secret values and secret-like tokens (API keys, PATs) from `text`."""
+    """Redact explicit secret values and secret-like tokens (API keys, PATs, auth headers, URL credentials)."""
     redacted = text
     for secret in secrets:
         if secret:
             redacted = redacted.replace(secret, REDACTED)
+    redacted = _URL_CRED_RE.sub(rf"\1{REDACTED}@", redacted)
+    redacted = _AUTH_HEADER_RE.sub(rf"\1{REDACTED}", redacted)
+    redacted = _QUERY_SECRET_RE.sub(rf"\1{REDACTED}", redacted)
     return _SECRET_LIKE.sub(REDACTED, redacted)
 
 

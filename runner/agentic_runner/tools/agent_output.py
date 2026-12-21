@@ -474,26 +474,33 @@ def record_error_details(
 
 
 class StderrBuffer:
-    """Bounded rolling buffer that stores redacted stderr text for error classification."""
+    """Bounded rolling buffer that stores stderr text and redacts on read to catch split secrets."""
 
     def __init__(self, max_chars: int = MAX_STDERR_CHARS) -> None:
         self._max_chars = max_chars
         self._chunks: list[str] = []
         self._total_chars = 0
+        self._secrets: list[str] = []
+
+    def set_secrets(self, secrets: Sequence[str]) -> None:
+        """Record explicit secret values to redact when `text` is read."""
+        for secret in secrets:
+            if secret and secret not in self._secrets:
+                self._secrets.append(secret)
 
     def feed(self, line: str, secrets: Sequence[str] = ()) -> None:
-        """Redact and append a stderr line, dropping oldest text past `max_chars`."""
+        """Append a stderr chunk, dropping oldest text past `max_chars` without breaking redaction."""
         if not line:
             return
-        redacted = redact_text(line, secrets)
-        if not redacted:
-            return
-        if len(redacted) >= self._max_chars:
+        if secrets:
+            self.set_secrets(secrets)
+        if len(line) >= self._max_chars:
+            redacted = redact_text(line, self._secrets)
             self._chunks = [redacted[-self._max_chars :]]
             self._total_chars = len(self._chunks[0])
             return
-        self._chunks.append(redacted)
-        self._total_chars += len(redacted)
+        self._chunks.append(line)
+        self._total_chars += len(line)
         while self._total_chars > self._max_chars and self._chunks:
             excess = self._total_chars - self._max_chars
             head = self._chunks[0]
@@ -506,5 +513,5 @@ class StderrBuffer:
 
     @property
     def text(self) -> str:
-        """Return the buffered redacted stderr content."""
-        return "".join(self._chunks)
+        """Return the buffered stderr content with redaction applied across the joined text."""
+        return redact_text("".join(self._chunks), self._secrets)

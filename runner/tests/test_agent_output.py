@@ -479,3 +479,21 @@ def test_stderr_buffer_is_bounded_and_keeps_latest_lines() -> None:
     assert len(parser.stderr_text) == 16_000
     assert parser.stderr_text.endswith("B" * 10_000)
     assert parser.stderr_text.startswith("A" * 6_000)
+
+
+def test_stderr_buffer_redacts_secret_split_across_chunks() -> None:
+    parser = AgentOutputParser(REPO)
+    api_key = "sk-ant-api03-1234567890abcdef1234567890"
+    custom = "my-custom-split-secret-xyz"
+    parser.feed_stderr("API failed with sk-ant-api03-")
+    parser.feed_stderr("1234567890abcdef1234567890\n")
+    parser.feed_stderr("and sk-ant-api03-1234567890abcdef", secrets=[custom])
+    parser.feed_stderr("1234567890 plus my-custom-split-")
+    parser.feed_stderr("secret-xyz\n")
+
+    assert api_key not in parser.stderr_text
+    assert "1234567890abcdef1234567890" not in parser.stderr_text
+    assert "1234567890\n" not in parser.stderr_text
+    assert custom not in parser.stderr_text
+    assert "secret-xyz" not in parser.stderr_text
+    assert parser.stderr_text.count("***") == 3
