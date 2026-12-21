@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from agentic_runner.tools import agent_output
 from agentic_runner.tools.agent_output import (
     MAX_STEP_TOOLS,
     MAX_STEPS,
@@ -603,6 +604,48 @@ def test_stderr_buffer_redacts_secret_registered_after_feed_before_eviction() ->
 
     assert secret not in buf.text
     assert "***" in buf.text
+
+
+def test_stderr_buffer_redaction_cost_is_amortized_for_verbose_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    # R12: past `max_chars`, re-redacting the whole buffer on every line costs O(lines * max_chars).
+    redacted_chars = 0
+    original = agent_output.redact_text
+
+    def counting_redact(text: str, secrets: Any = ()) -> str:
+        nonlocal redacted_chars
+        redacted_chars += len(text)
+        return original(text, secrets)
+
+    monkeypatch.setattr(agent_output, "redact_text", counting_redact)
+    secret = "verbose-cli-secret-token-123"
+    buf = StderrBuffer()
+    lines = [f"line {i:06d} talking to provider with {secret} ok\n" for i in range(20_000)]
+    fed_chars = sum(len(line) for line in lines)
+    for line in lines:
+        buf.feed(line, secrets=[secret])
+
+    assert redacted_chars <= 3 * fed_chars
+    result = buf.text
+    assert len(result) <= 16_000
+    assert result.endswith("line 019999 talking to provider with *** ok\n")
+    assert secret not in result
+
+
+@pytest.mark.parametrize("filler", [1, 7, 23, 60])
+def test_stderr_buffer_compaction_never_leaks_secret_at_eviction_boundary(filler: int) -> None:
+    max_chars = 50
+    secret = "boundary-secret-value-xyz"
+    buf = StderrBuffer(max_chars=max_chars)
+    buf.set_secrets([secret])
+    for _ in range(40):
+        buf.feed("-" * filler)
+        buf.feed(f"k={secret}\n")
+        result = buf.text
+        assert len(result) <= max_chars
+        assert secret not in result
+        for size in range(6, len(secret)):
+            assert secret[:size] not in result
+            assert secret[-size:] not in result
 
 
 def test_nested_error_objects_are_flattened_with_depth_limit() -> None:

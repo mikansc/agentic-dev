@@ -510,7 +510,12 @@ def record_error_details(
 
 
 class StderrBuffer:
-    """Bounded rolling buffer that redacts before evicting past `max_chars` and on read for split secrets."""
+    """Bounded rolling buffer that redacts before evicting past `max_chars` and on read for split secrets.
+
+    Compaction (redact the joined text, then keep the last `max_chars`) only runs once the raw buffer
+    exceeds `2 * max_chars`, so each compaction pass is amortized over at least `max_chars` of new input
+    instead of re-redacting the whole buffer on every line.
+    """
 
     def __init__(self, max_chars: int = MAX_STDERR_CHARS) -> None:
         self._max_chars = max_chars
@@ -524,23 +529,24 @@ class StderrBuffer:
             if secret and secret not in self._secrets:
                 self._secrets.append(secret)
 
+    def _redacted_tail(self) -> str:
+        redacted = redact_text("".join(self._chunks), self._secrets)
+        return redacted[-self._max_chars :] if self._max_chars > 0 else ""
+
     def feed(self, line: str, secrets: Sequence[str] = ()) -> None:
-        """Append a stderr chunk, redacting before dropping oldest text past `max_chars`."""
+        """Append a stderr chunk, redacting before dropping oldest text past `2 * max_chars`."""
         if not line:
             return
         if secrets:
             self.set_secrets(secrets)
-        if self._total_chars + len(line) > self._max_chars:
-            self._chunks.append(line)
-            redacted = redact_text("".join(self._chunks), self._secrets)
-            tail = redacted[-self._max_chars :] if self._max_chars > 0 else ""
-            self._chunks = [tail] if tail else []
-            self._total_chars = len(tail)
-            return
         self._chunks.append(line)
         self._total_chars += len(line)
+        if self._total_chars > 2 * self._max_chars:
+            tail = self._redacted_tail()
+            self._chunks = [tail] if tail else []
+            self._total_chars = len(tail)
 
     @property
     def text(self) -> str:
-        """Return the buffered stderr content with redaction applied across the joined text."""
-        return redact_text("".join(self._chunks), self._secrets)
+        """Return the last `max_chars` of buffered stderr, redacted across the joined text before truncating."""
+        return self._redacted_tail()
