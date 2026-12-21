@@ -1,9 +1,11 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeNote, makeProject } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
+import type { NoteListParams } from '../../types/api';
 import { NotesSourceScreen } from './NotesSourceScreen';
 
 let user: ReturnType<typeof setupUser>;
@@ -152,5 +154,40 @@ describe('NotesSourceScreen', () => {
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
 
     expect(await screen.findByText('Nenhuma nota ativa encontrada')).toBeInTheDocument();
+  });
+
+  it('returns to offset 0 without restoring page 2 from cache when switching scope filter back', async () => {
+    let projectFirstPageCalls = 0;
+    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params: NoteListParams) => {
+      if (!params.project_id) return Promise.resolve({ items: [], next_offset: null });
+      if (params.offset === 1) {
+        return Promise.resolve({ items: [makeNote({ id: 'n2', text: 'Nota da página 2' })], next_offset: null });
+      }
+      projectFirstPageCalls += 1;
+      // O refetch ao voltar fica pendente para observar o que o cache entrega.
+      if (projectFirstPageCalls > 1) return new Promise(() => {});
+      return Promise.resolve({ items: [makeNote({ id: 'n1', text: 'Nota da página 1' })], next_offset: 1 });
+    });
+
+    const { client } = renderWithProviders(<NotesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    await screen.findByText('Nota da página 1');
+    await user.click(screen.getByRole('button', { name: 'Carregar mais' }));
+    await screen.findByText('Nota da página 2');
+
+    await user.click(screen.getByRole('radio', { name: 'Todas as notas ativas' }));
+    await screen.findByText('Nenhuma nota ativa encontrada');
+    await user.click(screen.getByRole('radio', { name: 'Projeto atual e globais' }));
+
+    expect(listSpy).toHaveBeenLastCalledWith({
+      status: 'active',
+      project_id: 'p1',
+      include_unassigned: true,
+      offset: 0,
+    });
+    const cached = client.getQueryData<{ pages: unknown[] }>(
+      queryKeys.notesList({ status: 'active', project_id: 'p1', include_unassigned: true }),
+    );
+    expect(cached?.pages.length ?? 0).toBeLessThanOrEqual(1);
+    expect(screen.queryByText('Nota da página 2')).not.toBeInTheDocument();
   });
 });
