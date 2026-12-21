@@ -6,7 +6,7 @@ import { useOpenProject } from '../../hooks/useOpenProject';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { primaryRepoUrl } from '../../services/projectRepositories';
+import { repositorySummaryLabel } from '../../services/projectRepositories';
 import { down } from '../../styles/theme';
 import { normalize } from '../../utils/text';
 import {
@@ -93,7 +93,7 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
             </thead>
             <tbody>
               {filtered.map((project) => {
-                const repoUrl = primaryRepoUrl(project) ?? '';
+                const repoUrl = repositorySummaryLabel(project) ?? '';
                 return (
                 <tr
                   key={project.id}

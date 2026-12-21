@@ -890,7 +890,8 @@ export type AuditEventType =
   | 'role_changed'
   | 'user_disabled'
   | 'user_reactivated'
-  | 'root_created';
+  | 'root_created'
+  | 'dispatch_access_denied';
 
 export interface AuditEvent {
   id: string;

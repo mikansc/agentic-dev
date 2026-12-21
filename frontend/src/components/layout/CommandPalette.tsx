@@ -14,7 +14,7 @@ import {
   TEMPLATES_PATH,
 } from '../../routes/paths';
 import { api } from '../../services/api';
-import { primaryRepoUrl } from '../../services/projectRepositories';
+import { repositorySummaryLabel } from '../../services/projectRepositories';
 import { Backdrop, Dialog, Listbox, Text, type ListboxItem } from '../ui';
 import { useShell } from './ShellContext';
 
@@ -99,7 +99,7 @@ export function CommandPalette({ open, onClose }: Props) {
       id: `project-${p.id}`,
       kind: 'project',
       label: p.name,
-      hint: primaryRepoUrl(p) ?? null,
+      hint: repositorySummaryLabel(p) ?? null,
       to: projectPath(p.id),
     }));
     const actionItems: PaletteItem[] = commands.map((command) => ({
