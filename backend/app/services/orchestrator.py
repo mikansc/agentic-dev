@@ -543,7 +543,7 @@ class Orchestrator:
                     # A card runs in its target repository: only a machine with that clone can take it (R1).
                     target, by_repo = (
                         (item.project_id, False)
-                        if epic_job
+                        if isinstance(item, Epic)
                         else await self._dispatch_target(session, item)
                     )
                     if isinstance(item, TaskCard) and item.status == CardStatus.QUEUED:
