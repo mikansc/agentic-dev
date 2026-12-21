@@ -240,7 +240,7 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
     logger.info(
         "Clone %s of repository %s on runner %s: %s%s%s",
         msg.request_id,
-        msg.resolved_repository_id,
+        request.repository_id if request is not None else msg.resolved_repository_id,
         conn.name,
         msg.status,
         "" if msg.cloned or msg.status != "success" else " (already cloned)",

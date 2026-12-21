@@ -1262,6 +1262,7 @@ async def confirm(
         except IntegrityError:
             await session.rollback()
             raise ConflictError("Já existe um clone ativo de um dos repositórios nessa máquina") from None
+        logger.info("Clone request/batch %s confirmed: project %s on runner %s", request_or_batch_id, project.id, conn.name)
         for req in awaiting:
             if req.status == CloneStatus.PENDING:
                 await _send_request(session, req, project, conn)

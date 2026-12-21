@@ -38,7 +38,7 @@ REQUEST_ID = uuid.uuid4()
 
 def test_protocol_is_15_and_the_minimum_stays_14() -> None:
     # v15 (runner disconnections) is additive; the minimum still refuses anything below 14.
-    assert RUNNER_PROTOCOL_VERSION == 15
+    assert RUNNER_PROTOCOL_VERSION == 16
     # Feature 039: the agent verdict needs v14, so the minimum rises to 14 and older runners are refused
     # with 4426 (FR-027); this supersedes the v9 minimum asserted here before.
     assert MIN_RUNNER_PROTOCOL_VERSION == 14
@@ -50,6 +50,7 @@ def test_clone_delete_serializes_with_and_without_optional_repo_url() -> None:
         "type": "CLONE_DELETE",
         "request_id": str(REQUEST_ID),
         "project_id": str(PROJECT_ID),
+        "repository_id": None,
         "repo_url": "https://github.com/acme/demo",
         "force": False,
     }
@@ -133,7 +134,7 @@ def test_clone_missing_rejects_unknown_reason() -> None:
 
 
 def test_runner_rescan_projects_are_optional() -> None:
-    assert RunnerRescan().model_dump(mode="json") == {"type": "RUNNER_RESCAN", "projects": []}
+    assert RunnerRescan().model_dump(mode="json") == {"type": "RUNNER_RESCAN", "projects": [], "repositories": []}
     message = RunnerRescan(
         projects=[RunnerRescanProject(project_id=PROJECT_ID, repo_url="https://github.com/acme/demo")]
     )
@@ -237,7 +238,7 @@ def test_runner_at_the_minimum_keeps_running_card_jobs(client: TestClient, versi
         assert moved["status"] == "running"
         [dispatch] = sync_runner(ws)
         assert dispatch["type"] == "JOB_DISPATCH"
-        assert (dispatch["project_id"], dispatch["task_id"]) == (project["id"], card["id"])
+        assert (dispatch["project_id"], dispatch["task_id"]) == (project["repositories"][0]["id"], card["id"])
 
 
 @pytest.mark.parametrize("version", [14])
@@ -249,13 +250,17 @@ def test_runner_at_the_minimum_keeps_answering_clone_requests(client: TestClient
         runner_id = uuid.UUID(str(reply["runner_id"]))
 
         async def open_request(session: AsyncSession) -> uuid.UUID:
-            request = CloneRequest(project_id=uuid.UUID(project["id"]), runner_id=runner_id)
+            request = CloneRequest(
+                project_id=uuid.UUID(project["id"]),
+                repository_id=uuid.UUID(project["repositories"][0]["id"]),
+                runner_id=runner_id,
+            )
             session.add(request)
             await session.flush()
             return request.id
 
         request_id = run_db(open_request)
-        base = {"request_id": str(request_id), "project_id": project["id"]}
+        base = {"request_id": str(request_id), "project_id": project["repositories"][0]["id"]}
         ws.send_json({"type": "CLONE_PROGRESS", **base, "phase": "Receiving objects", "percent": 50})
         ws.send_json({"type": "CLONE_RESULT", **base, "status": "success", "cloned": True, "path": "/code/demo"})
         sync_runner(ws)

@@ -125,7 +125,7 @@ def test_v15_runner_executes_card_in_multi_repo_project(client: TestClient) -> N
     make_chain(client, project["id"], ("Dev",))
     card = client.post(
         f"/api/v1/projects/{project['id']}/cards",
-        json={"title": "Card", "repository_id": repo_id},
+        json={"title": "Card"},
     ).json()
 
     with client.websocket_connect("/ws/runners") as ws:
