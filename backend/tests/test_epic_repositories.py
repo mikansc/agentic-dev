@@ -11,10 +11,13 @@ from tests.conftest import (
     RUNNER_REPOS,
     issue_token,
     machine_online,
+    make_agent,
+    make_chain,
     make_epic,
     make_project,
     runner_online,
     set_card,
+    set_column_pipelines,
     sync_runner,
 )
 from tests.test_epic_technical import approve, close_with, conversation, epic_url, review, start
@@ -331,3 +334,103 @@ def test_each_repository_waits_only_for_its_own_clone(client: TestClient) -> Non
         assert (waiting["job_state"], waiting["job_repository_id"]) == ("waiting_clone", web)
         assert [(r["label"], r["status"]) for r in waiting["repositories"]] == [("api", "done"), ("web", "pending")]
         assert {str(r.repository_id) for r in clone_requests(project)} == {web}
+
+
+# ---------- cards follow the branch of their repository (D13) ----------
+
+
+def prepared(client: TestClient, project: dict[str, Any], runner: Any) -> tuple[dict[str, Any], str]:
+    """The epic of DECISIONS executing, with api and web prepared (docs not), and its feature branch."""
+    epic, prepare_api = approved(client, project, runner)
+    [prepare_web] = finish(runner, prepare_api, pr_url="https://github.com/acme/api/pull/1")
+    [generate] = finish(runner, prepare_web, pr_url="https://github.com/acme/web/pull/2")
+    finish(runner, generate, output=json.dumps(CARDS))
+    assert client.get(epic_url(epic)).json()["status"] == "executing"
+    return epic, prepare_api["feature_branch"]
+
+
+def epic_card(client: TestClient, project: dict[str, Any], epic: dict[str, Any], title: str, repository_id: str, **extra: Any) -> dict[str, Any]:
+    response = client.post(
+        f"/api/v1/projects/{project['id']}/cards",
+        json={"title": title, "epic_id": epic["id"], "repository_id": repository_id, **extra},
+    )
+    assert response.status_code == 201, response.text
+    card: dict[str, Any] = response.json()
+    return card
+
+
+def job_dispatches(runner: Any) -> list[dict[str, Any]]:
+    return [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
+
+
+def move(client: TestClient, card: dict[str, Any], column: str) -> None:
+    response = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": column})
+    assert response.status_code == 200, response.text
+
+
+def test_a_card_starts_from_the_feature_branch_only_in_a_prepared_repository(client: TestClient) -> None:
+    project = three_repo_project(client)
+    api, web, docs = ids(project)
+    make_chain(client, project["id"], ("Dev",))
+    with runner_online(client, project) as runner:
+        epic, branch = prepared(client, project, runner)
+        web_card = epic_card(client, project, epic, "Login", web, github_issue_number=12)
+        epic_card(client, project, epic, "Sessões", api, github_issue_number=5)
+        docs_card = epic_card(client, project, epic, "Guia", docs, github_issue_number=7)
+        move(client, web_card, "doing")
+        [web_job] = job_dispatches(runner)
+        move(client, docs_card, "doing")
+        [docs_job] = job_dispatches(runner)
+
+    assert (web_job["repository_id"], web_job["base_branch"], web_job["epic"]["feature_branch"]) == (web, branch, branch)
+    # The PR body of web closes only the issues of web's cards.
+    assert web_job["epic"]["feature_pr_body"].endswith("Closes #12")
+    assert "Closes #5" not in web_job["epic"]["feature_pr_body"]
+    # docs has no feature branch: the card starts from its base branch and its PR targets it.
+    assert (docs_job["repository_id"], docs_job["base_branch"]) == (docs, "main")
+    assert (docs_job["epic"]["feature_branch"], docs_job["epic"]["feature_pr_body"]) == (None, None)
+
+
+def test_only_a_card_of_a_prepared_repository_merges_into_the_feature_branch(client: TestClient) -> None:
+    project = three_repo_project(client)
+    api, _, docs = ids(project)
+    with runner_online(client, project) as runner:
+        epic, branch = prepared(client, project, runner)
+        api_card = epic_card(client, project, epic, "Sessões", api)
+        docs_card = epic_card(client, project, epic, "Guia", docs)
+        move(client, api_card, "production")
+        [merge] = job_dispatches(runner)
+        move(client, docs_card, "production")
+        assert job_dispatches(runner) == []
+
+    assert (merge["task_id"], merge["actions"], merge["base_branch"]) == (api_card["id"], ["merge_pull_request"], branch)
+    # Without a feature branch in docs, the final column just archives the card (its PR targets main).
+    assert client.get(f"/api/v1/cards/{docs_card['id']}").json()["is_archived"]
+
+
+def test_a_merge_conflict_cites_the_branch_of_the_cards_repository(client: TestClient) -> None:
+    project = three_repo_project(client)
+    _, web, _ = ids(project)
+    dev = make_agent(client, project["id"], name="Dev")
+    set_column_pipelines(client, project["id"], {"review": ([{"agent_id": dev["id"]}], False)})
+    with runner_online(client, project) as runner:
+        epic, branch = prepared(client, project, runner)
+        card = epic_card(client, project, epic, "Login", web)
+        move(client, card, "production")
+        [merge] = job_dispatches(runner)
+        runner.send_json(
+            {
+                "type": "JOB_FINISHED",
+                "task_id": merge["task_id"],
+                "job_id": merge["job_id"],
+                "status": "failed",
+                "error_code": "merge_conflict",
+            }
+        )
+        [resolve] = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
+
+    assert (resolve["column"], resolve["base_branch"]) == ("review", branch)
+    assert resolve["handoff"]["content"]["pending"] == [
+        f"resolver conflito com a feature branch `{branch}` de web: atualize o branch do card a partir dela"
+    ]
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["merge_conflict_at"] is not None

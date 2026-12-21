@@ -91,7 +91,7 @@ from app.services import card_chain
 from app.services import clones as clone_service
 from app.services.card_chain import ACTIVE_RUN_CARD_STATUSES
 from app.services import discover as discover_service
-from app.services import epic_execution
+from app.services import epic_execution, epic_repositories
 from app.services import handoffs as handoff_service
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
@@ -979,8 +979,19 @@ class Orchestrator:
             )
 
     @staticmethod
+    async def _card_feature_branch(session: AsyncSession, card: TaskCard, epic: Epic | None) -> str | None:
+        """The epic's feature branch in the card's repository, when that repository has it (D13); None for a
+        card outside an epic, or of a repository the epic did not prepare (it starts from the base branch)."""
+        if epic is None or not epic.feature_branch or card.type == CardType.EPIC:
+            return None
+        repository = await Orchestrator._card_repository(session, card)
+        row = await epic_repositories.row_of(session, epic.id, repository.id)
+        return epic.feature_branch if row is not None and row.has_branch else None
+
+    @staticmethod
     async def _merges_into_feature(session: AsyncSession, card: TaskCard) -> bool:
-        """Epic cards with a feature branch merge their PR into it on reaching the final column (R9)."""
+        """Epic cards whose repository has the feature branch merge their PR into it on reaching the final
+        column (R9, D13)."""
         if (
             card.column != FINAL_KEY
             or card.epic_id is None
@@ -989,11 +1000,14 @@ class Orchestrator:
         ):
             return False
         epic = await session.get(Epic, card.epic_id)
-        return epic is not None and bool(epic.feature_branch)
+        return await Orchestrator._card_feature_branch(session, card, epic) is not None
 
     @staticmethod
-    async def _dispatch_epic(session: AsyncSession, card: TaskCard, epic: Epic | None) -> DispatchEpic | None:
-        """The epic the card's prompt cites, with the decisions the card implements."""
+    async def _dispatch_epic(
+        session: AsyncSession, card: TaskCard, epic: Epic | None, feature_branch: str | None
+    ) -> DispatchEpic | None:
+        """The epic the card's prompt cites, with the decisions the card implements, and the feature branch and
+        PR body of the card's repository (None when it has no feature branch, D13)."""
         if epic is None:
             return None
         decisions = (
@@ -1011,8 +1025,12 @@ class Orchestrator:
         return DispatchEpic(
             id=epic.id,
             title=epic.title,
-            feature_branch=epic.feature_branch,
-            feature_pr_body=await epic_execution.feature_pr_body(session, epic, await Orchestrator._card_repository(session, card)),
+            feature_branch=feature_branch,
+            feature_pr_body=(
+                await epic_execution.feature_pr_body(session, epic, await Orchestrator._card_repository(session, card))
+                if feature_branch
+                else None
+            ),
             decisions=[
                 DispatchDecision(key=d.key, title=next(v.title for v in d.versions if v.version == d.current_version))
                 for d in decisions
@@ -1408,7 +1426,7 @@ class Orchestrator:
         await self._broadcast_runs(card.project_id, runs)
         await self._log_effort_ignored_card(session, card, job_id, count=len(ignored))
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
-        feature_branch = epic.feature_branch if epic is not None else None
+        feature_branch = await self._card_feature_branch(session, card, epic)
         actions = list(COLUMN_ACTIONS.get(card.column, []))
         if not isolated and await self._merges_into_feature(session, card):
             actions.append("merge_pull_request")
@@ -1424,14 +1442,15 @@ class Orchestrator:
             column_name=column.name if column is not None else None,
             board_name=card.board.name,
             branch_name=card.branch_name,
-            # Cards of an epic with a feature branch start from it and their PRs target it (R8).
+            # Cards whose repository has the epic's feature branch start from it and their PRs target it (R8, D13);
+            # the others start from their repository's base branch.
             base_branch=feature_branch or repository.default_branch,
             title=card.title,
             description=card.description,
             github_issue_number=card.github_issue_number,
             steps=specs,
             actions=actions,
-            epic=await self._dispatch_epic(session, card, epic),
+            epic=await self._dispatch_epic(session, card, epic, feature_branch),
             previous_output=previous_output,
             produce_handoff=produce_handoff,
             handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
@@ -2754,10 +2773,12 @@ class Orchestrator:
         """The card's PR conflicts with its epic's feature branch: back to the last agent column before the
         final one, with the pending item in its handoff, and that column runs (R9)."""
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
-        branch = epic.feature_branch if epic is not None and epic.feature_branch else "da feature"
+        # The feature branch of the card's repository, the one its PR targets (D13).
+        branch = await self._card_feature_branch(session, card, epic) or "da feature"
+        label = (await self._card_repository(session, card)).label
         target = await epic_execution.merge_conflict_column(session, card)
         card.merge_conflict_at = utcnow()
-        card.last_error = error or f"Conflito ao mergear na feature branch {branch}"
+        card.last_error = error or f"Conflito ao mergear na feature branch {branch} de {label}"
         if target is None:
             card.status = CardStatus.FAILED
             _clear_pending_execution(card)
@@ -2765,7 +2786,7 @@ class Orchestrator:
             await self.broadcast_card(card)
             return
         handoff = await handoff_service.create_version(
-            session, card, FINAL_KEY, epic_execution.conflict_handoff(branch), origin=HandoffOrigin.AGENT
+            session, card, FINAL_KEY, epic_execution.conflict_handoff(branch, label), origin=HandoffOrigin.AGENT
         )
         await handoff_service.broadcast(handoff)
         card.status = CardStatus.IDLE
