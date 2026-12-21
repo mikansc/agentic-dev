@@ -185,18 +185,7 @@ async def get_repository_access(project_id: uuid.UUID, user: CurrentUserDep, ses
     """Whether the user can see each project repository on GitHub, plus the aggregate; never fails because of GitHub (FR-029, D6)."""
     await service.get_project(session, project_id)
     links = await repository_service.active_repositories(session, project_id)
-    items: list[RepositoryAccessItem] = []
-    for link in links:
-        items.append(
-            RepositoryAccessItem(
-                repo_url=link.repo_url,
-                label=link.label,
-                access=await repo_access.check_access(session, user, link.repo_url),
-            )
-        )
-    accesses = [item.access for item in items]
-    aggregate = "denied" if "denied" in accesses else "unknown" if "unknown" in accesses else "granted"
-    return RepositoryAccess(access=aggregate, repositories=items)
+    return await repo_access.check_project_access(session, user, links)
 
 
 @router.get("/{project_id}/github/issues", response_model=GitHubIssueList)
