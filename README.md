@@ -142,14 +142,10 @@ repositório**, **Editar** e **Desvincular**:
   desvinculado responde `409 repository_unlinked`.
 - Toda mudança de vínculo publica `PROJECT_UPDATED` (`{ type: "PROJECT_UPDATED", project_id }`) aos sockets do
   projeto; a tela recarrega projeto, lista de projetos e acesso aos repositórios.
-- `GET /api/v1/projects/{id}/repository-access` verifica todos os vínculos ativos e devolve `access` agregado
-  (`denied` > `unknown` > `granted`) e `repositories` com o acesso de cada vínculo; o despacho de agentes é
-  recusado se algum vínculo ativo estiver sem acesso (`403 repo_access_denied` com a lista em
-  `repositories`).
+- `GET /api/v1/projects/{id}/repository-access` verifica todos os vínculos ativos em paralelo (com cache de 5 minutos por usuário e repositório) e devolve `access` agregado (`denied` > `unknown` > `granted`) e `repositories` com o acesso de cada vínculo; o `ProjectLayout` exibe aviso nomeando os repositórios negados, e o despacho manual de agentes é recusado se algum vínculo ativo estiver sem acesso (`403 repo_access_denied` com a lista em `repositories`, auditoria `DISPATCH_ACCESS_DENIED` e log estruturado `dispatch_access_denied`).
+- A importação de issues e labels (`GET /api/v1/projects/{id}/github/issues` e `/labels`) aceita `repository_id` (obrigatório com mais de um vínculo ativo, implícito com um só), inclui `repository` em `GitHubIssueRead`, exige seleção no modal multi-repositório e grava `owner/repo#N` e a URL no texto da ideia.
 
-Os leitores legados que ainda não operam por repositório (quadros, cards, épicos, clones, consumo, importação
-de issues, labels e provisionamento) resolvem os dados do projeto pelo **primeiro vínculo ativo**; um projeto
-com um único vínculo mantém exatamente o comportamento anterior. A execução de jobs, clones e épicos por
+Os leitores legados que ainda não operam por repositório (quadros, cards, épicos, clones, consumo e provisionamento) resolvem os dados do projeto pelo **primeiro vínculo ativo**; um projeto com um único vínculo mantém exatamente o comportamento anterior. A execução de jobs, clones e épicos por
 repositório (por exemplo, uma worktree por vínculo) ainda não existe, e `POST /projects/{id}/repositories/from-template`
 está fora do escopo atual.
 

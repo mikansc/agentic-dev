@@ -35,7 +35,7 @@
 ### CA03 - Aviso não bloqueante para repositório sem acesso
 - **Dado** um usuário abrindo qualquer seção de um projeto cujo algum vínculo ativo não é acessível via GitHub App da sua conta,
 - **Quando** `ProjectLayout` verifica `GET /api/v1/projects/{project_id}/repository-access`,
-- **Então** a resposta traz `access` agregado (`denied` > `unknown` > `granted`) e `repositories` com `repo_url`, `label` e `access` por vínculo; um banner/aviso claro alerta sobre a falta de acesso, permitindo consultar informações do projeto normalmente e bloqueando apenas o despacho de execuções remotas sem permissão (`403 repo_access_denied` com `repositories`).
+- **Então** a resposta traz `access` agregado (`denied` > `unknown` > `granted`) e `repositories` com `repo_url`, `label` e `access` por vínculo; `ProjectLayout` exibe aviso claro nomeando exatamente os repositórios negados (`Você não tem acesso no GitHub a: ...`), permitindo consultar informações do projeto normalmente e bloqueando qualquer disparo manual sem permissão (`403 repo_access_denied` com `repositories`, auditoria `DISPATCH_ACCESS_DENIED` e log `dispatch_access_denied`, mapeado por `dispatchErrorMessage` nas superfícies de disparo). `unknown` não bloqueia e `github_authorization_required` continua exigindo reautorização.
 
 ### CA04 - Desvincular com segurança
 - **Dado** um usuário tentando desvincular um vínculo,
