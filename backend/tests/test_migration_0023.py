@@ -32,6 +32,7 @@ class Seed:
         self.board = _id()
         self.agent = _id()
         self.number = 0
+        self.repository: str | None = None
         project_columns = {row[1] for row in conn.execute("PRAGMA table_info(projects)")}
         if "repo_url" in project_columns:
             conn.execute(
@@ -41,11 +42,12 @@ class Seed:
             )
         else:
             conn.execute("INSERT INTO projects (id, name) VALUES (?, 'P')", (self.project,))
+            self.repository = _id()
             conn.execute(
                 "INSERT INTO project_repositories "
                 "(id, project_id, repo_url, repo_slug, default_branch, adr_dir, position) "
                 "VALUES (?, ?, 'https://github.com/a/b', 'a/b', 'main', 'docs/adr', 0)",
-                (_id(), self.project),
+                (self.repository, self.project),
             )
         conn.execute(
             "INSERT INTO kanban_boards (id, project_id, prefix, name, is_default, next_card_number, columns_version) "
@@ -64,11 +66,14 @@ class Seed:
     def card(self, epic: str | None) -> str:
         cid = _id()
         self.number += 1
+        # The models' schema (0050+) gives every task card a repository (D7).
+        card_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(task_cards)")}
+        extra_column, extra_value = (", repository_id", ", ?") if "repository_id" in card_columns else ("", "")
         self.conn.execute(
             'INSERT INTO task_cards (id, project_id, epic_id, board_id, number, title, description, "column", '
-            "position, status, is_archived, requirement_refs, decision_keys) "
-            "VALUES (?, ?, ?, ?, ?, 'C', '', 'doing', 0, 'idle', 0, '[]', '[]')",
-            (cid, self.project, epic, self.board, self.number),
+            f"position, status, is_archived, requirement_refs, decision_keys{extra_column}) "
+            f"VALUES (?, ?, ?, ?, ?, 'C', '', 'doing', 0, 'idle', 0, '[]', '[]'{extra_value})",
+            (cid, self.project, epic, self.board, self.number, *((self.repository,) if extra_column else ())),
         )
         return cid
 

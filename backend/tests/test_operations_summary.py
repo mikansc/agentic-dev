@@ -10,6 +10,12 @@ from app.models.enums import CardStatus
 from tests.conftest import default_board, make_project, run_db
 
 
+async def _repository_id(session: AsyncSession, project_id: str) -> uuid.UUID:
+    from app.services import project_repositories
+
+    return (await project_repositories.first_active(session, uuid.UUID(project_id))).id
+
+
 def add_card(project_id: str, board_id: str, number: int, status: str, *, title: str = "Card") -> str:
     card_id = uuid.uuid4()
 
@@ -19,6 +25,7 @@ def add_card(project_id: str, board_id: str, number: int, status: str, *, title:
                 id=card_id,
                 project_id=uuid.UUID(project_id),
                 board_id=uuid.UUID(board_id),
+                repository_id=await _repository_id(session, project_id),
                 number=number,
                 title=title,
                 column="doing",

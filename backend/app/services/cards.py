@@ -16,6 +16,7 @@ from app.models import INITIAL_KEY, AgentRun, CardStatus, CardType, Epic, EpicSt
 from app.schemas.task_card import TaskCardCreate, TaskCardUpdate
 from app.schemas.ws_messages import CardDeletedEvent
 from app.services import boards as board_service
+from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.epic_archive import ACTIVE_CARD_STATUSES, ensure_active
 from app.services.errors import (
@@ -119,6 +120,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         position=await orchestrator._next_position(session, board.id, INITIAL_KEY),
         agentic_execution=False if data.type == CardType.EPIC else data.agentic_execution,
         github_issue_number=issue_number,
+        repository_id=None if data.type == CardType.EPIC else (await repository_service.first_active(session, project_id)).id,
     )
     session.add(card)
     await _commit_card_change(session)
@@ -166,9 +168,12 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
 
     if "type" in fields:
         assert data.type is not None  # the schema refuses `type: null`
-        card.type = data.type
         if data.type == CardType.EPIC:
             card.agentic_execution = False
+            card.repository_id = None
+        elif card.repository_id is None:
+            card.repository_id = (await repository_service.first_active(session, card.project_id)).id
+        card.type = data.type
     if "title" in fields and data.title is not None:
         card.title = data.title
     if "description" in fields and data.description is not None:
