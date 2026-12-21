@@ -1270,6 +1270,71 @@ def test_decision_repositories_unknown_or_unlinked_fails_atomically(client: Test
             assert body["decisions"] == []
 
 
+def test_review_decision_repositories_unknown_or_unlinked_fails_atomically(client: TestClient) -> None:
+    project = make_project(
+        client,
+        repositories=[
+            {"repo_url": "https://github.com/acme/api", "alias": "api", "default_branch": "main"},
+            {"repo_url": "https://github.com/acme/old", "alias": "old", "default_branch": "main"},
+        ],
+    )
+    api_link, old_link = project["repositories"]
+    assert client.delete(f"/api/v1/projects/{project['id']}/repositories/{old_link['id']}").status_code == 204
+
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = conversation(client, start(client, epic))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+        sync_runner(runner)
+        initial = {
+            "type": "decisions",
+            "summary": "## Resumo inicial",
+            "decisions": [
+                {**_BASE_DECISION, "key": "D1", "title": "Decisão 1", "repositories": ["api"]},
+                {**_BASE_DECISION, "key": "D2", "title": "Decisão 2", "repositories": ["api"]},
+            ],
+            "removed": [],
+        }
+        finish_discover_turn(client, idea, json.dumps(initial), runner=runner)
+
+        assert review(client, epic, [{"key": "D1", "comment": "Ajustar"}]).status_code == 202
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+
+        for bad_ref in ("inexistente", "old"):
+            assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+            sync_runner(runner)
+            payload = {
+                "type": "decisions",
+                "summary": "## Resumo alterado",
+                "decisions": [
+                    {**_BASE_DECISION, "key": "D1", "title": "Decisão 1 revisada", "repositories": ["api"]},
+                    {**_BASE_DECISION, "key": "D3", "title": "Nova decisão", "repositories": [bad_ref]},
+                ],
+                "removed": ["D2"],
+            }
+            failed = finish_discover_turn(client, idea, json.dumps(payload), runner=runner)
+            expected = f"Resposta de fechamento cita repositório desconhecido: {bad_ref}"
+            assert failed["messages"][-1]["kind"] == "error"
+            assert expected in failed["messages"][-1]["body"]
+
+            body = client.get(epic_url(epic)).json()
+            assert body["open_round"] is not None
+            assert body["technical_summary"] == "## Resumo inicial"
+            assert [d["key"] for d in body["decisions"]] == ["D1", "D2"]
+            d1, d2 = body["decisions"]
+            assert d1["versions_count"] == 1
+            assert d1["current"]["version"] == 1
+            assert d1["current"]["title"] == "Decisão 1"
+            assert d1["current"]["repositories"] == [
+                {"id": api_link["id"], "label": api_link["label"], "unlinked": False}
+            ]
+            assert d2["current"]["version"] == 1
+            assert d2["current"]["title"] == "Decisão 2"
+            assert [v["version"] for v in client.get(epic_url(epic, "/decisions/D1/versions")).json()] == [1]
+
+
 def test_single_repo_omitted_repositories_defaults_to_sole_link(client: TestClient) -> None:
     project = make_project(client)
     sole = project["repositories"][0]
