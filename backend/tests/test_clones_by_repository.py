@@ -288,10 +288,13 @@ def test_multi_repo_card_generation_with_only_v15_machines_fails_as_runner_outda
     approved = approve(client, epic)
     assert approved.status_code == 200, approved.text
     with _v15_machine(client, "old", [API, WEB]) as old:
-        # The preparation runs in the first repository, on v15 too; the generation spans both and needs v16.
-        [prepare] = epic_dispatches(old)
-        assert prepare["action"] == "prepare"
-        assert finish_epic_job(old, prepare, pr_url="https://github.com/acme/api/pull/7", pr_state="open") == []
+        # Each repository's preparation runs on v15 too; the generation spans both and needs v16.
+        [prepare_api] = epic_dispatches(old)
+        # v15 has no repository_id: the repository travels as its URL.
+        assert (prepare_api["action"], prepare_api["repo_url"]) == ("prepare", f"https://github.com/{API}")
+        [prepare_web] = finish_epic_job(old, prepare_api, pr_url="https://github.com/acme/api/pull/7", pr_state="open")
+        assert (prepare_web["action"], prepare_web["repo_url"]) == ("prepare", f"https://github.com/{WEB}")
+        assert finish_epic_job(old, prepare_web, pr_url="https://github.com/acme/web/pull/3", pr_state="open") == []
         wait_for(lambda: client.get(epic_url(epic)).json()["job_state"] is None)
     body = client.get(epic_url(epic)).json()
     assert body["job_action"] == "generate_cards"

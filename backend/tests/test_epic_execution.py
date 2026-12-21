@@ -241,7 +241,18 @@ def test_prepare_failure_and_retry(client: TestClient) -> None:
         epic, _, prepare = refine_and_approve(client, project, runner)
         finish(runner, prepare, status="failed", error="git push recusado")
         failed = client.get(epic_url(epic)).json()
-        assert (failed["status"], failed["prepare_error"], failed["feature_branch"]) == ("prepare_failed", "git push recusado", None)
+        assert (failed["status"], failed["prepare_error"], failed["feature_branch"]) == (
+            "prepare_failed",
+            "Falha ao preparar acme/demo: git push recusado",
+            None,
+        )
+        [repository] = failed["repositories"]
+        assert (repository["status"], repository["error"], repository["attempts"], repository["failures"]) == (
+            "failed",
+            "git push recusado",
+            1,
+            1,
+        )
         assert client.post(epic_url(epic, "/cards/generate")).json()["code"] == "epic_state"
         assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
         [again] = dispatches(runner)

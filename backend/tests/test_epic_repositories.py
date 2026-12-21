@@ -1,12 +1,24 @@
 """Preparing an epic per affected repository (epic 1e9a218d, D10–D13): the approval's preview and refusal, the
 sequential preparation with selective retry, branch/ADRs/PR per repository and cards following their repository."""
 
+import json
+import uuid
 from typing import Any
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import make_epic, make_project, runner_online, set_card, sync_runner
-from tests.test_epic_technical import approve, close_with, conversation, epic_url, start
+from tests.conftest import (
+    RUNNER_REPOS,
+    issue_token,
+    machine_online,
+    make_epic,
+    make_project,
+    runner_online,
+    set_card,
+    sync_runner,
+)
+from tests.test_epic_technical import approve, close_with, conversation, epic_url, review, start
+from tests.test_waiting_clone import clone_requests
 
 API, WEB, DOCS = "acme/api", "acme/web", "acme/docs"
 
@@ -147,3 +159,175 @@ def test_progress_counts_the_cards_per_repository(client: TestClient) -> None:
         (api, "api", 2, 1),
         (web, "web", 1, 0),
     ]
+
+
+# ---------- sequential preparation, branch, ADRs and PR per repository (D12, D13) ----------
+
+CARDS = {
+    "type": "cards",
+    "cards": [{"title": "Sessões", "description": "", "requirement_refs": ["RF-01"], "decision_keys": ["D1"]}],
+}
+
+
+def approved(client: TestClient, project: dict[str, Any], runner: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The epic of DECISIONS approved, and the first repository's EPIC_DISPATCH."""
+    epic, _ = refined(client, project, runner)
+    assert approve(client, epic).status_code == 200
+    [first] = epic_dispatches(runner)
+    return epic, first
+
+
+def test_each_affected_repository_gets_its_branch_adrs_and_pr_in_turn(client: TestClient) -> None:
+    project = three_repo_project(client)
+    api, web, docs = ids(project)
+    with runner_online(client, project) as runner:
+        epic, prepare_api = approved(client, project, runner)
+        id8 = epic["id"][:8]
+
+        assert (prepare_api["action"], prepare_api["repository_id"], prepare_api["repository_label"]) == ("prepare", api, "api")
+        assert (prepare_api["base_branch"], prepare_api["adr_dir"]) == ("main", "docs/decisions")
+        # The repository's decision and the project-level one, in the repository's ADR folder.
+        assert [a["path"] for a in prepare_api["adrs"]] == [
+            f"docs/decisions/{id8}-D1-sessoes-no-redis.md",
+            f"docs/decisions/{id8}-D3-glossario-do-dominio.md",
+        ]
+        body = prepare_api["pr"]["body"]
+        assert "## Decisões técnicas\n\n- **D1** Sessões no Redis" in body
+        assert "## Decisões do projeto\n\n- **D3** Glossário do domínio" in body and "D2" not in body
+        running = client.get(epic_url(epic)).json()
+        assert running["job_repository_id"] == api
+        assert [(r["label"], r["status"], r["attempts"]) for r in running["repositories"]] == [
+            ("api", "running", 1),
+            ("web", "pending", 0),
+        ]
+
+        # The next repository inherits the slot, with its own base branch, ADR folder and PR.
+        [prepare_web] = finish(runner, prepare_api, pr_url="https://github.com/acme/api/pull/1", pr_state="open")
+        assert (prepare_web["action"], prepare_web["repository_id"], prepare_web["base_branch"]) == ("prepare", web, "develop")
+        assert prepare_web["feature_branch"] == prepare_api["feature_branch"]
+        assert [a["path"] for a in prepare_web["adrs"]] == [
+            f"docs/adr/{id8}-D2-tela-de-login.md",
+            f"docs/adr/{id8}-D3-glossario-do-dominio.md",
+        ]
+        assert "- **D2** Tela de login" in prepare_web["pr"]["body"] and "D1" not in prepare_web["pr"]["body"]
+
+        [generate] = finish(runner, prepare_web, pr_url="https://github.com/acme/web/pull/2", pr_state="open")
+        assert (generate["action"], generate["context"]["scope"]) == ("generate_cards", "all")
+        finish(runner, generate, output="```json\n" + json.dumps(CARDS) + "\n```")
+
+    body = client.get(epic_url(epic)).json()
+    assert body["status"] == "executing" and body["job_repository_id"] is None
+    assert [(r["repository_id"], r["status"], r["has_branch"], r["feature_pr_url"]) for r in body["repositories"]] == [
+        (api, "done", True, "https://github.com/acme/api/pull/1"),
+        (web, "done", True, "https://github.com/acme/web/pull/2"),
+    ]
+    assert docs not in {r["repository_id"] for r in body["repositories"]}
+    [summary] = client.get(f"/api/v1/projects/{project['id']}/epics").json()
+    assert [(pr["label"], pr["url"], pr["state"]) for pr in summary["feature_prs"]] == [
+        ("api", "https://github.com/acme/api/pull/1", "open"),
+        ("web", "https://github.com/acme/web/pull/2", "open"),
+    ]
+
+
+def test_a_failure_names_the_repository_and_retry_resumes_from_it(client: TestClient) -> None:
+    project = three_repo_project(client)
+    api, web, _ = ids(project)
+    with runner_online(client, project) as runner:
+        epic, prepare_api = approved(client, project, runner)
+        [prepare_web] = finish(runner, prepare_api, pr_url="https://github.com/acme/api/pull/1", pr_state="open")
+        # The failure ends the preparation: nothing else is dispatched.
+        assert finish(runner, prepare_web, status="failed", error="git push recusado") == []
+        failed = client.get(epic_url(epic)).json()
+        assert (failed["status"], failed["prepare_error"]) == ("prepare_failed", "Falha ao preparar web: git push recusado")
+        assert [(r["label"], r["status"], r["error"], r["failures"]) for r in failed["repositories"]] == [
+            ("api", "done", None, 0),
+            ("web", "failed", "git push recusado", 1),
+        ]
+
+        # "Tentar de novo" resumes from the failed repository, without repeating the done one.
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [again] = epic_dispatches(runner)
+        assert (again["action"], again["repository_id"]) == ("prepare", web)
+        [generate] = finish(runner, again, pr_url="https://github.com/acme/web/pull/2", pr_state="open")
+        assert generate["action"] == "generate_cards"
+
+    repositories_after = client.get(epic_url(epic)).json()["repositories"]
+    assert [(r["repository_id"], r["status"], r["attempts"], r["failures"]) for r in repositories_after] == [
+        (api, "done", 1, 0),
+        (web, "done", 2, 1),
+    ]
+
+
+def test_retry_with_every_repository_done_generates_the_cards_again(client: TestClient) -> None:
+    project = three_repo_project(client)
+    with runner_online(client, project) as runner:
+        epic, prepare_api = approved(client, project, runner)
+        [prepare_web] = finish(runner, prepare_api, pr_url="https://github.com/acme/api/pull/1")
+        [generate] = finish(runner, prepare_web, pr_url="https://github.com/acme/web/pull/2")
+        finish(runner, generate, output="Não consegui.")
+        assert client.get(epic_url(epic)).json()["status"] == "prepare_failed"
+
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [again] = epic_dispatches(runner)
+    assert (again["action"], again["context"]["scope"]) == ("generate_cards", "all")
+
+
+def test_reapproval_prepares_the_new_repository_and_leaves_the_one_that_left(client: TestClient) -> None:
+    project = three_repo_project(client)
+    api, web, docs = ids(project)
+    with runner_online(client, project) as runner:
+        epic, idea = refined(client, project, runner, [decision("Sessões", [API], "# ADR"), decision("Guia", [DOCS])])
+        assert approve(client, epic).status_code == 200
+        [prepare_api] = epic_dispatches(runner)
+        [prepare_docs] = finish(runner, prepare_api, pr_url="https://github.com/acme/api/pull/1")
+        assert prepare_docs["repository_id"] == docs
+        [generate] = finish(runner, prepare_docs, pr_url="https://github.com/acme/docs/pull/9")
+        finish(runner, generate, output=json.dumps(CARDS))
+
+        # D2 moves from docs to web: api updates its ADRs, web gets the branch, docs is left as it is.
+        assert review(client, epic, [{"key": "D2", "comment": "É da web"}]).status_code == 202
+        sync_runner(runner)
+        close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [{**decision("Guia", [WEB]), "key": "D2"}]})
+        planning = client.get(epic_url(epic)).json()
+        assert [(r["label"], r["action"], r["has_branch"]) for r in planning["repositories"]] == [
+            ("api", "update_adrs", True),
+            ("web", "prepare", False),
+        ]
+        assert approve(client, epic, revision=2).status_code == 200
+        [update_api] = epic_dispatches(runner)
+        assert (update_api["action"], update_api["repository_id"]) == ("update_adrs", api)
+        [prepare_web] = finish(runner, update_api)
+        assert (prepare_web["action"], prepare_web["repository_id"]) == ("prepare", web)
+        # A new repository brings the cards of the changes.
+        [changed] = finish(runner, prepare_web, pr_url="https://github.com/acme/web/pull/4")
+        assert (changed["action"], changed["context"]["scope"]) == ("generate_cards", "changed")
+
+    rows = {r["label"]: r for r in client.get(epic_url(epic)).json()["repositories"]}
+    assert (rows["api"]["action"], rows["api"]["status"], rows["api"]["attempts"]) == ("update_adrs", "done", 2)
+    assert (rows["web"]["action"], rows["web"]["status"]) == ("prepare", "done")
+    assert (rows["docs"]["status"], rows["docs"]["attempts"], rows["docs"]["feature_pr_url"]) == (
+        "done",
+        1,
+        "https://github.com/acme/docs/pull/9",
+    )
+
+
+def test_each_repository_waits_only_for_its_own_clone(client: TestClient) -> None:
+    project = three_repo_project(client)
+    api, web, _ = ids(project)
+    with runner_online(client, project) as runner:
+        epic, _ = refined(client, project, runner)
+    token = issue_token(client, name=f"api-only-{uuid.uuid4().hex[:8]}")["token"]
+    RUNNER_REPOS[token] = [API]
+    with machine_online(client, token, "api-only", sync=False) as machine:
+        assert approve(client, epic).status_code == 200
+        # The api clone is on the machine: its preparation runs without asking for the others.
+        [prepare_api] = epic_dispatches(machine)
+        assert prepare_api["repository_id"] == api
+        assert clone_requests(project) == []
+
+        assert finish(machine, prepare_api, pr_url="https://github.com/acme/api/pull/1") == []
+        waiting = client.get(epic_url(epic)).json()
+        assert (waiting["job_state"], waiting["job_repository_id"]) == ("waiting_clone", web)
+        assert [(r["label"], r["status"]) for r in waiting["repositories"]] == [("api", "done"), ("web", "pending")]
+        assert {str(r.repository_id) for r in clone_requests(project)} == {web}

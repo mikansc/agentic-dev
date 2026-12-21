@@ -1012,7 +1012,7 @@ class Orchestrator:
             id=epic.id,
             title=epic.title,
             feature_branch=epic.feature_branch,
-            feature_pr_body=await epic_execution.feature_pr_body(session, epic),
+            feature_pr_body=await epic_execution.feature_pr_body(session, epic, await Orchestrator._card_repository(session, card)),
             decisions=[
                 DispatchDecision(key=d.key, title=next(v.title for v in d.versions if v.version == d.current_version))
                 for d in decisions
@@ -1178,12 +1178,19 @@ class Orchestrator:
                 def waits_on_it(multi_repo_job: bool) -> bool:
                     return multi_target if multi_repo_job else single_target
 
+                async def epic_waits_on_it(epic: Epic) -> bool:
+                    # A repository's preparation waits only on that repository's clone (D12).
+                    targets, multi_repo_job = await self._epic_target(session, epic)
+                    if multi_repo_job or not targets or targets[0] == target:
+                        return waits_on_it(multi_repo_job)
+                    return (
+                        targets[0] in ended
+                        and await clone_service.owner_request(session, owner_id, project_id, repository_id=targets[0])
+                        is None
+                    )
+
                 cards = cards if waits_on_it(False) else []
-                epics = [
-                    epic
-                    for epic in epics
-                    if waits_on_it(epic.job_action == epic_execution.GENERATE_CARDS and multi_repo)
-                ]
+                epics = [epic for epic in epics if await epic_waits_on_it(epic)]
                 fail_turns = waits_on_it(multi_repo)
             for card in cards:
                 card.status = CardStatus.FAILED
@@ -1191,7 +1198,7 @@ class Orchestrator:
                 card.current_job_id = None
                 _clear_pending_execution(card)
             for epic in epics:
-                epic_execution.fail_queued_job(epic, error)
+                await epic_execution.fail_queued_job(session, epic, error)
             await session.commit()
             for card in cards:
                 await self.broadcast_card(card)
@@ -2802,7 +2809,7 @@ class Orchestrator:
                     step = await epic_execution.card_generation_step(session, epic.project_id)
                 except DiscoverAgentMissingError as exc:
                     # Leaves the queue as a failed preparation that "Tentar de novo" can repeat.
-                    epic_execution.fail_queued_job(epic, exc.detail)
+                    await epic_execution.fail_queued_job(session, epic, exc.detail)
                     await session.commit()
                     await self.broadcast_epic(epic)
                     return
@@ -2812,25 +2819,26 @@ class Orchestrator:
                 owner_id, harnesses
             ):
                 missing = self.connections.missing_harnesses(owner_id, harnesses)
-                epic_execution.fail_queued_job(epic, missing_harness_error(missing))
+                await epic_execution.fail_queued_job(session, epic, missing_harness_error(missing))
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
             active_repos = await repository_service.active_repositories(session, epic.project_id)
-            repo_ids = [r.id for r in active_repos]
-            is_multi_repo_gen = epic.job_action == epic_execution.GENERATE_CARDS and len(repo_ids) > 1
+            repo_ids, is_multi_repo_gen = await self._epic_target(session, epic)
             min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
             if is_multi_repo_gen and self.connections.has_outdated_only(
                 owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
             ):
-                epic_execution.fail_queued_job(
+                await epic_execution.fail_queued_job(
+                    session,
                     epic,
                     "Atualize o Local Runner para a versão mais recente (protocolo v16) para gerar cards em projetos multi-repositório.",
                 )
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
-            # Outside a multi-repository generation the job runs in the first active repository (R1).
+            # Outside a multi-repository generation the job runs in one repository: the one being prepared (D12),
+            # or the generation's (R1).
             target: uuid.UUID | list[uuid.UUID] = (
                 repo_ids if is_multi_repo_gen else repo_ids[0] if repo_ids else epic.project_id
             )
@@ -2844,7 +2852,7 @@ class Orchestrator:
                     epic,
                     owner_id,
                     required_harnesses=harnesses,
-                    repository_ids=repo_ids if is_multi_repo_gen else [repo_ids[0]] if repo_ids else None,
+                    repository_ids=repo_ids or None,
                     min_protocol=min_protocol,
                 )
                 return
@@ -2868,7 +2876,7 @@ class Orchestrator:
                 try:
                     await provider_profile_service.attach_agent_env(session, specs)
                 except ProviderProfileUnavailableError as exc:
-                    epic_execution.fail_queued_job(epic, exc.detail)
+                    await epic_execution.fail_queued_job(session, epic, exc.detail)
                     await session.commit()
                     await self.broadcast_epic(epic)
                     return
@@ -2881,6 +2889,7 @@ class Orchestrator:
             epic.job_id = job_id
             epic.job_queued_at = None
             epic.waiting_clone_at = None
+            await epic_execution.mark_dispatched(session, epic)
             session.add_all(runs)
             await session.commit()
             await self._broadcast_runs(epic.project_id, runs)
@@ -2890,18 +2899,33 @@ class Orchestrator:
                     epic.project_id,
                     EpicLogEvent(epic_id=epic.id, stream=LogStream.SYSTEM, chunk=f"{EFFORT_IGNORED_MESSAGE}\n"),
                 )
+            # A preparation uses its repository's clone; the generation, the project's (R1, D4).
+            used = repo_ids if epic.job_action in epic_execution.PREPARE_ACTIONS else [r.id for r in active_repos]
             runner.active_jobs[job_id] = ActiveJob(
                 JobKind.EPIC,
                 project_id=epic.project_id,
-                repository_ids=frozenset(repo_ids or [epic.project_id]),
+                repository_ids=frozenset(used or [epic.project_id]),
             )
             if not await self.connections.send_to_runner(runner, message):
                 runner.active_jobs.pop(job_id, None)
                 await self._close_runs(session, job_id, "Failed to reach runner")
                 epic.job_id = None
                 epic.job_queued_at = utcnow()
+                await epic_execution.mark_requeued(session, epic)
                 await session.commit()
         await self.broadcast_epic(epic)
+
+    @staticmethod
+    async def _epic_target(session: AsyncSession, epic: Epic) -> tuple[list[uuid.UUID], bool]:
+        """The repositories whose clones the epic's job needs, and whether it is a multi-repository generation:
+        every active repository for a generation in a multi-repository project; otherwise the job's repository,
+        the one being prepared for a prepare/update_adrs job (D12)."""
+        repo_ids = [r.id for r in await repository_service.active_repositories(session, epic.project_id)]
+        if epic.job_action == epic_execution.GENERATE_CARDS and len(repo_ids) > 1:
+            return repo_ids, True
+        if not repo_ids:
+            return [], False
+        return [(await epic_execution.job_repository(session, epic)).id], False
 
     async def _wait_epic_for_clone(
         self,
@@ -2941,10 +2965,10 @@ class Orchestrator:
         epic.job_id = None
         if epic.job_action in epic_execution.SLOT_ACTIONS:
             epic.job_queued_at = utcnow()
+        await epic_execution.mark_requeued(session, epic)
         owner_id = epic.requested_by_id
         harnesses = await self._epic_required_harnesses(session, epic)
-        repo_ids = [r.id for r in await repository_service.active_repositories(session, epic.project_id)]
-        multi_repo_gen = epic.job_action == epic_execution.GENERATE_CARDS and len(repo_ids) > 1
+        repo_ids, multi_repo_gen = await self._epic_target(session, epic)
         target: uuid.UUID | list[uuid.UUID] = (
             repo_ids if multi_repo_gen else repo_ids[0] if repo_ids else epic.project_id
         )
@@ -2961,7 +2985,7 @@ class Orchestrator:
                 epic,
                 owner_id,
                 required_harnesses=harnesses,
-                repository_ids=repo_ids if multi_repo_gen else repo_ids[:1] or None,
+                repository_ids=repo_ids or None,
                 min_protocol=min_protocol,
             )
             return
@@ -2988,7 +3012,7 @@ class Orchestrator:
                 logger.info("Ignoring stale EPIC_FINISHED for epic %s", msg.epic_id)
             else:
                 # The machine ran a job of this repository: /runners/me shows it as the last activity (D7).
-                repo = await repository_service.first_active(session, epic.project_id)
+                repo = await epic_execution.job_repository(session, epic)
                 await runner_service.touch_last_used(session, conn.runner_id, repo.id)
                 cards = await epic_execution.on_epic_finished(session, epic, msg)
                 await session.commit()

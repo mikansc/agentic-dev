@@ -529,11 +529,15 @@ class DispatchRepository(BaseModel):
 
 
 class EpicDispatch(_Msg):
-    """A job on an epic's feature branch (feature 029, contracts/runner-protocol.md)."""
+    """A job on an epic's feature branch (feature 029, contracts/runner-protocol.md). A prepare/update_adrs job
+    works on one affected repository (`repository_id`, epic 1e9a218d, D12): its base branch, `adr_dir`, setup
+    command, ADRs and PR body are that repository's."""
 
     type: Literal["EPIC_DISPATCH"] = "EPIC_DISPATCH"
     project_id: uuid.UUID
     repository_id: uuid.UUID | None = None
+    # How the repository is named in the runner's log; runners before this field ignore it.
+    repository_label: str | None = None
     repo_url: str
     epic_id: uuid.UUID
     job_id: uuid.UUID
@@ -541,6 +545,8 @@ class EpicDispatch(_Msg):
     base_branch: str
     feature_branch: str
     setup_command: str | None = None
+    # The repository's ADR folder; every path in `adrs` is inside it (D13).
+    adr_dir: str | None = None
     adrs: list[EpicAdrFile] = Field(default_factory=list)
     commit_message: str | None = None
     pr: EpicPullRequest | None = None
