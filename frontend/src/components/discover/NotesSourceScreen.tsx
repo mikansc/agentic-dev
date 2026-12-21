@@ -1,5 +1,5 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage as getApiErrorMessage } from '../../services/api';
 import type { Note, NoteListParams } from '../../types/api';
@@ -56,13 +56,27 @@ export function NotesSourceScreen({ projectId, onImport }: IdeaSourceScreenProps
     [projectsQuery.data],
   );
 
+  const queryClient = useQueryClient();
+  const notesQueryKey = useMemo(() => queryKeys.notesList(filterParams), [filterParams]);
+  const previousNotesKey = useRef<readonly unknown[] | null>(null);
+
   const notesQuery = useInfiniteQuery({
-    queryKey: queryKeys.notesList(filterParams),
+    queryKey: notesQueryKey,
     initialPageParam: 0,
     queryFn: ({ pageParam }) => api.listNotes({ ...filterParams, offset: pageParam }),
     getNextPageParam: (lastPage) => lastPage.next_offset ?? undefined,
     refetchOnMount: 'always',
   });
+
+  // Cada mudança de filtro começa em offset 0: a variante anterior perde as páginas acumuladas,
+  // então voltar a ela não restaura páginas antigas nem refaz cada uma delas.
+  useEffect(() => {
+    const previous = previousNotesKey.current;
+    previousNotesKey.current = notesQueryKey;
+    if (previous && JSON.stringify(previous) !== JSON.stringify(notesQueryKey)) {
+      queryClient.removeQueries({ queryKey: previous, exact: true });
+    }
+  }, [notesQueryKey, queryClient]);
 
   const notes = useMemo(
     () => uniqueNotes(notesQuery.data?.pages.flatMap((page) => page.items) ?? []),
