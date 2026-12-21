@@ -158,7 +158,7 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
         "quota_or_rate_limit",
         (
             re.compile(
-                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code|returned|received|got)"
+                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)"
                 r"\s*[:=]?\s*429\b",
                 re.IGNORECASE,
             ),
@@ -173,7 +173,7 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
             re.compile(r"\bcredit\s+balance\s+(?:is\s+)?(?:too\s+low|exhausted|insufficient|empty|zero)\b", re.IGNORECASE),
             re.compile(r"\bout\s+of\s+credits\b", re.IGNORECASE),
             re.compile(
-                r"\b(?:billing|subscription|plan)\s+(?:limit|quota|error|hard\s+limit|disabled|inactive|past\s+due|required)\b",
+                r"\b(?:billing|subscription|plan)\s+(?:limit|hard\s+limit|quota|disabled|inactive|past\s+due|exhausted|exceeded)\b",
                 re.IGNORECASE,
             ),
             re.compile(
@@ -193,7 +193,7 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
             re.compile(r"\bnot\s+authorized\s+to\s+use\s+(?:the\s+|this\s+)?model\b", re.IGNORECASE),
             re.compile(r"\bdoes\s+not\s+have\s+access\s+to\s+(?:the\s+|this\s+)?model\b", re.IGNORECASE),
             re.compile(
-                r"\bmodel\s+['\"`]?[\w.:/-]+['\"`]?\s+"
+                r"\bmodel\s+['\"`]?(?=[a-zA-Z0-9_.:/-]*[-./:\d])[\w.:/-]+['\"`]?\s+"
                 r"(?:not\s+found|is\s+not\s+available|does\s+not\s+exist|is\s+deprecated|has\s+been\s+deprecated|not\s+supported)\b",
                 re.IGNORECASE,
             ),
@@ -207,11 +207,17 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
         "auth_invalid_or_expired",
         (
             re.compile(
-                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code|returned|received|got)"
-                r"\s*[:=]?\s*(?:401|403)\b",
+                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)"
+                r"\s*[:=]?\s*401\b",
                 re.IGNORECASE,
             ),
-            re.compile(r"\b(?:401\s+unauthorized|403\s+forbidden)\b", re.IGNORECASE),
+            re.compile(r"\b401\s+unauthorized\b", re.IGNORECASE),
+            re.compile(
+                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)\s*[:=]?\s*403\b"
+                r"[^\n]{0,80}\b(?:auth(?:entication|orization)?|credential(?:s)?|api[\s_-]?key|"
+                r"token|oauth|login|logged\s+in|unauthoriz(?:ed)?|unauthenticat(?:ed)?|from\s+(?:the\s+)?provider)\b",
+                re.IGNORECASE,
+            ),
             re.compile(r"\bauthentication_error\b", re.IGNORECASE),
             re.compile(r"\bauthentication\s+(?:failed|error|required)\b", re.IGNORECASE),
             re.compile(r"\binvalid_api_key\b", re.IGNORECASE),
@@ -223,7 +229,16 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
                 re.IGNORECASE,
             ),
             re.compile(r"\bexpired\s+(?:api[\s_-]?key|token|credentials?|auth)\b", re.IGNORECASE),
-            re.compile(r"\bunauthorized\b", re.IGNORECASE),
+            re.compile(
+                r"\bunauthorized\s+(?:api[\s_-]?key|token|credentials?|oauth|client|account|session|"
+                r"request\s+to\s+(?:the\s+)?(?:api|provider))\b",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"\b(?:api|provider|anthropic|openai|gemini|google|vertex|bedrock|llm|oauth)\b"
+                r"[^\n]{0,40}\bunauthorized\b",
+                re.IGNORECASE,
+            ),
             re.compile(r"\blogin\s+required\b", re.IGNORECASE),
             re.compile(r"\bnot\s+logged\s+in\b", re.IGNORECASE),
             re.compile(r"\bunauthenticated\b", re.IGNORECASE),
@@ -234,7 +249,7 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
         "provider_or_model_unavailable",
         (
             re.compile(
-                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code|returned|received|got)"
+                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)"
                 r"\s*[:=]?\s*(?:500|502|503|504|529)\b",
                 re.IGNORECASE,
             ),

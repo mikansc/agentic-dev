@@ -226,5 +226,60 @@
     "id": "rf12_generic_unknown_error",
     "error_text": "Something went wrong while executing the step.",
     "expected": null
+  },
+  {
+    "id": "rf12_false_pos_endpoint_returned_500",
+    "error_text": "AssertionError: endpoint returned 500 instead of 200",
+    "expected": null
+  },
+  {
+    "id": "rf12_false_pos_expected_200_got_503",
+    "error_text": "test_checkout failed: expected 200, got 503",
+    "expected": null
+  },
+  {
+    "id": "rf12_false_pos_http_403_waf",
+    "error_text": "HTTP 403 Forbidden: WAF blocked request by firewall rule",
+    "expected": null
+  },
+  {
+    "id": "rf12_false_pos_billing_error_test",
+    "error_text": "billing error in invoice parser test",
+    "expected": null
+  },
+  {
+    "id": "rf12_false_pos_plan_required_test",
+    "error_text": "plan required for team feature test",
+    "expected": null
+  },
+  {
+    "id": "rf12_false_pos_orm_model_user_not_found",
+    "error_text": "Error: model User not found",
+    "expected": null
+  },
+  {
+    "id": "rf12_false_pos_orm_model_order_missing",
+    "error_text": "Model Order does not exist",
+    "expected": null
+  },
+  {
+    "id": "rf12_false_pos_rbac_unauthorized",
+    "error_text": "Unauthorized access in RBAC unit test",
+    "expected": null
+  },
+  {
+    "id": "rf11_model_id_does_not_exist",
+    "error_text": "The model claude-3-5-sonnet does not exist",
+    "expected": "model_unavailable_or_no_access"
+  },
+  {
+    "id": "rf11_auth_http_403_invalid_api_key",
+    "error_text": "HTTP 403 Forbidden: invalid API key",
+    "expected": "auth_invalid_or_expired"
+  },
+  {
+    "id": "rf11_auth_provider_unauthorized",
+    "error_text": "Anthropic API: Unauthorized",
+    "expected": "auth_invalid_or_expired"
   }
 ]
