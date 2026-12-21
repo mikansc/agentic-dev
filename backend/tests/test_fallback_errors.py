@@ -8,13 +8,8 @@ import pytest
 
 from app.services.fallback_errors import MAX_SUMMARY_CHARS, classify_failure_text, classify_pre_v16_failure
 
-BACKEND_FIXTURE = Path(__file__).parent / "fixtures" / "fallback_cases.json"
-RUNNER_FIXTURE = Path(__file__).resolve().parents[2] / "runner" / "tests" / "fixtures" / "fallback_cases.json"
-SHARED_CASES: list[dict[str, Any]] = json.loads(BACKEND_FIXTURE.read_text(encoding="utf-8"))
-
-
-def test_shared_fixture_matches_runner_copy() -> None:
-    assert BACKEND_FIXTURE.read_text(encoding="utf-8") == RUNNER_FIXTURE.read_text(encoding="utf-8")
+SHARED_FIXTURE = Path(__file__).resolve().parents[2] / "contracts" / "fallback-cases.json"
+SHARED_CASES: list[dict[str, Any]] = json.loads(SHARED_FIXTURE.read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("case", SHARED_CASES, ids=[c["id"] for c in SHARED_CASES])

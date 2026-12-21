@@ -11,7 +11,7 @@ from agentic_runner.fallback import MAX_SUMMARY_CHARS, classify_failure, classif
 from agentic_runner.harnesses.agy import AgyOutputParser
 from agentic_runner.tools.agent_output import AgentOutputParser
 
-FIXTURE_PATH = Path(__file__).parent / "fixtures" / "fallback_cases.json"
+FIXTURE_PATH = Path(__file__).resolve().parents[2] / "contracts" / "fallback-cases.json"
 SHARED_CASES: list[dict[str, Any]] = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
 
 
