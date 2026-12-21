@@ -52,7 +52,9 @@ describe('DecisionRow (feature 029)', () => {
     expect(screen.getByText('Chat técnico sobre o Discover')).toBeInTheDocument();
     expect(screen.getByText('RF-01')).toBeInTheDocument();
     expect(screen.getByText('US-02')).toBeInTheDocument();
-    expect(screen.getByText('Backend')).toBeInTheDocument();
+    const repoGroup = screen.getByRole('group', { name: 'Repositórios' });
+    expect(repoGroup).toHaveTextContent('Backend');
+    expect(repoGroup).toHaveStyle({ display: 'inline-flex' });
     expect(screen.queryByText('Ver ADR')).not.toBeInTheDocument();
     expect(screen.queryByText(/Histórico/)).not.toBeInTheDocument();
     await user.click(screen.getByText('Trade-offs e impactos'));
@@ -85,12 +87,15 @@ describe('DecisionRow (feature 029)', () => {
     renderWithProviders(
       <DecisionRow projectId="p1" epicId="e1" decision={decision({ current: v2, versions_count: 2 })} />,
     );
-    expect(screen.getByText('Projeto')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Repositórios' })).toHaveTextContent('Projeto');
 
     await user.click(screen.getByText('Histórico (2 versões)'));
     const list = await screen.findByRole('list', { name: 'Versões de D1' });
     expect(list).toHaveTextContent('Backend');
     expect(list).toHaveTextContent('acme/old (desvinculado)');
+    const historyRepoGroups = list.querySelectorAll('[role="group"][aria-label="Repositórios"]');
+    expect(historyRepoGroups).toHaveLength(2);
+    expect(historyRepoGroups[0]).toHaveStyle({ display: 'inline-flex' });
   });
 
   it('loads the history when opened', async () => {
