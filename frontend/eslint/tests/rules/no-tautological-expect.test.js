@@ -82,6 +82,22 @@ ruleTester.run('no-tautological-expect', rule, {
         );
       `,
     },
+    {
+      name: 'accepts comparing a function called with an awaited value against the raw promise',
+      code: `expect(fn(await getPromise())).toBe(fn(getPromise()));`,
+    },
+    {
+      name: 'accepts comparing a promise against the awaited value',
+      code: `expect(getPromise()).toEqual(await getPromise());`,
+    },
+    {
+      name: 'accepts comparing an awaited value against the raw promise',
+      code: `expect(await getPromise()).toBe(getPromise());`,
+    },
+    {
+      name: 'accepts both sides awaited at root when nested await differs',
+      code: `expect(await fn(await getPromise())).toBe(await fn(getPromise()));`,
+    },
   ],
   invalid: [
     {
@@ -115,6 +131,16 @@ ruleTester.run('no-tautological-expect', rule, {
     {
       name: 'reports identical call with .rejects',
       code: `await expect(loadCard(id)).rejects.toBe(await loadCard(id));`,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'reports identical awaited call on both sides',
+      code: `expect(await fn(x)).toBe(await fn(x));`,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'reports identical call with matching nested await on both sides',
+      code: `expect(fn(await getPromise())).toBe(fn(await getPromise()));`,
       errors: [{ messageId: 'tautologicalExpect' }],
     },
     {

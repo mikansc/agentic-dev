@@ -5,7 +5,6 @@ const TS_WRAPPERS = new Set([
   'TSNonNullExpression',
   'TSInstantiationExpression',
   'ChainExpression',
-  'AwaitExpression',
   'ParenthesizedExpression',
 ]);
 
@@ -28,7 +27,15 @@ const EXCEPTION_COMMENT =
 function unwrapExpression(node) {
   let current = node;
   while (current && TS_WRAPPERS.has(current.type)) {
-    current = current.type === 'AwaitExpression' ? current.argument : current.expression;
+    current = current.expression;
+  }
+  return current;
+}
+
+function unwrapTopLevelAwait(node) {
+  let current = unwrapExpression(node);
+  while (current && current.type === 'AwaitExpression') {
+    current = unwrapExpression(current.argument);
   }
   return current;
 }
@@ -97,6 +104,7 @@ function parseExpectMatcherCall(callNode) {
     actual: current.arguments[0],
     expected: callNode.arguments[0],
     matcher: callee.property.name,
+    hasPromiseModifier: sawModifier,
   };
 }
 
@@ -243,8 +251,18 @@ export default {
         const parsed = parseExpectMatcherCall(node);
         if (!parsed) return;
 
-        const actual = unwrapExpression(parsed.actual);
-        const expected = unwrapExpression(parsed.expected);
+        let actual = unwrapExpression(parsed.actual);
+        let expected = unwrapExpression(parsed.expected);
+        if (parsed.hasPromiseModifier) {
+          actual = unwrapTopLevelAwait(actual);
+          expected = unwrapTopLevelAwait(expected);
+        } else if (
+          actual?.type === 'AwaitExpression' &&
+          expected?.type === 'AwaitExpression'
+        ) {
+          actual = unwrapExpression(actual.argument);
+          expected = unwrapExpression(expected.argument);
+        }
         if (!actual || !expected) return;
         if (actual.type !== 'CallExpression' || expected.type !== 'CallExpression') return;
 
