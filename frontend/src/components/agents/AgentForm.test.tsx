@@ -66,6 +66,8 @@ describe('AgentForm', () => {
         command: null,
         can_write: true,
         effort: null,
+        fallback_model_id: null,
+        fallback_effort: null,
         is_global: false,
       });
       expect(onClose).toHaveBeenCalled();

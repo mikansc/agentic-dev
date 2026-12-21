@@ -127,6 +127,7 @@ export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardC
 
 export function makeAgent(overrides: Partial<Agent> = {}): Agent {
   const model = overrides.model === undefined ? makeModel() : overrides.model;
+  const fallbackModel = overrides.fallback_model === undefined ? null : overrides.fallback_model;
   return {
     id: 'agent-1',
     project_id: 'p1',
@@ -140,6 +141,9 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     command: null,
     can_write: false,
     effort: null,
+    fallback_model_id: fallbackModel?.id ?? null,
+    fallback_model: fallbackModel,
+    fallback_effort: null,
     version: 1,
     usage_count: 0,
     created_at: '2026-10-24T00:00:00Z',

@@ -205,6 +205,10 @@ export interface AgentInput {
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
   effort: EffortLevel | null;
+  /** Optional single fallback model (any CLI harness) used on eligible failures (epic f80aaa16, D1). */
+  fallback_model_id: string | null;
+  /** One of the fallback model's `available_efforts`; `null` runs with the CLI default (epic f80aaa16, D1). */
+  fallback_effort: EffortLevel | null;
   is_global?: boolean;
 }
 
@@ -213,6 +217,7 @@ export interface Agent extends AgentInput {
   project_id: string | null;
   is_global: boolean;
   model: ModelRef | null;
+  fallback_model: ModelRef | null;
   version: number;
   usage_count: number;
   created_at: string;

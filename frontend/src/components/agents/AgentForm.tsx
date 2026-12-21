@@ -27,7 +27,7 @@ import {
 } from '../ui';
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
-import { duplicateEffort, duplicateName } from './agentDuplicate';
+import { duplicateEffort, duplicateFallback, duplicateName } from './agentDuplicate';
 
 const CommandLabel = styled(Label)`
   margin-top: ${({ theme }) => theme.space(2)};
@@ -42,12 +42,20 @@ const empty: AgentInput = {
   command: null,
   can_write: false,
   effort: null,
+  fallback_model_id: null,
+  fallback_effort: null,
   is_global: false,
 };
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   if (!agent) return empty;
   const { name, description, model_id, prompt, skills, command, can_write, effort, is_global } = agent;
+  // A custom command replaces the LLM, so it never carries a fallback (backend `_normalize_command`).
+  const fallback = command?.trim()
+    ? { fallback_model_id: null, fallback_effort: null }
+    : duplicate
+      ? duplicateFallback(agent.fallback_model_id, agent.fallback_effort, agent.fallback_model?.available_efforts)
+      : { fallback_model_id: agent.fallback_model_id, fallback_effort: agent.fallback_effort };
   return {
     name: duplicate ? duplicateName(name) : name,
     description,
@@ -57,6 +65,7 @@ function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
     command,
     can_write,
     effort: duplicate ? duplicateEffort(effort, agent.model?.available_efforts) : effort,
+    ...fallback,
     is_global: duplicate ? false : is_global,
   };
 }
