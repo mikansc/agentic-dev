@@ -223,6 +223,7 @@ async def build_dispatch(
     repository = await repository_service.first_active(session, project.id)
     message = EpicDispatch(
         project_id=project.id,
+        repository_id=repository.id,
         repo_url=repository.repo_url,
         epic_id=epic.id,
         job_id=job_id,

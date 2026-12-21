@@ -99,6 +99,7 @@ from app.services import runners as runner_service
 from app.services import usage as usage_service
 from app.services.connection_manager import (
     JOB_CLAIM_PROTOCOL_VERSION,
+    MULTI_REPO_PROTOCOL_VERSION,
     ActiveJob,
     ConnectionManager,
     RunnerConnection,
@@ -589,19 +590,24 @@ class Orchestrator:
         """Tells every online runner of the project to remove these job worktrees (FR-036). Runners that
         are offline clean up through WORKTREE_SYNC when they reconnect (research R2)."""
         runners = self.connections.runners_for(project_id)
+        async with db.session() as session:
+            repos = await repository_service.active_repositories(session, project_id)
+        repo_ids = [r.id for r in repos] or [project_id]
         for kind, item_id in items:
-            message = WorktreeRelease(project_id=project_id, kind=kind, id=item_id)
-            for runner in runners:
-                await self.connections.send_to_runner(runner, message)
+            for repo_id in repo_ids:
+                message = WorktreeRelease(project_id=project_id, repository_id=repo_id, kind=kind, id=item_id)
+                for runner in runners:
+                    await self.connections.send_to_runner(runner, message)
 
     async def release_worktree(self, project_id: uuid.UUID, kind: WorktreeKind, item_id: uuid.UUID) -> None:
         await self.release_worktrees(project_id, [(kind, item_id)])
 
     async def send_worktree_sync(self, conn: RunnerConnection, project_ids: Iterable[uuid.UUID] | None = None) -> None:
-        """Sent right after RUNNER_REGISTERED, one per served project (v8): the ids whose worktrees the
-        runner keeps (research R2). `project_ids` narrows it to projects a RUNNER_REPOS just added."""
+        """Sent right after RUNNER_REGISTERED, one per served project/repository (v8/v16): the ids whose
+        worktrees the runner keeps (research R2). `project_ids` narrows it to projects a RUNNER_REPOS just added."""
         for project_id in sorted(conn.projects if project_ids is None else project_ids):
             async with db.session() as session:
+                repos = await repository_service.active_repositories(session, project_id)
                 cards = await session.scalars(
                     select(TaskCard.id)
                     .outerjoin(Epic, Epic.id == TaskCard.epic_id)
@@ -613,9 +619,13 @@ class Orchestrator:
                     select(Epic.id).where(Epic.project_id == project_id, Epic.archived_at.is_(None)).order_by(Epic.id)
                 )
                 epic_ids = list(epics)
-            await self.connections.send_to_runner(
-                conn, WorktreeSync(project_id=project_id, cards=card_ids, epics=epic_ids)
-            )
+            repo_ids = [r.id for r in repos] if repos else [project_id]
+            for repo_id in repo_ids:
+                if conn.repositories and repo_id not in conn.repositories and project_id not in conn.projects:
+                    continue
+                await self.connections.send_to_runner(
+                    conn, WorktreeSync(project_id=project_id, repository_id=repo_id, cards=card_ids, epics=epic_ids)
+                )
 
     # ---------- card transitions ----------
 
@@ -1299,6 +1309,7 @@ class Orchestrator:
         repository = await repository_service.first_active(session, project.id)
         message = JobDispatch(
             project_id=project.id,
+            repository_id=repository.id,
             repo_url=repository.repo_url,
             task_id=card.id,
             job_id=job_id,
@@ -1320,7 +1331,12 @@ class Orchestrator:
             handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
             setup_command=repository.worktree_setup_command,
         )
-        runner.active_jobs[job_id] = ActiveJob(JobKind.CARD, card.id, project_id=project.id)
+        runner.active_jobs[job_id] = ActiveJob(
+            JobKind.CARD,
+            card.id,
+            project_id=project.id,
+            repository_ids=frozenset({repository.id}),
+        )
         if not await self.connections.send_to_runner(runner, message):
             runner.active_jobs.pop(job_id, None)
             self._mark_runner_disconnected(card, "Failed to reach runner")
@@ -2696,16 +2712,35 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
-            if self.connections.needs_clone(owner_id, epic.project_id, harnesses=harnesses):
+            active_repos = await repository_service.active_repositories(session, epic.project_id)
+            repo_ids = [r.id for r in active_repos]
+            is_multi_repo_gen = epic.job_action == epic_execution.GENERATE_CARDS and len(repo_ids) > 1
+            min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
+            if is_multi_repo_gen and self.connections.has_outdated_only(
+                owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
+            ):
+                epic_execution.fail_queued_job(
+                    epic,
+                    "Atualize o Local Runner para a versão mais recente (protocolo v16) para gerar cards em projetos multi-repositório.",
+                )
+                await session.commit()
+                await self.broadcast_epic(epic)
+                return
+            target: uuid.UUID | list[uuid.UUID] = repo_ids if is_multi_repo_gen else epic.project_id
+            if self.connections.needs_clone(owner_id, target, harnesses=harnesses, min_protocol=min_protocol):
                 # The approver has a machine online but none with the project's clone (D1): the job waits
                 # for the clone instead of running on a machine that cannot run it (D2, RF-02, RF-03).
                 await self._wait_epic_for_clone(session, epic, owner_id, required_harnesses=harnesses)
                 return
-            if not self.connections.has_runner_for(owner_id, epic.project_id, any_machine=True, harnesses=harnesses):
+            if not self.connections.has_runner_for(
+                owner_id, target, any_machine=True, harnesses=harnesses, min_protocol=min_protocol
+            ):
                 # Nobody who asked for it has a machine online: the job waits for one (D17).
                 await self.broadcast_epic(epic)
                 return
-            runner = self.connections.pick_runner(owner_id, epic.project_id, any_machine=True, harnesses=harnesses)
+            runner = self.connections.pick_runner(
+                owner_id, target, any_machine=True, harnesses=harnesses, min_protocol=min_protocol
+            )
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
             ):
@@ -2739,7 +2774,11 @@ class Orchestrator:
                     epic.project_id,
                     EpicLogEvent(epic_id=epic.id, stream=LogStream.SYSTEM, chunk=f"{EFFORT_IGNORED_MESSAGE}\n"),
                 )
-            runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, project_id=epic.project_id)
+            runner.active_jobs[job_id] = ActiveJob(
+                JobKind.EPIC,
+                project_id=epic.project_id,
+                repository_ids=frozenset(repo_ids or [epic.project_id]),
+            )
             if not await self.connections.send_to_runner(runner, message):
                 runner.active_jobs.pop(job_id, None)
                 await self._close_runs(session, job_id, "Failed to reach runner")
@@ -2878,11 +2917,34 @@ class Orchestrator:
             await self._fail_discover_job(session, turn.job_id, missing_harness_error(missing), broadcast=False)
             await self._broadcast_idea_state(session, idea)
             return False
-        if owner_id is not None and self.connections.needs_clone(owner_id, idea.project_id, harnesses=harnesses):
+        active_repos = await repository_service.active_repositories(session, idea.project_id)
+        repo_ids = [r.id for r in active_repos]
+        is_multi_repo = len(repo_ids) > 1
+        min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo else None
+        if owner_id is not None and is_multi_repo and self.connections.has_outdated_only(
+            owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
+        ):
+            await self._fail_discover_job(
+                session,
+                turn.job_id,
+                "Atualize o Local Runner para a versão mais recente (protocolo v16) para executar planejamento multi-repositório.",
+                broadcast=False,
+            )
+            await self._broadcast_idea_state(session, idea)
+            return False
+        target: uuid.UUID | list[uuid.UUID] = repo_ids if is_multi_repo else idea.project_id
+        if owner_id is not None and self.connections.needs_clone(
+            owner_id, target, harnesses=harnesses, min_protocol=min_protocol
+        ):
             await self._wait_discover_for_clone(session, idea, turn, owner_id, required_harnesses=harnesses)
             return False
         runner = self.connections.pick_runner(
-            turn.requested_by_id, idea.project_id, slots=False, any_machine=True, harnesses=harnesses
+            turn.requested_by_id,
+            target,
+            slots=False,
+            any_machine=True,
+            harnesses=harnesses,
+            min_protocol=min_protocol,
         )
         project = await session.get(Project, idea.project_id)
         assert project is not None
@@ -2900,9 +2962,10 @@ class Orchestrator:
             await self._fail_discover_job(session, turn.job_id, exc.detail, broadcast=False)
             await self._broadcast_idea_state(session, idea)
             return False
-        repository = await repository_service.first_active(session, project.id)
+        repository = active_repos[0] if active_repos else await repository_service.first_active(session, project.id)
         message = DiscoverDispatch(
             project_id=project.id,
+            repository_id=repository.id,
             repo_url=repository.repo_url,
             job_id=turn.job_id,
             idea_id=idea.id,
@@ -2919,7 +2982,11 @@ class Orchestrator:
         )
         sent = False
         if runner is not None:
-            runner.active_jobs[turn.job_id] = ActiveJob(JobKind.DISCOVER, project_id=project.id)
+            runner.active_jobs[turn.job_id] = ActiveJob(
+                JobKind.DISCOVER,
+                project_id=project.id,
+                repository_ids=frozenset(repo_ids or [project.id]),
+            )
             sent = await self.connections.send_to_runner(runner, message)
             if not sent:
                 runner.active_jobs.pop(turn.job_id, None)

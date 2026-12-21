@@ -65,18 +65,31 @@ def repo_slug(value: str) -> str | None:
     return f"{owner}/{repo}".lower()
 
 
-async def served_projects(session: AsyncSession, repos: Iterable[str]) -> frozenset[uuid.UUID]:
-    """Projects whose repository is among `repos`. Whether the owner may run them is checked at dispatch."""
+async def served_repositories(
+    session: AsyncSession, repos: Iterable[str]
+) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID]]:
+    """Active repository links and their projects matching `repos` (D3)."""
     wanted = {slug for slug in map(repo_slug, repos) if slug is not None}
     if not wanted:
-        return frozenset()
+        return frozenset(), frozenset()
     rows = await session.execute(
-        select(ProjectRepository.project_id).where(
+        select(ProjectRepository.id, ProjectRepository.project_id).where(
             ProjectRepository.unlinked_at.is_(None),
             ProjectRepository.repo_slug.in_(wanted),
         )
     )
-    return frozenset(rows.scalars())
+    repo_ids: set[uuid.UUID] = set()
+    project_ids: set[uuid.UUID] = set()
+    for repo_id, project_id in rows:
+        repo_ids.add(repo_id)
+        project_ids.add(project_id)
+    return frozenset(repo_ids), frozenset(project_ids)
+
+
+async def served_projects(session: AsyncSession, repos: Iterable[str]) -> frozenset[uuid.UUID]:
+    """Projects whose repository is among `repos`. Whether the owner may run them is checked at dispatch."""
+    _, project_ids = await served_repositories(session, repos)
+    return project_ids
 
 
 def normalize_harnesses(raw: Iterable[str] | None, *, protocol_version: int) -> list[str]:
@@ -103,8 +116,11 @@ def _system_info(
     repos: Iterable[str],
     projects: Iterable[uuid.UUID],
     harnesses: Iterable[str] | None = None,
+    repositories: Iterable[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     updated = {**info, "repos": sorted(set(repos)), "projects": sorted(str(p) for p in projects)}
+    if repositories is not None:
+        updated["repositories"] = sorted(str(r) for r in repositories)
     if harnesses is not None:
         updated["harnesses"] = sorted(set(harnesses))
     return updated
@@ -116,6 +132,8 @@ async def register(
     msg: RunnerRegister,
     projects: frozenset[uuid.UUID],
     harnesses: Iterable[str] | None = None,
+    *,
+    repositories: frozenset[uuid.UUID] | None = None,
 ) -> Runner:
     """Creates the machine's row on its first connection, or reuses it (keeping `max_parallel`); marks it online."""
     runner = await session.scalar(select(Runner).where(Runner.token_id == auth.token_id))
@@ -127,9 +145,16 @@ async def register(
         if harnesses is not None
         else normalize_harnesses(msg.harnesses, protocol_version=msg.protocol_version)
     )
+    resolved_repositories = (
+        repositories
+        if repositories is not None
+        else (await served_repositories(session, msg.repos))[0]
+    )
     runner.name = msg.runner_name
     runner.version = msg.version
-    runner.system_info = _system_info(msg.system_info, msg.repos, projects, resolved_harnesses)
+    runner.system_info = _system_info(
+        msg.system_info, msg.repos, projects, resolved_harnesses, repositories=resolved_repositories
+    )
     runner.online = True
     runner.last_seen_at = utcnow()
     await session.commit()
@@ -143,12 +168,15 @@ async def set_repos(
     projects: frozenset[uuid.UUID],
     *,
     harnesses: Iterable[str] | None = None,
+    repositories: frozenset[uuid.UUID] | None = None,
 ) -> None:
     """RUNNER_REPOS: keeps the reported repositories, served projects and optional harnesses in `system_info`."""
     runner = await session.get(Runner, runner_id)
     if runner is None:
         return
-    runner.system_info = _system_info(runner.system_info, repos, projects, harnesses)
+    runner.system_info = _system_info(
+        runner.system_info, repos, projects, harnesses, repositories=repositories
+    )
     runner.last_seen_at = utcnow()
     await session.commit()
 

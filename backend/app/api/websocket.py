@@ -87,7 +87,7 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
         if auth is None:
             await _refuse(websocket, "Invalid runner token")
             return None
-        projects = await runner_service.served_projects(session, msg.repos)
+        repositories, projects = await runner_service.served_repositories(session, msg.repos)
         harnesses = runner_service.normalize_harnesses(msg.harnesses, protocol_version=msg.protocol_version)
         runner = await runner_service.register(session, auth, msg, projects, harnesses)
         # A machine that reconnects with the clone in place clears a warning left by an older session (D6).
@@ -99,6 +99,7 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
             token_id=runner.token_id,
             name=runner.name,
             projects=projects,
+            repositories=repositories,
             harnesses=frozenset(harnesses),
             protocol_version=msg.protocol_version,
             max_parallel=runner.max_parallel,
@@ -127,9 +128,16 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
             msg.harnesses, protocol_version=conn.protocol_version
         )
     async with db.session() as session:
-        projects = await runner_service.served_projects(session, msg.repos)
+        repositories, projects = await runner_service.served_repositories(session, msg.repos)
         added, removed = projects - conn.projects, conn.projects - projects
-        await runner_service.set_repos(session, conn.runner_id, msg.repos, projects, harnesses=normalized_harnesses)
+        await runner_service.set_repos(
+            session,
+            conn.runner_id,
+            msg.repos,
+            projects,
+            harnesses=normalized_harnesses,
+            repositories=repositories,
+        )
         # A project that vanished from the root folder without a manual deletion is an external removal (D6):
         # RUNNER_REPOS can only say it is gone, so CLONE_MISSING, sent before the job result, refines the reason.
         externally_removed: list[uuid.UUID] = []
@@ -142,6 +150,7 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
         # A clone that reappeared (new clone, a clone made by hand, rescan) clears its warning (D6).
         await clone_service.clear_external_removals(session, conn.runner_id, added)
     conn.projects = projects
+    conn.repositories = repositories
     harnesses_changed = False
     if normalized_harnesses is not None:
         new_harnesses = frozenset(normalized_harnesses)
@@ -222,26 +231,28 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
 
 
 async def clone_missing(conn: RunnerConnection, msg: CloneMissing) -> None:
-    """CLONE_MISSING (v11, D1, D6): the clone is gone or unusable, with the reason the RUNNER_REPOS sent first
-    could not carry. Persists the warning, drops the project from this session's served set and tells the
-    owner's browsers; jobs already running that report `clone_missing` are handled by the orchestrator."""
+    """CLONE_MISSING (v11/v16, D1, D6): the clone is gone or unusable, with the reason the RUNNER_REPOS sent first
+    could not carry. Persists the warning, drops the repository/project from this session's served set."""
+    target_id = msg.project_id or msg.resolved_repository_id
     async with db.session() as session:
-        stat = await clone_service.mark_removed_externally(session, conn.runner_id, msg.project_id, msg.reason)
-    conn.projects = conn.projects - {msg.project_id}
+        stat = await clone_service.mark_removed_externally(session, conn.runner_id, target_id, msg.reason)
+    conn.repositories = conn.repositories - {msg.resolved_repository_id}
+    conn.projects = conn.projects - {target_id}
     if stat is None:
         return
-    await clone_service.notify_state(conn.owner_id, msg.project_id, conn.runner_id)
-    await orchestrator.notify_runner_status(conn.owner_id, {msg.project_id})
+    await clone_service.notify_state(conn.owner_id, target_id, conn.runner_id)
+    await orchestrator.notify_runner_status(conn.owner_id, {target_id})
 
 
 async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
     """REPO_STATS (D13): the machine's last measured size of the project's clone, its worktrees and its
     checkout (RF-29)."""
+    target_id = msg.project_id or msg.resolved_repository_id
     async with db.session() as session:
         stat = await clone_service.record_stats(
             session,
             conn.runner_id,
-            msg.project_id,
+            target_id,
             msg.size_bytes,
             msg.measured_at,
             msg.dirty,
@@ -250,7 +261,7 @@ async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
             msg.path,
         )
     if stat is not None:
-        await clone_service.notify_state(conn.owner_id, msg.project_id, conn.runner_id)
+        await clone_service.notify_state(conn.owner_id, target_id, conn.runner_id)
 
 
 @router.websocket("/ws/runners")
@@ -332,10 +343,10 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     # from the reservation) is dropped without failing the session.
                     if not manager.resolve_clone_delete(conn, msg):
                         logger.warning(
-                            "Discarding CLONE_DELETE_RESULT %s for project %s: unknown/timed-out request, "
-                            "another machine, or project diverging from the reservation",
+                            "Discarding CLONE_DELETE_RESULT %s for repository %s: unknown/timed-out request, "
+                            "another machine, or repository diverging from the reservation",
                             msg.request_id,
-                            msg.project_id,
+                            msg.resolved_repository_id,
                         )
                 case CloneMissing():
                     # v11 (D1, D6): RUNNER_REPOS already left the project out of the served set; this refines
