@@ -431,3 +431,22 @@ def test_agy_error_event_and_success_clears_error_subtype() -> None:
     assert ok_parser.is_error is False
     assert ok_parser.error_subtype is None
     assert ok_parser.error_details == []
+
+
+def test_agy_nested_error_objects_are_flattened() -> None:
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {
+            "event": "error",
+            "error": {"status": "FAILED", "error": {"code": 503, "message": "Overloaded"}},
+        },
+        {
+            "event": "error",
+            "error": {"error": {"code": 429, "message": "Too many"}},
+        },
+    )
+    assert parser.error_details == [
+        "FAILED | code=503 | Overloaded",
+        "code=429 | Too many",
+    ]

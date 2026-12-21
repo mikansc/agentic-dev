@@ -193,3 +193,37 @@ def test_summary_redacts_secrets_and_truncates_to_300_chars() -> None:
     assert api_key not in trigger.summary_pt_br
     assert "***" in trigger.summary_pt_br
     assert len(trigger.summary_pt_br) <= MAX_SUMMARY_CHARS
+
+
+def test_nested_json_error_payloads_classify_in_both_parsers() -> None:
+    claude = AgentOutputParser()
+    claude.feed(
+        json.dumps(
+            {
+                "type": "error",
+                "error": {"status": "ERROR", "error": {"code": 429, "message": "Quota exceeded"}},
+            }
+        )
+    )
+    trigger = classify_failure(parser=claude, error_message="Agent exited with code 1")
+    assert trigger is not None
+    assert trigger.reason_code == "quota_or_rate_limit"
+
+    claude_no_sibling = AgentOutputParser()
+    claude_no_sibling.feed(json.dumps({"type": "error", "error": {"error": {"code": 429, "message": "Too many"}}}))
+    trigger_no_sibling = classify_failure(parser=claude_no_sibling, error_message="Agent exited with code 1")
+    assert trigger_no_sibling is not None
+    assert trigger_no_sibling.reason_code == "quota_or_rate_limit"
+
+    agy = AgyOutputParser()
+    agy.feed(
+        json.dumps(
+            {
+                "event": "error",
+                "error": {"status": "FAILED", "error": {"code": 503, "message": "Overloaded"}},
+            }
+        )
+    )
+    agy_trigger = classify_failure(parser=agy, error_message="Agent exited with code 1")
+    assert agy_trigger is not None
+    assert agy_trigger.reason_code == "provider_or_model_unavailable"

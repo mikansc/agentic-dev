@@ -429,28 +429,39 @@ def redact_text(text: str, secrets: Sequence[str] = ()) -> str:
     return redact_secret_like(redacted)
 
 
-def _format_error_item(value: Any) -> list[str]:
+_ERROR_DETAIL_KEYS: tuple[str, ...] = ("code", "type", "status", "message", "error", "detail")
+_MAX_ERROR_NESTING_DEPTH = 3
+
+
+def _format_error_item(value: Any, *, _depth: int = 0) -> list[str]:
     """Extract concise human-readable text snippets from a CLI error field."""
     if value is None:
         return []
     if isinstance(value, str):
         stripped = value.strip()
         return [stripped] if stripped else []
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [str(value)]
     if isinstance(value, list):
+        if _depth >= _MAX_ERROR_NESTING_DEPTH:
+            return []
         items: list[str] = []
         for entry in value:
-            items.extend(_format_error_item(entry))
+            items.extend(_format_error_item(entry, _depth=_depth + 1))
         return items
     if isinstance(value, Mapping):
-        parts: list[str] = []
-        for key in ("code", "type", "status", "message", "error", "detail"):
-            raw = value.get(key)
-            if isinstance(raw, str) and raw.strip():
-                parts.append(raw.strip())
-            elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
-                parts.append(f"{key}={raw}")
-        if parts:
-            return [" | ".join(parts)]
+        if _depth < _MAX_ERROR_NESTING_DEPTH:
+            parts: list[str] = []
+            for key in _ERROR_DETAIL_KEYS:
+                raw = value.get(key)
+                if isinstance(raw, str) and raw.strip():
+                    parts.append(raw.strip())
+                elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                    parts.append(f"{key}={raw}")
+                elif isinstance(raw, (Mapping, list)):
+                    parts.extend(_format_error_item(raw, _depth=_depth + 1))
+            if parts:
+                return [" | ".join(parts)]
         try:
             dumped = json.dumps(dict(value), ensure_ascii=False, sort_keys=True)
         except (TypeError, ValueError):

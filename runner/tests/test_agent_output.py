@@ -497,3 +497,33 @@ def test_stderr_buffer_redacts_secret_split_across_chunks() -> None:
     assert custom not in parser.stderr_text
     assert "secret-xyz" not in parser.stderr_text
     assert parser.stderr_text.count("***") == 3
+
+
+def test_nested_error_objects_are_flattened_with_depth_limit() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        {
+            "type": "error",
+            "error": {"status": "ERROR", "error": {"code": 429, "message": "Quota exceeded"}},
+        },
+        {
+            "type": "error",
+            "error": {"error": {"code": 503, "message": "Too many"}},
+        },
+    )
+    assert parser.error_details == [
+        "ERROR | code=429 | Quota exceeded",
+        "code=503 | Too many",
+    ]
+
+    deep = AgentOutputParser(REPO)
+    feed(
+        deep,
+        {
+            "type": "error",
+            "error": {"error": {"error": {"error": {"code": 503, "message": "deep"}}}},
+        },
+    )
+    assert deep.error_details
+    assert "503" in deep.error_details[0]
