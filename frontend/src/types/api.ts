@@ -432,8 +432,8 @@ export interface CardInput {
   epic_id: string | null;
   /** Board of a new card (feature 026); omitted = the default board. */
   board_id?: string;
-  /** Optional GitHub issue number; null clears the link on update or omits on create. */
-  github_issue_number?: number | null;
+  /** Optional GitHub issue number or URL (so the backend validates owner/repo); null clears the link on update or omits on create. */
+  github_issue_number?: number | string | null;
   /** Target repository link for the card (D7); omitted uses the board default or unique active link. */
   repository_id?: string;
 }

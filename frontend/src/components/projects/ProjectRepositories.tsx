@@ -279,6 +279,8 @@ export function ProjectRepositories({ project }: { project: Project }) {
       setUnlinking(null);
       setBlockers(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projectRepositories(project.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.boards(project.id) });
       void queryClient.invalidateQueries({ queryKey: ['repositoryAccess', project.id] });
     },
     onError: (error) => {
@@ -306,6 +308,7 @@ export function ProjectRepositories({ project }: { project: Project }) {
       return exists ? items.map((item) => (item.id === link.id ? link : item)) : [...items, link];
     });
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.projectRepositories(project.id) });
     void queryClient.invalidateQueries({ queryKey: ['repositoryAccess', project.id] });
   };
 

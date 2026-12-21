@@ -38,7 +38,7 @@ export function NewBoardDialog({
   const queryClient = useQueryClient();
   const contextProject = useContext(ProjectContext)?.project;
   const repositories = useQuery({
-    queryKey: ['projectRepositories', projectId],
+    queryKey: queryKeys.projectRepositories(projectId),
     queryFn: () => api.listProjectRepositories(projectId),
     initialData: contextProject?.id === projectId ? contextProject.repositories : undefined,
   });

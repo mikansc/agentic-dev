@@ -22,7 +22,7 @@ export function BoardHeaderForm({ board }: { board: Board }) {
   const queryClient = useQueryClient();
   const contextProject = useContext(ProjectContext)?.project;
   const repositories = useQuery({
-    queryKey: ['projectRepositories', board.project_id],
+    queryKey: queryKeys.projectRepositories(board.project_id),
     queryFn: () => api.listProjectRepositories(board.project_id),
     initialData: contextProject?.id === board.project_id ? contextProject.repositories : undefined,
   });

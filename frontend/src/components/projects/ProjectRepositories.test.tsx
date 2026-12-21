@@ -211,6 +211,7 @@ describe('ProjectRepositories', () => {
     });
     const add = vi.spyOn(api, 'addProjectRepository').mockResolvedValue(added);
     const { client, user } = setup();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
 
     await user.click(screen.getByRole('button', { name: 'Adicionar repositório' }));
     const dialog = screen.getByRole('dialog', { name: 'Adicionar repositório' });
@@ -235,6 +236,7 @@ describe('ProjectRepositories', () => {
     const cached = client.getQueryData<Project>(queryKeys.project('p1'));
     expect(cached?.repositories.map((repo) => repo.id)).toEqual(['repo-1', 'repo-2', 'repo-3']);
     expect(client.getQueryData<Project[]>(queryKeys.projects)?.[0]?.repositories).toHaveLength(3);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.projectRepositories('p1') });
   });
 
   it.each([
@@ -260,6 +262,7 @@ describe('ProjectRepositories', () => {
   it('unlinks after confirmation, removes the link from the UI and both caches', async () => {
     const unlink = vi.spyOn(api, 'unlinkProjectRepository').mockResolvedValue(undefined);
     const { client, user } = setup();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
 
     await user.click(within(listItem('api')).getByRole('button', { name: 'Desvincular' }));
     const dialog = screen.getByRole('dialog', { name: 'Desvincular repositório' });
@@ -275,6 +278,8 @@ describe('ProjectRepositories', () => {
     expect(client.getQueryData<Project[]>(queryKeys.projects)?.[0]?.repositories.map((repo) => repo.id)).toEqual([
       'repo-2',
     ]);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.projectRepositories('p1') });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.boards('p1') });
   });
 
   it('shows the cards and epics blocking an unlink and lets the user retry', async () => {

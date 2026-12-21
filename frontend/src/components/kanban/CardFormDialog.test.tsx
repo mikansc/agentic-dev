@@ -182,26 +182,83 @@ describe('CardFormDialog (create)', () => {
     });
   });
 
-  it.each(['123', '#123', 'https://github.com/acme/demo/issues/123'])(
-    'normalizes GitHub issue input %s to 123 on create',
-    async (rawIssue) => {
-      vi.spyOn(api, 'listEpics').mockResolvedValue([]);
-      const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ github_issue_number: 123, epic_id: null }));
-      renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+  it.each([
+    ['123', 123],
+    ['#123', 123],
+    ['https://github.com/acme/demo/issues/123', 'https://github.com/acme/demo/issues/123'],
+  ])('sends GitHub issue input %s as %s on create', async (rawIssue, expected) => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ github_issue_number: 123, epic_id: null }));
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
 
-      await user.type(screen.getByLabelText(/título/i), 'Com issue');
-      await user.type(screen.getByLabelText(/issue do github/i), rawIssue);
-      await user.click(screen.getByRole('button', { name: /salvar/i }));
+    await user.type(screen.getByLabelText(/título/i), 'Com issue');
+    await user.type(screen.getByLabelText(/issue do github/i), rawIssue);
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
 
-      expect(create).toHaveBeenCalledWith('p1', {
-        title: 'Com issue',
-        description: '',
-        type: 'task',
-        epic_id: null,
-        github_issue_number: 123,
-      });
-    },
-  );
+    expect(create).toHaveBeenCalledWith('p1', {
+      title: 'Com issue',
+      description: '',
+      type: 'task',
+      epic_id: null,
+      github_issue_number: expected,
+    });
+  });
+
+  it('preserves a GitHub issue URL from another repository so the backend returns 422 issue_repository_mismatch', async () => {
+    const apiRepo = makeProjectRepository({ id: 'r-api', label: 'API', repo_slug: 'acme/api', unlinked_at: null });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([apiRepo]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b1', default_repository_id: 'r-api' })]);
+    const mismatch = new AxiosError('Unprocessable', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 422,
+      statusText: 'Unprocessable Entity',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: {
+        code: 'issue_repository_mismatch',
+        detail: "A issue informada é do repositório 'acme/web', mas o card é do repositório 'API'.",
+      },
+    });
+    const create = vi.spyOn(api, 'createProjectCard').mockRejectedValue(mismatch);
+    const onClose = vi.fn();
+    renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={onClose} />);
+
+    const select = await screen.findByLabelText(/repositório/i);
+    await waitFor(() => expect(select).toHaveValue('r-api'));
+    await user.type(screen.getByLabelText(/título/i), 'Cross-repo issue');
+    await user.type(screen.getByLabelText(/issue do github/i), 'https://github.com/acme/web/issues/42');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({
+      repository_id: 'r-api',
+      github_issue_number: 'https://github.com/acme/web/issues/42',
+    }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/acme\/web/i);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('ignores an unlinked repository saved in a new-card draft and falls back to the board default', async () => {
+    const apiRepo = makeProjectRepository({ id: 'r-api', label: 'API', repo_slug: 'acme/api', unlinked_at: null });
+    const webRepo = makeProjectRepository({ id: 'r-web', label: 'Web', repo_slug: 'acme/web', unlinked_at: null });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([apiRepo, webRepo]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b1', default_repository_id: 'r-api' })]);
+    writeDraft('card-form:p1:b1', {
+      title: 'Rascunho',
+      description: '',
+      epic_id: '',
+      type: 'task',
+      repository_id: 'r-unlinked',
+    });
+    const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ repository_id: 'r-api' }));
+
+    renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+    const select = await screen.findByLabelText(/repositório/i);
+    await waitFor(() => expect(select).toHaveValue('r-api'));
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ repository_id: 'r-api' }));
+  });
 
   it.each(['0', '-1', 'abc'])('shows validation error and disables save for invalid issue %s', async (invalid) => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
@@ -504,6 +561,56 @@ describe('CardFormDialog (edit)', () => {
     expect(screen.getByLabelText(/issue do github/i)).toHaveValue('');
     await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(update).toHaveBeenCalledWith('card-1', { repository_id: 'r-api', github_issue_number: null });
+  });
+
+  it('sends github_issue_number when re-entering the same issue number after changing repository', async () => {
+    const apiRepo = makeProjectRepository({ id: 'r-api', label: 'API', repo_slug: 'acme/api', unlinked_at: null });
+    const webRepo = makeProjectRepository({ id: 'r-web', label: 'Web', repo_slug: 'acme/web', unlinked_at: null });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([apiRepo, webRepo]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b1' })]);
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ repository_id: 'r-api', github_issue_number: 42 }));
+
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        card={makeCard({ column: 'backlog', repository_id: 'r-web', github_issue_number: 42 })}
+        onClose={() => {}}
+      />,
+    );
+    const editSelect = await screen.findByLabelText(/repositório/i);
+    await waitFor(() => expect(editSelect).toHaveValue('r-web'));
+    await user.selectOptions(editSelect, 'r-api');
+    await user.type(screen.getByLabelText(/issue do github/i), '#42');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(update).toHaveBeenCalledWith('card-1', { repository_id: 'r-api', github_issue_number: 42 });
+  });
+
+  it('uses card.board_id default repository when editing an epic card on a secondary board without boardId prop', async () => {
+    const apiRepo = makeProjectRepository({ id: 'r-api', label: 'API', repo_slug: 'acme/api', unlinked_at: null });
+    const webRepo = makeProjectRepository({ id: 'r-web', label: 'Web', repo_slug: 'acme/web', unlinked_at: null });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'd1', title: 'Auth' })]);
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([apiRepo, webRepo]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([
+      makeBoard({ id: 'b-default', is_default: true, default_repository_id: 'r-api' }),
+      makeBoard({ id: 'b-secondary', is_default: false, default_repository_id: 'r-web' }),
+    ]);
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ type: 'task', repository_id: 'r-web' }));
+
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        card={makeCard({ board_id: 'b-secondary', column: 'backlog', type: 'epic', epic_id: 'd1', repository_id: null })}
+        onClose={() => {}}
+      />,
+    );
+    await user.selectOptions(screen.getByLabelText(/tipo/i), 'task');
+    const select = await screen.findByLabelText(/repositório/i);
+    await waitFor(() => expect(select).toHaveValue('r-web'));
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(update).toHaveBeenCalledWith('card-1', { type: 'task', repository_id: 'r-web' });
   });
 
   it('disables the repository selector when editing a card outside Backlog', async () => {

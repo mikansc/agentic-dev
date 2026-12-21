@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useState, type FormEvent } from 'react';
 import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { parseGitHubIssueInput } from '../../services/githubIssue';
+import { githubIssueUrlInput, parseGitHubIssueInput } from '../../services/githubIssue';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { ProjectContext } from '../layout/ProjectContext';
 import { Button, ErrorText, Input, Label, Modal, Notice, Row, Stack, TextArea } from '../ui';
@@ -42,11 +42,16 @@ function changes(card: TaskCard, input: CardInput): Partial<CardInput> {
   if (input.epic_id !== card.epic_id) diff.epic_id = input.epic_id;
   // The type only travels when it changed, so an edit never sends it back unchanged.
   if (input.type !== undefined && input.type !== card.type) diff.type = input.type;
-  if (input.github_issue_number !== undefined && input.github_issue_number !== card.github_issue_number) {
-    diff.github_issue_number = input.github_issue_number;
-  }
   if (input.repository_id !== undefined && input.repository_id !== card.repository_id) {
     diff.repository_id = input.repository_id;
+  }
+  const repositoryChanged = diff.repository_id !== undefined;
+  if (
+    input.github_issue_number !== undefined &&
+    (input.github_issue_number !== card.github_issue_number ||
+      (repositoryChanged && card.github_issue_number !== null))
+  ) {
+    diff.github_issue_number = input.github_issue_number;
   }
   return diff;
 }
@@ -94,17 +99,22 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const epics = useQuery({ queryKey: queryKeys.epics(projectId), queryFn: () => api.listEpics(projectId) });
   const boards = useQuery({ queryKey: queryKeys.boards(projectId), queryFn: () => api.listBoards(projectId) });
   const repositories = useQuery({
-    queryKey: ['projectRepositories', projectId],
+    queryKey: queryKeys.projectRepositories(projectId),
     queryFn: () => api.listProjectRepositories(projectId),
     initialData: contextProject?.id === projectId ? contextProject.repositories : undefined,
   });
   const activeRepositories = (repositories.data ?? []).filter((repo) => repo.unlinked_at == null);
-  const targetBoard = boards.data?.find((b) => (boardId ? b.id === boardId : b.is_default));
+  const targetBoardId = card ? card.board_id : boardId;
+  const targetBoard = boards.data?.find((b) => (targetBoardId ? b.id === targetBoardId : b.is_default));
   const boardDefaultRepoId = targetBoard?.default_repository_id ?? null;
   const derivedDefaultRepoId =
     activeRepositories.find((repo) => repo.id === boardDefaultRepoId)?.id ??
     (activeRepositories.length === 1 ? (activeRepositories[0]?.id ?? '') : '');
-  const effectiveRepositoryId = repositoryId || card?.repository_id || derivedDefaultRepoId;
+  const validRepositoryId =
+    !card && repositories.data !== undefined && repositoryId && !activeRepositories.some((repo) => repo.id === repositoryId)
+      ? ''
+      : repositoryId;
+  const effectiveRepositoryId = validRepositoryId || card?.repository_id || derivedDefaultRepoId;
   const repositoryLocked = Boolean(card && card.column !== 'backlog');
   const isEpicType = type === 'epic';
   const selectedEpic = epics.data?.find((epic) => epic.id === epicId);
@@ -112,6 +122,8 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const missingValidEpic = isEpicType && (!epicId || selectedEpicInvalidForEpicType);
   const parsedIssue = parseGitHubIssueInput(githubIssueInput);
   const issueError = parsedIssue.error;
+  const rawIssueUrl = issueError ? null : githubIssueUrlInput(githubIssueInput);
+  const githubIssuePayload: number | string | null = rawIssueUrl ?? parsedIssue.value;
   const handleTypeChange = (nextType: CardType) => {
     setType(nextType);
     if (nextType === 'epic' && selectedEpicInvalidForEpicType) {
@@ -133,7 +145,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
     // Creating sends the type, Tarefa included; editing sends it only when it differs.
     type,
     epic_id: epicId || null,
-    github_issue_number: parsedIssue.value,
+    github_issue_number: githubIssuePayload,
     ...(!isEpicType && effectiveRepositoryId ? { repository_id: effectiveRepositoryId } : {}),
     ...(!card && boardId ? { board_id: boardId } : {}),
   };

@@ -40,6 +40,7 @@ export const queryKeys = {
   auditEvents: (offset: number) => ['auditEvents', offset] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
+  projectRepositories: (projectId: string) => ['projectRepositories', projectId] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
   /** Cards of one board of the project, optionally of one epic only (features 026 and 029). */
   board: (projectId: string, boardId: string, epicId?: string) => ['board', projectId, boardId, epicId ?? 'all'] as const,
