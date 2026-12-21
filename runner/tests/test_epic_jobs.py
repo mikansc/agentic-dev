@@ -512,3 +512,64 @@ async def test_generate_cards_submit_claims_all_repositories_before_slot(repo: P
     assert runner.active_jobs_of(second_id) == []
     assert runner.active_jobs_at(repo) == []
     assert runner.active_jobs_at(second_clone) == []
+
+
+async def test_generate_cards_forces_read_only_and_guard_even_with_can_write(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2: generate_cards always activates workspace_guard and force_read_only even if can_write is True."""
+    push_feature_branch(other)
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    repositories = [
+        {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "acme/repo", "folder": "repo"}
+    ]
+    job = epic_job(
+        "generate_cards",
+        epic_id=EPIC_ID,
+        feature_branch=BRANCH,
+        repositories=repositories,
+        steps=steps(
+            {
+                "name": "Gerador",
+                "can_write": True,
+                "command": "printf 'can_write=%s\\n' \"$AGENTIC_CAN_WRITE\"; echo stray > stray.txt; echo dirty >> repo/README.md",
+            }
+        ),
+    )
+    await runner.run_epic_job(job)
+
+    assert finished(rec)["status"] == "success"
+    assert "can_write=0" in rec.output()
+    ws_path = epic_workspace_path(tmp_path / "data", PROJECT_ID, EPIC_ID)
+    assert not (ws_path / "stray.txt").exists()
+    assert (ws_path / "repo" / "README.md").read_text() == "demo\n"
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert any(w["code"] == "write_attempt" for w in run["warnings"])
+
+    # Also verify harness adapters receive force_read_only=True when generate_cards runs with can_write=True.
+    captured: list[bool] = []
+    from agentic_runner.harnesses.claude import ClaudeAdapter
+
+    orig_build = ClaudeAdapter.build_command
+    monkeypatch.setattr(ClaudeAdapter, "is_available", lambda self: True)
+
+    def spy_build(self: ClaudeAdapter, *args: Any, **kwargs: Any) -> str:
+        captured.append(bool(kwargs.get("force_read_only")))
+        orig_build(self, *args, **kwargs)
+        return "echo ok"
+
+    monkeypatch.setattr(ClaudeAdapter, "build_command", spy_build)
+    rec2 = Recorder()
+    runner2 = executor(repo, tmp_path, rec2)
+    adapter_job = epic_job(
+        "generate_cards",
+        job_id="e-job-2",
+        epic_id=EPIC_ID,
+        feature_branch=BRANCH,
+        repositories=repositories,
+        steps=steps({"name": "Gerador", "harness": "claude", "can_write": True, "command": None}),
+    )
+    await runner2.run_epic_job(adapter_job)
+    assert finished(rec2)["status"] == "success"
+    assert captured == [True]

@@ -1084,6 +1084,7 @@ class Executor:
         command: str | None = None,
         stderr: list[str] | None = None,
         parser: OutputParser | None = None,
+        force_read_only: bool = False,
     ) -> OutputParser:
         adapter = _resolve_step_adapter(step)
         step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
@@ -1095,7 +1096,7 @@ class Executor:
             "AGENTIC_AGENT_EFFORT": step.get("effort") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
             "AGENTIC_PROMPT": prompt,
-            "AGENTIC_CAN_WRITE": "1" if step.get("can_write") else "0",
+            "AGENTIC_CAN_WRITE": "1" if step.get("can_write") and not force_read_only else "0",
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
         if parser is None:
@@ -1131,6 +1132,7 @@ class Executor:
                         step,
                         prompt,
                         self.policy,
+                        force_read_only=force_read_only,
                         command_override=self._command_override(adapter),
                     )
                 except ValueError as exc:
@@ -1164,6 +1166,7 @@ class Executor:
         *,
         cwd: Path,
         workspace: PlanningWorkspace | None = None,
+        force_read_only: bool = False,
     ) -> str:
         """Runs one step in `cwd` (the job's worktree, or a planning workspace) and reports it; returns its
         final answer or raises."""
@@ -1197,7 +1200,8 @@ class Executor:
                 else adapter.create_parser(cwd, model=step.get("model"))
             )
             parsers.append(parser)
-            if not step.get("can_write"):
+            read_only = force_read_only or not step.get("can_write")
+            if read_only:
                 try:
                     if workspace is not None:
                         ws_snap = await workspace_guard.snapshot_workspace(cwd, workspace.folders())
@@ -1206,7 +1210,14 @@ class Executor:
                 except workspace_guard.NotAGitRepository as exc:
                     raise AgentFailed("Read-only agent requires a git repository") from exc
             try:
-                await self._run_agent(step, build_prompt(step, chained, warnings), log, cwd=cwd, parser=parser)
+                await self._run_agent(
+                    step,
+                    build_prompt(step, chained, warnings),
+                    log,
+                    cwd=cwd,
+                    parser=parser,
+                    force_read_only=force_read_only,
+                )
             finally:
                 if ws_snap is not None and workspace is not None:
                     reverted = await workspace_guard.restore_workspace(cwd, ws_snap, keep=workspace.folders())
@@ -1219,10 +1230,10 @@ class Executor:
                         warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
                         await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
             if denials := parser.permission_denials:
-                restricted = None if step.get("can_write") else requires_write
+                restricted = requires_write if read_only else None
                 warnings.append({"code": "permission_denied", "detail": format_denials(denials, cwd, restricted)})
                 await log("system", f"⛔ Agent '{step['name']}' was denied {len(denials)} action(s)\n")
-                if step.get("can_write"):
+                if not read_only:
                     # A write agent that was blocked did not finish its work: fail rather than auto-advance.
                     raise AgentFailed(
                         f"Agent '{step['name']}' was denied {len(denials)} action(s); see the permission_denied warning",
@@ -1396,12 +1407,21 @@ class Executor:
         *,
         cwd: Path,
         workspace: PlanningWorkspace | None = None,
+        force_read_only: bool = False,
     ) -> str:
         # A chain restarted from step N > 0 starts with the saved output of step N-1 (protocol 3).
         answer: str | None = job.get("previous_output")
         for step in job["steps"]:
             answer = await self._run_step(
-                str(job["job_id"]), step, answer, build_prompt, log, finish, cwd=cwd, workspace=workspace
+                str(job["job_id"]),
+                step,
+                answer,
+                build_prompt,
+                log,
+                finish,
+                cwd=cwd,
+                workspace=workspace,
+                force_read_only=force_read_only,
             )
         return answer or ""
 
@@ -1546,6 +1566,7 @@ class Executor:
                             log,
                             cwd=workspace.path,
                             workspace=workspace,
+                            force_read_only=True,
                         )
                         result["output"] = output
             else:
