@@ -133,6 +133,10 @@ class PlanningWorkspace:
         """Drops a repository whose clone was deleted; its folder is mounted again on the next turn."""
         self.members = {f: r for f, r in self.members.items() if r.repository_id != repository_id}
 
+    def forget_clone(self, clone: Path) -> None:
+        """Drops every repository whose worktree came from `clone`, whatever its repository_id."""
+        self.members = {f: r for f, r in self.members.items() if not same_path(r.origin, clone)}
+
     async def prepare(self, repositories: Sequence[WorkspaceRepository], log: Log) -> None:
         """Mounts the workspace for a turn, from inside that turn (`turn()`): every repository gets its worktree;
         when no other turn is reading it, the worktrees are refreshed, the ones of repositories that left the

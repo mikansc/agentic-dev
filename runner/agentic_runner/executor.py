@@ -823,6 +823,8 @@ class Executor:
         self._job_worktrees.pop(repository_id, None)
         for workspace in self._workspaces.values():
             workspace.forget_repository(repository_id)
+            if clone is not None:
+                workspace.forget_clone(clone)
         if clone is not None:
             self._pruned.discard(clone)
 

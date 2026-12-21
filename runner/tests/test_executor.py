@@ -1942,6 +1942,39 @@ async def test_known_clone_and_forget_project_drop_the_caches(repo: Path, tmp_pa
     assert executor.worktrees_of(PROJECT_ID, repo) is not worktrees
 
 
+async def test_forget_repository_drops_other_workspace_members_of_same_clone(repo: Path, tmp_path: Path) -> None:
+    """R6: CloneDeleter removes worktrees of `clone` in every workspace, so `forget_repository` must drop
+    members of other `repository_id`s pointing at that same clone too."""
+    from agentic_runner.discover_worktree import WorkspaceRepository
+
+    other_repo_id = "22222222-2222-4222-8222-222222222222"
+    different_clone = tmp_path / "different"
+    different_clone.mkdir()
+    executor = Executor(repo.parent, Recorder(), data_dir=tmp_path / "data")
+    ws_a = executor._workspace_of(PROJECT_ID)
+    ws_b = executor._workspace_of(OTHER_PROJECT_ID)
+    ws_a.members["repo"] = WorkspaceRepository(
+        repository_id=PROJECT_ID, repo_url=REPO_URL, ref="main", label="a", folder="repo", origin=repo
+    )
+    ws_b.members["shared"] = WorkspaceRepository(
+        repository_id=other_repo_id, repo_url=REPO_URL, ref="main", label="b", folder="shared", origin=repo
+    )
+    ws_b.members["keep"] = WorkspaceRepository(
+        repository_id="33333333-3333-4333-8333-333333333333",
+        repo_url="https://github.com/acme/different.git",
+        ref="main",
+        label="c",
+        folder="keep",
+        origin=different_clone,
+    )
+
+    executor.forget_repository(PROJECT_ID, repo)
+
+    assert ws_a.folders() == set()
+    assert ws_b.folders() == {"keep"}
+    assert await executor.known_clone(other_repo_id) is None
+
+
 # ---------- sleep inhibitor (epic 32e2969e, D4) ----------
 
 
