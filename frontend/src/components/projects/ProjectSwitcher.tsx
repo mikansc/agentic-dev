@@ -96,7 +96,7 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
             <ProjectItemName>{project.name}</ProjectItemName>
             {project.repositories.length > 1 && (
               <Badge $tone="neutral" $size="sm">
-                {project.repositories.length} repos
+                {project.repositories.length} repositórios
               </Badge>
             )}
           </DropdownItem>
