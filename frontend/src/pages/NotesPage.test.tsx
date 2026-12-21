@@ -301,9 +301,9 @@ describe('NotesPage', () => {
 
   it('returns to offset 0 without restoring page 2 from cache when switching status filter back', async () => {
     let activeFirstPageCalls = 0;
-    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params: NoteListParams) => {
-      if (params.status === 'archived') return Promise.resolve({ items: [], next_offset: null });
-      if (params.offset === 1) {
+    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params?: NoteListParams) => {
+      if (params?.status === 'archived') return Promise.resolve({ items: [], next_offset: null });
+      if (params?.offset === 1) {
         return Promise.resolve({ items: [makeNote({ id: 'n2', text: 'Nota da página 2' })], next_offset: null });
       }
       activeFirstPageCalls += 1;
@@ -329,9 +329,9 @@ describe('NotesPage', () => {
 
   it('returns to offset 0 without restoring page 2 from cache when switching project filter back', async () => {
     let allFirstPageCalls = 0;
-    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params: NoteListParams) => {
-      if (params.project_id === 'p1') return Promise.resolve({ items: [], next_offset: null });
-      if (params.offset === 1) {
+    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params?: NoteListParams) => {
+      if (params?.project_id === 'p1') return Promise.resolve({ items: [], next_offset: null });
+      if (params?.offset === 1) {
         return Promise.resolve({ items: [makeNote({ id: 'n2', text: 'Nota da página 2' })], next_offset: null });
       }
       allFirstPageCalls += 1;

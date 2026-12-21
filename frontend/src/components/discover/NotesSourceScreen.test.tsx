@@ -158,8 +158,8 @@ describe('NotesSourceScreen', () => {
 
   it('returns to offset 0 without restoring page 2 from cache when switching scope filter back', async () => {
     let projectFirstPageCalls = 0;
-    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params: NoteListParams) => {
-      if (!params.project_id) return Promise.resolve({ items: [], next_offset: null });
+    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params?: NoteListParams) => {
+      if (!params?.project_id) return Promise.resolve({ items: [], next_offset: null });
       if (params.offset === 1) {
         return Promise.resolve({ items: [makeNote({ id: 'n2', text: 'Nota da página 2' })], next_offset: null });
       }
