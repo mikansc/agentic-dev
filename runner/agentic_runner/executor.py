@@ -600,12 +600,14 @@ class Executor:
         self._targets: dict[str, str] = {}
         # Card (project id, task id) of each running card job: a new job of the same card supersedes the older ones.
         self._cards: dict[str, tuple[str, str]] = {}
-        # Repository link of each running job (v16): lets a CLONE_DELETE see the jobs that block it.
-        self._repo_of: dict[str, str] = {}
-        # Clone of each running job (v11): the dispatch destination (`<root>/<repo>`), replaced by the real
-        # folder once `resolve_clone()` finds a renamed clone by `origin`. A deletion of that folder is blocked
-        # even when it names another project, since two projects may share the same clone (D9).
-        self._clone_of: dict[str, Path] = {}
+        # Repository links of each running job (v16): lets a CLONE_DELETE see the jobs that block it.
+        # A multi-repository discover turn claims every repository in `submit()` before `resolve_clone()` awaits.
+        self._repo_of: dict[str, set[str]] = {}
+        # Clones of each running job (v11): keyed by normalized `repo_url`, holding each dispatch destination
+        # (`<root>/<repo>`) until `resolve_clone()` replaces it with the real folder (renamed clones, #256).
+        # A deletion of that folder is blocked even when it names another project, since two projects may
+        # share the same clone (D9).
+        self._clone_of: dict[str, dict[str, Path]] = {}
         self.supersede_timeout = SUPERSEDE_TIMEOUT
         # Called whenever a job starts or ends: the daemon rewrites state.json (D9, D11).
         self.on_jobs_change: Callable[[], None] = lambda: None
@@ -626,6 +628,10 @@ class Executor:
 
     # ---------- projects (protocol v8) ----------
 
+    @staticmethod
+    def _clone_key(repo_url: str) -> str:
+        return normalize_remote(repo_url) or repo_url
+
     async def resolve_clone(self, job: dict[str, Any]) -> Path:
         """The project's clone under the root, from the job's `repo_url`, with its `origin` checked (D10).
 
@@ -642,7 +648,7 @@ class Executor:
             if job_id in self._tasks:
                 # The clone may be a folder renamed outside the platform: record the real path so a deletion
                 # of that folder sees this job, whatever its project (D9).
-                self._clone_of[job_id] = location.path
+                self._clone_of.setdefault(job_id, {})[self._clone_key(repo_url)] = location.path
             return location.path
         path = location.path
         assert path is not None  # only an unrecognizable URL has no path, refused above
@@ -765,7 +771,7 @@ class Executor:
         repository_id = canonical_repository_id(repository_id)
         jobs: list[dict[str, str]] = []
         for job_id in self._tasks:
-            if self._repo_of.get(job_id) != repository_id:
+            if repository_id not in self._repo_of.get(job_id, ()):
                 continue
             info = self._described.get(job_id)
             if info is not None:
@@ -781,7 +787,7 @@ class Executor:
             return []
         jobs: list[dict[str, str]] = []
         for job_id in self._tasks:
-            if not same_path(self._clone_of.get(job_id), clone):
+            if not any(same_path(path, clone) for path in self._clone_of.get(job_id, {}).values()):
                 continue
             info = self._described.get(job_id)
             if info is not None:
@@ -851,12 +857,30 @@ class Executor:
             older = [task for other, task in self._tasks.items() if self._cards.get(other) == card]
             runner = functools.partial(self.run_card_job, supersedes=older)
             self._cards[job_id] = card
+        repo_ids: set[str] = set()
+        clones: dict[str, Path] = {}
+        if repository_id is not None:
+            repo_ids.add(repository_id)
+        if clone is not None:
+            clones[self._clone_key(str(message.get("repo_url") or ""))] = clone
+        if message.get("type") == "DISCOVER_DISPATCH":
+            for repo in discover_repositories(message):
+                raw_id = repo.get("repository_id")
+                if raw_id:
+                    try:
+                        repo_ids.add(canonical_repository_id(raw_id))
+                    except ValueError:
+                        logger.warning("Job %s has invalid repository_id %r", job_id, raw_id)
+                repo_url = repo.get("repo_url") or ""
+                dest = clone_destination(self.root_dir, repo_url)
+                if dest is not None:
+                    clones[self._clone_key(repo_url)] = dest
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
-        if repository_id is not None:
-            self._repo_of[job_id] = repository_id
-        if clone is not None:
-            self._clone_of[job_id] = clone
+        if repo_ids:
+            self._repo_of[job_id] = repo_ids
+        if clones:
+            self._clone_of[job_id] = clones
         self._described[job_id] = describe_job(message)
         self._targets[job_id] = target
         task.add_done_callback(lambda _: self._job_done(job_id))
@@ -1553,8 +1577,8 @@ class Executor:
             except ValueError as exc:
                 raise RepositoryError(f"repository_id inválido no turno: {repo['repository_id']!r}") from exc
             try:
-                # No job id: the dispatch destination stays the job's clone for the deletion checks (D9).
-                origin = await self.resolve_clone({"repo_url": repo["repo_url"]})
+                # Pass job_id so each resolved (possibly renamed) clone replaces only its own entry in `_clone_of`.
+                origin = await self.resolve_clone({"job_id": job.get("job_id"), "repo_url": repo["repo_url"]})
             except RepositoryError as exc:
                 failures.append((repo, repository_id, exc))
                 continue

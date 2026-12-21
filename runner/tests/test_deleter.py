@@ -638,3 +638,73 @@ async def test_multi_repo_discover_turn_blocks_deleting_each_origin_clone(
     assert first["status"] == BLOCKED_ACTIVE_JOBS
     assert second["status"] == BLOCKED_ACTIVE_JOBS
     assert repo.exists() and other.exists()
+
+
+async def test_multi_repo_discover_blocks_deleting_secondary_clone_during_resolve_clone(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2: secondary repositories of a DISCOVER_DISPATCH are claimed in submit() before resolve_clone awaits."""
+    other = make_second_clone(tmp_path)
+    renamed_other = repo.parent / "other-renamed"
+    other.rename(renamed_other)
+    other_url = "https://github.com/acme/other.git"
+    other_id = "e4f5a6b7-8c9d-4e0f-a1b2-c3d4e5f6a7b8"
+    third_src = make_second_clone(tmp_path, name="third")
+    third = repo.parent / "third"
+    third_src.rename(third)
+    third_url = "https://github.com/acme/third.git"
+    third_id = "f5a6b7c8-9d0e-4f1a-b2c3-d4e5f6a7b8c9"
+    deleter, executor = make_deleter(repo, tmp_path)
+
+    gate = asyncio.Event()
+    third_started = asyncio.Event()
+    resolve = executor.resolve_clone
+
+    async def hold_third(job: dict[str, Any]) -> Path:
+        if job.get("repo_url") == third_url:
+            third_started.set()
+            await gate.wait()
+        return await resolve(job)
+
+    monkeypatch.setattr(executor, "resolve_clone", hold_third)
+    executor.submit(
+        {
+            "type": "DISCOVER_DISPATCH",
+            "job_id": "dj-r2",
+            "idea_id": "idea-1",
+            "turn_id": "turn-1",
+            "kind": "chat",
+            "project_name": "Shop",
+            "base_branch": "main",
+            "project_id": OTHER_PROJECT_ID,
+            "repository_id": PROJECT_UUID,
+            "repo_url": REPO_URL,
+            "repositories": [
+                {"repository_id": PROJECT_UUID, "repo_url": REPO_URL, "base_branch": "main", "label": "repo", "folder": "repo"},
+                {"repository_id": other_id, "repo_url": other_url, "base_branch": "main", "label": "other", "folder": "other"},
+                {"repository_id": third_id, "repo_url": third_url, "base_branch": "main", "label": "third", "folder": "third"},
+            ],
+            "session_id": None,
+            "message": "Oi",
+            "transcript": "",
+            "step": {"agent_id": "a-1", "version": 1, "name": "Discover", "prompt": "p", "skills": [],
+                     "can_write": False, "chain_previous": False, "command": "echo ok", "step_index": 0},
+        }
+    )
+    try:
+        await asyncio.wait_for(third_started.wait(), timeout=5)
+        # Renamed secondary repo resolved before the stall, and unresolved third repo: both must block delete.
+        assert executor.active_jobs_at(renamed_other)
+        assert not executor.active_jobs_at(repo.parent / "other")
+        assert executor.active_jobs_of(other_id)
+        assert executor.active_jobs_of(third_id)
+        assert executor.active_jobs_at(third)
+        deleted_other = await deleter.delete(delete_msg(repository_id=other_id, repo_url=other_url, force=True))
+        deleted_third = await deleter.delete(delete_msg(repository_id=third_id, repo_url=third_url, force=True))
+        assert deleted_other["status"] == BLOCKED_ACTIVE_JOBS
+        assert deleted_third["status"] == BLOCKED_ACTIVE_JOBS
+        assert renamed_other.exists() and third.exists()
+    finally:
+        gate.set()
+        executor.cancel("dj-r2")
+        await executor.shutdown(cancel=False)
