@@ -17,7 +17,9 @@ from app.models import (
     CardType,
     Epic,
     EpicArchiveAction,
+    EpicRepository,
     PipelineScope,
+    ProjectRepository,
     TaskCard,
     TechDecision,
 )
@@ -25,13 +27,18 @@ from app.schemas.epic import EpicSummary
 from app.schemas.epic_report import (
     ArchiveEventRead,
     CardReport,
+    CardRepositoryRef,
     DecisionReport,
     EpicReport,
     ProjectRef,
+    RepositoryReport,
+    ReportUsage,
     RunResult,
     RunSummaryItem,
 )
-from app.services import epic_repositories
+from app.schemas.usage import TokenTotals
+from app.services import epic_repositories, project_repositories
+from app.services import usage as usage_service
 from app.services.errors import NotFoundError
 
 # Runs that produced a result; pending and skipped ones only count in the summary.
@@ -138,6 +145,64 @@ def run_summary(runs: Iterable[AgentRun], targets: _Targets) -> list[RunSummaryI
     return sorted(items, key=lambda i: (i.scope == PipelineScope.COLUMN, targets.rank(i.target)))
 
 
+def _usage(acc: usage_service.UsageAcc | None) -> ReportUsage:
+    if acc is None:
+        return ReportUsage(cost_usd=None, tokens=TokenTotals(), runs=0, no_data_runs=0)
+    return ReportUsage(
+        cost_usd=acc.cost_usd, tokens=acc.token_totals(), runs=acc.runs, no_data_runs=acc.no_data
+    )
+
+
+async def repository_section(
+    session: AsyncSession, epic: Epic, cards: Iterable[TaskCard], links: dict[uuid.UUID, ProjectRepository]
+) -> tuple[list[RepositoryReport], ReportUsage | None]:
+    """The epic per repository (D18): the repositories it was prepared in, has cards in or spent on, in preparation
+    order and then the project's; and the usage without a repository (planning), None when there is none."""
+    rows = {
+        row.repository_id: row
+        for row in await session.scalars(
+            select(EpicRepository)
+            .where(EpicRepository.epic_id == epic.id)
+            .order_by(EpicRepository.position, EpicRepository.created_at, EpicRepository.id)
+        )
+    }
+    counts: dict[uuid.UUID, list[int]] = defaultdict(lambda: [0, 0])
+    for card in cards:
+        if card.repository_id is not None:
+            counts[card.repository_id][0] += 1
+            counts[card.repository_id][1] += int(card.is_archived)
+    usage_by_repository = (await usage_service.epic_usage_groups(session, epic.id)).by_repository
+    involved = [*rows, *(link_id for link_id in links if link_id in counts or link_id in usage_by_repository)]
+    section: list[RepositoryReport] = []
+    for link_id in dict.fromkeys(involved):
+        link = links.get(link_id)
+        if link is None:
+            continue
+        row = rows.get(link_id)
+        total, done = counts.get(link_id, [0, 0])
+        section.append(
+            RepositoryReport(
+                repository_id=link.id,
+                label=link.label,
+                repo_url=link.repo_url,
+                unlinked=link.unlinked_at is not None,
+                feature_pr_url=row.feature_pr_url if row is not None else None,
+                feature_pr_state=row.feature_pr_state if row is not None else None,
+                prepare_status=row.prepare_status if row is not None else None,
+                cards_total=total,
+                cards_done=done,
+                usage=_usage(usage_by_repository.get(link_id)),
+            )
+        )
+    planning = usage_by_repository.get(None)
+    return section, (_usage(planning) if planning is not None else None)
+
+
+def _card_repository(card: TaskCard, links: dict[uuid.UUID, ProjectRepository]) -> CardRepositoryRef | None:
+    link = links.get(card.repository_id) if card.repository_id is not None else None
+    return CardRepositoryRef(id=link.id, label=link.label, repo_url=link.repo_url) if link is not None else None
+
+
 async def build_report(session: AsyncSession, epic_id: uuid.UUID) -> EpicReport:
     epic = await session.scalar(
         select(Epic)
@@ -190,6 +255,8 @@ async def build_report(session: AsyncSession, epic_id: uuid.UUID) -> EpicReport:
     history = [ArchiveEventRead.model_validate(event) for event in epic.archive_events]
     last_archive = next((e for e in reversed(history) if e.action == EpicArchiveAction.ARCHIVE), None)
     current = {d.id: next(v for v in d.versions if v.version == d.current_version) for d in decisions}
+    links = {link.id: link for link in await project_repositories.all_repositories(session, epic.project_id)}
+    repositories, project_level_usage = await repository_section(session, epic, cards, links)
     return EpicReport(
         epic=EpicSummary.model_validate(epic, from_attributes=True).model_copy(
             update={
@@ -227,7 +294,10 @@ async def build_report(session: AsyncSession, epic_id: uuid.UUID) -> EpicReport:
                 decision_keys=card.decision_keys,
                 archived_at=card.archived_at,
                 latest_runs=latest_runs(card_runs[card.id], targets),
+                repository=_card_repository(card, links),
             )
             for card in cards
         ],
+        repositories=repositories,
+        project_level_usage=project_level_usage,
     )

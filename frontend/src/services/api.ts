@@ -295,8 +295,12 @@ export const api = {
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
   createProject: (body: ProjectCreate) => data<Project>(http.post('/projects', body)),
   updateProject: (id: string, body: ProjectUpdate) => data<Project>(http.patch(`/projects/${id}`, body)),
-  listProjectRepositories: (projectId: string) =>
-    data<ProjectRepository[]>(http.get(`/projects/${projectId}/repositories`)),
+  listProjectRepositories: (projectId: string, options?: { includeUnlinked?: boolean }) =>
+    data<ProjectRepository[]>(
+      http.get(`/projects/${projectId}/repositories`, {
+        params: options?.includeUnlinked ? { include_unlinked: true } : undefined,
+      }),
+    ),
   addProjectRepository: (projectId: string, body: ProjectRepositoryInput) =>
     data<ProjectRepository>(http.post(`/projects/${projectId}/repositories`, body)),
   updateProjectRepository: (projectId: string, repositoryId: string, body: ProjectRepositoryUpdate) =>

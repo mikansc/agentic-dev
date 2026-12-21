@@ -21,6 +21,8 @@ export interface UsageFilters {
   page: number;
   /** An epic id, `none` for usage without an epic, or null for all. */
   epic: string | null;
+  /** A repository link id, `none` for project-level planning usage, or null for all. */
+  repository: string | null;
 }
 
 export const CALLS_PAGE_SIZE = 50;
@@ -69,12 +71,14 @@ export function useUsageFilters(projectId: string) {
     const sort = params.get('sort') as AgentCallSort | null;
     const page = Number(params.get('page'));
     const epic = params.get('epic');
+    const repository = params.get('repository');
     return {
       period,
       ...range,
       agent: params.get('agent'),
       source: source && SOURCES.includes(source) ? source : null,
       epic: epic && (epic === 'none' || UUID.test(epic)) ? epic : null,
+      repository: repository && (repository === 'none' || UUID.test(repository)) ? repository : null,
       status: (params.get('status') ?? '').split(',').filter((s): s is UsageRunStatus => STATUSES.includes(s as UsageRunStatus)),
       stage: params.get('stage'),
       state: (params.get('state') ?? '').split(',').filter((s): s is UsageState => STATES.includes(s as UsageState)),
@@ -103,6 +107,7 @@ export function useUsageFilters(projectId: string) {
       if (next.order !== DEFAULT_ORDER) out.set('order', next.order);
       if (next.page > 0) out.set('page', String(next.page));
       if (next.epic) out.set('epic', next.epic);
+      if (next.repository) out.set('repository', next.repository);
       setParams(out, { replace: true });
     },
     [filters, setParams],
@@ -118,6 +123,7 @@ export function useUsageFilters(projectId: string) {
       ...(filters.source ? { source: filters.source } : {}),
       ...(filters.status.length ? { status: filters.status } : {}),
       ...(filters.epic ? { epic_id: filters.epic } : {}),
+      ...(filters.repository ? { repository_id: filters.repository } : {}),
     }),
     [filters, projectId],
   );
@@ -132,6 +138,7 @@ export function useUsageFilters(projectId: string) {
       ...(stageKind && stageKey.length ? { stage_kind: stageKind, stage_key: stageKey.join(':') } : {}),
       ...(filters.status.length ? { status: filters.status } : {}),
       ...(filters.state.length ? { state: filters.state } : {}),
+      ...(filters.repository ? { repository_id: filters.repository } : {}),
       sort: filters.sort,
       order: filters.order,
       limit: CALLS_PAGE_SIZE,

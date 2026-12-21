@@ -41,6 +41,7 @@ export const queryKeys = {
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
   projectRepositories: (projectId: string) => ['projectRepositories', projectId] as const,
+  projectAllRepositories: (projectId: string) => ['projectRepositories', projectId, 'all'] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
   /** Cards of one board of the project, optionally of one epic only (features 026 and 029). */
   board: (projectId: string, boardId: string, epicId?: string) => ['board', projectId, boardId, epicId ?? 'all'] as const,
@@ -324,6 +325,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       // The project or one of its repository links changed (epic 1e9a218d, D2).
       void client.invalidateQueries({ queryKey: queryKeys.project(event.project_id) });
       void client.invalidateQueries({ queryKey: queryKeys.projects });
+      void client.invalidateQueries({ queryKey: queryKeys.projectRepositories(event.project_id) });
       void client.invalidateQueries({ queryKey: ['repositoryAccess', event.project_id] });
       break;
     case 'PONG':

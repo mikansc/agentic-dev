@@ -6,7 +6,7 @@ import { useOpenProject } from '../../hooks/useOpenProject';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { primaryRepoUrl } from '../../services/projectRepositories';
+import { repositorySummaryLabel } from '../../services/projectRepositories';
 import { down } from '../../styles/theme';
 import { normalize } from '../../utils/text';
 import {
@@ -88,12 +88,16 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
             <thead>
               <tr>
                 <Th scope="col">Nome</Th>
-                <Th scope="col">Repositório</Th>
+                <Th scope="col">Repositórios</Th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((project) => {
-                const repoUrl = primaryRepoUrl(project) ?? '';
+                const repoUrl = repositorySummaryLabel(project) ?? '';
+                const repoTitle =
+                  project.repositories.length > 1
+                    ? project.repositories.map((r) => r.label).join(', ')
+                    : repoUrl;
                 return (
                 <tr
                   key={project.id}
@@ -119,7 +123,7 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
                       </Badge>
                     )}
                   </Td>
-                  <Td title={repoUrl}>
+                  <Td title={repoTitle}>
                     <Text as="div" $mono $tone="muted" $truncate>
                       {repoUrl}
                     </Text>

@@ -1029,3 +1029,54 @@ def test_epic_usage_and_agent_calls_include_backend_records(client: TestClient) 
             "tools": [],
         }
     ]
+
+
+# ---------- repository of the call (epic 1e9a218d, D18) ----------
+
+
+def test_card_usage_carries_the_card_repository(client: TestClient) -> None:
+    project = make_project(
+        client,
+        repositories=[{"repo_url": "https://github.com/acme/api"}, {"repo_url": "https://github.com/acme/web"}],
+    )
+    web = project["repositories"][1]["id"]
+    agent = make_agent(client, project["id"], name="Implementer")
+    response = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Web", "repository_id": web})
+    assert response.status_code == 201, response.text
+    card = response.json()
+    set_card(card["id"], column="doing", status="running")
+    job = add_card_run(card, 0, agent["id"], "running")
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert (record.source, record.repository_id) == ("card", uuid.UUID(web))
+
+
+def test_project_level_usage_has_no_repository(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Analyst")
+    epic_id = _new_epic(client, project["id"])
+    job = uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        session.add(AgentRun(
+            project_id=uuid.UUID(project["id"]), job_id=job, epic_id=epic_id,
+            scope=PipelineScope.CARD_GENERATION, target="card_generation", step_index=0,
+            agent_id=uuid.UUID(agent["id"]), agent_snapshot={"name": "Analyst", "version": 2},
+            status=AgentRunStatus.RUNNING,
+        ))
+
+    run_db(work)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finish_discover_turn(client, idea, "ok", usage=COMPLETE)
+
+    async def backend_call(session: AsyncSession) -> None:
+        await usage_service.record_backend_usage(
+            session, project_id=uuid.UUID(project["id"]), usage=usage_service.BackendCallUsage(model="m")
+        )
+
+    run_db(backend_call)
+    assert sorted((r.source, r.repository_id) for r in records()) == [
+        ("backend", None), ("discover", None), ("epic", None),
+    ]

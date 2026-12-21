@@ -345,9 +345,14 @@ def test_unlinked_link_is_read_only_and_readding_same_slug_reactivates_same_row(
     first = project["repositories"][0]
     assert client.delete(f"/api/v1/projects/{pid}/repositories/{first['id']}").status_code == 204
 
-    # The active list and project read exclude the unlinked link; the row remains preserved and read-only.
+    # The active list and project read exclude the unlinked link; `include_unlinked=true` keeps it read-only in order.
     assert [r["id"] for r in client.get(f"/api/v1/projects/{pid}/repositories").json()] == [
         project["repositories"][1]["id"]
+    ]
+    all_links = client.get(f"/api/v1/projects/{pid}/repositories", params={"include_unlinked": True}).json()
+    assert [(r["id"], r["unlinked_at"] is not None) for r in all_links] == [
+        (first["id"], True),
+        (project["repositories"][1]["id"], False),
     ]
     assert [r["id"] for r in client.get(f"/api/v1/projects/{pid}").json()["repositories"]] == [
         project["repositories"][1]["id"]

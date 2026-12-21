@@ -54,7 +54,15 @@ async def row_of(session: AsyncSession, epic_id: uuid.UUID, repository_id: uuid.
 
 
 def new_row(epic_id: uuid.UUID, link: ProjectRepository) -> EpicRepository:
-    return EpicRepository(id=uuid.uuid4(), epic_id=epic_id, repository_id=link.id, position=link.position, repository=link)
+    return EpicRepository(
+        id=uuid.uuid4(),
+        epic_id=epic_id,
+        repository_id=link.id,
+        position=link.position,
+        attempts=0,
+        failures=0,
+        repository=link,
+    )
 
 
 async def feature_prs(session: AsyncSession, epic_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, list[FeaturePrRead]]:

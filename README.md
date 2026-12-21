@@ -804,6 +804,32 @@ sem acesso a algum repositório o despacho/criação recusa com `sem_permissao` 
 `offset`, `next_offset`) e textos longos vêm cortados em 20.000 caracteres. `archive_epic`, `delete_agent`,
 `delete_card` e `discard_idea` exigem `confirm=true`. Nenhuma resposta traz o token do runner.
 
+#### Códigos de erro multi-repositório (`backend/app/services/errors.py`)
+
+| Código | HTTP | Classe |
+| --- | --- | --- |
+| `already_cloned` | 409 | `AlreadyClonedError` |
+| `clone_active_jobs` | 409 | `CloneActiveJobsError` |
+| `clone_delete_failed` | 502 | `CloneDeleteFailedError` |
+| `clone_delete_in_progress` | 409 | `CloneDeleteInProgressError` |
+| `clone_delete_timeout` | 504 | `CloneDeleteTimeoutError` |
+| `clone_git_pending` | 409 | `CloneGitPendingError` |
+| `clone_in_progress` | 409 | `CloneInProgressError` |
+| `clone_not_found` | 409 | `CloneNotFoundError` |
+| `duplicate_alias` | 409 | `DuplicateAliasError` |
+| `duplicate_repository` | 409 | `DuplicateRepositoryError` |
+| `issue_repository_mismatch` | 422 | `IssueRepositoryMismatchError` |
+| `last_repository` | 409 | `LastRepositoryError` |
+| `no_affected_repositories` | 409 | `NoAffectedRepositoriesError` |
+| `repo_access_denied` | 403 | `RepoAccessDeniedError` |
+| `repo_already_exists` | 409 | `RepoAlreadyExistsError` |
+| `repository_required` | 422 | `RepositoryRequiredError` |
+| `repository_unlink_blocked` | 409 | `RepositoryUnlinkBlockedError` |
+| `repository_unlinked` | 409 | `RepositoryUnlinkedError` |
+
+Indicadores operacionais multi-repositório estão disponíveis em `GET /api/v1/operations/multi-repo?days=N`
+(aberto a usuários autenticados, `days` entre 1 e 365).
+
 **Fora da v1**: excluir épico ou projeto, desarquivar épico (o arquivamento é permanente), gerar ou revogar
 o token do runner e editar a lista de administradores — use a interface web.
 

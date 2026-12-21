@@ -890,7 +890,8 @@ export type AuditEventType =
   | 'role_changed'
   | 'user_disabled'
   | 'user_reactivated'
-  | 'root_created';
+  | 'root_created'
+  | 'dispatch_access_denied';
 
 export interface AuditEvent {
   id: string;
@@ -997,6 +998,32 @@ export interface RunSummaryItem {
   duration_seconds: number;
 }
 
+export interface ReportCardRepositoryRef {
+  id: string;
+  label: string;
+  repo_url: string;
+}
+
+export interface ReportUsage {
+  cost_usd: number | null;
+  tokens: TokenTotals;
+  runs: number;
+  no_data_runs: number;
+}
+
+export interface RepositoryReport {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  unlinked: boolean;
+  feature_pr_url: string | null;
+  feature_pr_state: string | null;
+  prepare_status: string | null;
+  cards_total: number;
+  cards_done: number;
+  usage: ReportUsage;
+}
+
 export interface CardReport {
   id: string;
   title: string;
@@ -1011,6 +1038,8 @@ export interface CardReport {
   decision_keys?: string[];
   archived_at: string | null;
   latest_runs: RunResult[];
+  /** Present in snapshots v3+ (D18). */
+  repository?: ReportCardRepositoryRef | null;
 }
 
 export interface EpicReport {
@@ -1023,6 +1052,9 @@ export interface EpicReport {
   archive_history: ArchiveEvent[];
   run_summary: RunSummaryItem[];
   cards: CardReport[];
+  /** Present in snapshots v3+ (D18); omitted in v1/v2. */
+  repositories?: RepositoryReport[];
+  project_level_usage?: ReportUsage | null;
 }
 
 export interface AgentRun {
@@ -1651,12 +1683,25 @@ export interface UsageTotals {
 }
 
 /** GET /projects/{id}/epics/{id}/usage: everything the epic consumed, over its whole history. */
+export interface UsageRepositoryRow {
+  repository_id: string | null;
+  label: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  unlinked?: boolean;
+  cost_usd: number | null;
+  tokens: TokenTotals;
+  runs: number;
+  no_data_runs: number;
+}
+
 export interface EpicUsage {
   cost_usd: number;
   tokens: TokenTotals;
   runs: number;
   /** Records without a cost: their tokens are in `tokens`, their US$ is not in `cost_usd` (partial estimate). */
   no_data_runs: number;
+  by_repository?: UsageRepositoryRow[];
 }
 
 export interface UsageBucket {
@@ -1706,6 +1751,7 @@ export interface UsageSummary {
   series: { series_keys: string[]; buckets: UsageBucket[] };
   agents: UsageAgentRow[];
   models: UsageModelRow[];
+  by_repository?: UsageRepositoryRow[];
 }
 
 export interface UsageAgentOption {
@@ -1727,6 +1773,8 @@ export interface UsageQuery {
   status?: UsageRunStatus[];
   /** An epic id or `none` (usage without an epic). */
   epic_id?: string;
+  /** A repository link id or `none` (project-level planning usage). */
+  repository_id?: string;
 }
 
 export interface RunModelUsage {
@@ -1827,6 +1875,8 @@ export interface AgentCallQuery {
   order?: SortOrder;
   limit?: number;
   offset?: number;
+  /** A repository link id or `none` (project-level planning usage). */
+  repository_id?: string;
 }
 
 /** A stage a call happened in (from the call groups), to fill the stage filter. */

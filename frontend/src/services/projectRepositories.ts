@@ -24,3 +24,18 @@ export function primaryDefaultBranch(project: Project): string {
 export function repositoryLabels(project: Project): string[] {
   return project.repositories.map((repository) => repository.label);
 }
+
+/**
+ * Compact summary of a project's linked repositories (D20):
+ * - 0 links: undefined
+ * - 1 link: the repository URL (preserves the classic single-repo display)
+ * - 2+ links: count plus up to 2 labels, truncated with an ellipsis when there are more.
+ */
+export function repositorySummaryLabel(project: Project): string | undefined {
+  const repos = project.repositories;
+  if (repos.length === 0) return undefined;
+  if (repos.length === 1) return repos[0]?.repo_url;
+  const shown = repos.slice(0, 2).map((r) => r.label).join(', ');
+  const suffix = repos.length > 2 ? '…' : '';
+  return `${repos.length} repositórios · ${shown}${suffix}`;
+}
