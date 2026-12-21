@@ -708,3 +708,26 @@ async def test_multi_repo_discover_blocks_deleting_secondary_clone_during_resolv
         gate.set()
         executor.cancel("dj-r2")
         await executor.shutdown(cancel=False)
+
+
+async def test_deleting_a_clone_removes_workspace_worktree_with_relative_gitdir(
+    repo: Path, tmp_path: Path
+) -> None:
+    """R5: worktrees created with `worktree.useRelativePaths = true` store a relative `gitdir:` in `.git`."""
+    import os
+
+    push_main(repo, tmp_path)
+    data = tmp_path / "data"
+    discover_common = data / "workspaces" / OTHER_PROJECT_ID / "discover"
+    discover_common.mkdir(parents=True)
+    wt = discover_common / "repo"
+    subprocess.run(["git", "worktree", "add", "--detach", str(wt), "main"], cwd=repo, check=True)
+    rel_gitdir = os.path.relpath(repo / ".git" / "worktrees" / "repo", wt)
+    (wt / ".git").write_text(f"gitdir: {rel_gitdir}\n")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg(force=False))
+
+    assert result["status"] == DELETED
+    assert not repo.exists()
+    assert not wt.exists()

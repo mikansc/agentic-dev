@@ -324,12 +324,17 @@ class CloneDeleter:
     def _worktree_clone(path: Path) -> Path | None:
         """The clone a linked worktree belongs to, from its `.git` file (`gitdir: <clone>/.git/worktrees/<n>`)."""
         try:
-            text = (path / ".git").read_text()
+            lines = (path / ".git").read_text().splitlines()
         except OSError:
             return None
-        if not text.startswith("gitdir:"):
+        if not lines or not lines[0].startswith("gitdir:"):
             return None
-        gitdir = Path(text.removeprefix("gitdir:").strip())
+        raw = lines[0].removeprefix("gitdir:").strip()
+        if not raw:
+            return None
+        gitdir = Path(raw)
+        if not gitdir.is_absolute():
+            gitdir = (path / gitdir).resolve()
         if gitdir.parent.name != "worktrees" or gitdir.parent.parent.name != ".git":
             return None
         return gitdir.parent.parent.parent
