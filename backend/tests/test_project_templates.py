@@ -483,3 +483,299 @@ def test_project_created_by_template_has_the_default_agents(
         return len((await session.scalars(select(Project.id))).all())
 
     assert run_db(project_count) == 1
+
+
+def _repo_from_template_url(project_id: str) -> str:
+    return f"/api/v1/projects/{project_id}/repositories/from-template"
+
+
+def _seed_existing_project() -> str:
+    from app.schemas.project import ProjectCreate, ProjectRepositoryCreate
+
+    async def create(session: AsyncSession) -> str:
+        project = await projects.create_project(
+            session,
+            ProjectCreate(
+                name="Plataforma Existente",
+                description="Descricao preservada",
+                repositories=[
+                    ProjectRepositoryCreate(
+                        repo_url="https://github.com/acme/core",
+                        alias="core",
+                        default_branch="main",
+                        worktree_setup_command="make setup",
+                        adr_dir="docs/adr",
+                    )
+                ],
+            ),
+        )
+        return str(project.id)
+
+    return run_db(create)
+
+
+def test_create_repo_from_template_in_existing_project_blank_and_parametrized(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    pid = _seed_existing_project()
+    store_pat()
+    authorize_app()
+
+    # 1. Blank template + WS PROJECT_UPDATED
+    create_route(github, "/user/repos", "admin/billing")
+    access_route(github, "admin/billing")
+    git_routes(github, "admin/billing")
+
+    def receive_project_updated(browser: Any) -> dict[str, Any]:
+        for _ in range(20):
+            message = browser.receive_json()
+            if message["type"] == "PROJECT_UPDATED":
+                return message
+        raise AssertionError("PROJECT_UPDATED not received")
+
+    with client.websocket_connect(f"/ws/clients?project_id={pid}") as browser:
+        resp = client.post(
+            _repo_from_template_url(pid),
+            json={
+                "repo_name": "billing",
+                "alias": "  Billing  ",
+                "description": "Servico de cobranca",
+                "project_defaults": {
+                    "worktree_setup_command": "uv sync",
+                    "adr_dir": "docs/decisions",
+                },
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        assert body["warnings"] == []
+        assert body["github"]["full_name"] == "admin/billing"
+        assert body["repository"]["alias"] == "Billing"
+        assert body["repository"]["worktree_setup_command"] == "uv sync"
+        assert body["repository"]["adr_dir"] == "docs/decisions"
+        assert receive_project_updated(browser) == {"type": "PROJECT_UPDATED", "project_id": pid}
+
+    # 2. Parametrized template interpolates {{project_name}} with the existing project's name
+    template = client.post(
+        "/api/v1/repo-templates",
+        json={
+            "name": "service-py",
+            "definition": {
+                "parameters": [{"name": "port", "label": "Port", "type": "string", "required": True}],
+                "files": {"README.md": "# {{project_name}} / {{repo_name}} :{{port}}"},
+                "project_defaults": {"default_branch": "trunk"},
+            },
+        },
+    ).json()
+    create_route(github, "/user/repos", "admin/orders", default_branch="main")
+    github.post(f"{API}/repos/admin/orders/branches/main/rename").mock(
+        return_value=httpx.Response(201, json={"name": "trunk"})
+    )
+    access_route(github, "admin/orders")
+    orders_git = git_routes(github, "admin/orders", branch="trunk")
+
+    resp2 = client.post(
+        _repo_from_template_url(pid),
+        json={
+            "template_id": template["id"],
+            "repo_name": "orders",
+            "alias": "orders",
+            "parameters": {"port": "8080"},
+        },
+    )
+    assert resp2.status_code == 201, resp2.text
+    assert tree_entries(orders_git["tree"])["README.md"] == "# Plataforma Existente / orders :8080"
+
+    # Original project metadata and previous link stay intact
+    project_after = client.get(f"/api/v1/projects/{pid}").json()
+    assert project_after["name"] == "Plataforma Existente"
+    assert project_after["description"] == "Descricao preservada"
+    links = client.get(f"/api/v1/projects/{pid}/repositories").json()
+    assert [
+        (l["repo_slug"], l["alias"], l["default_branch"], l["worktree_setup_command"], l["adr_dir"])
+        for l in links
+    ] == [
+        ("acme/core", "core", "main", "make setup", "docs/adr"),
+        ("admin/billing", "Billing", "main", "uv sync", "docs/decisions"),
+        ("admin/orders", "orders", "trunk", None, "docs/adr"),
+    ]
+
+
+def test_create_repo_from_template_existing_project_prevalidation_errors(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    pid = _seed_existing_project()
+    store_pat()
+    create_called = github.post(f"{API}/user/repos").mock(return_value=httpx.Response(201))
+
+    # 404 project not found
+    r404 = client.post(
+        _repo_from_template_url("00000000-0000-0000-0000-000000000000"),
+        json={"repo_name": "billing"},
+    )
+    assert r404.status_code == 404 and r404.json()["code"] == "not_found"
+
+    # 409 duplicate alias (case-insensitive)
+    r_alias = client.post(_repo_from_template_url(pid), json={"repo_name": "billing", "alias": "CORE"})
+    assert r_alias.status_code == 409 and r_alias.json()["code"] == "duplicate_alias"
+
+    # 422 extra="forbid" when project_name is sent
+    r_extra = client.post(_repo_from_template_url(pid), json={"repo_name": "billing", "project_name": "X"})
+    assert r_extra.status_code == 422
+
+    # 422 missing template / mutually exclusive template_id and template_name
+    r_missing = client.post(_repo_from_template_url(pid), json={"repo_name": "billing", "template_name": "nope"})
+    assert r_missing.status_code == 422
+    r_both = client.post(
+        _repo_from_template_url(pid),
+        json={
+            "repo_name": "billing",
+            "template_id": "00000000-0000-0000-0000-000000000001",
+            "template_name": "em branco",
+        },
+    )
+    assert r_both.status_code == 422
+
+    # 422 invalid parameters
+    tpl = client.post(
+        "/api/v1/repo-templates",
+        json={
+            "name": "strict-tpl",
+            "definition": {"parameters": [{"name": "env", "label": "Env", "type": "string", "required": True}]},
+        },
+    ).json()
+    r_param = client.post(
+        _repo_from_template_url(pid),
+        json={"template_id": tpl["id"], "repo_name": "billing"},
+    )
+    assert r_param.status_code == 422
+
+    # 409 duplicate_repository when repo slug is already active on the project
+    r_dup_repo = client.post(
+        _repo_from_template_url(pid),
+        json={"owner": "acme", "repo_name": "core"},
+    )
+    assert r_dup_repo.status_code == 409 and r_dup_repo.json()["code"] == "duplicate_repository"
+
+    assert create_called.calls.call_count == 0
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 1
+
+
+def test_create_repo_from_template_existing_project_repo_already_exists(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    pid = _seed_existing_project()
+    store_pat()
+    github.post(f"{API}/user/repos").mock(
+        return_value=httpx.Response(422, json={"message": "Repository creation failed.", "errors": [{"message": "name already exists"}]})
+    )
+    github.get(f"{API}/repos/admin/billing").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": 99,
+                "name": "billing",
+                "full_name": "admin/billing",
+                "html_url": "https://github.com/admin/billing",
+                "default_branch": "main",
+                "private": True,
+                "owner": {"login": "admin"},
+            },
+        )
+    )
+
+    resp = client.post(_repo_from_template_url(pid), json={"repo_name": "billing"})
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["code"] == "repo_already_exists"
+    assert resp.json()["existing_repo"]["full_name"] == "admin/billing"
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 1
+
+
+def test_create_repo_from_template_existing_project_org_app_permission_missing_compensates(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    pid = _seed_existing_project()
+    authorize_app()
+    create_route(github, "/orgs/acme-org/repos", "acme-org/billing")
+    github.get(f"{API}/repos/acme-org/billing/git/ref/heads/main").mock(
+        return_value=httpx.Response(403, json={"message": "Resource not accessible by integration"})
+    )
+    deleted = github.delete(f"{API}/repos/acme-org/billing").mock(return_value=httpx.Response(204))
+
+    resp = client.post(
+        _repo_from_template_url(pid),
+        json={"owner": "acme-org", "repo_name": "billing"},
+    )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["code"] == "github_app_permission_missing"
+    assert deleted.calls.call_count == 1
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 1
+
+
+def test_create_repo_from_template_existing_project_link_failure_compensates_and_reports_leftover(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import project_repositories
+
+    pid = _seed_existing_project()
+    store_pat()
+    create_route(github, "/user/repos", "admin/billing")
+    git_routes(github, "admin/billing")
+    deleted = github.delete(f"{API}/repos/admin/billing").mock(return_value=httpx.Response(204))
+
+    async def failing_add(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("link persistence failed")
+
+    monkeypatch.setattr(project_repositories, "add_repository", failing_add)
+
+    with pytest.raises(RuntimeError, match="link persistence failed"):
+        client.post(_repo_from_template_url(pid), json={"repo_name": "billing"})
+
+    assert deleted.calls.call_count == 1
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 1
+
+    # Now with DELETE returning 403: 500 provisioning_failed with repository_leftover
+    github.delete(f"{API}/repos/admin/billing").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+    resp = client.post(_repo_from_template_url(pid), json={"repo_name": "billing"})
+    assert resp.status_code == 500, resp.text
+    body = resp.json()
+    assert body["code"] == "provisioning_failed"
+    assert body["repository_leftover"]["code"] == "repository_leftover"
+    assert "admin/billing" in body["repository_leftover"]["detail"]
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 1
+
+
+def test_create_repo_from_template_existing_project_nonfatal_warnings(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    pid = _seed_existing_project()
+    store_pat()
+    authorize_app()
+    create_route(github, "/user/repos", "admin/billing", default_branch="main")
+    github.post(f"{API}/repos/admin/billing/branches/main/rename").mock(
+        return_value=httpx.Response(502, json={"message": "Bad Gateway"})
+    )
+    github.get(f"{API}/repos/admin/billing/git/ref/heads/main").mock(
+        return_value=httpx.Response(502, json={"message": "Bad Gateway"})
+    )
+    github.get(f"{API}/repos/admin/billing").mock(return_value=httpx.Response(404))
+
+    resp = client.post(
+        _repo_from_template_url(pid),
+        json={
+            "repo_name": "billing",
+            "alias": "billing",
+            "project_defaults": {"default_branch": "trunk"},
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert [w["code"] for w in body["warnings"]] == [
+        "branch_rename_failed",
+        "template_files_commit_failed",
+        "github_app_access_missing",
+    ]
+    assert body["repository"]["alias"] == "billing"
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 2

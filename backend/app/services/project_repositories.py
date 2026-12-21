@@ -125,6 +125,35 @@ async def _check_alias(
         raise DuplicateAliasError(f"Já existe um vínculo ativo com o rótulo '{alias}'. Escolha outro rótulo.")
 
 
+async def ensure_alias_available(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    alias: str | None,
+) -> None:
+    """Rejects a duplicate active alias before provisioning a new repository (D11)."""
+    await _check_alias(session, project_id, normalize_alias(alias))
+
+
+async def ensure_repository_not_active(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    repo_slug: str,
+    repo_url: str,
+) -> None:
+    """Rejects an already-active repository link before calling GitHub (D11)."""
+    existing_id = await session.scalar(
+        select(ProjectRepository.id).where(
+            ProjectRepository.project_id == project_id,
+            func.lower(ProjectRepository.repo_slug) == repo_slug.lower(),
+            ProjectRepository.unlinked_at.is_(None),
+        )
+    )
+    if existing_id is not None:
+        raise DuplicateRepositoryError(
+            f"O repositório '{repo_url}' já está vinculado ao projeto. Edite o vínculo existente."
+        )
+
+
 def _raise_integrity_conflict(
     exc: IntegrityError, *, repo_url: str | None = None, alias: str | None = None
 ) -> NoReturn:

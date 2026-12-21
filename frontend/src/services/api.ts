@@ -72,6 +72,8 @@ import type {
   ProjectRepositoryUpdate,
   ProjectFromTemplateCreate,
   ProjectFromTemplateResult,
+  ProjectRepositoryFromTemplateCreate,
+  ProjectRepositoryFromTemplateResult,
   RepoTemplate,
   RepoTemplateCreate,
   RepoTemplateUpdate,
@@ -220,6 +222,9 @@ export const api = {
   /** Creates a repository from a template and registers its project in one request (RF-06, D5). */
   createProjectFromTemplate: (body: ProjectFromTemplateCreate) =>
     data<ProjectFromTemplateResult>(http.post('/projects/from-template', body)),
+  /** Creates a repository from a template and links it to an existing project (RF-03, D16). */
+  createProjectRepositoryFromTemplate: (projectId: string, body: ProjectRepositoryFromTemplateCreate) =>
+    data<ProjectRepositoryFromTemplateResult>(http.post(`/projects/${projectId}/repositories/from-template`, body)),
   getRepositoryAccess: (projectId: string) =>
     data<RepositoryAccessResult>(http.get(`/projects/${projectId}/repository-access`)),
   listGitHubLabels: (projectId: string, repositoryId?: string, signal?: AbortSignal) =>
