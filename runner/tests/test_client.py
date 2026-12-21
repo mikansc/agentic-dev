@@ -814,3 +814,46 @@ async def test_rescan_redetects_harnesses_and_nothing_else_scans(
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)
+
+
+async def test_worktree_release_and_sync_forward_workspace_project_id(repo: Path) -> None:
+    """R3: multi-repo WORKTREE_RELEASE/WORKTREE_SYNC forward project_id for epic workspace cleanup."""
+    repo_id = "11111111-1111-1111-1111-111111111111"
+    epic_id = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d"
+    calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        client.executor.release_worktree = lambda *a, **kw: calls.append(("release", a, kw))  # type: ignore[method-assign]
+        client.executor.sync_worktrees = lambda *a, **kw: calls.append(("sync", a, kw))  # type: ignore[method-assign]
+        ws = fake.connections[0]
+        await ws.send(
+            json.dumps(
+                {
+                    "type": "WORKTREE_RELEASE",
+                    "project_id": PROJECT_ID,
+                    "repository_id": repo_id,
+                    "kind": "epic",
+                    "id": epic_id,
+                }
+            )
+        )
+        await ws.send(
+            json.dumps(
+                {
+                    "type": "WORKTREE_SYNC",
+                    "project_id": PROJECT_ID,
+                    "repository_id": repo_id,
+                    "cards": [],
+                    "epics": [epic_id],
+                }
+            )
+        )
+        await wait_until(lambda: len(calls) == 2)
+        assert calls == [
+            ("release", (repo_id, "epic", epic_id), {"workspace_project_id": PROJECT_ID}),
+            ("sync", (repo_id, [], [epic_id]), {"workspace_project_id": PROJECT_ID}),
+        ]
+        stop.set()
+        await ws.close()
+        await asyncio.wait_for(task, 5)

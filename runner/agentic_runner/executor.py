@@ -33,6 +33,7 @@ import functools
 import json
 import logging
 import re
+import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +47,7 @@ from agentic_runner.discover_worktree import (
     epic_workspace_path,
     safe_folder,
     valid_folder,
+    workspaces_root,
 )
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
 from agentic_runner.verdict import VERDICT_INSTRUCTION, VerdictError, extract_verdict
@@ -1005,23 +1007,85 @@ class Executor:
         task.add_done_callback(self._maintenance.discard)
         return task
 
-    def release_worktree(self, project_id: str, kind: str, worktree_id: str) -> asyncio.Task[None] | None:
+    async def _remove_epic_workspace(self, project_id: str, epic_id: str) -> None:
+        """Removes `workspaces/<project_id>/epics/<epic_id>/` and its cache entry when no turn is active."""
+        try:
+            canonical_project = canonical_project_id(project_id)
+            path = epic_workspace_path(self.data_dir, canonical_project, epic_id)
+        except ValueError:
+            return
+        key = f"epic:{canonical_project}:{path.name}"
+        workspace = self._workspaces.get(key)
+        try:
+            if workspace is not None:
+                if not await workspace.remove_all():
+                    logger.info("Epic workspace %s has an active turn; kept", path)
+                    return
+                if self._workspaces.get(key) is workspace and workspace.active == 0:
+                    self._workspaces.pop(key, None)
+            elif path.exists() or path.is_symlink():
+                await PlanningWorkspace.remove_directory(path)
+                logger.info("Removed epic workspace %s", path)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Could not remove epic workspace %s", path)
+
+    async def _sync_epic_workspaces(self, project_id: str, epics: list[str]) -> None:
+        """Removes epic workspaces of `project_id` whose epic id is not listed and that have no active turn."""
+        try:
+            canonical_project = canonical_project_id(project_id)
+        except ValueError:
+            return
+        keep: set[str] = set()
+        for raw_epic in epics:
+            try:
+                keep.add(str(uuid.UUID(str(raw_epic))))
+            except (TypeError, ValueError):
+                continue
+        prefix = f"epic:{canonical_project}:"
+        candidates = {key.removeprefix(prefix) for key in list(self._workspaces) if key.startswith(prefix)}
+        epics_root = workspaces_root(self.data_dir, canonical_project) / "epics"
+        if epics_root.is_dir():
+            candidates |= {entry.name for entry in epics_root.iterdir()}
+        for epic_id in sorted(candidates - keep):
+            await self._remove_epic_workspace(canonical_project, epic_id)
+
+    def release_worktree(
+        self,
+        project_id: str,
+        kind: str,
+        worktree_id: str,
+        *,
+        workspace_project_id: str | None = None,
+    ) -> asyncio.Task[None] | None:
         """WORKTREE_RELEASE: removes the worktree in the background once its job (if any) ends (FR-038)."""
         if kind not in ("card", "epic") or not worktree_id or not project_id:
             logger.warning("Ignoring WORKTREE_RELEASE of %r %r in project %r", kind, worktree_id, project_id)
             return None
         resolved: WorktreeKind = "card" if kind == "card" else "epic"
+        ws_project_id = workspace_project_id or project_id
         logger.info("Releasing %s worktree %s of project %s", kind, worktree_id, project_id)
 
         async def release() -> None:
             if (worktrees := await self._known_worktrees(project_id)) is not None:
                 await worktrees.release(resolved, worktree_id)
+            if resolved == "epic":
+                await self._remove_epic_workspace(ws_project_id, worktree_id)
 
         return self._background(release(), f"release-{kind}-{worktree_id}")
 
-    def sync_worktrees(self, project_id: str, cards: list[str], epics: list[str]) -> asyncio.Task[None]:
+    def sync_worktrees(
+        self,
+        project_id: str,
+        cards: list[str],
+        epics: list[str],
+        *,
+        workspace_project_id: str | None = None,
+    ) -> asyncio.Task[None]:
         """WORKTREE_SYNC: removes, in the background, the project's worktrees of cards and epics no longer
         active (R2)."""
+        ws_project_id = workspace_project_id or project_id
         logger.info(
             "Syncing worktrees of project %s: %d active card(s), %d active epic(s)", project_id, len(cards), len(epics)
         )
@@ -1029,6 +1093,7 @@ class Executor:
         async def sync() -> None:
             if (worktrees := await self._known_worktrees(project_id)) is not None:
                 await worktrees.sync(cards, epics)
+            await self._sync_epic_workspaces(ws_project_id, epics)
 
         return self._background(sync(), f"worktree-sync-{project_id}")
 

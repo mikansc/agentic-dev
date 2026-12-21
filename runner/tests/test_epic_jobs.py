@@ -573,3 +573,77 @@ async def test_generate_cards_forces_read_only_and_guard_even_with_can_write(
     await runner2.run_epic_job(adapter_job)
     assert finished(rec2)["status"] == "success"
     assert captured == [True]
+
+
+async def test_release_and_sync_clean_epic_workspaces_and_cache(
+    repo: Path, remote: Path, other: Path, tmp_path: Path
+) -> None:
+    """R3: release_worktree and sync_worktrees remove idle epic workspaces, child worktrees and _workspaces entries."""
+    push_feature_branch(other)
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    repo_id = "11111111-1111-1111-1111-111111111111"
+    second_epic = "7b6c5d4e-3f2a-4b1c-9d8e-7f6a5b4c3d2e"
+    repositories = [
+        {"repository_id": repo_id, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "acme/repo", "folder": "repo"}
+    ]
+    await runner.run_epic_job(
+        epic_job(
+            "generate_cards",
+            epic_id=EPIC_ID,
+            feature_branch=BRANCH,
+            repositories=repositories,
+            steps=steps({"name": "Gerador", "command": "echo ok"}),
+        )
+    )
+    assert finished(rec)["status"] == "success"
+    ws_path = epic_workspace_path(tmp_path / "data", PROJECT_ID, EPIC_ID)
+    key = f"epic:{PROJECT_ID}:{EPIC_ID}"
+    assert ws_path.exists() and key in runner._workspaces
+
+    # Active turn: release keeps both directory and cache entry.
+    async with runner._workspaces[key].turn():
+        task = runner.release_worktree(repo_id, "epic", EPIC_ID, workspace_project_id=PROJECT_ID)
+        assert task is not None
+        await asyncio.wait_for(task, 10)
+        assert ws_path.exists() and key in runner._workspaces
+
+    # Once idle: release removes directory, unregisters worktree and pops cache entry (even with repo_id != project_id).
+    task = runner.release_worktree(repo_id, "epic", EPIC_ID, workspace_project_id=PROJECT_ID)
+    assert task is not None
+    await asyncio.wait_for(task, 10)
+    assert not ws_path.exists() and key not in runner._workspaces
+    assert str(ws_path / "repo") not in git(repo, "worktree", "list", "--porcelain")
+
+    # sync_worktrees keeps active epic workspace and removes stale one.
+    await runner.run_epic_job(
+        epic_job(
+            "generate_cards",
+            job_id="e-job-2",
+            epic_id=EPIC_ID,
+            feature_branch=BRANCH,
+            repositories=repositories,
+            steps=steps({"name": "Gerador", "command": "echo ok"}),
+        )
+    )
+    await runner.run_epic_job(
+        epic_job(
+            "generate_cards",
+            job_id="e-job-3",
+            epic_id=second_epic,
+            feature_branch=BRANCH,
+            repositories=repositories,
+            steps=steps({"name": "Gerador", "command": "echo ok"}),
+        )
+    )
+    second_path = epic_workspace_path(tmp_path / "data", PROJECT_ID, second_epic)
+    second_key = f"epic:{PROJECT_ID}:{second_epic}"
+    # Simulate restart on the second epic: only its directory remains on disk.
+    runner._workspaces.pop(second_key)
+    await asyncio.wait_for(
+        runner.sync_worktrees(repo_id, [], [EPIC_ID], workspace_project_id=PROJECT_ID),
+        10,
+    )
+    assert ws_path.exists() and key in runner._workspaces
+    assert not second_path.exists() and second_key not in runner._workspaces
+    assert str(second_path / "repo") not in git(repo, "worktree", "list", "--porcelain")

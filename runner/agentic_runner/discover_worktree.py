@@ -214,6 +214,29 @@ class PlanningWorkspace:
         if code != 0:
             await log("system", f"⚠ Não foi possível atualizar {repo.label}; usando a versão atual: {out}\n")
 
+    async def remove_all(self, log: Log = _local_log) -> bool:
+        """Removes the workspace folder and its child worktrees when no turn is active."""
+        if self.active > 0:
+            return False
+        async with self._lock:
+            if self.active > 0:
+                return False
+            await self.remove_directory(self.path, log)
+            self.members.clear()
+            return True
+
+    @classmethod
+    async def remove_directory(cls, path: Path, log: Log = _local_log) -> None:
+        """Removes a workspace folder, unregistering every child worktree from its clone first."""
+        if not path.exists() and not path.is_symlink():
+            return
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+            return
+        for entry in sorted(path.iterdir()):
+            await cls._remove(entry, log)
+        await asyncio.to_thread(shutil.rmtree, path, True)
+
     @staticmethod
     async def _remove(path: Path, log: Log = _local_log) -> None:
         """Removes a worktree (unregistering it from its clone) or any other entry of the workspace."""
