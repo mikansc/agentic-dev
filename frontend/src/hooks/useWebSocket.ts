@@ -87,6 +87,113 @@ export const queryKeys = {
   pendingClone: (projectId: string) => ['pendingClone', projectId] as const,
 };
 
+/** What `applyServerEvent` does to a cached key on an event. */
+export type CacheEffect = 'invalidate' | 'remove' | 'set';
+
+export interface QueryKeyInvalidation {
+  /** Backend entities the key's data derives from. */
+  sources: readonly string[];
+  /** Every event that changes the key, and its effect; reconnection (`onOpen`) is out of the matrix. */
+  events: Partial<Record<ServerEvent['type'], CacheEffect>>;
+  /** Why no event changes the key; required when `events` is empty. */
+  reason?: string;
+}
+
+const OWN_MUTATIONS = 'changes only through mutations of the current user, which update the cache themselves';
+
+/**
+ * Entities and WebSocket events behind each `queryKeys` factory (issue #431, `.agents/rules/frontend-hooks.md`).
+ * `useWebSocket.contract.test.ts` checks it against `applyServerEvent` in both directions.
+ */
+export const queryKeyInvalidationMatrix = {
+  me: { sources: ['user'], events: {}, reason: OWN_MUTATIONS },
+  appSettings: { sources: ['settings'], events: {}, reason: OWN_MUTATIONS },
+  harnesses: { sources: ['harness'], events: {}, reason: 'instance catalog, no WebSocket event' },
+  models: { sources: ['model'], events: {}, reason: OWN_MUTATIONS },
+  providerProfiles: { sources: ['providerProfile'], events: {}, reason: OWN_MUTATIONS },
+  modelUsage: { sources: ['model', 'agent'], events: {}, reason: 'read on demand before a model change' },
+  tokens: { sources: ['apiToken'], events: {}, reason: OWN_MUTATIONS },
+  githubPat: { sources: ['githubPat'], events: {}, reason: OWN_MUTATIONS },
+  myRunners: { sources: ['runner', 'clone'], events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'invalidate' } },
+  repoTemplates: { sources: ['repoTemplate'], events: {}, reason: OWN_MUTATIONS },
+  githubOwners: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  githubRepoOptions: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  operationsSummary: {
+    sources: ['card', 'epic', 'agentCall'],
+    events: {},
+    reason: 'polled with refetchInterval (useOperationsSummary)',
+  },
+  users: { sources: ['user'], events: {}, reason: OWN_MUTATIONS },
+  auditEvents: { sources: ['auditEvent'], events: {}, reason: 'append-only log read on demand' },
+  projects: { sources: ['project'], events: {}, reason: OWN_MUTATIONS },
+  project: { sources: ['project'], events: {}, reason: OWN_MUTATIONS },
+  pipeline: { sources: ['project', 'agent'], events: { AGENTS_CHANGED: 'invalidate' } },
+  board: {
+    sources: ['card', 'epic'],
+    events: { CARD_UPDATED: 'set', CARD_DELETED: 'set', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' },
+  },
+  archivedCards: {
+    sources: ['card', 'epic'],
+    // CARD_UPDATED only when the card got archived.
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_DELETED: 'invalidate' },
+  },
+  archivedCardFilters: {
+    sources: ['card', 'epic', 'user'],
+    // CARD_UPDATED only when the card got archived.
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' },
+  },
+  cardByKey: { sources: ['card'], events: { CARD_DELETED: 'remove' } },
+  boards: { sources: ['board'], events: { BOARDS_UPDATED: 'invalidate' } },
+  boardColumns: { sources: ['board'], events: { BOARDS_UPDATED: 'invalidate' } },
+  boardPipeline: { sources: ['board', 'agent'], events: { BOARDS_UPDATED: 'invalidate', AGENTS_CHANGED: 'invalidate' } },
+  epics: {
+    sources: ['epic', 'card'],
+    // Card events only refresh it through the card's epic, or the cached epic that held the card.
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' },
+  },
+  archivedEpics: { sources: ['epic'], events: { EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' } },
+  epic: {
+    sources: ['epic', 'card'],
+    events: { CARD_UPDATED: 'set', CARD_DELETED: 'set', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
+  },
+  epicProgress: {
+    sources: ['epic', 'card'],
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
+  },
+  decisionVersions: { sources: ['epicDecision'], events: {}, reason: OWN_MUTATIONS },
+  epicUsage: {
+    sources: ['epic', 'card', 'agentCall'],
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate' },
+  },
+  epicReport: {
+    sources: ['epic', 'card'],
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
+  },
+  cardLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
+  agents: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
+  agent: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
+  cardRuns: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'set' } },
+  cardChain: {
+    sources: ['card', 'agentRun', 'agent'],
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'invalidate', AGENTS_CHANGED: 'invalidate' },
+  },
+  cardHandoffs: { sources: ['card', 'handoff'], events: { CARD_DELETED: 'remove', CARD_HANDOFF: 'invalidate' } },
+  ideas: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  idea: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  notes: { sources: ['note'], events: {}, reason: OWN_MUTATIONS },
+  notesList: { sources: ['note'], events: {}, reason: OWN_MUTATIONS },
+  githubIssues: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  githubLabels: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  usageSummary: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
+  agentCalls: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
+  agentCall: { sources: ['agentCall'], events: {}, reason: 'immutable call record' },
+  agentCallGroups: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
+  usageAgents: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
+  slotQueue: { sources: ['slotQueue'], events: { SLOT_QUEUE: 'set' } },
+  projectClones: { sources: ['runner', 'clone'], events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'set' } },
+  pendingClone: { sources: ['cloneRequest', 'runner'], events: { RUNNER_STATUS: 'invalidate', CLONE_REQUEST_STATE: 'set' } },
+} satisfies Record<keyof typeof queryKeys, QueryKeyInvalidation>;
+
 /** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching epic, not archived. */
 export function boardShowsCard(key: readonly unknown[], card: TaskCard): boolean {
   const [, , boardId, filter] = key;
