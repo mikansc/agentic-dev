@@ -131,6 +131,16 @@ describe('CardHandoff', () => {
     expect(screen.queryByRole('button', { name: /Editar/ })).not.toBeInTheDocument();
   });
 
+  it('hides Editar and Criar handoff for an archived card', async () => {
+    vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(
+      handoffs({ producers: [{ key: 'doing', name: 'Doing' }, { key: 'review', name: 'Review' }] }),
+    );
+    renderWithProviders(<CardHandoff card={{ ...card, is_archived: true }} />);
+    expect(await screen.findByText('Login pronto')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Editar/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Criar handoff/ })).not.toBeInTheDocument();
+  });
+
   it('shows the empty states and creates the first handoff', async () => {
     vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs({ columns: [] }));
     const create = vi.spyOn(api, 'createCardHandoff').mockResolvedValue(handoff({ version: 1 }));

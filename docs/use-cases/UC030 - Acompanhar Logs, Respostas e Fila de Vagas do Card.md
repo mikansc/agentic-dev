@@ -25,7 +25,7 @@
 ## 5. Fluxo Principal
 1. Ao abrir o projeto, `ProjectLayout` conecta ao WebSocket `/ws/clients?project_id=<id>` e passa a receber eventos em tempo real (`CARD_UPDATED`, `JOB_STATUS`, `LOG_STREAM`, `AGENT_RUN_UPDATED`, `SLOT_QUEUE`, `AGENTS_CHANGED`).
 2. Quando um card aguarda vaga (`status = "waiting_slot"`), o frontend consulta `GET /api/v1/projects/{project_id}/slot-queue` e atualiza o badge no card com sua posição FIFO (`useSlotQueue`).
-3. O usuário clica em um card no Kanban (ou abre via deep link `?board=PREFIX&card=<id>`), abrindo `LogViewer`.
+3. O usuário clica em um card no Kanban ou em Finalizados (gravando `?card=<chave>` com `replace` via `ProjectLayout` em `frontend/src/components/layout/ProjectLayout.tsx:43-48`), ou acessa diretamente uma URL com `?card=<chave>` (inclusive `?board=PREFIX&card=<chave>`), onde `CardDrawer` (`frontend/src/components/layout/CardDrawer.tsx:30-80`) resolve o card por chave via `GET /api/v1/projects/{project_id}/cards/by-key/{key}` (`frontend/src/services/api.ts:389-390`) quando não há seed local e abre `LogViewer`. Se o card for movido e a chave mudar no cache, `LogViewer` (`frontend/src/components/terminal/LogViewer.tsx:74-81`) notifica `ProjectLayout` (`frontend/src/components/layout/ProjectLayout.tsx:57-64`) para reescrever `?card=<chave>` com `replace`.
 4. Na aba **Respostas**, `CardRuns` consulta `GET /api/v1/cards/{card_id}/runs` exibindo o resultado de cada execução agrupado por job e passo, incluindo `agent_snapshot` (nome, esforço quando configurado, versão, quadro), resposta final em Markdown, skills invocadas, avisos (`write_attempt`, `permission_denied`, `chain_input_truncated`, `handoff_retried`, `handoff_normalized`, `effort_ignored`, etc.) e métricas de consumo.
 5. Na aba **Logs**, o frontend busca o histórico persistido via `GET /api/v1/cards/{card_id}/logs` (até 2000 últimas linhas, opcionalmente filtradas por `job_id`) e concatena no `Terminal` os chunks recebidos em tempo real por `LOG_STREAM`.
 6. Acima das abas, `CardChain` consulta `GET /api/v1/cards/{card_id}/chain` mostrando todos os passos configurados na coluna atual com o estado mais recente de cada agente.
@@ -41,7 +41,7 @@
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|
-| `404 card_not_found` / `not_found` | Card ou projeto inexistente | Retorna `404`. |
+| `404 card_not_found` / `not_found` | Card ou projeto inexistente (ou `?card=<chave>` inexistente/de outro projeto) | Backend retorna `404`. No drawer centralizado (`frontend/src/components/layout/CardDrawer.tsx:63-71`, `retry: false`), exibe o toast `"Card não encontrado"`, remove a entrada de cache `cardByKey` e limpa apenas `card` da URL com `replace`; outros erros exibem toast com a mensagem e mantêm `card` na URL (`frontend/src/components/layout/CardDrawer.test.tsx`). |
 | Queda de WebSocket `/ws/clients` | Perda temporária de conexão do navegador | `OperationsStrip` sinaliza `Reconectando…` e o hook reconecta automaticamente refazendo sincronização. |
 
 ## 8. Regras de Negócio
@@ -53,5 +53,5 @@
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/cards/{card_id}/logs`, `GET /api/v1/cards/{card_id}/runs`, `GET /api/v1/cards/{card_id}/chain`, `GET /api/v1/projects/{project_id}/slot-queue`, MCP `get_card_logs`, `list_card_runs`, `get_card_chain`, WS `/ws/clients` (`LOG_STREAM`, `AGENT_RUN_UPDATED`, `CARD_UPDATED`, `SLOT_QUEUE`).
 - **Modelos / Tabelas Principais:** `agent_run_logs`, `agent_runs`, `task_cards`, `epics`.
-- **Arquivos de Referência no Código:** `backend/app/api/v1/cards.py`, `backend/app/api/v1/projects.py`, `backend/app/api/websocket.py`, `backend/app/services/orchestrator.py`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/components/terminal/Terminal.tsx`, `frontend/src/components/runs/AgentRunList.tsx`, `frontend/src/hooks/logStore.ts`, `frontend/src/hooks/useSlotQueue.ts`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/cards.py`, `backend/app/api/v1/projects.py`, `backend/app/api/websocket.py`, `backend/app/services/orchestrator.py`, `frontend/src/components/layout/ProjectLayout.tsx`, `frontend/src/components/layout/CardDrawer.tsx`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/components/terminal/Terminal.tsx`, `frontend/src/components/runs/AgentRunList.tsx`, `frontend/src/hooks/logStore.ts`, `frontend/src/hooks/useSlotQueue.ts`, `frontend/src/services/api.ts`, `frontend/src/components/layout/CardDrawer.test.tsx`, `frontend/src/components/terminal/LogViewer.test.tsx`.
 - **Specs e ADRs Relacionados:** `specs/001-core-platform/spec.md`, `specs/016-agent-run-retry-stop/spec.md`, `specs/028-runner-worktree-jobs/spec.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

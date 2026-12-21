@@ -114,19 +114,6 @@ describe('BoardPage', () => {
     expect(screen.queryByText(BOARD_NOT_FOUND)).not.toBeInTheDocument();
   });
 
-  it('opens the card from ?card= on the board of ?board= (D5)', async () => {
-    const openCard = vi.fn();
-    renderWithProviders(withProject(<BoardPage />, makeProject(), openCard), {
-      route: '/projects/p1/board?board=SPEC&card=s1',
-      path: '/projects/:projectId/board',
-    });
-
-    expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
-    await waitFor(() =>
-      expect(openCard).toHaveBeenCalledWith(expect.objectContaining({ id: 's1', key: 'SPEC-1' })),
-    );
-  });
-
   it('keeps the origin board working without a card in the query', async () => {
     const openCard = vi.fn();
     renderWithProviders(withProject(<BoardPage />, makeProject(), openCard), {
@@ -149,12 +136,12 @@ describe('BoardPage', () => {
     expect(screen.queryByText(BOARD_NOT_FOUND)).not.toBeInTheDocument();
   });
 
-  it('keeps the epic filter when falling back from an unknown board', async () => {
+  it('keeps the epic and card params when falling back from an unknown board', async () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([auth]);
     vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: 'Auth' }));
-    render('/projects/p1/board?board=XYZ&epic=e1');
+    render('/projects/p1/board?board=XYZ&epic=e1&card=SPEC-1');
     expect(await screen.findByText(BOARD_NOT_FOUND)).toBeInTheDocument();
-    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1'));
+    await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1&card=SPEC-1'));
     expect(screen.getByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
   });
 

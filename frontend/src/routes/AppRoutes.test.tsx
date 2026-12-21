@@ -182,6 +182,12 @@ describe('AppRoutes', () => {
       scopes: [],
       updated_at: null,
     });
+    vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
+    vi.spyOn(api, 'getArchivedCardFilters').mockResolvedValue({
+      epics: [],
+      requesters: [],
+      has_unrequested: false,
+    });
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -231,14 +237,31 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
   });
 
+  it('opens the Finalizados section at /projects/:projectId/finished', async () => {
+    vi.spyOn(api, 'listArchivedCards').mockResolvedValue({
+      items: [makeCard({ id: 'f1', key: 'DE-9', title: 'Card arquivado', is_archived: true, archived_at: '2026-12-01T12:00:00Z' })],
+      total: 1,
+      next_offset: null,
+    });
+    await renderApp('/projects/p1/finished');
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Finalizados' })).toBeInTheDocument();
+    expect(location()).toBe('/projects/p1/finished');
+    expect(await screen.findByRole('button', { name: /DE-9/ })).toBeInTheDocument();
+    const sidebar = screen.getByRole('navigation', { name: 'Seções do projeto' });
+    expect(within(sidebar).getByRole('link', { name: 'Finalizados' })).toHaveAttribute('aria-current', 'page');
+    expect(api.listArchivedCards).toHaveBeenCalledWith('p1', { limit: 30, offset: 0 });
+    await waitFor(() => expect(document.title).toBe('Finalizados · Alpha · Agentic Dev'));
+  });
+
   it('opens the destination board with the card in the drawer from ?board=&card= (D5)', async () => {
+    const card = makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null });
     vi.spyOn(api, 'listBoards').mockResolvedValue([
       makeBoard(),
       makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false }),
     ]);
-    vi.spyOn(api, 'getBoard').mockResolvedValue([
-      makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null }),
-    ]);
+    vi.spyOn(api, 'getBoard').mockResolvedValue([card]);
+    vi.spyOn(api, 'getCardByKey').mockResolvedValue(card);
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
@@ -253,7 +276,7 @@ describe('AppRoutes', () => {
       steps: [],
     });
 
-    await renderApp('/projects/p1/board?board=SPEC&card=s1');
+    await renderApp('/projects/p1/board?board=SPEC&card=SPEC-1');
 
     expect(await screen.findByRole('dialog', { name: 'SPEC-1 · Escrever spec' })).toBeInTheDocument();
     expect(location()).toBe('/projects/p1/board');

@@ -196,6 +196,7 @@ export const InsetCard = styled.div<InsetCardProps>`
   border-radius: ${({ $radius = 'md', theme }) => theme.radii[$radius]};
   background: ${({ $surface = 'surfaceRaised', theme }) => theme.colors[$surface]};
   color: inherit;
+  text-align: inherit;
   text-decoration: none;
   ${({ $align }) =>
     $align !== undefined &&
@@ -215,6 +216,7 @@ export const InsetCard = styled.div<InsetCardProps>`
   ${({ $interactive, theme }) =>
     $interactive &&
     css`
+      cursor: pointer;
       &:hover {
         border-color: ${theme.colors.primary};
       }
