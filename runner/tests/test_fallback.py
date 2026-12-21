@@ -173,6 +173,56 @@ def test_agy_parser_classification(events: list[dict[str, Any]], stderr_line: st
         assert trigger.reason_code == expected
 
 
+_AGENT_PROSE = [
+    "Revisei o PR. O teste test_client falha porque o mock retorna HTTP 429 Too Many Requests; corrigir o fixture.",
+    "Implementei retorno 401 Unauthorized quando o token falta.",
+    "Documentei o fallback para 503 Service Unavailable.",
+    "Ajustei os testes: a API do servico ficou overloaded nos testes locais.",
+]
+
+
+@pytest.mark.parametrize("status", ["ERROR", "FAILED", "MAX_STEPS", None])
+@pytest.mark.parametrize("prose", _AGENT_PROSE)
+def test_agy_free_form_response_never_feeds_allowlist(status: str | None, prose: str) -> None:
+    result: dict[str, Any] = {"response": prose}
+    if status is not None:
+        result["status"] = status
+    parser = AgyOutputParser()
+    parser.feed(json.dumps({"event": "result", "result": result}))
+    assert parser.is_error is True
+    assert parser.error_text is None
+    assert all(prose not in item for item in parser.error_details)
+
+    reported = f"Agent 'Reviewer' reported an error: {parser.output[:500]}"
+    assert classify_failure(parser=parser, error_message=reported) is None
+    assert classify_failure(parser=parser, error_message="Agent 'Reviewer' exited with code 1") is None
+
+
+@pytest.mark.parametrize("prose", _AGENT_PROSE)
+def test_reported_error_message_suffix_is_untrusted(prose: str) -> None:
+    assert classify_failure(error_message=f"Agent 'dev' reported an error: {prose}") is None
+
+
+def test_reported_error_message_keeps_cli_api_error_and_structured_agy_error() -> None:
+    cli = classify_failure(error_message="Agent 'dev' reported an error: API Error: 529 overloaded_error")
+    assert cli is not None
+    assert cli.reason_code == "provider_or_model_unavailable"
+
+    parser = AgyOutputParser()
+    parser.feed(
+        json.dumps(
+            {
+                "event": "result",
+                "result": {"status": "ERROR", "response": "Tentei de novo.", "error": "429 Too Many Requests"},
+            }
+        )
+    )
+    assert parser.error_text == "429 Too Many Requests"
+    trigger = classify_failure(parser=parser, error_message=f"Agent 'dev' reported an error: {parser.output}")
+    assert trigger is not None
+    assert trigger.reason_code == "quota_or_rate_limit"
+
+
 def test_exception_types_and_structural_flags_are_never_eligible() -> None:
     assert classify_failure(exc=asyncio.CancelledError(), error_message="HTTP 429 Too Many Requests") is None
     assert classify_failure(exc=FileNotFoundError("claude"), error_message="HTTP 503 Service Unavailable") is None

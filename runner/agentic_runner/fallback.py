@@ -306,6 +306,26 @@ class FallbackTrigger:
     summary_pt_br: str
 
 
+# Pre-v16/executor `AgentFailed` message wrapping the agent's free-form output:
+# `Agent '<name>' reported an error: <parser.output[:500]>`. The suffix is untrusted prose (e.g. agy's
+# `response`) and must not feed the allowlist, unless it starts with the Claude CLI `API Error` marker.
+_AGENT_REPORTED_ERROR_RE = re.compile(r"\AAgent '[^\n]*?' reported an error:")
+_TRUSTED_AGENT_ERROR_PREFIX_RE = re.compile(r"\A\s*API Error\b", re.IGNORECASE)
+
+
+def strip_untrusted_agent_output(error_text: str | None) -> str | None:
+    """Drop the free-form agent output appended to an `Agent '<name>' reported an error:` message."""
+    if not error_text:
+        return error_text
+    match = _AGENT_REPORTED_ERROR_RE.match(error_text)
+    if match is None:
+        return error_text
+    suffix = error_text[match.end() :]
+    if _TRUSTED_AGENT_ERROR_PREFIX_RE.match(suffix):
+        return error_text
+    return match.group(0)
+
+
 def _sanitize_summary(reason_code: FallbackReasonCode, excerpt: str | None) -> str:
     label = REASON_LABELS_PT_BR[reason_code]
     if not excerpt:
@@ -444,7 +464,8 @@ def classify_failure(
     parser_error_text = parser.error_text if parser is not None else None
     parser_stderr = parser.stderr_text if parser is not None else ""
     combined_stderr = "\n".join(s for s in (parser_stderr, stderr or "") if s)
-    combined_error = "\n".join(s for s in (error_message or "", parser_error_text or "") if s)
+    trusted_error_message = strip_untrusted_agent_output(error_message)
+    combined_error = "\n".join(s for s in (trusted_error_message or "", parser_error_text or "") if s)
 
     return classify_failure_text(
         error_subtype=error_subtype,

@@ -63,6 +63,28 @@ def test_pre_v16_ignores_free_form_output_for_generic_errors(output: str) -> Non
     assert classify_pre_v16_failure(error="Agent exited with code 1", output=output) is None
 
 
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "Revisei o PR. O mock retorna HTTP 429 Too Many Requests; corrigir o fixture.",
+        "Implementei retorno 401 Unauthorized quando o token falta.",
+        "Documentei o fallback para 503 Service Unavailable.",
+        "A API do servico ficou overloaded nos testes locais.",
+    ],
+)
+def test_pre_v16_ignores_agent_prose_in_reported_error_message(prose: str) -> None:
+    # Real Runner format (executor.py `AgentFailed`): the suffix is the agent's free-form output.
+    assert classify_pre_v16_failure(error=f"Agent 'dev' reported an error: {prose}") is None
+
+
+def test_pre_v16_keeps_cli_api_error_in_reported_error_message() -> None:
+    trigger = classify_pre_v16_failure(
+        error="Agent 'dev' reported an error: API Error: 429 rate_limit_error: Too Many Requests"
+    )
+    assert trigger is not None
+    assert trigger.reason_code == "quota_or_rate_limit"
+
+
 def test_summary_redacts_secret_like_tokens_and_truncates() -> None:
     api_key = "sk-ant-api03-1234567890abcdef1234567890"
     trigger = classify_pre_v16_failure(

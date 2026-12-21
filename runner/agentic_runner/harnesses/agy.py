@@ -100,6 +100,8 @@ class AgyOutputParser:
         self._raw: list[str] = []
         self._texts: list[str] = []
         self._result: str | None = None
+        # Structured CLI error message only; free-form `response` prose never feeds error metadata.
+        self._error_message: str | None = None
         self._step_usage: dict[str, dict[str, int]] = {}
         self._final_usage: dict[str, Any] | None = None
         self._steps: dict[str, dict[str, Any]] = {}
@@ -132,8 +134,10 @@ class AgyOutputParser:
 
     @property
     def error_text(self) -> str | None:
-        """Redacted final result text when the run ended in error."""
-        return redact_text(self._result, self._secrets) if self.is_error and self._result is not None else None
+        """Redacted structured error message when the run ended in error (never the free-form `response`)."""
+        if not self.is_error or not self._error_message:
+            return None
+        return redact_text(self._error_message, self._secrets)
 
     @property
     def stderr_text(self) -> str:
@@ -223,6 +227,8 @@ class AgyOutputParser:
                 record_error_details(self.error_details, message, self._secrets)
             if self._result is None and self.error_details:
                 self._result = self.error_details[0]
+            if self._error_message is None and self.error_details:
+                self._error_message = self.error_details[0]
             return None
         if kind == "result":
             res = event.get("result")
@@ -259,11 +265,12 @@ class AgyOutputParser:
                     record_error_details(self.error_details, res.get("errors"), self._secrets)
                 if res.get("message") is not None:
                     record_error_details(self.error_details, res.get("message"), self._secrets)
-                if self._result:
-                    record_error_details(self.error_details, self._result, self._secrets)
+                if error_fallback:
+                    self._error_message = error_fallback
             else:
                 self.error_subtype = None
                 self.error_details.clear()
+                self._error_message = None
             if isinstance(res.get("usage"), dict):
                 tokens = _agy_tokens(res["usage"])
                 duration_sec = res.get("duration_seconds")

@@ -314,7 +314,10 @@ def test_parser_error_status_raw_mode_and_caps() -> None:
     err = AgyOutputParser(REPO)
     feed(err, {"event": "result", "result": {"status": "FAILED", "response": "boom"}})
     assert err.is_error is True
-    assert err.error_text == "boom"
+    assert err.output == "boom"
+    # Free-form `response` prose is never error metadata (R11).
+    assert err.error_text is None
+    assert err.error_details == []
 
     raw = AgyOutputParser(REPO)
     shown = feed(raw, "\n", "plain line\n", '{"event": "result"}\n')

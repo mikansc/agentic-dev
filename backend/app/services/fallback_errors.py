@@ -317,6 +317,26 @@ class FallbackTrigger:
     summary_pt_br: str
 
 
+# Pre-v16/executor `AgentFailed` message wrapping the agent's free-form output:
+# `Agent '<name>' reported an error: <parser.output[:500]>`. The suffix is untrusted prose (e.g. agy's
+# `response`) and must not feed the allowlist, unless it starts with the Claude CLI `API Error` marker.
+_AGENT_REPORTED_ERROR_RE = re.compile(r"\AAgent '[^\n]*?' reported an error:")
+_TRUSTED_AGENT_ERROR_PREFIX_RE = re.compile(r"\A\s*API Error\b", re.IGNORECASE)
+
+
+def strip_untrusted_agent_output(error_text: str | None) -> str | None:
+    """Drop the free-form agent output appended to an `Agent '<name>' reported an error:` message."""
+    if not error_text:
+        return error_text
+    match = _AGENT_REPORTED_ERROR_RE.match(error_text)
+    if match is None:
+        return error_text
+    suffix = error_text[match.end() :]
+    if _TRUSTED_AGENT_ERROR_PREFIX_RE.match(suffix):
+        return error_text
+    return match.group(0)
+
+
 def redact_text(text: str, secrets: Sequence[str] = ()) -> str:
     """Redact explicit secret values and secret-like tokens (API keys, PATs, auth headers, URL credentials)."""
     redacted = text
@@ -455,11 +475,12 @@ def classify_pre_v16_failure(
 
     Free-form `output` is intentionally excluded from allowlist matching (mirroring the Runner's
     `classify_failure`) so prose, code, or markdown citing HTTP codes cannot trigger false-positive
-    fallbacks on generic errors.
+    fallbacks on generic errors. The same applies to the agent output the Runner appends to
+    `Agent '<name>' reported an error: ...`, which is stripped unless it starts with `API Error`.
     """
     _ = output
     return classify_failure_text(
-        error_text=error,
+        error_text=strip_untrusted_agent_output(error),
         verdict_error=(outcome == "error"),
         permission_denied=permission_denied,
         format_error=format_error,
