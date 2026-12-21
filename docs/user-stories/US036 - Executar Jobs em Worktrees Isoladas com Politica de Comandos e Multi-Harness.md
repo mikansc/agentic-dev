@@ -20,7 +20,7 @@
 ### CA01 - Execução isolada em worktrees com desanexação segura do clone
 - **Dado** um job despachado para um Runner compatível com o clone válido e vaga disponível,
 - **Quando** o `Executor` prepara o ambiente,
-- **Então** cria ou reutiliza `<data-dir>/worktrees/<project_id>/cards/<card_id>`, `.../epics/<epic_id>` (para `EPIC_DISPATCH` de `prepare`, `update_adrs` e `generate_cards`) ou `.../discover` (sem alterar o checkout do usuário em `<raiz>/<repo>`; se estiver limpo no mesmo branch, desanexa com aviso no log; se sujo no mesmo branch, falha sem corromper), executa `worktree_setup_command` (se nova/alterado, timeout 30 min) e libera com `WORKTREE_RELEASE`/`WORKTREE_SYNC` ao fim do ciclo (inclusive ao concluir o épico via card controlador em `production`).
+- **Então** cria ou reutiliza `<data-dir>/worktrees/<repository_id>/cards/<card_id>`, `.../epics/<epic_id>` (para `EPIC_DISPATCH` de `prepare`, `update_adrs` e `generate_cards`) ou `.../discover` (sem alterar o checkout do usuário em `<raiz>/<repo>`, compartilhando trava git pelo caminho do clone entre `repository_id`s distintos; se estiver limpo no mesmo branch, desanexa com aviso no log; se sujo no mesmo branch, falha sem corromper), executa `worktree_setup_command` (se nova/alterado, timeout 30 min) e libera com `WORKTREE_RELEASE`/`WORKTREE_SYNC` ao fim do ciclo (inclusive ao concluir o épico via card controlador em `production`).
 
 ### CA02 - Proteção estrita para agentes somente leitura (`can_write = false`)
 - **Dado** um passo com `can_write = false` em execução via `ClaudeAdapter` ou `AgyAdapter`,

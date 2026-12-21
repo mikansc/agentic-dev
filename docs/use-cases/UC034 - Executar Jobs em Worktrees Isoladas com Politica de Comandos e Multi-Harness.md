@@ -19,7 +19,7 @@
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
-  - Worktree criada/reaproveitada: `<data-dir>/worktrees/<project_id>/cards/<card_id>` (na branch `feature/<id8>-<slug>` a partir da `feature_branch` do épico ou `default_branch`), `<data-dir>/worktrees/<project_id>/epics/<epic_id>` (na `feature_branch` do épico) ou `<data-dir>/worktrees/<project_id>/discover` (checkout destacado).
+  - Worktree criada/reaproveitada: `<data-dir>/worktrees/<repository_id>/cards/<card_id>` (na branch `feature/<id8>-<slug>` a partir da `feature_branch` do épico ou `default_branch`), `<data-dir>/worktrees/<repository_id>/epics/<epic_id>` (na `feature_branch` do épico) ou `<data-dir>/worktrees/<repository_id>/discover` (checkout destacado). Travas de operação git são compartilhadas pelo caminho resolvido do clone físico entre `repository_id` distintos que apontem para o mesmo repositório.
   - Se o clone de origem estiver limpo no mesmo branch da worktree, o runner o desanexa (`detached HEAD`) e avisa no log; se estiver sujo nesse branch, o job falha sem corromper o trabalho local.
   - Ao final do passo, `output`, `skills_called`, `warnings`, `usage`, `handoff` (se produtor), `commit_hash` e `pr_url` retornam em `AGENT_RUN_FINISHED` / `JOB_FINISHED` / `EPIC_FINISHED` / `DISCOVER_FINISHED`, seguidos por `REPO_STATS` atualizado.
   - Quando cards ou épicos encerram o ciclo (arquivamento, conclusão pelo card controlador em `production` ou exclusão), `WORKTREE_RELEASE` (e `WORKTREE_SYNC` na conexão) removem suas worktrees do disco.
@@ -54,7 +54,7 @@
 | `clone_missing` (runner) | Clone ausente, inválido ou com `origin` diferente na hora do job | Emite `CLONE_MISSING` e retorna item para `waiting_clone`. |
 
 ## 8. Regras de Negócio
-- **RN01:** Nenhum job altera o branch ou arquivos do clone original em `<raiz>/<repo>`; todo trabalho roda em worktrees isoladas sob `<data-dir>/worktrees/<project_id>/`.
+- **RN01:** Nenhum job altera o branch ou arquivos do clone original em `<raiz>/<repo>`; todo trabalho roda em worktrees isoladas sob `<data-dir>/worktrees/<repository_id>/` (chaveada por `repository_id` no protocolo v16).
 - **RN02:** Agentes sem escrita (`can_write = false`) são bloqueados em comandos com efeito externo (`git push`, `gh` mutável/`gh api`, `publish`, `find`, `sed`, `awk`, `rtk proxy`) e têm alterações locais revertidas pelo `WorkspaceGuard` (arquivos ignorados no `.gitignore` ficam fora do escopo).
 - **RN03:** Agentes com escrita (`can_write = true`) rodam no `claude` com `--setting-sources project,local`, ignorando configurações/hooks pessoais do usuário (`~/.claude`) para previsibilidade.
 

@@ -4,7 +4,7 @@
 - **ID:** UC032
 - **Domínio:** Local Runner, Clones e Execução Isolada
 - **Objetivo:** Gerenciar o ciclo de vida dos clones de repositórios nas máquinas do usuário — clonando diretamente pelas propriedades do projeto, solicitando confirmação em modal quando um despacho detecta clone ausente (`waiting_clone`), verificando clones sob demanda (`Verificar agora`) e detectando remoções ou invalidações externas (`CLONE_MISSING`).
-- **Superfícies de Acesso:** Interface Web (`/projects/:projectId/settings` → `ProjectMachines`, modal global `CloneConfirmationModal`), API REST (`GET /api/v1/projects/{project_id}/clones`, `POST .../clones/{runner_id}`, `POST .../clones/{runner_id}/rescan`, `GET .../clone-requests/pending`, `POST .../clone-requests/{request_id}/confirm`, `POST .../clone-requests/{request_id}/refuse`), WebSocket (`/ws/runners`, `/ws/clients`).
+- **Superfícies de Acesso:** Interface Web (`/projects/:projectId/settings` → `ProjectMachines`, modal global `CloneConfirmationModal`), API REST (`GET /api/v1/projects/{project_id}/clones`, `POST .../repositories/{repository_id}/clones/{runner_id}`, `POST .../repositories/{repository_id}/clones/{runner_id}/rescan`, `GET .../clone-requests/pending`, `POST .../clone-requests/{request_or_batch_id}/confirm`, `POST .../clone-requests/{request_or_batch_id}/refuse`), WebSocket (`/ws/runners`, `/ws/clients`).
 
 ## 2. Atores e Permissões
 - **Ator Principal:** Usuário autenticado (solicitante do despacho ou dono das máquinas).
@@ -12,8 +12,8 @@
 - **Pré-condições de Permissão:** Todas as operações sobre uma máquina (`runner_id`) verificam propriedade (`runner.owner_id == user.id`); operar máquina de outro usuário retorna `403 forbidden`.
 
 ## 3. Pré-condições
-- Máquina conectada via `/ws/runners` com protocolo v9+ (v11+ para `CLONE_MISSING`, `worktrees_size_bytes` e `rescan` direcionado).
-- Para clonar (`POST .../clones/{runner_id}`): máquina online e ainda sem o clone do projeto.
+- Máquina conectada via `/ws/runners` com protocolo v14+ (v16 obrigatório para lotes multi-repositório de planejamento/geração).
+- Para clonar (`POST .../repositories/{repository_id}/clones/{runner_id}`): máquina online, vínculo ativo e ainda sem o clone do repositório.
 - O runner possui `git` e/ou `gh` configurados localmente (nenhuma credencial é enviada pelo servidor).
 
 ## 4. Pós-condições
@@ -27,13 +27,13 @@
   - `RunnerRepoStat` grava `removed_externally_at`, `removal_reason` (`missing`, `invalid_git`, `origin_mismatch`), zera tamanhos e exibe aviso na UI até que o clone reapareça.
 
 ## 5. Fluxo Principal
-1. **Fluxo A — Clone pelas Propriedades do Projeto:** Em `/projects/:id/settings`, `ProjectMachines` consulta `GET /api/v1/projects/{project_id}/clones` e dispara um `rescan` inicial nas máquinas online.
-2. O usuário vê cada máquina própria com caminho `<raiz>/<repo>`, status (`Pronto`, `Não clonado`, progresso, ou erro), tamanho em disco (+ worktrees) e eventuais alertas de checkout (`dirty`, `off_default_branch`) ou remoção externa.
-3. Em uma máquina sem clone, o usuário clica em **Clonar**, disparando `POST /api/v1/projects/{project_id}/clones/{runner_id}` (sem etapa extra de confirmação), que cria `CloneRequest` (`pending`) e envia `CLONE_REQUEST` ao runner sem credenciais.
-4. O runner executa o clone em pasta temporária oculta com `git`/`gh` locais, envia `CLONE_PROGRESS` durante a transferência, renomeia ao concluir, mede disco em segundo plano (`REPO_STATS`), atualiza projetos atendidos (`RUNNER_REPOS`) e envia `CLONE_RESULT`.
-5. **Fluxo B — Detecção de clone ausente no despacho (`waiting_clone`):** Ao despachar um card, job de épico ou turno de Discover quando o usuário tem runner compatível online mas nenhum deles possui o clone do projeto, o item entra em `waiting_clone` e o backend cria um `CloneRequest` (`awaiting_confirmation`) pré-selecionando a máquina menos ocupada.
-6. Todas as abas abertas do usuário recebem `CLONE_REQUEST_STATE` (ou consultam `GET .../clone-requests/pending` ao carregar), abrindo `CloneConfirmationModal` (`"Clonar o repositório?"`).
-7. O usuário escolhe a máquina (se tiver mais de uma online) e clica em **Clonar** (`POST .../clone-requests/{request_id}/confirm`) ou **Recusar** (`POST .../refuse`). A primeira resposta vence e fecha o modal em todas as abas (`CLONE_REQUEST_STATE`).
+1. **Fluxo A — Clone pelas Propriedades do Projeto:** Em `/projects/:id/settings`, `ProjectMachines` consulta `GET /api/v1/projects/{project_id}/clones` (retornando grupos `repositories` e fallback `machines`) e dispara um `rescan` inicial nas máquinas online por repositório.
+2. O usuário vê cada repositório do projeto e suas máquinas com caminho `<raiz>/<repo>`, status (`Pronto`, `Não clonado`, progresso, ou erro), tamanho em disco (+ worktrees) e eventuais alertas de checkout (`dirty`, `off_default_branch`) ou remoção externa.
+3. Em uma máquina sem clone, o usuário clica em **Clonar**, disparando `POST /api/v1/projects/{project_id}/repositories/{repository_id}/clones/{runner_id}` (sem etapa extra de confirmação), que cria `CloneRequest` (`pending`, chaveado por `repository_id`) e envia `CLONE_REQUEST` ao runner sem credenciais.
+4. O runner executa o clone em pasta temporária oculta com `git`/`gh` locais, envia `CLONE_PROGRESS` durante a transferência, renomeia ao concluir, mede disco em segundo plano (`REPO_STATS`), atualiza repositórios atendidos (`RUNNER_REPOS`) e envia `CLONE_RESULT`.
+5. **Fluxo B — Detecção de clone ausente no despacho (`waiting_clone` e lote multi-repositório):** Ao despachar um card ou preparação de épico, exige-se apenas o clone do repositório alvo. Ao despachar Discover/Técnico ou geração de cards em projeto multi-repositório sem todos os clones em uma mesma máquina v16, o item entra em `waiting_clone` e o backend abre um lote (`batch_id`) com um `CloneRequest` (`awaiting_confirmation`) por repositório faltante, pré-selecionando a máquina v16 com menos faltantes.
+6. Todas as abas abertas do usuário recebem `CLONE_REQUEST_STATE` (ou consultam `GET .../clone-requests/pending` ao carregar), abrindo `CloneConfirmationModal` listando os repositórios faltantes e a contagem de faltantes por máquina.
+7. O usuário escolhe a máquina e clica em **Clonar** (`POST .../clone-requests/{batch_id}/confirm`) ou **Recusar** (`POST .../refuse`). Ao confirmar, pedidos de repositórios já presentes na máquina escolhida encerram como `succeeded`, os faltantes (inclusive da máquina escolhida) disparam `CLONE_REQUEST`, e falha definitiva ou recusa encerra o lote nomeando o repositório e preservando clones concluídos.
 
 ## 6. Fluxos Alternativos
 - **FA01 - Clone feito manualmente no terminal (`Verificar agora`):**
@@ -51,11 +51,13 @@
 | `403 forbidden` | Tentativa de operar `runner_id` pertencente a outro usuário | Recusa sem revelar dados da máquina. |
 | `409 already_cloned` | Acionar `POST .../clones/{runner_id}` em máquina que já tem o clone | Recusa para nunca reclonar por cima. |
 | `409 runner_offline` | Máquina desconectada ao solicitar clone ou rescan | Recusa operação. |
+| `409 repository_unlinked` | Solicitar clone ou rescan de vínculo desvinculado | Recusa informando que o vínculo está desvinculado. |
+| `409 runner_outdated` | Planejamento ou geração multi-repositório apenas com runners `< v16` | Falha pedindo atualização do Local Runner. |
 | `409 conflict` | Pedido de confirmação já atendido/cancelado em outra aba, ou máquina desconectada antes de confirmar | Primeira aba vence; se desconectou antes, status vira `cancelled` e itens voltam para `queued`/novo pedido. |
 
 ## 8. Regras de Negócio
 - **RN01:** Nenhuma credencial ou token do GitHub trafega do servidor para o runner em `CLONE_REQUEST`; o clone usa exclusivamente `git` e `gh` locais do usuário.
-- **RN02:** Há no máximo um `CloneRequest` ativo por par `(project_id, runner_id)` (garantido por índice único parcial no banco).
+- **RN02:** Há no máximo um `CloneRequest` ativo por par `(repository_id, runner_id)` (garantido por índice único parcial no banco).
 - **RN03:** Não existe polling em disco: o runner só inspeciona a pasta raiz na conexão/reconexão, após clone/exclusão ou sob demanda via **Verificar agora**.
 
 ## 9. Contratos e Referências Técnicas
