@@ -1,6 +1,6 @@
 ---
 trigger: always_on
-description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset).
+description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset) e para chaves de cache derivadas de entidades (matriz de invalidação do WebSocket).
 ---
 
 # Hooks e efeitos de reset (`frontend/`)
@@ -40,3 +40,14 @@ useEffect(() => { ... }, [error]);
 ```
 
 Use exceções com parcimônia; não silencie o gate sem justificativa real. A regra ignora arquivos `*.test.*` e aceita o marcador `identity-dep-reset-exception` ou `identidade de referência intencional`.
+
+## Chaves de cache derivadas de entidades
+
+Toda factory de `queryKeys` (`frontend/src/hooks/useWebSocket.ts`) cujo dado vem de uma ou mais entidades do backend (cards, épicos, boards, agentes, ideias, máquinas...) **DEVE** declarar, em `queryKeyInvalidationMatrix` no mesmo arquivo, as entidades-fonte e os eventos `ServerEvent` que as mutam.
+
+- Cada entrada mapeia `evento → efeito` (`invalidate`, `remove` ou `set`). Uma chave sem evento declara `events: {}` e **DEVE** registrar em `reason` por que nenhum evento a altera (ex.: mutação só pelo próprio usuário, polling com `refetchInterval`, dado global sem evento WebSocket).
+- `applyServerEvent` **DEVE** aplicar o efeito declarado em todos os branches desses eventos. Chaves derivadas ou agregadas (opções de filtro, resumos, contagens) cobrem os eventos de **todas** as entidades-fonte — por exemplo, `archivedCardFilters` deriva de cards e de épicos e reage a `CARD_*` e `EPIC_*`.
+- A ressincronização da reconexão (`onOpen` de `useWebSocket`) fica fora da matriz; ao criar uma chave que não pode perder eventos enquanto o socket está fechado, invalide-a também ali.
+- Ao criar uma factory ou um evento novo, atualize a matriz no mesmo commit. O teste de contrato `frontend/src/hooks/useWebSocket.contract.test.ts` popula o cache com cada chave, aplica cada evento via `applyServerEvent` e falha quando: uma factory não tem entrada; uma chave sem evento não tem `reason`; um par declarado não produz o efeito; ou um evento não declarado altera a chave.
+- Efeitos condicionais (ex.: `CARD_UPDATED` só invalida `archivedCards` quando o card foi arquivado) usam no contrato o evento de exemplo que exercita o branch e **DEVEM** ter teste de comportamento próprio em `frontend/src/hooks/useWebSocket.test.ts`, com verificação negativa conforme [frontend-tests.md](./frontend-tests.md).
+- A matriz não descobre sozinha um evento esquecido na declaração: na revisão, confira as entidades-fonte da chave contra os eventos de todas elas.
