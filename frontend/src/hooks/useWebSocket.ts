@@ -134,6 +134,12 @@ export function applyCloneState(
   const groupedKey = queryKeys.projectClonesGrouped(projectId);
   const grouped = client.getQueryData<ProjectClones>(groupedKey);
   if (grouped !== undefined) {
+    // Without the repository, a row cannot be told apart among several repositories: refetch instead of
+    // overwriting every repository's row of the machine (R8).
+    if (!repositoryId && (grouped.repositories?.length ?? 0) > 1) {
+      void client.invalidateQueries({ queryKey: groupedKey });
+      return;
+    }
     const repoMatches = (grouped.repositories ?? []).filter((r) => !repositoryId || r.repository_id === repositoryId);
     const hasMachine =
       grouped.machines.some((m) => m.runner_id === machine.runner_id) ||
@@ -304,7 +310,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: ['pendingClone'] });
       break;
     case 'CLONE_STATE':
-      applyCloneState(client, event.project_id, event.machine, event.repository_id);
+      // The row belongs to one repository: the event's, else the machine row's own (R8).
+      applyCloneState(client, event.project_id, event.machine, event.repository_id ?? event.machine.repository_id);
       // The machine's total size, activity and project list follow the clone (D5, D6).
       applyRunnerEvent(client, event);
       break;

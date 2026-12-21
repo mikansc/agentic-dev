@@ -735,6 +735,8 @@ class CloneStateEvent(_Msg):
 
     type: Literal["CLONE_STATE"] = "CLONE_STATE"
     project_id: uuid.UUID
+    # The repository link the row describes (v16, D3): the browser updates that repository's row only (R8).
+    repository_id: uuid.UUID | None = None
     runner_id: uuid.UUID
     machine: MachineCloneRead
 

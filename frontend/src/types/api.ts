@@ -1202,6 +1202,8 @@ export interface CloneRequestInfo {
 export interface MachineClone {
   runner_id: string;
   runner_name: string;
+  /** Repository link this row describes (v16, D3); absent on legacy single-repository rows. */
+  repository_id?: string | null;
   online: boolean;
   /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
   path: string | null;

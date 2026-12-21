@@ -550,7 +550,12 @@ async def notify_state(
             else await repository_service.first_active(session, project_id)
         )
         machine = await machine_state(session, project, runner, repository=repository)
-    await manager.send_to_user(owner_id, CloneStateEvent(project_id=project_id, runner_id=runner_id, machine=machine))
+    await manager.send_to_user(
+        owner_id,
+        CloneStateEvent(
+            project_id=project_id, repository_id=machine.repository_id, runner_id=runner_id, machine=machine
+        ),
+    )
 
 
 async def owned_runner(session: AsyncSession, user_id: uuid.UUID, runner_id: uuid.UUID) -> Runner:
