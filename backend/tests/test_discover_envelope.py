@@ -250,6 +250,22 @@ def test_malformed_keys_are_left_for_the_backend() -> None:
     assert [d.key for d in envelope.decisions] == [None, "D2"]
 
 
+def test_decision_repositories_field() -> None:
+    omitted = parse_envelope(decisions_envelope(decision()), TECH_CLOSE)
+    assert isinstance(omitted, DecisionsEnvelope)
+    assert omitted.decisions[0].repositories is None
+
+    empty = parse_envelope(decisions_envelope(decision(repositories=[])), TECH_CLOSE)
+    assert isinstance(empty, DecisionsEnvelope)
+    assert empty.decisions[0].repositories == []
+
+    filled = parse_envelope(
+        decisions_envelope(decision(repositories=["  api ", "acme/web", "   ", "mobile/"])), TECH_CLOSE
+    )
+    assert isinstance(filled, DecisionsEnvelope)
+    assert filled.decisions[0].repositories == ["api", "acme/web", "mobile/"]
+
+
 # ---------- card generation (feature 029, US4) ----------
 
 

@@ -45,6 +45,7 @@ const decision: TechDecision = {
     title: 'OAuth do GitHub',
     description: 'Login via OAuth.',
     requirement_refs: ['RF-01'],
+    repositories: [{ id: 'repo-1', label: 'api', unlinked: false }],
     cross_cutting: false,
     tradeoffs: 't',
     impacts: 'i',

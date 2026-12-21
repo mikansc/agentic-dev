@@ -73,6 +73,7 @@ arquitetura ou de custo que o repositório não resolve.
 
 - Cada decisão cita em `requirement_refs` os requisitos do PRD que atende ou tem `cross_cutting: true` quando é \
 transversal.
+- Cite em `repositories` os repositórios que a decisão altera; deixe vazio só em decisão conceitual.
 - `tradeoffs` lista as alternativas rejeitadas e o que se perde com a escolhida.
 - `impacts` lista os caminhos do código (incluindo documentações técnicas em `docs/`) que mudam e o que isso afeta.
 - Decisões que mudam arquitetura, contrato, schema ou dependência levam uma ADR em Markdown com as seções \

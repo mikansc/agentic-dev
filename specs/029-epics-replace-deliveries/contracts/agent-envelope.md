@@ -14,6 +14,7 @@ Mesmas regras do envelope do Discover (019, `contracts/agent-envelope.md`): bloc
       "title": "Sessões de chat técnico reaproveitam o Discover",
       "description": "…",
       "requirement_refs": ["RF-03", "US-02"],
+      "repositories": ["api"],
       "cross_cutting": false,
       "tradeoffs": "…",
       "impacts": "…",
@@ -30,6 +31,7 @@ Regras:
 - Rodada `review`: `decisions` contém só as que mudaram. Chave existente = nova versão; chave nova ou ausente = decisão nova. `removed` só aceita chaves existentes.
 - Chave alterada fora do escopo da rodada → `changed_in_round_seq` = seq da rodada.
 - `requirement_refs`: strings `^(RF|RNF|US)-\d+$` ou trecho citado do PRD (≤ 200 caracteres); vazio exige `cross_cutting: true`.
+- `repositories` (opcional, `list[str] | None`): referências aos repositórios alterados pela decisão, resolvidas contra vínculos ativos do projeto sem diferenciar maiúsculas na precedência `alias` → `owner/repo` → pasta do workspace (aceitando `/` final) e deduplicadas por ID. Referência desconhecida ou de vínculo desvinculado falha o fechamento de forma atômica com `"Resposta de fechamento cita repositório desconhecido: <ref>"`, mantendo a rodada aberta. Omitido em projeto de um único repositório grava o único vínculo ativo; em projeto multi-repositório, omitido ou `[]` grava lista vazia (decisão conceitual de nível do projeto).
 - `title`, `description`, `tradeoffs`, `impacts` não vazios; `adr` opcional.
 
 ## Geração de cards (`generate_cards`)

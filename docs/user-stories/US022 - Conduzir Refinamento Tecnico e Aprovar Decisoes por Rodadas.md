@@ -19,7 +19,7 @@
 ### CA01 - Conversa técnica e fechamento com decisões numeradas
 - **Dado** um épico ativo em `planning` sem `product_in_review` e sem conversa técnica prévia,
 - **Quando** o usuário inicia o refinamento (`POST .../technical/start`), conversa por mensagens/perguntas estruturadas sobre todos os repositórios ativos do projeto (no workspace `<data-dir>/workspaces/<project_id>/discover/`, acompanhando `ThinkingIndicator` com eventual badge de `effort` do snapshot e `DISCOVER_LOG`, preservando `--resume` se apenas `effort` mudar e recuperando via `session_reset` caso a sessão estivesse na worktree legada) e clica em **Fechar refinamento** (`POST .../technical/close`),
-- **Então** o sistema gera `technical_summary` e decisões (`D1`, `D2`…) com `requirement_refs` (ou `cross_cutting = true`), `tradeoffs`, `impacts` e `adr` opcional (com fallback via `Instructor`/`LiteLLM` se necessário), incrementando `technical_revision` e fechando a rodada inicial.
+- **Então** o sistema gera `technical_summary` e decisões (`D1`, `D2`…) com `requirement_refs` (ou `cross_cutting = true`), `repositories` impactados (ou vazio para decisão conceitual de nível do projeto, exibida como chip `"Projeto"`), `tradeoffs`, `impacts` e `adr` opcional (com fallback via `Instructor`/`LiteLLM` se necessário), incrementando `technical_revision` e fechando a rodada inicial. Referências desconhecidas ou desvinculadas falham o fechamento atomicamente com `"Resposta de fechamento cita repositório desconhecido: <ref>"` sem fechar a rodada.
 
 ### CA02 - Avaliação individual (`Aprovado | Revisar`) e rodadas de revisão focadas
 - **Dado** a lista de decisões com a rodada fechada (padrão `Aprovado`),
@@ -35,6 +35,7 @@
 - **RN01:** Toda decisão técnica ativa deve referenciar ao menos um requisito (`RF-NN`/`RNF-NN`/`US-NN`) ou marcar `cross_cutting = true`.
 - **RN02:** O agente do estágio `technical` deve ser estritamente somente leitura (`can_write = false`) e sem comando customizado para preservar `--resume`.
 - **RN03:** Em caso de reconfirmação de PRD (`US018`/`US019`), o técnico anterior é arquivado logicamente (`archived_at`) preservando unicidade e histórico crescente de `technical_revision`.
+- **RN04:** Os repositórios impactados ficam gravados por versão em `tech_decision_versions.repository_ids` (preservando o histórico entre rodadas). Na interface, cada decisão, versão do histórico e diff exibe chips com o rótulo do repositório, `"<rótulo> (desvinculado)"` quando o vínculo foi removido depois, ou `"Projeto"` quando a decisão é conceitual (lista vazia).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Concorrência otimista em revisão (`409 technical_changed`):** Evita sobrescrever decisões baseando-se em revisão antiga e oferece botão **Recarregar** na UI.
@@ -43,5 +44,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Start/chat/close/review ponta a ponta, avaliação por decisão, flag fora de escopo com `DecisionDiff`, retorno a `planning` preservando cards e controle de concorrência.
-- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_technical.py`, `backend/app/models/tech_decision.py`, `frontend/src/components/epic/TechnicalTab.tsx`, `frontend/src/components/epic/DecisionRow.tsx`, `frontend/src/components/epic/DecisionDiff.tsx`.
+- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epic_technical.py`, `backend/app/models/tech_decision.py`, `backend/alembic/versions/0051_tech_decision_repositories.py`, `runner/agentic_runner/executor.py`, `frontend/src/components/epic/TechnicalTab.tsx`, `frontend/src/components/epic/DecisionRow.tsx`, `frontend/src/components/epic/DecisionDiff.tsx`, `frontend/src/components/epic/RepositoryChips.tsx`.
 - **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/029-epics-replace-deliveries/adr-0019-epics-replace-deliveries.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/a9894e58-D8-arquivar-o-tecnico-preservando-a-unicida.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.
