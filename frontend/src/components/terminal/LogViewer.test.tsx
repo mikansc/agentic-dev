@@ -683,4 +683,29 @@ describe('LogViewer', () => {
 
     expect(screen.queryByText(/Closes #/)).not.toBeInTheDocument();
   });
+
+  it('calls onKeyChange only when the card key changes in the board cache (D12)', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const onKeyChange = vi.fn();
+    const card = makeCard({ id: 'c1', project_id: 'p1', board_id: 'b1', key: 'AD-1', updated_at: '2026-12-01T00:00:00Z' });
+    const client = pipelineClient({});
+    client.setQueryData(queryKeys.board('p1', 'b1'), [card]);
+
+    renderWithProviders(<LogViewer card={card} onClose={() => {}} onKeyChange={onKeyChange} />, client);
+    expect(onKeyChange).not.toHaveBeenCalled();
+
+    // Updating another field without changing `key` does not fire `onKeyChange`.
+    act(() => {
+      client.setQueryData(queryKeys.board('p1', 'b1'), [{ ...card, updated_at: '2026-12-01T00:01:00Z' }]);
+    });
+    expect(onKeyChange).not.toHaveBeenCalled();
+
+    // Moving the card to another board changes `key` and notifies the layout.
+    const moved = { ...card, board_id: 'b2', key: 'SPEC-4', updated_at: '2026-12-01T00:02:00Z' };
+    act(() => {
+      client.setQueryData(queryKeys.board('p1', 'b1'), [moved]);
+    });
+    await waitFor(() => expect(onKeyChange).toHaveBeenCalledWith('SPEC-4', moved));
+  });
 });

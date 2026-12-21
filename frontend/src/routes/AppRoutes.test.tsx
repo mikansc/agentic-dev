@@ -242,13 +242,13 @@ describe('AppRoutes', () => {
   });
 
   it('opens the destination board with the card in the drawer from ?board=&card= (D5)', async () => {
+    const card = makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null });
     vi.spyOn(api, 'listBoards').mockResolvedValue([
       makeBoard(),
       makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false }),
     ]);
-    vi.spyOn(api, 'getBoard').mockResolvedValue([
-      makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null }),
-    ]);
+    vi.spyOn(api, 'getBoard').mockResolvedValue([card]);
+    vi.spyOn(api, 'getCardByKey').mockResolvedValue(card);
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
@@ -263,7 +263,7 @@ describe('AppRoutes', () => {
       steps: [],
     });
 
-    await renderApp('/projects/p1/board?board=SPEC&card=s1');
+    await renderApp('/projects/p1/board?board=SPEC&card=SPEC-1');
 
     expect(await screen.findByRole('dialog', { name: 'SPEC-1 · Escrever spec' })).toBeInTheDocument();
     expect(location()).toBe('/projects/p1/board');

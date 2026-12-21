@@ -386,6 +386,9 @@ export const api = {
   /** Epics and requesters that have finalized cards in the project, plus `has_unrequested` (D4). */
   getArchivedCardFilters: (projectId: string) =>
     data<ArchivedCardFilters>(http.get(`/projects/${projectId}/cards/archived/filters`)),
+  /** Resolves a card of the project by its readable key (e.g. `SPEC-7`), including archived cards (D10, D11). */
+  getCardByKey: (projectId: string, key: string) =>
+    data<TaskCard>(http.get(`/projects/${projectId}/cards/by-key/${encodeURIComponent(key)}`)),
   createProjectCard: (projectId: string, body: CardInput) =>
     data<TaskCard>(http.post(`/projects/${projectId}/cards`, body)),
   createEpicCard: (epicId: string, body: { title: string; description: string }) =>

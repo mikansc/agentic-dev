@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, ArrowRightLeft, Pencil, Play, RotateCcw, Square, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/logStore';
 import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
@@ -50,7 +50,15 @@ export function canRunAgents(card: TaskCard, steps: PipelineStep[]): boolean {
 type View = 'answers' | 'logs' | 'handoff';
 
 /** Card details with persisted logs followed by the live stream for that card. */
-export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose: () => void }) {
+export function LogViewer({
+  card: initial,
+  onClose,
+  onKeyChange,
+}: {
+  card: TaskCard;
+  onClose: () => void;
+  onKeyChange?: (key: string, card: TaskCard) => void;
+}) {
   const queryClient = useQueryClient();
   const [card, setCard] = useState(initial);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +69,17 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
 
   // Live lines from before opening are already part of the persisted history.
   useEffect(() => logStore.clear(key), [key]);
+
+  // Notify the layout when a move changes the card's readable key so `?card=` stays valid (D12).
+  const notifyKeyChange = useEffectEvent(() => {
+    onKeyChange?.(card.key, card);
+  });
+  const prevKeyRef = useRef(initial.key);
+  useEffect(() => {
+    if (prevKeyRef.current === card.key) return;
+    prevKeyRef.current = card.key;
+    notifyKeyChange();
+  }, [card.key]);
 
   // Follow card updates pushed over the WebSocket; close when the card is deleted elsewhere.
   useEffect(() => {
