@@ -53,6 +53,9 @@ class TaskCardCreate(BaseModel):
     board_id: uuid.UUID | None = None
     # Automatic dispatches run agents unless the card opts out; retry and restart always run (D10).
     agentic_execution: bool = True
+    # The repository link the card targets (D7); None = the board's default, else the project's only active
+    # link, else 422 `repository_required`. Ignored for the epic's controller (`type = epic`), which has none.
+    repository_id: uuid.UUID | None = None
     # Optional GitHub issue number (accepts positive int, '#N', or issue URL; blank/null -> None).
     github_issue_number: int | str | None = None
 
@@ -81,6 +84,9 @@ class TaskCardUpdate(BaseModel):
     description: str | None = None
     type: CardType | None = None
     epic_id: uuid.UUID | None = None
+    # Another repository of the project, only while the card waits idle in the Backlog (D7). Changing it on a
+    # card with an issue requires `github_issue_number` in the same request.
+    repository_id: uuid.UUID | None = None
     github_issue_number: int | str | None = None
 
     @field_validator("title")
@@ -97,7 +103,7 @@ class TaskCardUpdate(BaseModel):
     def _not_empty(self) -> "TaskCardUpdate":
         if not self.model_fields_set:
             raise ValueError("at least one field is required")
-        for field in ("title", "description", "type"):
+        for field in ("title", "description", "type", "repository_id"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -124,6 +130,25 @@ class RequestedByRead(BaseModel):
         if isinstance(value, dict):
             return value
         return {"id": value.id, "name": value.name or value.github_login}
+
+
+class CardRepositoryRead(BaseModel):
+    """The repository a card targets, as the board and the detail show it (D20)."""
+
+    id: uuid.UUID
+    # Alias of the link, else owner/repo.
+    label: str
+    # Lower-case owner/repo.
+    slug: str
+    # The link was unlinked from the project after the card was archived: shown, never dispatched.
+    unlinked: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_link(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return value
+        return {"id": value.id, "label": value.label, "slug": value.repo_slug, "unlinked": value.unlinked_at is not None}
 
 
 class TaskCardRead(BaseModel):
@@ -154,6 +179,9 @@ class TaskCardRead(BaseModel):
     resume_step_index: int | None
     # Who triggered the card's last dispatch (AD-137); null on cards never dispatched (D13).
     requested_by: RequestedByRead | None = None
+    # The repository the card targets (D7); null only on the epic's controller card (D8).
+    repository_id: uuid.UUID | None = None
+    repository: CardRepositoryRead | None = None
     # Feature 029: traceability to the epic and the card's pull request.
     requirement_refs: list[str] = []
     decision_keys: list[str] = []

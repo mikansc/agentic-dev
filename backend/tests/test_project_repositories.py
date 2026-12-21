@@ -266,7 +266,7 @@ def test_unlink_blocks_on_active_cards_and_epics(client: TestClient) -> None:
     )
     pid = project["id"]
     link = project["repositories"][0]
-    card = client.post(f"/api/v1/projects/{pid}/cards", json={"title": "Card ativo"}).json()
+    card = client.post(f"/api/v1/projects/{pid}/cards", json={"title": "Card ativo", "repository_id": link["id"]}).json()
     epic = client.post(f"/api/v1/projects/{pid}/epics", json={"title": "Épico ativo"}).json()
     blocked = client.delete(f"/api/v1/projects/{pid}/repositories/{link['id']}")
     assert blocked.status_code == 409, blocked.text
@@ -312,9 +312,9 @@ def test_unlink_is_blocked_only_by_cards_of_that_repository_and_clears_board_def
         assert stored is not None
         stored.default_repository_id = uuid.UUID(web_link["id"])
 
-    card = client.post(f"/api/v1/projects/{pid}/cards", json={"title": "Card da API"})
-    assert card.status_code == 201, card.text
     run_db(target_and_default)
+    card = client.post(f"/api/v1/projects/{pid}/cards", json={"title": "Card da API", "repository_id": api_link["id"]})
+    assert card.status_code == 201, card.text
 
     blocked = client.delete(f"/api/v1/projects/{pid}/repositories/{api_link['id']}")
     assert blocked.status_code == 409 and blocked.json()["code"] == "repository_unlink_blocked"

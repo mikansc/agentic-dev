@@ -84,6 +84,45 @@ async def resolve_active_repository(
     return links[0]
 
 
+def repository_choices(links: list[ProjectRepository]) -> list[dict[str, str]]:
+    """The links named in a `repository_required` error, so the client can offer them (D21)."""
+    return [{"id": str(link.id), "label": link.label, "slug": link.repo_slug} for link in links]
+
+
+def ensure_active_link(link: ProjectRepository) -> ProjectRepository:
+    if link.unlinked_at is not None:
+        raise RepositoryUnlinkedError(
+            f"O repositório '{link.label}' está desvinculado do projeto. Escolha um repositório ativo."
+        )
+    return link
+
+
+async def resolve_card_repository(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    board: KanbanBoard,
+    repository_id: uuid.UUID | None = None,
+) -> ProjectRepository:
+    """The repository a card targets (D7): the one asked for, else the board's default, else the project's
+    only active link. With several active links and no default, the card needs a choice (422
+    `repository_required`, listing them); an unlinked link is refused (`repository_unlinked`).
+
+    REST, MCP (through REST) and the epic's card generation share this rule."""
+    if repository_id is not None:
+        return ensure_active_link(await get_repository(session, project_id, repository_id))
+    if board.default_repository_id is not None:
+        link = await session.get(ProjectRepository, board.default_repository_id)
+        if link is not None and link.project_id == project_id and link.unlinked_at is None:
+            return link
+    links = await active_repositories(session, project_id)
+    if len(links) == 1:
+        return links[0]
+    raise RepositoryRequiredError(
+        "Selecione o repositório do card: o projeto tem mais de um repositório e o quadro não tem um padrão.",
+        repositories=repository_choices(links),
+    )
+
+
 async def to_read(link: ProjectRepository) -> ProjectRepositoryRead:
     return ProjectRepositoryRead.model_validate(link)
 

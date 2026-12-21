@@ -52,8 +52,8 @@ def _project(client: TestClient, *, auto_advance: bool = False) -> dict[str, Any
     return project
 
 
-def _card(client: TestClient, project_id: str, title: str = "Fix login") -> dict[str, Any]:
-    response = client.post(f"/api/v1/projects/{project_id}/cards", json={"title": title})
+def _card(client: TestClient, project_id: str, title: str = "Fix login", **body: Any) -> dict[str, Any]:
+    response = client.post(f"/api/v1/projects/{project_id}/cards", json={"title": title, **body})
     assert response.status_code == 201, response.text
     result: dict[str, Any] = response.json()
     return result
