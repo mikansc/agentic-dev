@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
+import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import { ErrorText, Muted } from '../ui';
 import type { DiscoverAnswer, Idea, PrdStatus } from '../../types/api';
 import { ChatInput } from '../discover/ChatInput';
@@ -39,7 +40,7 @@ const CONFLICT_TEXT: Record<string, string> = {
 
 export function technicalError(error: unknown): string {
   const code = errorCode(error);
-  return (code && CONFLICT_TEXT[code]) || errorMessage(error);
+  return (code && CONFLICT_TEXT[code]) || dispatchErrorMessage(error);
 }
 
 interface Props {

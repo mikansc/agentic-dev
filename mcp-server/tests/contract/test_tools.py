@@ -751,6 +751,41 @@ TEMPLATE_CALLS = [
         },
         response={"project": {}, "repository": {}, "warnings": []},
     ),
+    Call(
+        "create_project_from_template",
+        {"project_id": P, "repo_name": "billing"},
+        "POST",
+        f"/projects/{P}/repositories/from-template",
+        body={"repo_name": "billing", "parameters": {}},
+        response={"repository": {}, "github": {}, "warnings": []},
+    ),
+    Call(
+        "create_project_from_template",
+        {
+            "project_id": P,
+            "template": TEMPLATE_ID,
+            "repo_name": "billing",
+            "owner": "acme",
+            "alias": "billing",
+            "description": "Serviço de cobrança",
+            "gitignore_template": "Python",
+            "license_template": "mit",
+            "parameters": {"port": "8080"},
+        },
+        "POST",
+        f"/projects/{P}/repositories/from-template",
+        body={
+            "template_id": TEMPLATE_ID,
+            "owner": "acme",
+            "repo_name": "billing",
+            "alias": "billing",
+            "description": "Serviço de cobrança",
+            "gitignore_template": "Python",
+            "license_template": "mit",
+            "parameters": {"port": "8080"},
+        },
+        response={"repository": {}, "github": {}, "warnings": []},
+    ),
 ]
 DISCOVER_CALLS = [
     Call("list_ideas", {"project_id": P}, "GET", f"/projects/{P}/ideas", response={"items": [], "next_offset": None}),
@@ -1437,9 +1472,55 @@ async def test_create_project_from_template_schema_defaults_and_descriptions(mcp
     assert set(schema["required"]) == {"repo_name"}
     assert schema["properties"]["template"]["default"] is None
     assert schema["properties"]["owner"]["default"] is None
+    assert schema["properties"]["project_id"]["default"] is None
+    assert schema["properties"]["alias"]["default"] is None
     description = catalog["create_project_from_template"].description or ""
-    for term in ("list_repo_templates", "em branco", "conta pessoal", "runner_setup"):
+    for term in ("list_repo_templates", "em branco", "conta pessoal", "runner_setup", "project_id"):
         assert term in description, term
+
+
+async def test_create_project_from_template_existing_project_returns_allowlist(
+    mcp: Client, mock_api: MockApi
+) -> None:
+    mock_api.respond(
+        f"POST /projects/{P}/repositories/from-template",
+        {
+            "repository": {"id": "r1", "repo_slug": "acme/billing", "alias": "billing"},
+            "github": {"full_name": "acme/billing", "private": True},
+            "warnings": [{"code": "github_app_access_missing", "detail": "Sem acesso"}],
+            "runner_token": "proj_tok_SECRET",
+            "backend_only_field": "internal",
+        },
+    )
+    is_error, text = await call(
+        mcp,
+        "create_project_from_template",
+        {"project_id": P, "repo_name": "billing", "alias": "billing"},
+    )
+    assert not is_error, text
+    result = json.loads(text)
+    assert set(result) == {"repository", "github", "warnings"}
+    assert result["repository"]["alias"] == "billing"
+    assert result["github"]["full_name"] == "acme/billing"
+    assert result["warnings"] == [{"code": "github_app_access_missing", "detail": "Sem acesso"}]
+    assert "proj_tok_SECRET" not in text and "backend_only_field" not in text
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"project_id": "   ", "repo_name": "billing"},
+        {"project_id": P, "project_name": "Outro", "repo_name": "billing"},
+        {"alias": "billing", "repo_name": "billing"},
+    ],
+)
+async def test_create_project_from_template_rejects_invalid_destination_combinations(
+    mcp: Client, mock_api: MockApi, arguments: dict[str, Any]
+) -> None:
+    is_error, text = await call(mcp, "create_project_from_template", arguments)
+    assert is_error
+    assert text.startswith("validacao:")
+    assert mock_api.requests == []
 
 
 async def test_create_project_still_requires_repositories(mcp: Client, mock_api: MockApi) -> None:

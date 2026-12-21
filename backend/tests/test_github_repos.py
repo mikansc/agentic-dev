@@ -2,6 +2,7 @@
 (contracts/github-repos-api.md, research R6 and R7). GitHub is mocked with respx."""
 
 import asyncio
+import logging
 import time
 import uuid
 from collections.abc import Iterator
@@ -19,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import crypto
 from app.core.current_user import CurrentUser
 from app.core.database import db
-from app.models import GitHubAuthorization, Project, ProjectRepository
+from app.models import AuditEvent, AuditEventType, GitHubAuthorization, Project, ProjectRepository
 from app.models.mixins import utcnow
 from app.services import github_auth, repo_access
 from app.services.errors import GitHubAuthorizationRequiredError, RepoAccessDeniedError
@@ -506,3 +507,131 @@ def test_signing_in_again_lets_the_dispatch_go_at_once(client: TestClient, githu
         dispatch(pid)
     authorize()
     dispatch(pid)
+
+
+def _add_repo(pid: str, repo_url: str, *, alias: str | None = None, position: int = 1) -> None:
+    owner, repo = repo_access.parse_repo_url(repo_url)
+
+    async def work(session: AsyncSession) -> None:
+        session.add(
+            ProjectRepository(
+                project_id=uuid.UUID(pid),
+                repo_url=repo_url,
+                repo_slug=f"{owner}/{repo}".lower(),
+                alias=alias,
+                position=position,
+            )
+        )
+        await session.commit()
+
+    run_db(work)
+
+
+def test_multi_repo_access_aggregation(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    pid = _project("https://github.com/acme/demo")
+    _add_repo(pid, "https://github.com/acme/api", alias="Backend", position=1)
+    _add_repo(pid, "https://github.com/acme/web", alias="Frontend", position=2)
+
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    github.get(f"{API}/repos/acme/api").mock(return_value=httpx.Response(404))
+    github.get(f"{API}/repos/acme/web").mock(return_value=httpx.Response(503))
+
+    res = client.get(f"/api/v1/projects/{pid}/repository-access")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["access"] == "denied"
+    assert body["repositories"] == [
+        {"repo_url": "https://github.com/acme/demo", "label": "acme/demo", "access": "granted"},
+        {"repo_url": "https://github.com/acme/api", "label": "Backend", "access": "denied"},
+        {"repo_url": "https://github.com/acme/web", "label": "Frontend", "access": "unknown"},
+    ]
+
+    # When denied is resolved to granted, unknown dominates over granted.
+    repo_access.clear_cache()
+    github.get(f"{API}/repos/acme/api").mock(return_value=httpx.Response(200, json=repo_json("acme/api")))
+    assert access(client, pid) == "unknown"
+
+    # When all are granted, aggregate is granted.
+    repo_access.clear_cache()
+    github.get(f"{API}/repos/acme/web").mock(return_value=httpx.Response(200, json=repo_json("acme/web")))
+    assert access(client, pid) == "granted"
+
+
+def test_dispatch_partial_denial_records_audit_and_logs(
+    client: TestClient, github: respx.MockRouter, caplog: pytest.LogCaptureFixture
+) -> None:
+    authorize()
+    pid = _project("https://github.com/acme/demo")
+    _add_repo(pid, "https://github.com/acme/api", alias="API", position=1)
+    _add_repo(pid, "https://github.com/acme/web", alias="Web", position=2)
+    _add_repo(pid, "https://github.com/acme/down", alias="Down", position=3)
+
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(200, json=DEMO))
+    github.get(f"{API}/repos/acme/api").mock(return_value=httpx.Response(404))
+    github.get(f"{API}/repos/acme/web").mock(return_value=httpx.Response(403))
+    github.get(f"{API}/repos/acme/down").mock(return_value=httpx.Response(503))
+
+    user = get_user()
+    current = CurrentUser(id=user.id, github_login=user.github_login or "", email=user.email, role=user.role)
+
+    async def work(session: AsyncSession) -> None:
+        await repo_access.require_dispatch_access(session, current, uuid.UUID(pid), action="cards.run")
+
+    with caplog.at_level(logging.WARNING, logger="app.services.repo_access"):
+        with pytest.raises(RepoAccessDeniedError) as exc_info:
+            run_db(work)
+
+    err = exc_info.value
+    assert err.status_code == 403
+    assert err.code == "repo_access_denied"
+    assert (
+        str(err)
+        == "Você não tem acesso no GitHub a: API, Web. Peça acesso a esses repositórios para disparar agentes neste projeto"
+    )
+    assert err.extra["repositories"] == [
+        {"repo_url": "https://github.com/acme/api", "label": "API"},
+        {"repo_url": "https://github.com/acme/web", "label": "Web"},
+    ]
+
+    async def fetch_events(session: AsyncSession) -> list[AuditEvent]:
+        return list(
+            await session.scalars(
+                select(AuditEvent).where(AuditEvent.type == AuditEventType.DISPATCH_ACCESS_DENIED)
+            )
+        )
+
+    events = run_db(fetch_events)
+    assert len(events) == 1
+    assert events[0].actor_id == user.id
+    assert events[0].details == {
+        "project_id": pid,
+        "project_name": "Old",
+        "action": "cards.run",
+        "repositories": [
+            {"repo_url": "https://github.com/acme/api", "label": "API"},
+            {"repo_url": "https://github.com/acme/web", "label": "Web"},
+        ],
+    }
+
+    records = [r for r in caplog.records if getattr(r, "event", None) == "dispatch_access_denied"]
+    assert len(records) == 1
+    assert getattr(records[0], "project_id") == pid
+    assert getattr(records[0], "action") == "cards.run"
+    # The formatted line (what a plain handler prints) carries the fields, not only the LogRecord extras.
+    assert records[0].getMessage() == (
+        f"dispatch_access_denied project_id={pid} project_name='Old' actor_id={user.id} action=cards.run "
+        "repositories=https://github.com/acme/api,https://github.com/acme/web"
+    )
+
+
+def test_dispatch_parallel_401_serializes_session_cleanup(client: TestClient, github: respx.MockRouter) -> None:
+    uid = authorize()
+    pid = _project("https://github.com/acme/demo")
+    _add_repo(pid, "https://github.com/acme/api", alias="API", position=1)
+    github.get(f"{API}/repos/acme/demo").mock(return_value=httpx.Response(401))
+    github.get(f"{API}/repos/acme/api").mock(return_value=httpx.Response(401))
+
+    with pytest.raises(GitHubAuthorizationRequiredError):
+        dispatch(pid)
+    assert stored(uid) is None

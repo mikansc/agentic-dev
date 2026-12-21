@@ -651,6 +651,26 @@ export interface ProjectFromTemplateResult {
   warnings: ProvisioningWarning[];
 }
 
+/** Body of POST /projects/{projectId}/repositories/from-template: one template linked to an existing project. */
+export interface ProjectRepositoryFromTemplateCreate {
+  template_id?: string;
+  template_name?: string;
+  /** Omitted = the personal account; otherwise the organization login. */
+  owner?: string;
+  repo_name: string;
+  alias?: string;
+  description?: string;
+  gitignore_template?: string;
+  license_template?: string;
+  parameters?: Record<string, string | boolean>;
+}
+
+export interface ProjectRepositoryFromTemplateResult {
+  repository: ProjectRepository;
+  github: GitHubRepository;
+  warnings: ProvisioningWarning[];
+}
+
 export type TemplateParameterType = 'string' | 'boolean' | 'select';
 
 /** One parameter declared by a repository template (D1). */
@@ -729,6 +749,7 @@ export interface GitHubIssue {
   created_at: string;
   comments: number;
   body: string | null;
+  repository: string;
 }
 
 export interface GitHubIssuePage {

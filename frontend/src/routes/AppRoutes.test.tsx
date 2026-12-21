@@ -150,7 +150,7 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Agentic Dev' }));
     // The project layout and the board fire these on every render; left live they would hit the network
     // from jsdom and make the test depend on how fast that I/O settles.
-    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
     vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
     vi.spyOn(api, 'listProjects').mockResolvedValue(projects);
     vi.spyOn(api, 'getProject').mockImplementation(async (id) => {

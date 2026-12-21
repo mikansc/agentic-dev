@@ -25,7 +25,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, overload
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,7 +68,7 @@ class ProvisionRequest:
     """Everything the caller has already resolved: names, rendered files and the template defaults."""
 
     repo_name: str
-    project_name: str
+    project_name: str | None = None
     owner: str | None = None
     description: str | None = None
     files: Mapping[str, str] = field(default_factory=dict)
@@ -93,10 +93,13 @@ class ProvisionWarning:
 
 
 @dataclass(frozen=True)
-class ProvisionResult:
-    project: Project
+class ProvisionResult[T]:
+    registered: T
     repository: GitHubRepo
     warnings: list[ProvisionWarning] = field(default_factory=list)
+
+
+type RegisterStep[T] = Callable[[AsyncSession, GitHubRepo], Awaitable[T]]
 
 
 async def _token_call[T](
@@ -121,7 +124,7 @@ async def _is_personal_owner(session: AsyncSession, user: CurrentUser, owner: st
     return login is not None and owner.casefold() == login.casefold()
 
 
-def _validated_request(request: ProvisionRequest) -> ProvisionRequest:
+def _validated_request(request: ProvisionRequest, *, require_project_name: bool = True) -> ProvisionRequest:
     """Validates and normalizes what the project schema requires before touching GitHub (D11).
 
     The public schema already validates an API request, but the service is also called directly; doing it
@@ -135,13 +138,17 @@ def _validated_request(request: ProvisionRequest) -> ProvisionRequest:
     except ValueError as exc:
         errors.append({"loc": ["repo_name"], "msg": str(exc)})
         repo_name = request.repo_name
-    try:
-        project_name = normalize_name(request.project_name)
-        if len(project_name) > MAX_PROJECT_NAME:
-            raise ValueError(f"project_name must have at most {MAX_PROJECT_NAME} characters")
-    except ValueError as exc:
-        errors.append({"loc": ["project_name"], "msg": str(exc)})
-        project_name = request.project_name
+    project_name = request.project_name
+    if require_project_name or request.project_name is not None:
+        try:
+            if request.project_name is None:
+                raise ValueError("project_name is required")
+            project_name = normalize_name(request.project_name)
+            if len(project_name) > MAX_PROJECT_NAME:
+                raise ValueError(f"project_name must have at most {MAX_PROJECT_NAME} characters")
+        except ValueError as exc:
+            errors.append({"loc": ["project_name"], "msg": str(exc)})
+            project_name = request.project_name
     try:
         owner = validate_owner(request.owner)
     except ValueError as exc:
@@ -201,7 +208,7 @@ def _note_leftover(
         error.extra["repository_leftover"] = warning.as_dict()
         return None
     return ProvisioningFailedError(
-        f"O projeto não pôde ser registrado e o repositório não pôde ser removido automaticamente. "
+        f"O registro não pôde ser concluído e o repositório não pôde ser removido automaticamente. "
         f"{warning.detail}",
         repository_leftover=warning.as_dict(),
     )
@@ -320,11 +327,57 @@ async def _discard_lost_creation(
     return warning
 
 
+async def _register_new_project(
+    session: AsyncSession, repository: GitHubRepo, request: ProvisionRequest
+) -> Project:
+    assert request.project_name is not None
+    defaults = request.project_defaults
+    return await projects.create_project(
+        session,
+        ProjectCreate(
+            name=request.project_name,
+            description=request.description,
+            repositories=[
+                ProjectRepositoryCreate(
+                    repo_url=repository.html_url,
+                    default_branch=repository.default_branch,
+                )
+            ],
+        ),
+        worktree_setup_command=defaults.worktree_setup_command,
+        adr_dir=defaults.adr_dir,
+    )
+
+
+@overload
 async def provision_repository(
-    session: AsyncSession, user: CurrentUser, request: ProvisionRequest
-) -> ProvisionResult:
-    """Creates the repository, applies the template in one commit and registers the project."""
-    request = _validated_request(request)
+    session: AsyncSession,
+    user: CurrentUser,
+    request: ProvisionRequest,
+    *,
+    register: None = None,
+) -> ProvisionResult[Project]: ...
+
+
+@overload
+async def provision_repository[T](
+    session: AsyncSession,
+    user: CurrentUser,
+    request: ProvisionRequest,
+    *,
+    register: RegisterStep[T],
+) -> ProvisionResult[T]: ...
+
+
+async def provision_repository[T](
+    session: AsyncSession,
+    user: CurrentUser,
+    request: ProvisionRequest,
+    *,
+    register: RegisterStep[T] | None = None,
+) -> ProvisionResult[Any]:
+    """Creates the repository, applies the template in one commit and registers the target."""
+    request = _validated_request(request, require_project_name=register is None)
     client = get_github_client()
     defaults = request.project_defaults
     personal = await _is_personal_owner(session, user, request.owner)
@@ -439,24 +492,13 @@ async def provision_repository(
                     )
                 )
 
-        project = await projects.create_project(
-            session,
-            ProjectCreate(
-                name=request.project_name,
-                description=request.description,
-                repositories=[
-                    ProjectRepositoryCreate(
-                        repo_url=repository.html_url,
-                        default_branch=branch,
-                    )
-                ],
-            ),
-            worktree_setup_command=defaults.worktree_setup_command,
-            adr_dir=defaults.adr_dir,
-        )
+        if register is not None:
+            registered: Any = await register(session, repository)
+        else:
+            registered = await _register_new_project(session, repository, request)
     except Exception as original:
-        # Only failures before the project is committed reach here; check_access is outside this boundary
-        # so a project that was saved never loses its repository (D12, D16). The rollback undoes the session
+        # Only failures before the target is committed reach here; check_access is outside this boundary
+        # so a saved target never loses its repository (D12, D16). The rollback undoes the session
         # before compensating the remote repository, and never hides the original failure (#338, N2, R3).
         if repository is not None:
             leftover = await _rollback_provisioning(session, user, client, repository, personal=personal)
@@ -479,4 +521,4 @@ async def provision_repository(
             )
         )
 
-    return ProvisionResult(project=project, repository=repository, warnings=warnings)
+    return ProvisionResult(registered=registered, repository=repository, warnings=warnings)

@@ -4,16 +4,20 @@ Creating a project (or pointing one at another repository) requires access and f
 project only asks, never fails, and remembers the answer for a few minutes per user and repository.
 """
 
+import asyncio
+import logging
 import time
 import uuid
+from collections.abc import Sequence
 from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.models import GitHubAuthorization, Project
+from app.models import AuditEventType, Project, ProjectRepository
+from app.schemas.github import RepositoryAccess, RepositoryAccessItem
 from app.schemas.project import GITHUB_URL_RE
-from app.services import github_auth
+from app.services import audit, github_auth
 from app.services.errors import (
     GitHubAuthorizationRequiredError,
     GitHubUnavailableError,
@@ -21,6 +25,8 @@ from app.services.errors import (
     RepoAccessDeniedError,
 )
 from app.services.github_client import GitHubRepo, get_github_client
+
+logger = logging.getLogger(__name__)
 
 Access = Literal["granted", "denied", "unknown"]
 CACHE_SECONDS = 300
@@ -93,16 +99,26 @@ async def check_access(session: AsyncSession, user: CurrentUser, repo_url: str) 
         return "unknown"
 
 
-DISPATCH_DENIED = (
-    "Você não tem acesso a este repositório no GitHub. Peça acesso ao repositório para disparar agentes neste projeto"
-)
+async def check_project_access(
+    session: AsyncSession, user: CurrentUser, repositories: Sequence[ProjectRepository]
+) -> RepositoryAccess:
+    """Checks all active repositories in parallel and returns the aggregate access and per-repo statuses."""
+    accesses = list(await asyncio.gather(*(check_access(session, user, link.repo_url) for link in repositories)))
+    items = [
+        RepositoryAccessItem(repo_url=link.repo_url, label=link.label, access=access)
+        for link, access in zip(repositories, accesses, strict=True)
+    ]
+    aggregate: Access = "denied" if "denied" in accesses else "unknown" if "unknown" in accesses else "granted"
+    return RepositoryAccess(access=aggregate, repositories=items)
+
+
 DISPATCH_SIGN_IN = "Sua autorização do GitHub não está mais válida. Entre com o GitHub de novo para disparar agentes"
 
 
 async def _dispatch_access(session: AsyncSession, user: CurrentUser, repo_url: str) -> Access:
     """What GitHub says of the user and the repository at a dispatch; refuses a user without a GitHub
     authorization, even when an earlier `granted` is still cached (a 401 elsewhere may have dropped it)."""
-    if await session.get(GitHubAuthorization, user.id) is None:
+    if not await github_auth.has_authorization(session, user.id):
         raise GitHubAuthorizationRequiredError(DISPATCH_SIGN_IN)
     try:
         return await _resolve_access(session, user, repo_url)
@@ -110,10 +126,12 @@ async def _dispatch_access(session: AsyncSession, user: CurrentUser, repo_url: s
         raise GitHubAuthorizationRequiredError(DISPATCH_SIGN_IN) from None
 
 
-async def require_dispatch_access(session: AsyncSession, user: CurrentUser, project_id: uuid.UUID) -> None:
-    """Refuses a dispatch by a user who cannot see the project's repository on GitHub (D2): `denied`, or no
-    GitHub authorization stored (revoked App, or a 401 that dropped it). Only a GitHub outage (`unknown`)
-    lets the job go.
+async def require_dispatch_access(
+    session: AsyncSession, user: CurrentUser, project_id: uuid.UUID, *, action: str = "dispatch"
+) -> None:
+    """Refuses a dispatch by a user who cannot see all active repositories of the project on GitHub (D6):
+    `denied`, or no GitHub authorization stored (revoked App, or a 401 that dropped it). Only a GitHub
+    outage (`unknown`) lets the job go.
 
     Called by every route a person dispatches from (the MCP tools call the same routes). The steps that follow
     on their own (auto-advance, queue drain, epic jobs after an approval) keep `requested_by_id` and are not
@@ -124,14 +142,51 @@ async def require_dispatch_access(session: AsyncSession, user: CurrentUser, proj
     from app.services import project_repositories as repository_service
 
     repositories = await repository_service.active_repositories(session, project_id)
-    denied: list[dict[str, str]] = []
-    for repository in repositories:
-        if await _dispatch_access(session, user, repository.repo_url) == "denied":
-            denied.append({"repo_url": repository.repo_url, "label": repository.label})
+    results = await asyncio.gather(
+        *(_dispatch_access(session, user, repo.repo_url) for repo in repositories),
+        return_exceptions=True,
+    )
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    accesses = [result for result in results if not isinstance(result, BaseException)]
+    denied = [
+        {"repo_url": repo.repo_url, "label": repo.label}
+        for repo, access in zip(repositories, accesses, strict=True)
+        if access == "denied"
+    ]
     if denied:
         labels = ", ".join(item["label"] for item in denied)
+        details = {
+            "project_id": str(project_id),
+            "project_name": project.name,
+            "action": action,
+            "repositories": denied,
+        }
+        audit.record(
+            session,
+            AuditEventType.DISPATCH_ACCESS_DENIED,
+            actor_id=user.id,
+            details=details,
+        )
+        await session.commit()
+        # Stable name first, then key=value fields, so the formatted line carries the project, actor, action
+        # and denied repositories (the backend has no formatter that prints `extra`).
+        logger.warning(
+            "dispatch_access_denied project_id=%s project_name=%r actor_id=%s action=%s repositories=%s",
+            project_id,
+            project.name,
+            user.id,
+            action,
+            ",".join(item["repo_url"] for item in denied),
+            extra={
+                "event": "dispatch_access_denied",
+                "actor_id": str(user.id),
+                **details,
+            },
+        )
         raise RepoAccessDeniedError(
-            f"Você não tem acesso ao repositório '{labels}' no GitHub. Peça acesso ao repositório para disparar agentes neste projeto",
+            f"Você não tem acesso no GitHub a: {labels}. Peça acesso a esses repositórios para disparar agentes neste projeto",
             repositories=denied,
         )
 

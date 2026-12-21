@@ -17,7 +17,12 @@ from app.schemas.project import (
     ProjectRepositoryUpdate,
     ProjectUpdate,
 )
-from app.schemas.repo_template import ProjectFromTemplateCreate, ProjectFromTemplateRead
+from app.schemas.repo_template import (
+    ProjectFromTemplateCreate,
+    ProjectFromTemplateRead,
+    ProjectRepositoryFromTemplateCreate,
+    ProjectRepositoryFromTemplateRead,
+)
 from app.schemas.slot_queue import SlotQueueRead
 from app.schemas.pipeline import PipelineRead, PipelineUpdate
 from app.schemas.ws_messages import AgentsChanged, ProjectUpdatedEvent
@@ -129,6 +134,23 @@ async def add_project_repository(
     return await repository_service.to_read(link)
 
 
+@router.post(
+    "/{project_id}/repositories/from-template",
+    response_model=ProjectRepositoryFromTemplateRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_project_repository_from_template(
+    project_id: uuid.UUID,
+    data: ProjectRepositoryFromTemplateCreate,
+    user: CurrentUserDep,
+    session: SessionDep,
+) -> ProjectRepositoryFromTemplateRead:
+    """Creates a GitHub repository from a template and links it to an existing project (RF-03, D16)."""
+    result = await project_templates.instantiate_project_repository(session, user, project_id, data)
+    await manager.broadcast(project_id, ProjectUpdatedEvent(project_id=project_id))
+    return result
+
+
 @router.patch("/{project_id}/repositories/{repository_id}", response_model=ProjectRepositoryRead)
 async def update_project_repository(
     project_id: uuid.UUID,
@@ -185,18 +207,7 @@ async def get_repository_access(project_id: uuid.UUID, user: CurrentUserDep, ses
     """Whether the user can see each project repository on GitHub, plus the aggregate; never fails because of GitHub (FR-029, D6)."""
     await service.get_project(session, project_id)
     links = await repository_service.active_repositories(session, project_id)
-    items: list[RepositoryAccessItem] = []
-    for link in links:
-        items.append(
-            RepositoryAccessItem(
-                repo_url=link.repo_url,
-                label=link.label,
-                access=await repo_access.check_access(session, user, link.repo_url),
-            )
-        )
-    accesses = [item.access for item in items]
-    aggregate = "denied" if "denied" in accesses else "unknown" if "unknown" in accesses else "granted"
-    return RepositoryAccess(access=aggregate, repositories=items)
+    return await repo_access.check_project_access(session, user, links)
 
 
 @router.get("/{project_id}/github/issues", response_model=GitHubIssueList)
@@ -204,6 +215,7 @@ async def list_github_issues(
     project_id: uuid.UUID,
     user: CurrentUserDep,
     session: SessionDep,
+    repository_id: uuid.UUID | None = None,
     page: Annotated[int, Query(ge=1, le=github_issues.MAX_PAGE)] = 1,
     q: Annotated[str, Query(max_length=github_issues.MAX_TERM_LENGTH)] = "",
     labels: Annotated[
@@ -212,15 +224,20 @@ async def list_github_issues(
     ] = [],
     order: SearchOrder = "desc",
 ) -> GitHubIssueList:
-    """Open issues of the project's repository, read with the user's own GitHub access (D1, D2)."""
+    """Open issues of the chosen (or sole active) repository, read with the user's own GitHub access (D1, D2, D17)."""
     await service.get_project(session, project_id)
-    link = await repository_service.first_active(session, project_id)
+    link = await repository_service.resolve_active_repository(session, project_id, repository_id)
     return await github_issues.list_issues(session, user, link.repo_url, page, q, labels, order)
 
 
 @router.get("/{project_id}/github/labels", response_model=GitHubLabelList)
-async def list_github_labels(project_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> GitHubLabelList:
-    """Labels of the project's repository, the options of the issues filter (D1)."""
+async def list_github_labels(
+    project_id: uuid.UUID,
+    user: CurrentUserDep,
+    session: SessionDep,
+    repository_id: uuid.UUID | None = None,
+) -> GitHubLabelList:
+    """Labels of the chosen (or sole active) repository, the options of the issues filter (D1, D17)."""
     await service.get_project(session, project_id)
-    link = await repository_service.first_active(session, project_id)
+    link = await repository_service.resolve_active_repository(session, project_id, repository_id)
     return await github_issues.list_labels(session, user, link.repo_url)

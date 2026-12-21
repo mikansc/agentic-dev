@@ -16,6 +16,7 @@ from app.services.errors import (
     DuplicateRepositoryError,
     LastRepositoryError,
     NotFoundError,
+    RepositoryRequiredError,
     RepositoryUnlinkBlockedError,
     RepositoryUnlinkedError,
     ValidationFailed,
@@ -64,6 +65,25 @@ async def get_repository(
     return link
 
 
+async def resolve_active_repository(
+    session: AsyncSession, project_id: uuid.UUID, repository_id: uuid.UUID | None = None
+) -> ProjectRepository:
+    """Resolves a single active repository link, requiring `repository_id` when the project has more than one."""
+    if repository_id is not None:
+        link = await get_repository(session, project_id, repository_id)
+        if link.unlinked_at is not None:
+            raise RepositoryUnlinkedError(
+                f"O vínculo '{link.label}' está desvinculado e somente leitura. Inclua o repositório novamente para consultá-lo."
+            )
+        return link
+    links = await active_repositories(session, project_id)
+    if not links:
+        raise NotFoundError("Project has no active repository")
+    if len(links) > 1:
+        raise RepositoryRequiredError("Selecione um repositório para consultar issues e labels.")
+    return links[0]
+
+
 async def to_read(link: ProjectRepository) -> ProjectRepositoryRead:
     return ProjectRepositoryRead.model_validate(link)
 
@@ -103,6 +123,35 @@ async def _check_alias(
         stmt = stmt.where(ProjectRepository.id != exclude_id)
     if await session.scalar(stmt) is not None:
         raise DuplicateAliasError(f"Já existe um vínculo ativo com o rótulo '{alias}'. Escolha outro rótulo.")
+
+
+async def ensure_alias_available(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    alias: str | None,
+) -> None:
+    """Rejects a duplicate active alias before provisioning a new repository (D11)."""
+    await _check_alias(session, project_id, normalize_alias(alias))
+
+
+async def ensure_repository_not_active(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    repo_slug: str,
+    repo_url: str,
+) -> None:
+    """Rejects an already-active repository link before calling GitHub (D11)."""
+    existing_id = await session.scalar(
+        select(ProjectRepository.id).where(
+            ProjectRepository.project_id == project_id,
+            func.lower(ProjectRepository.repo_slug) == repo_slug.lower(),
+            ProjectRepository.unlinked_at.is_(None),
+        )
+    )
+    if existing_id is not None:
+        raise DuplicateRepositoryError(
+            f"O repositório '{repo_url}' já está vinculado ao projeto. Edite o vínculo existente."
+        )
 
 
 def _raise_integrity_conflict(

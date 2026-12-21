@@ -150,7 +150,7 @@ def test_offline_provisioning_commits_the_template_and_creates_the_project(
     assert _created_repos[full_name.lower()]["private"] is True
     assert commit_paths(full_name) == sorted(FILES)
     assert result.warnings == []
-    link = repository_of(result.project.id)
+    link = repository_of(result.registered.id)
     assert link.default_branch == "main"
     assert link.worktree_setup_command == "npm ci"
     assert link.adr_dir == "docs/adr"
@@ -221,3 +221,132 @@ def test_failed_project_registration_deletes_the_offline_repository(
     assert _created_repos == {}
     assert _repo_git == {}
     assert project_count() == 0
+
+
+def _seed_existing_project_id() -> Any:
+    from app.schemas.project import ProjectCreate, ProjectRepositoryCreate
+    from app.services import projects
+
+    async def create(session: AsyncSession) -> Any:
+        project = await projects.create_project(
+            session,
+            ProjectCreate(
+                name="Existing",
+                repositories=[ProjectRepositoryCreate(repo_url="https://github.com/acme/core")],
+            ),
+        )
+        return project.id
+
+    return run_db(create)
+
+
+def test_offline_existing_project_link_personal_and_org(
+    client: TestClient, mock_github_enabled: None
+) -> None:
+    from app.models import ProjectRepository
+    from app.schemas.project import ProjectRepositoryCreate
+    from app.services import project_repositories, projects
+
+    pid = _seed_existing_project_id()
+    store_pat()
+    authorize_app()
+
+    def register_for(alias: str):
+        async def _reg(session: AsyncSession, repository: Any) -> ProjectRepository:
+            project = await projects.get_project(session, pid)
+            return await project_repositories.add_repository(
+                session,
+                project,
+                ProjectRepositoryCreate(
+                    repo_url=repository.html_url,
+                    alias=alias,
+                    default_branch=repository.default_branch,
+                ),
+            )
+
+        return _reg
+
+    user = current_user()
+
+    async def link_personal(session: AsyncSession) -> ProvisionResult[ProjectRepository]:
+        return await repo_provisioning.provision_repository(
+            session,
+            user,
+            ProvisionRequest(repo_name="billing", project_name=None, owner=None, files=FILES),
+            register=register_for("billing"),
+        )
+
+    from app.services.mock_github import DEFAULT_MOCK_ORGANIZATION
+
+    async def link_org(session: AsyncSession) -> ProvisionResult[ProjectRepository]:
+        return await repo_provisioning.provision_repository(
+            session,
+            user,
+            ProvisionRequest(repo_name="portal", project_name=None, owner=DEFAULT_MOCK_ORGANIZATION, files=FILES),
+            register=register_for("portal"),
+        )
+
+    r1 = run_db(link_personal)
+    r2 = run_db(link_org)
+    assert r1.registered.alias == "billing"
+    assert r2.registered.alias == "portal"
+    assert r2.repository.full_name == f"{DEFAULT_MOCK_ORGANIZATION}/portal"
+    assert project_count() == 1
+    links = client.get(f"/api/v1/projects/{pid}/repositories").json()
+    assert [l["alias"] for l in links] == [None, "billing", "portal"]
+
+
+def test_offline_failed_link_registration_deletes_repository_and_allows_retry(
+    client: TestClient, mock_github_enabled: None
+) -> None:
+    from app.models import ProjectRepository
+    from app.schemas.project import ProjectRepositoryCreate
+    from app.services import project_repositories, projects
+
+    pid = _seed_existing_project_id()
+    store_pat()
+    authorize_app()
+
+    async def failing_register(session: AsyncSession, repository: Any) -> ProjectRepository:
+        raise RuntimeError("link insert failed")
+
+    user = current_user()
+
+    async def attempt_fail(session: AsyncSession) -> ProvisionResult[ProjectRepository]:
+        return await repo_provisioning.provision_repository(
+            session,
+            user,
+            ProvisionRequest(repo_name="billing", project_name=None, owner=None, files=FILES),
+            register=failing_register,
+        )
+
+    with pytest.raises(RuntimeError, match="link insert failed"):
+        run_db(attempt_fail)
+
+    assert _created_repos == {}
+    assert _repo_git == {}
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 1
+
+    async def valid_register(session: AsyncSession, repository: Any) -> ProjectRepository:
+        project = await projects.get_project(session, pid)
+        return await project_repositories.add_repository(
+            session,
+            project,
+            ProjectRepositoryCreate(
+                repo_url=repository.html_url,
+                alias="billing",
+                default_branch=repository.default_branch,
+            ),
+        )
+
+    async def attempt_retry(session: AsyncSession) -> ProvisionResult[ProjectRepository]:
+        return await repo_provisioning.provision_repository(
+            session,
+            user,
+            ProvisionRequest(repo_name="billing", project_name=None, owner=None, files=FILES),
+            register=valid_register,
+        )
+
+    retried = run_db(attempt_retry)
+    assert retried.registered.alias == "billing"
+    assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 2

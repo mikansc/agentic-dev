@@ -4,6 +4,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { makeProject, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { GitHubIssue, GitHubIssuePage, GitHubLabelList } from '../../types/api';
 import { IssuesSourceScreen, SEARCH_DEBOUNCE_MS } from './IssuesSourceScreen';
@@ -25,6 +26,7 @@ function issue(overrides: Partial<GitHubIssue> = {}): GitHubIssue {
     created_at: '2026-10-28T12:00:00Z',
     comments: 3,
     body: 'Corpo da issue',
+    repository: 'acme/demo',
     ...overrides,
   };
 }
@@ -61,6 +63,7 @@ const retry = () => screen.findByRole('button', { name: 'Tentar de novo' });
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
   vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: ['bug', 'melhoria', 'ui'], truncated: false });
 });
 
@@ -69,7 +72,7 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     const item = within(await screen.findByRole('listitem'));
-    expect(list).toHaveBeenCalledWith('p1', 1, NO_FILTERS, expect.any(AbortSignal));
+    expect(list).toHaveBeenCalledWith('p1', 1, NO_FILTERS, 'repo-1', expect.any(AbortSignal));
     expect(item.getByText('Exportar PDF')).toBeInTheDocument();
     expect(item.getByText('bug')).toBeInTheDocument();
     expect(item.getByText('ui')).toBeInTheDocument();
@@ -91,9 +94,9 @@ describe('IssuesSourceScreen', () => {
     let resolve: (value: GitHubIssuePage) => void = () => {};
     const list = vi.spyOn(api, 'listGitHubIssues').mockReturnValue(new Promise((r) => (resolve = r)));
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
-    expect(screen.getByText('Carregando issues…')).toBeInTheDocument();
+    expect(await screen.findByText('Carregando issues…')).toBeInTheDocument();
     await waitFor(() => expect(list).toHaveBeenCalled());
-    expect(screen.getByText('Carregando issues…')).toBeInTheDocument();
+    expect(await screen.findByText('Carregando issues…')).toBeInTheDocument();
     resolve(page({ items: [] }));
     expect(await screen.findByTestId('issues-empty')).toHaveTextContent(/nenhuma issue aberta/i);
     expect(screen.queryByText('Carregando issues…')).not.toBeInTheDocument();
@@ -108,7 +111,7 @@ describe('IssuesSourceScreen', () => {
     expect(await screen.findByText('Primeira')).toBeInTheDocument();
     await user.click(more());
     expect(await screen.findByText('Segunda')).toBeInTheDocument();
-    expect(list).toHaveBeenLastCalledWith('p1', 2, NO_FILTERS, expect.any(AbortSignal));
+    expect(list).toHaveBeenLastCalledWith('p1', 2, NO_FILTERS, 'repo-1', expect.any(AbortSignal));
     expect(screen.getByText('Primeira')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Carregar mais' })).not.toBeInTheDocument();
   });
@@ -171,7 +174,7 @@ describe('IssuesSourceScreen', () => {
     expect(button).toHaveTextContent('Importar');
     await user.click(button);
     expect(onImport).toHaveBeenCalledTimes(1);
-    expect(onImport).toHaveBeenCalledWith('Exportar PDF\nhttps://github.com/acme/demo/issues/7\n\nCorpo da issue');
+    expect(onImport).toHaveBeenCalledWith('Exportar PDF\nacme/demo#7\nhttps://github.com/acme/demo/issues/7\n\nCorpo da issue');
     expect(list).toHaveBeenCalledTimes(1);
   });
 
@@ -202,7 +205,7 @@ describe('IssuesSourceScreen', () => {
     expect(await screen.findByText('Exportar CSV')).toBeInTheDocument();
     expect(screen.queryByText('Exportar PDF')).not.toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
-    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'exportar' }, expect.any(AbortSignal));
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'exportar' }, 'repo-1', expect.any(AbortSignal));
   });
 
   it('does not search again for spaces alone', async () => {
@@ -217,7 +220,10 @@ describe('IssuesSourceScreen', () => {
   it('limits the term to what the API accepts', async () => {
     vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
-    expect(searchBox()).toHaveAttribute('maxlength', '128');
+    expect(await screen.findByRole('searchbox', { name: 'Buscar por palavras do título' })).toHaveAttribute(
+      'maxlength',
+      '128',
+    );
     await screen.findByText('Exportar PDF');
   });
 
@@ -227,7 +233,7 @@ describe('IssuesSourceScreen', () => {
     await screen.findByText('Exportar PDF');
     await user.selectOptions(orderSelect(), 'Mais antigas primeiro');
     await waitFor(() =>
-      expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, order: 'asc' }, expect.any(AbortSignal)),
+      expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, order: 'asc' }, 'repo-1', expect.any(AbortSignal)),
     );
   });
 
@@ -246,12 +252,12 @@ describe('IssuesSourceScreen', () => {
     expect(await screen.findByText('Invertida')).toBeInTheDocument();
     expect(screen.queryByText('Primeira')).not.toBeInTheDocument();
     expect(screen.queryByText('Segunda')).not.toBeInTheDocument();
-    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, order: 'asc' }, expect.any(AbortSignal));
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, order: 'asc' }, 'repo-1', expect.any(AbortSignal));
     await user.type(searchBox(), 'pdf');
     await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(await screen.findByText('Buscada')).toBeInTheDocument();
     expect(screen.queryByText('Invertida')).not.toBeInTheDocument();
-    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf', order: 'asc' }, expect.any(AbortSignal));
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf', order: 'asc' }, 'repo-1', expect.any(AbortSignal));
   });
 
   it('says that the filters found nothing, not that the repository has no issues', async () => {
@@ -299,7 +305,7 @@ describe('IssuesSourceScreen', () => {
     await user.click(trigger);
     const group = within(await screen.findByRole('group', { name: 'Labels' }));
     expect(group.getAllByRole('checkbox').map((box) => box.parentElement?.textContent)).toEqual(['bug', 'melhoria', 'ui']);
-    expect(labels).toHaveBeenCalledWith('p1', expect.any(AbortSignal));
+    expect(labels).toHaveBeenCalledWith('p1', 'repo-1', expect.any(AbortSignal));
   });
 
   it('makes a single call for labels ticked in sequence', async () => {
@@ -314,6 +320,7 @@ describe('IssuesSourceScreen', () => {
       'p1',
       1,
       { ...NO_FILTERS, labels: ['bug', 'melhoria'] },
+      'repo-1',
       expect.any(AbortSignal),
     );
     expect(await labelsTrigger()).toHaveTextContent('2 labels selecionadas');
@@ -327,7 +334,13 @@ describe('IssuesSourceScreen', () => {
     await user.click(await labelBox('bug'));
     await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf', labels: ['bug'] }, expect.any(AbortSignal));
+    expect(list).toHaveBeenLastCalledWith(
+      'p1',
+      1,
+      { ...NO_FILTERS, q: 'pdf', labels: ['bug'] },
+      'repo-1',
+      expect.any(AbortSignal),
+    );
   });
 
   it('removes a label when it is unticked', async () => {
@@ -358,7 +371,7 @@ describe('IssuesSourceScreen', () => {
     await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(await screen.findByText('Filtrada')).toBeInTheDocument();
     expect(screen.queryByText('Primeira')).not.toBeInTheDocument();
-    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, labels: ['bug'] }, expect.any(AbortSignal));
+    expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, labels: ['bug'] }, 'repo-1', expect.any(AbortSignal));
   });
 
   it('holds the other labels once the limit is reached', async () => {
@@ -397,7 +410,7 @@ describe('IssuesSourceScreen', () => {
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
     await waitFor(() => expect(api.listGitHubLabels).toHaveBeenCalled());
-    expect(screen.getByText('Carregando issues…')).toBeInTheDocument();
+    expect(await screen.findByText('Carregando issues…')).toBeInTheDocument();
     expect(list).not.toHaveBeenCalled();
     resolve({ items: [], truncated: false });
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
@@ -405,7 +418,7 @@ describe('IssuesSourceScreen', () => {
 
   it('does not show cached issues while the labels fail', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(queryKeys.githubIssues('p1', NO_FILTERS), { pages: [page()], pageParams: [1] });
+    client.setQueryData(queryKeys.githubIssues('p1', 'repo-1', NO_FILTERS), { pages: [page()], pageParams: [1] });
     vi.mocked(api.listGitHubLabels).mockRejectedValue(apiError(403, 'github_issues_permission_missing'));
     vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
     renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />, { client });
@@ -473,7 +486,7 @@ describe('IssuesSourceScreen', () => {
     await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await user.click(await retry());
     await waitFor(() =>
-      expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf' }, expect.any(AbortSignal)),
+      expect(list).toHaveBeenLastCalledWith('p1', 1, { ...NO_FILTERS, q: 'pdf' }, 'repo-1', expect.any(AbortSignal)),
     );
     expect(searchBox()).toHaveValue('pdf');
   });
@@ -502,6 +515,7 @@ describe('IssuesSourceScreen', () => {
       'p1',
       1,
       { q: 'pdf', labels: ['bug'], order: 'asc' },
+      'repo-1',
       expect.any(AbortSignal),
     );
     expect(searchBox()).toHaveValue('pdf');
@@ -514,7 +528,7 @@ describe('IssuesSourceScreen', () => {
     await user.click(await labelBox('bug'));
     await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     vi.mocked(api.listGitHubLabels).mockRejectedValue(apiError(503, 'github_unavailable'));
-    await client.refetchQueries({ queryKey: queryKeys.githubLabels('p1') });
+    await client.refetchQueries({ queryKey: queryKeys.githubLabels('p1', 'repo-1') });
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(await labelBox('bug')).toBeChecked();
   });
@@ -545,6 +559,50 @@ describe('IssuesSourceScreen', () => {
     expect(await screen.findByText('Segunda')).toBeInTheDocument();
     expect(screen.getByText('Exportar PDF')).toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(3);
-    expect(list).toHaveBeenLastCalledWith('p1', 2, NO_FILTERS, expect.any(AbortSignal));
+    expect(list).toHaveBeenLastCalledWith('p1', 2, NO_FILTERS, 'repo-1', expect.any(AbortSignal));
+  });
+
+  it('requires selecting a repository before loading labels and issues in multi-repo projects, and resets filters on switch', async () => {
+    const repoA = makeProjectRepository({ id: 'repo-a', repo_slug: 'acme/api', label: 'API', position: 0 });
+    const repoB = makeProjectRepository({ id: 'repo-b', repo_slug: 'acme/web', label: 'Web', position: 1 });
+    const unlinked = makeProjectRepository({
+      id: 'repo-old',
+      repo_slug: 'acme/old',
+      label: 'Old',
+      unlinked_at: '2026-10-26T00:00:00Z',
+      position: 2,
+    });
+    vi.spyOn(api, 'getProject').mockResolvedValue(makeProject({ repositories: [repoA, repoB, unlinked] }));
+    const labelsSpy = vi.mocked(api.listGitHubLabels).mockResolvedValue({ items: ['bug'], truncated: false });
+    const issuesSpy = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue(page());
+
+    renderWithProviders(<IssuesSourceScreen projectId="p1" onImport={vi.fn()} />);
+    const repoSelect = await screen.findByRole('combobox', { name: 'Repositório' });
+    expect(repoSelect).toHaveValue('');
+    expect(screen.queryByRole('option', { name: 'Old' })).not.toBeInTheDocument();
+    expect(labelsSpy).not.toHaveBeenCalled();
+    expect(issuesSpy).not.toHaveBeenCalled();
+
+    await user.selectOptions(repoSelect, 'repo-a');
+    expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
+    expect(labelsSpy).toHaveBeenCalledWith('p1', 'repo-a', expect.any(AbortSignal));
+    expect(issuesSpy).toHaveBeenCalledWith('p1', 1, NO_FILTERS, 'repo-a', expect.any(AbortSignal));
+
+    // Apply filters (including pending debounce) and switch repository immediately.
+    await user.selectOptions(orderSelect(), 'asc');
+    await user.click(await labelBox('bug'));
+    await user.type(searchBox(), 'urgente');
+    await user.selectOptions(repoSelect, 'repo-b');
+
+    await waitFor(() =>
+      expect(issuesSpy).toHaveBeenLastCalledWith('p1', 1, NO_FILTERS, 'repo-b', expect.any(AbortSignal)),
+    );
+    expect(searchBox()).toHaveValue('');
+    expect(orderSelect()).toHaveValue('desc');
+    expect(await labelsTrigger()).toHaveTextContent('Nenhuma label selecionada');
+
+    // Advancing the old debounce timer must not leak the previous repository's search term.
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    expect(issuesSpy).toHaveBeenLastCalledWith('p1', 1, NO_FILTERS, 'repo-b', expect.any(AbortSignal));
   });
 });

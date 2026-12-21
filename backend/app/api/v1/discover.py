@@ -25,10 +25,12 @@ from app.services import repo_access
 router = APIRouter(tags=["discover"])
 
 
-async def _require_dispatch_access(session: SessionDep, user: CurrentUserDep, idea_id: uuid.UUID) -> None:
-    """A turn is a dispatch: refused when GitHub denies the user the idea's repository (D2)."""
+async def _require_dispatch_access(
+    session: SessionDep, user: CurrentUserDep, idea_id: uuid.UUID, *, action: str
+) -> None:
+    """A turn is a dispatch: refused when GitHub denies the user the idea's repository (D2, D6)."""
     idea = await service.get_idea(session, idea_id)
-    await repo_access.require_dispatch_access(session, user, idea.project_id)
+    await repo_access.require_dispatch_access(session, user, idea.project_id, action=action)
 
 
 @router.get("/projects/{project_id}/ideas", response_model=IdeaPage)
@@ -48,7 +50,7 @@ async def list_ideas(
 async def create_idea(project_id: uuid.UUID, data: IdeaCreate, session: SessionDep, user: CurrentUserDep) -> IdeaRead:
     """The idea with the user's first message, its first turn already running."""
     await project_service.get_project(session, project_id)
-    await repo_access.require_dispatch_access(session, user, project_id)
+    await repo_access.require_dispatch_access(session, user, project_id, action="discover.create_idea")
     return await service.create_idea(session, project_id, data.text, user.id)
 
 
@@ -62,7 +64,7 @@ async def send_message(
     idea_id: uuid.UUID, data: IdeaMessageCreate, session: SessionDep, user: CurrentUserDep
 ) -> IdeaRead:
     """The turn runs on the runners of the user who sent the message (D1)."""
-    await _require_dispatch_access(session, user, idea_id)
+    await _require_dispatch_access(session, user, idea_id, action="discover.send_message")
     return await service.send_message(session, idea_id, data.text, user.id)
 
 
@@ -70,7 +72,7 @@ async def send_message(
 async def answer_questions(
     idea_id: uuid.UUID, data: IdeaAnswersCreate, session: SessionDep, user: CurrentUserDep
 ) -> IdeaRead:
-    await _require_dispatch_access(session, user, idea_id)
+    await _require_dispatch_access(session, user, idea_id, action="discover.answer_questions")
     return await service.answer_questions(session, idea_id, data.question_message_id, data.answers, user.id)
 
 
@@ -80,7 +82,7 @@ async def answer_questions(
 async def retry_message(
     idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
 ) -> IdeaRead:
-    await _require_dispatch_access(session, user, idea_id)
+    await _require_dispatch_access(session, user, idea_id, action="discover.retry_message")
     return await service.retry_message(session, idea_id, message_id, user.id)
 
 
@@ -97,6 +99,7 @@ async def restart_from(
     idea_id: uuid.UUID, message_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
 ) -> IdeaRead:
     """Archives the reply and everything after it, and asks the agent again for the message before it."""
+    await _require_dispatch_access(session, user, idea_id, action="discover.restart_from")
     return await service.restart_from(session, idea_id, message_id, user.id)
 
 
@@ -108,15 +111,18 @@ async def cancel_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDe
 @router.post(
     "/ideas/{idea_id}/turns/{turn_id}/retry", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED
 )
-async def retry_turn(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+async def retry_turn(
+    idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
     """Runs the idea's latest failed turn (chat, close or tech_close) again, preserving its kind."""
+    await _require_dispatch_access(session, user, idea_id, action="discover.retry_turn")
     return await service.retry_turn(session, idea_id, turn_id)
 
 
 @router.post("/ideas/{idea_id}/close", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
 async def close_idea(idea_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> IdeaRead:
     """Starts the close turn; the PRD draft lands on the idea when it finishes."""
-    await _require_dispatch_access(session, user, idea_id)
+    await _require_dispatch_access(session, user, idea_id, action="discover.close_idea")
     return await service.close_idea(session, idea_id, user.id)
 
 

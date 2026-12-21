@@ -209,7 +209,7 @@ async def restart_card_step(
 ) -> TaskCard:
     """Runs the chain again from this agent, with the previous agent's output and current agent versions."""
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.restart_step")
     return await orchestrator.restart_step(session, card, step_index, data.agent_id, requested_by=user.id)
 
 
@@ -219,7 +219,7 @@ async def run_card_step(
 ) -> TaskCard:
     """Runs only this agent of the chain (Play), regardless of the card's agentic flag."""
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.run_step")
     return await orchestrator.run_step(session, card, step_index, data.agent_id, requested_by=user.id)
 
 
@@ -238,7 +238,7 @@ async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, use
     `board_id` of another board of the project moves the card there, with a new number and key (D7);
     without it, or with the card's current board, the move stays within the card's board."""
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.move")
     if data.board_id is not None and data.board_id != card.board_id:
         return await orchestrator.change_board(session, card, data.board_id, data.column, force=data.force)
     return await orchestrator.move_card(
@@ -249,7 +249,7 @@ async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, use
 @router.post("/cards/{card_id}/retry", response_model=TaskCardRead)
 async def retry_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> TaskCard:
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.retry")
     return await orchestrator.retry_card(session, card, requested_by=user.id)
 
 
@@ -258,7 +258,7 @@ async def run_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
     """Runs the whole chain of the card's current column on demand, regardless of the agentic flag
     (RF-16, D6); the card must have no active run and its column must have agents."""
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.run")
     return await orchestrator.run_card(session, card, requested_by=user.id)
 
 

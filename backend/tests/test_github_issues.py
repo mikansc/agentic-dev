@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Project, ProjectRepository
+from app.models.mixins import utcnow
 from app.services.github_issues import (
     MAX_FILTER_LABELS,
     MAX_LABEL_LENGTH,
@@ -179,6 +180,7 @@ def test_lists_a_page_of_issues(client: TestClient, github: respx.MockRouter) ->
                 "created_at": "2026-10-28T10:00:00Z",
                 "comments": 3,
                 "body": "Corpo da issue",
+                "repository": "acme/demo",
             }
         ],
         "next_page": None,
@@ -463,3 +465,78 @@ def test_labels_under_a_rate_limit_is_not_the_missing_permission(
     assert response.status_code == 503
     body = response.json()
     assert (body["code"], body["reason"], body["retry_after"]) == ("github_unavailable", "rate_limited", retry_after)
+
+
+def _add_repo(pid: str, repo_url: str, *, unlinked: bool = False, position: int = 1) -> str:
+    async def work(session: AsyncSession) -> str:
+        slug = repo_url.removeprefix("https://github.com/").removesuffix(".git").lower()
+        row = ProjectRepository(
+            project_id=uuid.UUID(pid),
+            repo_url=repo_url,
+            repo_slug=slug,
+            default_branch="main",
+            position=position,
+            unlinked_at=utcnow() if unlinked else None,
+        )
+        session.add(row)
+        await session.commit()
+        return str(row.id)
+
+    return run_db(work)
+
+
+def test_issues_include_repository_field_with_single_link(client: TestClient, github: respx.MockRouter) -> None:
+    authorize()
+    github.get(SEARCH).mock(return_value=httpx.Response(200, json=search_json([issue_json(7)])))
+    response = client.get(url(project()))
+    assert response.status_code == 200
+    assert response.json()["items"][0]["repository"] == "acme/demo"
+
+
+def test_multi_repo_requires_repository_id_for_issues_and_labels(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    authorize()
+    pid = project("https://github.com/acme/demo")
+    api_repo_id = _add_repo(pid, "https://github.com/acme/api")
+
+    for endpoint in (url(pid), labels_url(pid)):
+        missing = client.get(endpoint)
+        assert (missing.status_code, missing.json()["code"]) == (422, "repository_required")
+
+    github.get("https://api.github.com/repos/acme/api/labels").mock(
+        return_value=httpx.Response(200, json=[{"id": 1, "name": "backend", "color": "ffffff"}])
+    )
+    search_route = github.get(SEARCH).mock(
+        return_value=httpx.Response(
+            200,
+            json=search_json([issue_json(12, html_url="https://github.com/acme/api/issues/12")]),
+        )
+    )
+
+    labels_res = client.get(labels_url(pid), params={"repository_id": api_repo_id})
+    assert labels_res.status_code == 200
+    assert labels_res.json()["items"] == ["backend"]
+
+    issues_res = client.get(url(pid), params={"repository_id": api_repo_id})
+    assert issues_res.status_code == 200
+    assert "repo:acme/api " in search_route.calls.last.request.url.params["q"]
+    assert issues_res.json()["items"][0]["repository"] == "acme/api"
+
+
+def test_issues_and_labels_reject_unlinked_or_foreign_repository(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    authorize()
+    pid = project("https://github.com/acme/demo")
+    unlinked_id = _add_repo(pid, "https://github.com/acme/old", unlinked=True)
+    other_pid = project("https://github.com/acme/other")
+    other_repo_id = _add_repo(other_pid, "https://github.com/acme/other-api")
+
+    for endpoint in (url(pid), labels_url(pid)):
+        unlinked = client.get(endpoint, params={"repository_id": unlinked_id})
+        assert (unlinked.status_code, unlinked.json()["code"]) == (409, "repository_unlinked")
+        foreign = client.get(endpoint, params={"repository_id": other_repo_id})
+        assert foreign.status_code == 404
+        unknown = client.get(endpoint, params={"repository_id": str(uuid.uuid4())})
+        assert unknown.status_code == 404

@@ -142,16 +142,16 @@ repositório**, **Editar** e **Desvincular**:
   desvinculado responde `409 repository_unlinked`.
 - Toda mudança de vínculo publica `PROJECT_UPDATED` (`{ type: "PROJECT_UPDATED", project_id }`) aos sockets do
   projeto; a tela recarrega projeto, lista de projetos e acesso aos repositórios.
-- `GET /api/v1/projects/{id}/repository-access` verifica todos os vínculos ativos e devolve `access` agregado
-  (`denied` > `unknown` > `granted`) e `repositories` com o acesso de cada vínculo; o despacho de agentes é
-  recusado se algum vínculo ativo estiver sem acesso (`403 repo_access_denied` com a lista em
-  `repositories`).
+- `GET /api/v1/projects/{id}/repository-access` verifica todos os vínculos ativos em paralelo (com cache de 5 minutos por usuário e repositório) e devolve `access` agregado (`denied` > `unknown` > `granted`) e `repositories` com o acesso de cada vínculo; o `ProjectLayout` exibe aviso nomeando os repositórios negados, e o despacho manual de agentes é recusado se algum vínculo ativo estiver sem acesso (`403 repo_access_denied` com a lista em `repositories`, auditoria `DISPATCH_ACCESS_DENIED` e log estruturado `dispatch_access_denied`).
+- A importação de issues e labels (`GET /api/v1/projects/{id}/github/issues` e `/labels`) aceita `repository_id` (obrigatório com mais de um vínculo ativo, implícito com um só), inclui `repository` em `GitHubIssueRead`, exige seleção no modal multi-repositório e grava `owner/repo#N` e a URL no texto da ideia.
 
-Os leitores legados que ainda não operam por repositório (quadros, cards, épicos, clones, consumo, importação
-de issues, labels e provisionamento) resolvem os dados do projeto pelo **primeiro vínculo ativo**; um projeto
-com um único vínculo mantém exatamente o comportamento anterior. A execução de jobs, clones e épicos por
-repositório (por exemplo, uma worktree por vínculo) ainda não existe, e `POST /projects/{id}/repositories/from-template`
-está fora do escopo atual.
+Os leitores legados que ainda não operam por repositório (quadros, cards, épicos, clones, consumo e
+provisionamento) resolvem os dados do projeto pelo **primeiro vínculo ativo**; um projeto com um único vínculo
+mantém exatamente o comportamento anterior. A execução de jobs, clones e épicos por repositório (por exemplo, uma
+worktree por vínculo) ainda não existe. Já a instanciação de templates suporta tanto projeto novo
+(`POST /api/v1/projects/from-template`) quanto vínculo direto em projeto existente
+(`POST /api/v1/projects/{project_id}/repositories/from-template`), com escolha de destino em `/templates`,
+compensação atômica pré-commit e broadcast `PROJECT_UPDATED`.
 
 Pelo MCP, `create_project` recebe `repositories`, `update_project` altera apenas nome e descrição, e os vínculos
 são geridos por `list_project_repositories`, `add_project_repository`, `update_project_repository` e
@@ -781,7 +781,7 @@ como UUID ou chave legível (`SPEC-7`, com `project_id`). Notas: `list_notes` (a
 `archive_note` e `reopen_note`. Configuração: `create_project` (nome, `repositories` com ao menos um item —
 `repo_url`, `alias`, `default_branch`, `worktree_setup_command` e `adr_dir` — e descrição opcional),
 `create_project_from_template` (repositório privado a partir de um template de `list_repo_templates`; omitido,
-o template embutido `em branco`), `update_project` (somente `name` e `description`),
+o template embutido `em branco`; aceita `project_id` e `alias` opcionais para vincular a um projeto existente), `update_project` (somente `name` e `description`),
 `list_project_repositories` (em Leitura), `add_project_repository` (inclui ou reativa o mesmo slug),
 `update_project_repository` (rótulo, branch base, setup e diretório de ADRs; URL imutável; string vazia limpa
 campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolve `conflito` com `last_repository`,

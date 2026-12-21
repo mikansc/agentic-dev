@@ -64,8 +64,9 @@ export const queryKeys = {
   idea: (ideaId: string) => ['idea', ideaId] as const,
   notes: ['notes'] as const,
   notesList: (filters: Omit<NoteListParams, 'offset'> = {}) => ['notes', filters] as const,
-  githubIssues: (projectId: string, filters: object) => ['githubIssues', projectId, filters] as const,
-  githubLabels: (projectId: string) => ['githubLabels', projectId] as const,
+  githubIssues: (projectId: string, repositoryId: string, filters: object) =>
+    ['githubIssues', projectId, repositoryId, filters] as const,
+  githubLabels: (projectId: string, repositoryId: string) => ['githubLabels', projectId, repositoryId] as const,
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
   agentCalls: (projectId: string, query: object) => ['usage', 'calls', projectId, query] as const,
   agentCall: (projectId: string, callId: string) => ['usage', 'call', projectId, callId] as const,
