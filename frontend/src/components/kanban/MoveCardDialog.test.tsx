@@ -1,11 +1,26 @@
+import { QueryClient } from '@tanstack/react-query';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { Route, Routes, useSearchParams } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { boardByPrefix, defaultBoard, useBoards } from '../../hooks/useBoards';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard } from '../../test/factories';
+import { apiError } from '../../test/errors';
+import { makeBoard, makeBoardColumns, makeCard, makeProject } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Board, BoardColumn, BoardColumns, TaskCard } from '../../types/api';
+import { ProjectLayout } from '../layout/ProjectLayout';
 import { MoveCardDialog, preselectColumn, targetColumns } from './MoveCardDialog';
+
+vi.mock('../../hooks/useWebSocket', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../hooks/useWebSocket')>();
+  return { ...actual, useWebSocket: () => ({ connected: true }) };
+});
+
+vi.mock('../../hooks/useRecentProjects', () => ({
+  useRecentProjects: () => ({ ready: false, touch: vi.fn(), remove: vi.fn() }),
+}));
 
 let user: ReturnType<typeof setupUser>;
 
@@ -145,7 +160,7 @@ describe('MoveCardDialog', () => {
     expect(toast).not.toHaveTextContent('OLD-1');
     expect(within(toast).getByRole('link', { name: 'Abrir card no destino' })).toHaveAttribute(
       'href',
-      '/projects/p1/board?board=DOC&card=card-1',
+      '/projects/p1/board?board=DOC&card=DEV-3',
     );
     expect(within(toast).getByRole('button', { name: 'Fechar toast' })).toBeInTheDocument();
   });
@@ -172,7 +187,7 @@ describe('MoveCardDialog', () => {
     const toast = await screen.findByTestId('toast');
     expect(within(toast).getByRole('link', { name: 'Abrir card no destino' })).toHaveAttribute(
       'href',
-      '/projects/p1/board?card=card-1',
+      '/projects/p1/board?card=DEV-3',
     );
   });
 
@@ -251,5 +266,124 @@ describe('targetColumns and preselectColumn', () => {
   it('uses the first eligible column when there is no column with the key nor a Backlog', () => {
     const columns = [makeColumn({ key: 'todo' }), makeColumn({ key: 'review' })];
     expect(preselectColumn(columns, 'doing')).toBe('todo');
+  });
+});
+
+function productionClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: 1,
+        retryDelay: 0,
+        refetchOnWindowFocus: false,
+      },
+    },
+  });
+}
+
+describe('MoveCardDialog + ProjectLayout / CardDrawer integration (D11, D13)', () => {
+  const defaultB = makeBoard({ id: 'b1', prefix: 'AD', name: 'Padrão', is_default: true });
+  const docsB = makeBoard({ id: 'b3', prefix: 'DOC', name: 'Docs', is_default: false });
+
+  function spyDrawerApis() {
+    vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+    vi.spyOn(api, 'listBoards').mockResolvedValue([defaultB, docsB]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getCardChain').mockResolvedValue({
+      card_id: 'card-1',
+      column: 'backlog',
+      column_name: 'Backlog',
+      card_status: 'idle',
+      current_job_id: null,
+      resume_step_index: null,
+      isolated_step_index: null,
+      steps: [],
+    });
+  }
+
+  function BoardHarness({ originCard }: { originCard?: TaskCard }) {
+    const [params] = useSearchParams();
+    const { data: boards } = useBoards('p1');
+    const active = boardByPrefix(boards, params.get('board')) ?? defaultBoard(boards);
+    const [moving, setMoving] = useState(Boolean(originCard));
+
+    return (
+      <>
+        <p data-testid="active-board">{active?.prefix ?? ''}</p>
+        {moving && originCard && <MoveCardDialog card={originCard} onClose={() => setMoving(false)} />}
+      </>
+    );
+  }
+
+  function renderLayout(route: string, originCard?: TaskCard) {
+    return renderWithProviders(
+      <Routes>
+        <Route path="/projects/:projectId" element={<ProjectLayout />}>
+          <Route path="board" element={<BoardHarness originCard={originCard} />} />
+        </Route>
+      </Routes>,
+      { route, client: productionClient() },
+    );
+  }
+
+  it('opens the moved card drawer on the destination board via "Abrir card no destino" using the new key', async () => {
+    spyDrawerApis();
+    const originCard = makeCard({ id: 'card-1', board_id: 'b1', key: 'AD-1', title: 'Mover por chave', column: 'backlog' });
+    const movedCard = makeCard({
+      id: 'card-1',
+      board_id: 'b3',
+      key: 'DOC-3',
+      title: 'Mover por chave',
+      column: 'backlog',
+    });
+    vi.spyOn(api, 'moveCard').mockResolvedValue(movedCard);
+    const getCardByKey = vi.spyOn(api, 'getCardByKey').mockResolvedValue(movedCard);
+
+    renderLayout('/projects/p1/board', originCard);
+
+    await clickMove();
+
+    const toast = await screen.findByTestId('toast');
+    const link = within(toast).getByRole('link', { name: 'Abrir card no destino' });
+    expect(link).toHaveAttribute('href', '/projects/p1/board?board=DOC&card=DOC-3');
+
+    await user.click(link);
+
+    expect(await screen.findByRole('dialog', { name: 'DOC-3 · Mover por chave' })).toBeInTheDocument();
+    expect(screen.getByTestId('active-board')).toHaveTextContent('DOC');
+    expect(screen.getByTestId('location')).toHaveAttribute('data-search', '?board=DOC&card=DOC-3');
+    expect(getCardByKey).toHaveBeenCalledWith('p1', 'DOC-3');
+  });
+
+  it('rejects ?card=<uuid> with "Card não encontrado" and strips the query param', async () => {
+    spyDrawerApis();
+    const uuid = '550e8400-e29b-41d4-a716-446655440000';
+    const getCardByKey = vi.spyOn(api, 'getCardByKey').mockRejectedValue(apiError(404, 'card_not_found'));
+
+    renderLayout(`/projects/p1/board?board=DOC&card=${uuid}`);
+
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Card não encontrado');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveAttribute('data-search', '?board=DOC'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(getCardByKey).toHaveBeenCalledTimes(1);
+    expect(getCardByKey).toHaveBeenCalledWith('p1', uuid);
+  });
+
+  it('rejects the old key of a moved card with "Card não encontrado" and strips the query param', async () => {
+    spyDrawerApis();
+    const getCardByKey = vi.spyOn(api, 'getCardByKey').mockRejectedValue(apiError(404, 'card_not_found'));
+
+    renderLayout('/projects/p1/board?card=OLD-1');
+
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Card não encontrado');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveAttribute('data-search', ''));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(getCardByKey).toHaveBeenCalledTimes(1);
+    expect(getCardByKey).toHaveBeenCalledWith('p1', 'OLD-1');
   });
 });

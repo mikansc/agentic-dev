@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { wsUrl } from '../services/api';
 import type {
   AgentRun,
+  ArchivedCardQuery,
   CloneConfirmation,
   CloneRequestStateEvent,
   Epic,
@@ -42,6 +43,15 @@ export const queryKeys = {
   pipeline: (id: string) => ['pipeline', id] as const,
   /** Cards of one board of the project, optionally of one epic only (features 026 and 029). */
   board: (projectId: string, boardId: string, epicId?: string) => ['board', projectId, boardId, epicId ?? 'all'] as const,
+  /** Finalized cards of the project, across boards and epics (UC041); filters narrow the key. */
+  archivedCards: (projectId: string, filters?: ArchivedCardQuery) =>
+    filters === undefined
+      ? (['archivedCards', projectId] as const)
+      : (['archivedCards', projectId, filters] as const),
+  /** Options of the finalized-cards filters (epics, requesters, `has_unrequested`) (D4). */
+  archivedCardFilters: (projectId: string) => ['archivedCardFilters', projectId] as const,
+  /** Direct card lookup by readable key (`?card=<key>`, D11). */
+  cardByKey: (projectId: string, key: string) => ['cardByKey', projectId, key] as const,
   boards: (projectId: string) => ['boards', projectId] as const,
   boardColumns: (boardId: string) => ['boardColumns', boardId] as const,
   boardPipeline: (boardId: string) => ['boardPipeline', boardId] as const,
@@ -185,6 +195,11 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       }
       // The chain view's statuses and allowed actions follow the card (feature 016).
       void client.invalidateQueries({ queryKey: queryKeys.cardChain(card.id) });
+      // A card that just got archived leaves the boards and enters the finalized list (UC041).
+      if (card.is_archived) {
+        void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+        void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
+      }
       break;
     }
     case 'CARD_DELETED':
@@ -192,10 +207,15 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
         client.setQueryData<TaskCard[]>(key, (old) => old?.filter((c) => c.id !== event.card_id));
       }
       dropFromEpics(client, projectId, event.card_id, null);
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardHandoffs(event.card_id) });
+      for (const [key, cached] of client.getQueriesData<TaskCard>({ queryKey: ['cardByKey', projectId] })) {
+        if (cached?.id === event.card_id) client.removeQueries({ queryKey: key, exact: true });
+      }
       break;
     case 'CARD_HANDOFF':
       // A new handoff version of the card (feature 027): its tab and the runs that consumed it refetch.
@@ -215,8 +235,9 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
       invalidateEpicDerived(client, projectId, event.epic_id);
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
-      // Archiving hides the epic's cards from the boards.
+      // Archiving hides the epic's cards from the boards and renames its option in the finalized filters.
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       break;
     case 'EPIC_DELETED':
       client.removeQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
@@ -225,6 +246,9 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
+      // Deleting an epic removes its cards from the finalized list and its option from the filters.
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       break;
     case 'AGENT_RUN_UPDATED': {
       const { run } = event;
@@ -334,6 +358,8 @@ export function useWebSocket(projectId: string | undefined): { connected: boolea
       onOpen: () => {
         // Resync anything missed while disconnected.
         void queryClient.invalidateQueries({ queryKey: ['board', projectId] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.slotQueue(projectId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners });
       },

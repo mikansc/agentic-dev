@@ -1,4 +1,4 @@
-export type Section = 'board' | 'discover' | 'epics' | 'settings';
+export type Section = 'board' | 'discover' | 'epics' | 'finished' | 'settings';
 export type EpicsTab = 'active' | 'archive';
 /** Tabs of one epic's page (feature 029). */
 export type EpicTab = 'produto' | 'tecnico' | 'tarefas';
@@ -12,6 +12,7 @@ export const SECTION_LABELS: Record<Section, string> = {
   board: 'Kanban',
   discover: 'Discover',
   epics: 'Épicos',
+  finished: 'Finalizados',
   settings: 'Propriedades',
 };
 
@@ -95,10 +96,10 @@ export function boardPath(projectId: string, prefix?: string | null): string {
   return prefix ? `${base}?board=${encodeURIComponent(prefix)}` : base;
 }
 
-/** The Kanban of a board with one card open in the drawer (D5): `?card=<id>` joins `?board=PREFIX`. */
-export function boardCardPath(projectId: string, cardId: string, prefix?: string | null): string {
+/** The Kanban of a board with one card open in the drawer (D5, D11): `?card=<key>` joins `?board=PREFIX`. */
+export function boardCardPath(projectId: string, cardKey: string, prefix?: string | null): string {
   const base = boardPath(projectId, prefix);
-  return `${base}${base.includes('?') ? '&' : '?'}card=${encodeURIComponent(cardId)}`;
+  return `${base}${base.includes('?') ? '&' : '?'}card=${encodeURIComponent(cardKey)}`;
 }
 
 /** Address of the old global usage page: it only redirects to the usage tab of a project. */

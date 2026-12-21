@@ -31,6 +31,15 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
             sqlite_where=text("type = 'epic' AND epic_id IS NOT NULL"),
             postgresql_where=text("type = 'epic' AND epic_id IS NOT NULL"),
         ),
+        # Finalized cards listing: (project_id, archived_at, id) WHERE is_archived (D6, RNF-03).
+        Index(
+            "ix_task_cards_project_archived",
+            "project_id",
+            "archived_at",
+            "id",
+            sqlite_where=text("is_archived"),
+            postgresql_where=text("is_archived"),
+        ),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
