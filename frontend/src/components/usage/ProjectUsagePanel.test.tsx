@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
 import { makeEpicSummary } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { makeUsageSummary } from '../../test/usage';
+import { makeAgentCallPage, makeUsageSummary } from '../../test/usage';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 
 let user: ReturnType<typeof setupUser>;
@@ -26,6 +26,8 @@ describe('ProjectUsagePanel', () => {
       { key: 'deleted:p1:Old', name: 'Old', project_id: 'p1', project_name: 'Alpha', deleted: true },
     ]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+    vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
     vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: EPIC_A, title: 'Autenticação' })]);
     vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([
       makeEpicSummary({ id: EPIC_B, title: 'Legado', archived_at: '2026-10-01T10:00:00Z' }),

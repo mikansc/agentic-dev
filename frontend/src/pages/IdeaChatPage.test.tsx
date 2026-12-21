@@ -3,7 +3,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate } from '../components/tokens/TokenList';
 import { api } from '../services/api';
-import { emptyPipeline, makeEpic, makeIdea, makeIdeaMessage, makeIdeaTurn, makeProject } from '../test/factories';
+import { emptyPipeline, makeAppSettings, makeEpic, makeIdea, makeIdeaMessage, makeIdeaTurn, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Idea, Pipeline } from '../types/api';
 import { IdeaChatPage } from './IdeaChatPage';
@@ -58,6 +58,7 @@ const card = () => screen.getByRole('complementary', { name: 'Detalhes da ideia'
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
 });
 
 describe('IdeaChatPage', () => {

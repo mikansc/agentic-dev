@@ -19,6 +19,8 @@ const lastQuery = () => vi.mocked(api.getAgentCalls).mock.lastCall?.[1];
 describe('UsageCallList', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
       items: [

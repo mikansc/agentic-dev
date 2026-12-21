@@ -169,6 +169,19 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate()]);
     vi.spyOn(api, 'listGitHubOwners').mockResolvedValue(makeGitHubOwnerList());
     vi.spyOn(api, 'getGitHubRepoOptions').mockResolvedValue(makeRepoOptions());
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'getProjectClones').mockResolvedValue([]);
+    vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    vi.spyOn(api, 'listHarnesses').mockResolvedValue([]);
+    vi.spyOn(api, 'getGitHubPat').mockResolvedValue({
+      configured: false,
+      token_type: null,
+      github_login: null,
+      scopes: [],
+      updated_at: null,
+    });
     vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
     vi.spyOn(api, 'getArchivedCardFilters').mockResolvedValue({
       epics: [],

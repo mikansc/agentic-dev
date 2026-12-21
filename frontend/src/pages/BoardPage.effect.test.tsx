@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeBoardColumns, makeEpic, makeEpicSummary, makeMe, makeRunner } from '../test/factories';
+import { makeAppSettings, makeBoard, makeBoardColumns, makeEpic, makeEpicSummary, makeMe, makeRunner } from '../test/factories';
 import { renderWithProviders, withProject, setupUser } from '../test/utils';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
@@ -56,6 +56,9 @@ describe('BoardPage unknown board fallback effect', () => {
     );
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ id: 'u1' }));
     vi.spyOn(api, 'getMyRunners').mockResolvedValue([makeRunner()]);
+    vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
   });
 
   afterEach(() => vi.restoreAllMocks());

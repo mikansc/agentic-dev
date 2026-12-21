@@ -14,6 +14,7 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
 });
 
 afterEach(() => vi.restoreAllMocks());
