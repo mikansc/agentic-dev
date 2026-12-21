@@ -541,3 +541,100 @@ async def test_discover_worktree_is_inspected_too(repo: Path, tmp_path: Path, fo
     else:
         assert result["status"] == BLOCKED_GIT_PENDING
         assert any(issue["path"] == str(root / "discover") for issue in result["git_issues"])
+
+
+def make_second_clone(tmp_path: Path, name: str = "other") -> Path:
+    """A second clean clone beside the fixture's `repo`."""
+    other = tmp_path / "repos" / name
+    other.mkdir(parents=True)
+    run_git(other, "init", "-q", "-b", "main")
+    run_git(other, "config", "user.email", "test@example.com")
+    run_git(other, "config", "user.name", "Test")
+    (other / "README.md").write_text(f"# {name}\n")
+    run_git(other, "add", ".")
+    run_git(other, "commit", "-q", "-m", "init")
+    run_git(other, "remote", "add", "origin", f"https://github.com/acme/{name}.git")
+    return other
+
+
+async def test_deleting_a_clone_removes_its_workspace_worktrees_and_keeps_others(
+    repo: Path, tmp_path: Path
+) -> None:
+    """D4: workspace worktrees of the clone (discover and epics) go with it, without blocking git checks;
+    worktrees of other clones in the same workspace stay intact."""
+    push_main(repo, tmp_path)
+    other = make_second_clone(tmp_path)
+    data = tmp_path / "data"
+    discover_common = data / "workspaces" / OTHER_PROJECT_ID / "discover"
+    epic_common = data / "workspaces" / OTHER_PROJECT_ID / "epics" / "e-1"
+    discover_common.mkdir(parents=True)
+    epic_common.mkdir(parents=True)
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", str(discover_common / "repo"), "main"], cwd=repo, check=True
+    )
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", str(discover_common / "other"), "main"], cwd=other, check=True
+    )
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", str(epic_common / "repo"), "main"], cwd=repo, check=True
+    )
+    # Read-only workspace worktrees are not git-checked even with force=False.
+    (discover_common / "repo" / "leftover.txt").write_text("temp")
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg(force=False))
+
+    assert result["status"] == DELETED
+    assert not repo.exists()
+    assert not (discover_common / "repo").exists()
+    assert not (epic_common / "repo").exists()
+    assert (discover_common / "other").exists()
+    assert other.exists()
+
+
+async def test_deleting_a_clone_already_gone_still_removes_its_workspace_worktree(
+    repo: Path, tmp_path: Path
+) -> None:
+    """The clone is read from each worktree's `.git` file, so orphaned workspace worktrees are still found."""
+    data = tmp_path / "data"
+    discover_common = data / "workspaces" / OTHER_PROJECT_ID / "discover"
+    discover_common.mkdir(parents=True)
+    wt = discover_common / "repo"
+    subprocess.run(["git", "worktree", "add", "--detach", str(wt), "main"], cwd=repo, check=True)
+    # Remove the clone outside the platform.
+    import shutil
+
+    shutil.rmtree(repo)
+    deleter, _ = make_deleter(repo, tmp_path)
+
+    result = await deleter.delete(delete_msg(force=False))
+
+    assert result["status"] == DELETED
+    assert not wt.exists()
+
+
+async def test_multi_repo_discover_turn_blocks_deleting_each_origin_clone(
+    repo: Path, tmp_path: Path
+) -> None:
+    """A discover turn in a multi-repository workspace blocks deleting every origin clone it reads (D4)."""
+    other = make_second_clone(tmp_path)
+    other_url = "https://github.com/acme/other.git"
+    other_id = "e4f5a6b7-8c9d-4e0f-a1b2-c3d4e5f6a7b8"
+    deleter, executor = make_deleter(repo, tmp_path)
+    workspace = executor._workspace_of(OTHER_PROJECT_ID)
+    repos = [
+        workspace_repository(repo, PROJECT_UUID, folder="repo"),
+        WorkspaceRepository(
+            repository_id=other_id, repo_url=other_url, ref="main", label="acme/other", folder="other", origin=other
+        ),
+    ]
+
+    async with workspace.turn(repos):
+        first = await deleter.delete(delete_msg(force=True))
+        second = await deleter.delete(
+            delete_msg(repository_id=other_id, repo_url=other_url, force=True)
+        )
+
+    assert first["status"] == BLOCKED_ACTIVE_JOBS
+    assert second["status"] == BLOCKED_ACTIVE_JOBS
+    assert repo.exists() and other.exists()
