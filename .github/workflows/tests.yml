@@ -2,7 +2,7 @@ name: Tests
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'epic/**']
   # Manual run from the Actions tab: every project, regardless of changed files.
   workflow_dispatch:
 
@@ -44,7 +44,7 @@ jobs:
               - 'contracts/**'
             mcp-server:
               - *python-api
-              # The docs consistency tests in tests/contract/test_tools.py and test_docs_contracts.py read these files.
+              # The docs consistency tests in tests/contract/test_tools.py and test_docs_contracts*.py read these files.
               - 'README.md'
               - 'PRODUCT.md'
               - 'AGENTS.md'
@@ -52,6 +52,7 @@ jobs:
               - '.specify/templates/**'
               - 'docs/use-cases/**'
               - 'docs/user-stories/**'
+              - 'specs/**'
             runner:
               - *workflow
               - 'runner/**'

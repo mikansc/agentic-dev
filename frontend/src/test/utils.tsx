@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import userEvent, { type Options } from '@testing-library/user-event';
-import type { ReactElement } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { useCallback, type ReactElement } from 'react';
+import { MemoryRouter, Route, Routes, useInRouterContext, useSearchParams } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { ToastProvider } from '../components/ui';
 import { ProjectContext } from '../components/layout/ProjectContext';
@@ -60,7 +60,39 @@ export function renderWithProviders(ui: ReactElement, options: QueryClient | Ren
   };
 }
 
-/** Provides the project layout context that pages read. */
-export function withProject(ui: ReactElement, project: Project = makeProject(), openCard: (card: TaskCard) => void = () => {}) {
+function RouterProjectProvider({ ui, project }: { ui: ReactElement; project: Project }) {
+  const [, setParams] = useSearchParams();
+  const openCard = useCallback(
+    (card: TaskCard) => {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('card', card.key);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
+  );
   return <ProjectContext.Provider value={{ project, connected: true, openCard }}>{ui}</ProjectContext.Provider>;
+}
+
+function ProjectWrapper({
+  ui,
+  project,
+  openCard,
+}: {
+  ui: ReactElement;
+  project: Project;
+  openCard?: (card: TaskCard) => void;
+}) {
+  const inRouter = useInRouterContext();
+  if (inRouter && !openCard) return <RouterProjectProvider ui={ui} project={project} />;
+  return <ProjectContext.Provider value={{ project, connected: true, openCard: openCard ?? (() => {}) }}>{ui}</ProjectContext.Provider>;
+}
+
+/** Provides the project layout context that pages read. */
+export function withProject(ui: ReactElement, project: Project = makeProject(), openCard?: (card: TaskCard) => void) {
+  return <ProjectWrapper ui={ui} project={project} openCard={openCard} />;
 }

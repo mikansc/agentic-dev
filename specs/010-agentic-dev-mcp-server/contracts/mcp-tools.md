@@ -76,7 +76,7 @@ Não existem `delete_delivery` nem `unarchive_delivery` (FR-010, research R8).
 | `delete_agent` **D** | `project_id, agent_id, confirm: bool = false` | `DELETE /projects/{p}/agents/{a}` | Sem `confirm=true`, o MCP recusa com `validacao` ("confirme com confirm=true após verificar com o usuário") e não chama a API. Se o agente está em uso: `conflito`, com a lista de `usages`. |
 | `set_pipeline` | `project_id, phases?: {phase_key: [ {agent_id, chain_previous?} ]}, columns?: {column: {steps: [...], auto_advance?}}` | `PUT /projects/{id}/pipeline` | Substitui só as fases e colunas enviadas. |
 | `set_column_auto_advance` | `project_id, column, auto_advance: bool` | `PUT /projects/{id}/columns/{c}/auto-advance` | |
-| `update_phases` | `project_id, version, phases: [ {key?, name (1–60)} ]` | `PUT /projects/{id}/phases` | Lista completa e ordenada. `version` vem de `get_phases`. Erros: `conflito/phases_locked` (há entregas ativas) e `conflito/phases_changed` (versão desatualizada; ler de novo). |
+| `update_phases` (removida na 029) | — | — | Removida com as fases de entrega; as colunas do quadro são editadas por `PUT /boards/{board_id}/columns`, com conflitos `conflito/columns_changed` (versão desatualizada) e `conflito/column_has_cards` (remoção com cards ativos). |
 
 ---
 

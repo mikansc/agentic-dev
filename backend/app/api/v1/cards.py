@@ -1,7 +1,8 @@
-import re
 import uuid
+from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Query, status
 from sqlalchemy import select
 
 from app.api.deps import SessionDep
@@ -13,6 +14,8 @@ from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffs
 from app.schemas.task_card import (
     AgenticExecutionUpdate,
     AgentRunLogRead,
+    ArchivedCardFilters,
+    ArchivedCardPage,
     CardMove,
     StepActionRequest,
     TaskCardCreate,
@@ -20,6 +23,7 @@ from app.schemas.task_card import (
     TaskCardUpdate,
 )
 from app.services import agents as agent_service
+from app.services import archived_cards as archived_card_service
 from app.services import boards as board_service
 from app.services import card_chain
 from app.services import cards as card_service
@@ -86,22 +90,65 @@ async def create_project_card(project_id: uuid.UUID, data: TaskCardCreate, sessi
     return await card_service.create_card(session, project_id, data)
 
 
-CARD_KEY = re.compile(r"^([A-Za-z]{2,10})-([1-9][0-9]*)$")
+@router.get("/projects/{project_id}/cards/archived", response_model=ArchivedCardPage)
+async def list_archived_cards(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    q: str | None = None,
+    date_from: Annotated[date | None, Query(alias="from")] = None,
+    date_to: Annotated[date | None, Query(alias="to")] = None,
+    tz: str | None = None,
+    epic_id: str | None = None,
+    requested_by_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ArchivedCardPage:
+    """Finalized cards of the project across all boards, newest archive first (UC041, D2-D5, D13).
+
+    `q` matches the title ignoring case and accents or the exact card key ignoring case; `from`/`to`
+    are inclusive local days in the required `tz`; `epic_id` and `requested_by_id` accept a UUID or
+    `none`; `limit` is 1-100 (default 30) and `offset` starts at 0.
+    """
+    await project_service.get_project(session, project_id)
+    filters = archived_card_service.parse_archived_filters(
+        q=q,
+        date_from=date_from,
+        date_to=date_to,
+        tz_name=tz,
+        epic_id=epic_id,
+        requested_by_id=requested_by_id,
+        limit=limit,
+        offset=offset,
+    )
+    return await archived_card_service.list_archived_cards(session, project_id, filters)
+
+
+@router.get("/projects/{project_id}/cards/archived/filters", response_model=ArchivedCardFilters)
+async def list_archived_card_filters(
+    project_id: uuid.UUID, session: SessionDep
+) -> ArchivedCardFilters:
+    """Epics and requesters that have finalized cards in the project, plus `has_unrequested` (D4).
+
+    Computed over every archived card of the project, without cascading; any authenticated user can read.
+    """
+    await project_service.get_project(session, project_id)
+    return await archived_card_service.list_archived_filters(session, project_id)
 
 
 @router.get("/projects/{project_id}/cards/by-key/{key}", response_model=TaskCardRead)
 async def get_card_by_key(project_id: uuid.UUID, key: str, session: SessionDep) -> TaskCard:
     """Resolves a readable key such as SPEC-7 within the project (used by the MCP server)."""
-    match = CARD_KEY.match(key.strip())
+    parsed = card_service.parse_card_key(key)
     card = None
-    if match:
+    if parsed is not None:
+        prefix, number = parsed
         card = await session.scalar(
             select(TaskCard)
             .join(KanbanBoard, KanbanBoard.id == TaskCard.board_id)
             .where(
                 TaskCard.project_id == project_id,
-                KanbanBoard.prefix == match.group(1).upper(),
-                TaskCard.number == int(match.group(2)),
+                KanbanBoard.prefix == prefix,
+                TaskCard.number == number,
             )
         )
     if card is None:

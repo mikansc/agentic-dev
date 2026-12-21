@@ -89,7 +89,7 @@ const GROUPS: Record<string, readonly string[]> = {
   'Blocos de código': ['CodeBlock'],
   Avatares: ['Avatar'],
   'Barras de progresso': ['ProgressBar'],
-  Listas: ['PlainList', 'BulletList'],
+  Listas: ['PlainList', 'CardGrid', 'BulletList'],
   Disclosures: ['Disclosure'],
   Clipboard: ['CopyButton', 'CopyableCode', 'COPY_FEEDBACK_MS', 'COPY_ERROR_MESSAGE'],
   Toasts: ['Toast', 'ToastProvider', 'useToast'],

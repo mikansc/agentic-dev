@@ -363,6 +363,39 @@ export interface TaskCard {
   updated_at: string;
 }
 
+/** One page of the project's finalized cards, newest archive first (UC041). */
+export interface ArchivedCardPage {
+  items: TaskCard[];
+  total: number;
+  next_offset: number | null;
+}
+
+/** An epic that has finalized cards in the project, offered by the filters endpoint (UC041, D4). */
+export interface ArchivedEpicOption {
+  id: string;
+  title: string;
+  archived: boolean;
+}
+
+/** Options of the finalized-cards filters, computed over every archived card of the project (D4). */
+export interface ArchivedCardFilters {
+  epics: ArchivedEpicOption[];
+  requesters: RequestedBy[];
+  has_unrequested: boolean;
+}
+
+/** Query string of GET /projects/{project_id}/cards/archived (UC041, D2-D5). */
+export interface ArchivedCardQuery {
+  q?: string;
+  from?: string;
+  to?: string;
+  tz?: string;
+  epic_id?: string;
+  requested_by_id?: string;
+  limit?: number;
+  offset?: number;
+}
+
 /** Body of the card form: creating a card, or the fields of an edit (feature 014). */
 export interface CardInput {
   title: string;

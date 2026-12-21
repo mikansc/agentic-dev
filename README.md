@@ -7,13 +7,13 @@ cards no Kanban), pipelines configuráveis de agentes e um Kanban reativo cujas 
 
 ## Metadados do repositório
 
-| Métrica | Valor (até 18/12/2026) |
+| Métrica | Valor (até 20/12/2026) |
 | --- | --- |
 | Criado em | 23/10/2026 |
-| Linhas (arquivos rastreados no Git) | 266.699 |
-| Commits | 1.640 |
-| Pull Requests | 346 |
-| Issues fechadas | 54 |
+| Linhas (arquivos rastreados no Git) | 271.230 |
+| Commits | 1.703 |
+| Pull Requests | 364 |
+| Issues fechadas | 60 |
 
 | Diretório   | Stack                                                        |
 | ----------- | ------------------------------------------------------------ |
@@ -211,6 +211,28 @@ dos cards de épico.
 
 Decisão registrada em
 [`specs/014-standalone-cards/adr-0010-standalone-cards.md`](specs/014-standalone-cards/adr-0010-standalone-cards.md).
+
+## Cards finalizados
+
+A seção **Finalizados** (`/projects/<id>/finished`) lista os cards arquivados do projeto, de todos os quadros e
+épicos, incluindo avulsos e cards de épicos ativos ou arquivados, sem incluir cards ativos. Os cards aparecem em
+grade responsiva de três, duas ou uma coluna, do arquivamento mais recente ao mais antigo, com a data de
+finalização em `pt-BR` no fuso do navegador. A paginação carrega 30 cards por vez com **Carregar mais**, que some
+na última página, e o total é anunciado a leitores de tela.
+
+Acima da grade, a barra de filtros mantém na URL a busca (`q`, gravada após 400 ms de debounce), o período de
+finalização por dias locais (`from`, `to`), o épico (`epic`) e o usuário (`user`) usando `replace` e preservando os
+demais parâmetros, como `card` e `board`. A busca consulta título ou chave no servidor; o período limita um campo
+ao outro e, quando **De** é posterior a **Até**, mostra **A data inicial é posterior à final** junto aos campos sem
+aplicar o período. Os selects usam as opções de `GET /cards/archived/filters` (épicos ativos e arquivados, com
+**(arquivado)** nos arquivados, **Sem épico (avulsos)**, solicitantes e **Sem usuário** quando aplicável, além de
+**Épico não encontrado** / **Usuário não encontrado** para UUIDs fora das opções). Cada mudança volta à primeira
+página e faz uma nova consulta paginada, e o total acompanha os filtros. Um projeto sem cards finalizados mostra
+**Nenhum card finalizado**; filtros ativos sem resultado mostram **Nenhum card encontrado** com **Limpar filtros**.
+
+Clicar no card, ou acioná-lo por teclado, abre o detalhe somente leitura com logs, handoffs, respostas, resumo,
+PR e issue e o rótulo **Arquivado**, sem ações de editar, mover, executar ou arquivar; ao fechar, o foco volta ao
+card.
 
 ## Agentes e pipelines
 
@@ -428,6 +450,7 @@ leva às configurações da conta, à **Ajuda** e a sair. Cada página tem ender
 | `/projects/<id>/board?epic=<id>` | Kanban filtrado pelos cards de um épico |
 | `/projects/<id>/epics` · `/epics/archive` | Épicos: abas Ativos e Arquivo |
 | `/projects/<id>/epics/<épico>/<aba>` | Épico: abas `produto` (padrão), `tecnico` e `tarefas` |
+| `/projects/<id>/finished` | Finalizados: cards arquivados do projeto em grade paginada, somente leitura, com filtros de busca, período, épico e usuário na URL |
 | `/projects/<id>/runner` | Configuração do runner |
 | `/projects/<id>/settings` · `/settings/usage` | Propriedades: Geral (nome e descrição editáveis; repositório somente leitura) e Consumo do Claude |
 | `/projects/<id>/settings/agents` | Propriedades: Agentes |
