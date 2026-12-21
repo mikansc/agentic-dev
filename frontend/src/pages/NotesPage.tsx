@@ -101,12 +101,14 @@ export function NotesPage() {
         status={status}
         isLoading={notesQuery.isLoading}
         isError={notesQuery.isError}
+        hasData={notesQuery.data !== undefined}
         errorMessage={notesQuery.isError ? getApiErrorMessage(notesQuery.error) : null}
         hasNextPage={Boolean(notesQuery.hasNextPage)}
         isFetchingNextPage={notesQuery.isFetchingNextPage}
         busyNoteId={busyNoteId}
         onLoadMore={() => void notesQuery.fetchNextPage()}
-        onRetry={() => void notesQuery.refetch()}
+        isRetrying={notesQuery.isFetching}
+        onRetry={() => void (notesQuery.isFetchNextPageError ? notesQuery.fetchNextPage() : notesQuery.refetch())}
         onUpdate={(noteId, body) => runNoteAction(noteId, () => updateMutation.mutateAsync({ noteId, body }))}
         onArchive={(noteId) => runNoteAction(noteId, () => archiveMutation.mutateAsync(noteId))}
         onReopen={(noteId) => runNoteAction(noteId, () => reopenMutation.mutateAsync(noteId))}
