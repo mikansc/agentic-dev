@@ -159,17 +159,37 @@ async def test_update_adrs_pulls_and_commits_only_changes(
     assert git(remote, "rev-parse", BRANCH).strip() == head
 
 
-async def test_generate_cards_runs_the_steps_in_the_epic_worktree(
-    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+EPIC_ID = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d"
+
+
+def push_feature_branch(other: Path, branch: str = BRANCH) -> None:
+    git(other, "checkout", "-q", "-B", branch)
+    (other / "feature.txt").write_text("feature\n")
+    git(other, "add", "feature.txt")
+    git(other, "commit", "-q", "-m", "feature")
+    git(other, "push", "-q", "origin", branch)
+
+
+async def test_generate_cards_runs_in_the_epic_workspace_without_setup_command(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
 ) -> None:
-    envelope = json.dumps({"type": "cards", "cards": [{"title": "Login", "requirement_refs": ["RF-01"]}]})
+    push_feature_branch(other)
+    envelope = json.dumps(
+        {"type": "cards", "cards": [{"title": "Login", "repository": "repo", "requirement_refs": ["RF-01"]}]}
+    )
     # What `claude -p --output-format stream-json` ends with: the final answer in a `result` event.
     result_event = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": envelope})
     rec = Recorder()
     runner = executor(repo, tmp_path, rec)
+    repositories = [
+        {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "acme/repo", "folder": "repo"}
+    ]
     job = epic_job(
         "generate_cards",
+        epic_id=EPIC_ID,
         feature_branch=BRANCH,
+        setup_command="touch should_not_run.txt",
+        repositories=repositories,
         steps=steps({"name": "Gerador", "command": f"pwd > /dev/stderr; echo '{result_event}'"}),
         context={"prd": "# PRD", "decisions": [], "scope": "all", "existing_cards": []},
     )
@@ -181,9 +201,11 @@ async def test_generate_cards_runs_the_steps_in_the_epic_worktree(
     [run] = rec.of("AGENT_RUN_FINISHED")
     assert (started["job_id"], started["step_index"]) == ("e-job-1", 0)
     assert (run["status"], run["output"]) == ("success", envelope)
-    worktree = runner.worktrees_of(PROJECT_ID, repo).epic_path("e-1")
-    assert str(worktree.resolve()) in rec.output() or str(worktree) in rec.output()
-    assert git(worktree, "branch", "--show-current").strip() == BRANCH
+    ws_path = epic_workspace_path(tmp_path / "data", PROJECT_ID, EPIC_ID)
+    assert str(ws_path.resolve()) in rec.output() or str(ws_path) in rec.output()
+    assert git(ws_path / "repo", "branch", "--show-current").strip() == ""
+    assert (ws_path / "repo" / "feature.txt").read_text() == "feature\n"
+    assert not (ws_path / "repo" / "should_not_run.txt").exists()
 
 
 async def test_the_workspace_builder_mounts_the_epic_generation_layout(
@@ -215,30 +237,50 @@ async def test_the_workspace_builder_mounts_the_epic_generation_layout(
     assert git(path / "repo", "rev-parse", "HEAD").strip() == git(remote, "rev-parse", BRANCH).strip()
 
 
-async def test_generate_cards_ignores_the_repositories_for_now(
-    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+async def test_generate_cards_reverts_writes_in_common_folder_and_worktrees(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
 ) -> None:
-    """EPIC_DISPATCH brings `repositories` (D4), but the generation keeps running in the epic's worktree."""
+    """The workspace guard reverts files created in the common folder and edits inside child worktrees."""
+    push_feature_branch(other)
     rec = Recorder()
     runner = executor(repo, tmp_path, rec)
     repositories = [
-        {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": "main", "label": "acme/repo", "folder": "repo"}
+        {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "acme/repo", "folder": "repo"}
     ]
     job = epic_job(
         "generate_cards",
+        epic_id=EPIC_ID,
         feature_branch=BRANCH,
         repositories=repositories,
-        steps=steps({"name": "Gerador", "command": "pwd > /dev/stderr; echo ok"}),
+        steps=steps(
+            {
+                "name": "Gerador",
+                "can_write": False,
+                "command": "echo stray > stray.txt; echo dirty >> repo/README.md; echo ok",
+            }
+        ),
     )
     await runner.run_epic_job(job)
 
     assert finished(rec)["status"] == "success"
-    assert not (tmp_path / "data" / "workspaces").exists()
+    ws_path = epic_workspace_path(tmp_path / "data", PROJECT_ID, EPIC_ID)
+    assert not (ws_path / "stray.txt").exists()
+    assert (ws_path / "repo" / "README.md").read_text() == "demo\n"
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert any(w["code"] == "write_attempt" for w in run["warnings"])
 
 
-async def test_failed_step_fails_the_generation(repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+async def test_failed_step_fails_the_generation(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    push_feature_branch(other)
     rec = Recorder()
-    job = epic_job("generate_cards", feature_branch=BRANCH, steps=steps({"name": "Gerador", "command": "exit 3"}))
+    job = epic_job(
+        "generate_cards",
+        epic_id=EPIC_ID,
+        feature_branch=BRANCH,
+        steps=steps({"name": "Gerador", "command": "exit 3"}),
+    )
     await executor(repo, tmp_path, rec).run_epic_job(job)
     result = finished(rec)
     assert result["status"] == "failed" and "code 3" in result["error"]
@@ -278,20 +320,31 @@ def test_card_generation_prompt() -> None:
         context={
             "prd": "# PRD\n- RF-01 Login",
             "scope": "changed",
+            "repositories": [
+                {"label": "api", "slug": "acme/api", "folder": "api", "feature_branch": BRANCH},
+                {"label": "web", "slug": "acme/web", "folder": "web", "feature_branch": BRANCH},
+            ],
             "decisions": [
                 {"key": "D2", "title": "OAuth", "description": "Usa OAuth", "requirement_refs": ["RF-01"],
-                 "cross_cutting": False, "tradeoffs": "t", "impacts": "i"},
+                 "cross_cutting": False, "tradeoffs": "t", "impacts": "i", "repositories": ["api"]},
             ],
-            "existing_cards": [{"title": "Tela de login", "decision_keys": ["D1"], "requirement_refs": ["RF-01"]}],
+            "existing_cards": [
+                {"title": "Tela de login", "decision_keys": ["D1"], "requirement_refs": ["RF-01"], "repository": "web"}
+            ],
         },
     )
     step = steps({"name": "Gerador", "prompt": "Você gera cards.", "skills": ["speckit"]})[0]
     prompt = build_card_generation_prompt(job, step)
     assert prompt.startswith("Você gera cards.") and "Allowed skills: speckit" in prompt
+    assert "## Repositórios afetados" in prompt
+    assert f"- `api/`: api (acme/api) (branch: `{BRANCH}`)" in prompt
+    assert f"- `web/`: web (acme/web) (branch: `{BRANCH}`)" in prompt
     assert "## PRD do épico\n# PRD\n- RF-01 Login" in prompt
     assert "## Decisões alteradas desde a última geração" in prompt and "### D2 — OAuth (RF-01)" in prompt
-    assert "- Tela de login (RF-01, D1)" in prompt
-    assert '"type": "cards"' in prompt and "300 caracteres" in prompt
+    assert "Repositórios: api" in prompt
+    assert "- Tela de login [web] (RF-01, D1)" in prompt
+    assert '"type": "cards"' in prompt and '"repository"' in prompt and "300 caracteres" in prompt
+    assert "obrigatório quando há mais de um repositório afetado" in prompt
     full = build_card_generation_prompt({**job, "context": {"prd": "p", "scope": "all", "decisions": []}})
     assert "Cards que já existem" not in full
 
@@ -300,15 +353,33 @@ def test_card_generation_prompt_asks_for_the_card_structure_and_order() -> None:
     prompt = build_card_generation_prompt({"feature_branch": BRANCH, "context": {"prd": "p", "scope": "all"}})
     assert "## Objetivo, ## Escopo, ## Critérios de aceite e ## Dependências" in prompt
     assert "devolva os cards na ordem de execução" in prompt
-    # The envelope keys stay as in feature 029.
-    for key in ('"type": "cards"', '"cards"', '"title"', '"description"', '"requirement_refs"', '"decision_keys"'):
+    # The envelope keys stay as in feature 029, plus `repository` (epic 1e9a218d, D14).
+    for key in (
+        '"type": "cards"',
+        '"cards"',
+        '"title"',
+        '"description"',
+        '"repository"',
+        '"requirement_refs"',
+        '"decision_keys"',
+    ):
         assert key in prompt
 
 
-async def test_cancelled_generation_is_reported(repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
+async def test_cancelled_generation_is_reported(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    push_feature_branch(other)
     rec = Recorder()
     runner = executor(repo, tmp_path, rec)
-    runner.submit(epic_job("generate_cards", feature_branch=BRANCH, steps=steps({"name": "Gerador", "command": "sleep 30"})))
+    runner.submit(
+        epic_job(
+            "generate_cards",
+            epic_id=EPIC_ID,
+            feature_branch=BRANCH,
+            steps=steps({"name": "Gerador", "command": "sleep 30"}),
+        )
+    )
     for _ in range(200):
         if rec.of("AGENT_RUN_STARTED"):
             break
