@@ -49,7 +49,7 @@ from app.models import (
     TechRound,
 )
 from app.models.mixins import utcnow
-from app.schemas.ws_messages import EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
+from app.schemas.ws_messages import DispatchRepository, EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
 from app.services import default_agents
 from app.services import boards as board_service
 from app.services import discover_envelope, epic_repositories
@@ -191,15 +191,32 @@ async def _changed_since(session: AsyncSession, epic: Epic, revision: int) -> se
 
 
 async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> dict[str, Any]:
-    """What the card generator reads: the PRD, the approved decisions (only the changed ones for
-    `scope=changed`) and, then, the existing cards so it does not repeat them (R11)."""
+    """What the card generator reads: the PRD, the affected repositories (label, slug, folder and feature
+    branch), the approved decisions with their repositories (only the changed ones for `scope=changed`) and,
+    then, the existing cards with their repository so it does not repeat them (R11, D14)."""
     decisions = await _decisions(session, epic.id)
     if scope == "changed":
         changed = await _changed_since(session, epic, epic.cards_generated_revision or 0)
         decisions = [d for d in decisions if d.id in changed]
+    links = await generation_repositories(session, epic)
+    folders = repository_service.workspace_folders(
+        await repository_service.active_repositories(session, epic.project_id)
+    )
+    feature_branch = epic.feature_branch or feature_branch_name(epic)
+    # Every link, unlinked ones too, in the project's order: a decision or a card may cite one that left.
+    labels = {link.id: link.label for link in await repository_service.all_repositories(session, epic.project_id)}
     context: dict[str, Any] = {
         "prd": epic.prd,
         "scope": scope,
+        "repositories": [
+            {
+                "label": link.label,
+                "slug": link.repo_slug,
+                "folder": folders[link.id],
+                "feature_branch": feature_branch,
+            }
+            for link in links
+        ],
         "decisions": [
             {
                 "key": d.key,
@@ -209,6 +226,10 @@ async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> d
                 "cross_cutting": v.cross_cutting,
                 "tradeoffs": v.tradeoffs,
                 "impacts": v.impacts,
+                # Empty for a project-level decision (D10).
+                "repositories": [
+                    label for repository_id, label in labels.items() if repository_id in epic_repositories.repository_ids_of(v)
+                ],
             }
             for d in decisions
         ],
@@ -221,19 +242,40 @@ async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> d
             .order_by(TaskCard.created_at)
         )
         context["existing_cards"] = [
-            {"title": c.title, "requirement_refs": list(c.requirement_refs), "decision_keys": list(c.decision_keys)}
+            {
+                "title": c.title,
+                "requirement_refs": list(c.requirement_refs),
+                "decision_keys": list(c.decision_keys),
+                "repository": labels.get(c.repository_id) if c.repository_id is not None else None,
+            }
             for c in cards.all()
         ]
     return context
 
 
+async def generation_repositories(session: AsyncSession, epic: Epic) -> list[ProjectRepository]:
+    """The repositories the card generation sees and assigns cards to (D8, D14): the affected ones, in the
+    project's order; an epic without any (approved before the affected repositories existed) uses the
+    repository its job runs in."""
+    links = await epic_repositories.affected_links(session, epic)
+    return links or [await _fallback_job_repository(session, epic)]
+
+
 async def job_repository(session: AsyncSession, epic: Epic) -> ProjectRepository:
     """The repository the epic's job runs in: the one being prepared (D12); for the card generation, the first
-    repository with the feature branch, else the project's first active link."""
+    affected repository (D8), else the first repository with the feature branch, else the project's first
+    active link."""
     if epic.job_action in PREPARE_ACTIONS and epic.job_repository_id is not None:
         link = await session.get(ProjectRepository, epic.job_repository_id)
         if link is not None:
             return link
+    affected = await epic_repositories.affected_links(session, epic)
+    if affected:
+        return affected[0]
+    return await _fallback_job_repository(session, epic)
+
+
+async def _fallback_job_repository(session: AsyncSession, epic: Epic) -> ProjectRepository:
     for row in await epic_repositories.rows_of(session, epic.id):
         if row.has_branch and row.repository.unlinked_at is None:
             return row.repository
@@ -268,7 +310,28 @@ async def build_dispatch(
     else:
         message.steps = steps
         message.context = await generation_context(session, epic, epic.job_scope or "all")
+        message.repositories = await generation_dispatch_repositories(session, epic, message.feature_branch)
     return message
+
+
+async def generation_dispatch_repositories(
+    session: AsyncSession, epic: Epic, feature_branch: str
+) -> list[DispatchRepository]:
+    """EPIC_DISPATCH `repositories` of a card generation (D14): only the affected repositories, each checked out
+    at `origin/<feature_branch>` (carried as `base_branch`) in its folder of the planning workspace."""
+    folders = repository_service.workspace_folders(
+        await repository_service.active_repositories(session, epic.project_id)
+    )
+    return [
+        DispatchRepository(
+            repository_id=link.id,
+            repo_url=link.repo_url,
+            base_branch=feature_branch,
+            label=link.label,
+            folder=folders[link.id],
+        )
+        for link in await generation_repositories(session, epic)
+    ]
 
 
 # ---------- transitions ----------

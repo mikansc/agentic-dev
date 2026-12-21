@@ -299,3 +299,19 @@ def test_multi_repo_card_generation_with_only_v15_machines_fails_as_runner_outda
     body = client.get(epic_url(epic)).json()
     assert body["job_action"] == "generate_cards"
     assert "protocolo v16" in (body["prepare_error"] or "")
+
+
+def test_a_generation_with_one_affected_repository_runs_on_a_v15_machine(client: TestClient) -> None:
+    """D12: with only one affected repository the generation keeps the single-repository path of v14/v15."""
+    project = make_project(
+        client,
+        repositories=[{"repo_url": f"https://github.com/{API}"}, {"repo_url": f"https://github.com/{WEB}"}],
+    )
+    with runner_online(client, project) as runner:
+        epic, _ = refined(client, project, runner, [decision("Só a API", [API])])
+    assert approve(client, epic).status_code == 200
+    with _v15_machine(client, "old", [API]) as old:
+        [prepare] = epic_dispatches(old)
+        [generate] = finish_epic_job(old, prepare, pr_url="https://github.com/acme/api/pull/7", pr_state="open")
+    assert (generate["action"], generate["repo_url"]) == ("generate_cards", f"https://github.com/{API}")
+    assert clone_requests(project) == []

@@ -2844,7 +2844,6 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
-            active_repos = await repository_service.active_repositories(session, epic.project_id)
             repo_ids, is_multi_repo_gen = await self._epic_target(session, epic)
             min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
             if is_multi_repo_gen and self.connections.has_outdated_only(
@@ -2920,8 +2919,8 @@ class Orchestrator:
                     epic.project_id,
                     EpicLogEvent(epic_id=epic.id, stream=LogStream.SYSTEM, chunk=f"{EFFORT_IGNORED_MESSAGE}\n"),
                 )
-            # A preparation uses its repository's clone; the generation, the project's (R1, D4).
-            used = repo_ids if epic.job_action in epic_execution.PREPARE_ACTIONS else [r.id for r in active_repos]
+            # A preparation uses its repository's clone; the generation, the affected repositories' (D8, D14).
+            used = repo_ids
             runner.active_jobs[job_id] = ActiveJob(
                 JobKind.EPIC,
                 project_id=epic.project_id,
@@ -2939,13 +2938,15 @@ class Orchestrator:
     @staticmethod
     async def _epic_target(session: AsyncSession, epic: Epic) -> tuple[list[uuid.UUID], bool]:
         """The repositories whose clones the epic's job needs, and whether it is a multi-repository generation:
-        every active repository for a generation in a multi-repository project; otherwise the job's repository,
-        the one being prepared for a prepare/update_adrs job (D12)."""
-        repo_ids = [r.id for r in await repository_service.active_repositories(session, epic.project_id)]
-        if epic.job_action == epic_execution.GENERATE_CARDS and len(repo_ids) > 1:
-            return repo_ids, True
-        if not repo_ids:
+        every affected repository for a generation that affects more than one (D8, D12); otherwise the job's
+        repository, the one being prepared for a prepare/update_adrs job, or the only affected one for a
+        generation, which keeps running on v14/v15 runners."""
+        if not await repository_service.active_repositories(session, epic.project_id):
             return [], False
+        if epic.job_action == epic_execution.GENERATE_CARDS:
+            repo_ids = [link.id for link in await epic_execution.generation_repositories(session, epic)]
+            if len(repo_ids) > 1:
+                return repo_ids, True
         return [(await epic_execution.job_repository(session, epic)).id], False
 
     async def _wait_epic_for_clone(

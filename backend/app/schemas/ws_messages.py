@@ -552,8 +552,9 @@ class EpicDispatch(_Msg):
     pr: EpicPullRequest | None = None
     steps: list[StepSpec] = Field(default_factory=list)
     context: dict[str, Any] = Field(default_factory=dict)
-    # v16 (D4): the project's active repositories, for the generation's planning workspace; runners before
-    # v16 ignore it, and this card's runner does not use it yet.
+    # v16 (D4): the project's planning workspace. For a card generation, only the affected repositories, each
+    # with `base_branch` set to the feature branch it is checked out at (D14); runners before v16 ignore it and
+    # run the generation in the epic's worktree of `repository_id`.
     repositories: list[DispatchRepository] = Field(default_factory=list)
 
 
