@@ -112,9 +112,6 @@ async def check_project_access(
     return RepositoryAccess(access=aggregate, repositories=items)
 
 
-DISPATCH_DENIED = (
-    "Você não tem acesso a este repositório no GitHub. Peça acesso ao repositório para disparar agentes neste projeto"
-)
 DISPATCH_SIGN_IN = "Sua autorização do GitHub não está mais válida. Entre com o GitHub de novo para disparar agentes"
 
 
