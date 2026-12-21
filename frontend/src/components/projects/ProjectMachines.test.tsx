@@ -61,6 +61,7 @@ function cloning(percent: number | null, phase: string | null = 'Receiving objec
 
 function setup(machines: MachineClone[]) {
   vi.spyOn(api, 'getProjectClones').mockResolvedValue(machines);
+  vi.spyOn(api, 'getProjectClonesGrouped').mockResolvedValue({ machines, repositories: [] });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithProviders(<ProjectMachines project={makeProject()} />, client);
   return { client, user: setupUser() };
@@ -289,8 +290,8 @@ describe('ProjectMachines', () => {
     act(() =>
       applyServerEvent(client, 'p1', { type: 'CLONE_STATE', project_id: 'p1', runner_id: 'r9', machine: machine() }),
     );
-    await waitFor(() => expect(api.getProjectClones).toHaveBeenCalledTimes(2));
-    expect(client.getQueryState(queryKeys.projectClones('p1'))).toBeDefined();
+    await waitFor(() => expect(api.getProjectClonesGrouped).toHaveBeenCalledTimes(2));
+    expect(client.getQueryState(queryKeys.projectClonesGrouped('p1'))).toBeDefined();
   });
 });
 
@@ -360,5 +361,45 @@ describe('clone helpers', () => {
     expect(failureLabel('runner_disconnected')).toBe('máquina desconectada');
     expect(failureLabel('clone_failed')).toBe('outro');
     expect(failureLabel(null)).toBe('outro');
+  });
+
+  it('groups machines by repository and calls repository-scoped clone/rescan routes', async () => {
+    vi.spyOn(api, 'getProjectClonesGrouped').mockResolvedValue({
+      machines: [],
+      repositories: [
+        {
+          repository_id: 'repo-1',
+          label: 'backend',
+          repo_url: 'https://github.com/acme/backend.git',
+          repo_name: 'acme/backend',
+          default_branch: 'main',
+          machines: [machine({ runner_id: 'r1', runner_name: 'laptop', can_clone: true })],
+        },
+        {
+          repository_id: 'repo-2',
+          label: 'frontend',
+          repo_url: 'https://github.com/acme/frontend.git',
+          repo_name: 'acme/frontend',
+          default_branch: 'main',
+          machines: [machine({ runner_id: 'r1', runner_name: 'laptop', cloned: true, can_clone: false })],
+        },
+      ],
+    });
+    const rescanRepo = vi.spyOn(api, 'rescanRepositoryMachine').mockResolvedValue(machine());
+    const cloneRepo = vi.spyOn(api, 'cloneRepository').mockResolvedValue(machine({ can_clone: false, clone: cloning(10) }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = setupUser();
+    renderWithProviders(<ProjectMachines project={makeProject()} />, client);
+
+    expect(await screen.findByText('backend')).toBeInTheDocument();
+    expect(screen.getByText('acme/backend')).toBeInTheDocument();
+    expect(screen.getByText('frontend')).toBeInTheDocument();
+    expect(screen.getByText('acme/frontend')).toBeInTheDocument();
+    expect(rescanRepo).toHaveBeenCalledWith('p1', 'repo-1', 'r1');
+    expect(rescanRepo).toHaveBeenCalledWith('p1', 'repo-2', 'r1');
+
+    const backendGroup = screen.getByLabelText('Máquinas de backend');
+    await user.click(within(backendGroup).getByRole('button', { name: 'Clonar' }));
+    expect(cloneRepo).toHaveBeenCalledWith('p1', 'repo-1', 'r1');
   });
 });
