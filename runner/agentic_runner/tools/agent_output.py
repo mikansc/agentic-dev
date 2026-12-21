@@ -510,7 +510,7 @@ def record_error_details(
 
 
 class StderrBuffer:
-    """Bounded rolling buffer that stores stderr text and redacts on read to catch split secrets."""
+    """Bounded rolling buffer that redacts before evicting past `max_chars` and on read for split secrets."""
 
     def __init__(self, max_chars: int = MAX_STDERR_CHARS) -> None:
         self._max_chars = max_chars
@@ -519,33 +519,26 @@ class StderrBuffer:
         self._secrets: list[str] = []
 
     def set_secrets(self, secrets: Sequence[str]) -> None:
-        """Record explicit secret values to redact when `text` is read."""
+        """Record explicit secret values to redact on overflow and when `text` is read."""
         for secret in secrets:
             if secret and secret not in self._secrets:
                 self._secrets.append(secret)
 
     def feed(self, line: str, secrets: Sequence[str] = ()) -> None:
-        """Append a stderr chunk, dropping oldest text past `max_chars` without breaking redaction."""
+        """Append a stderr chunk, redacting before dropping oldest text past `max_chars`."""
         if not line:
             return
         if secrets:
             self.set_secrets(secrets)
-        if len(line) >= self._max_chars:
-            redacted = redact_text(line, self._secrets)
-            self._chunks = [redacted[-self._max_chars :]]
-            self._total_chars = len(self._chunks[0])
+        if self._total_chars + len(line) > self._max_chars:
+            self._chunks.append(line)
+            redacted = redact_text("".join(self._chunks), self._secrets)
+            tail = redacted[-self._max_chars :] if self._max_chars > 0 else ""
+            self._chunks = [tail] if tail else []
+            self._total_chars = len(tail)
             return
         self._chunks.append(line)
         self._total_chars += len(line)
-        while self._total_chars > self._max_chars and self._chunks:
-            excess = self._total_chars - self._max_chars
-            head = self._chunks[0]
-            if len(head) <= excess:
-                self._chunks.pop(0)
-                self._total_chars -= len(head)
-            else:
-                self._chunks[0] = head[excess:]
-                self._total_chars -= excess
 
     @property
     def text(self) -> str:

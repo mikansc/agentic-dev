@@ -9,6 +9,7 @@ from agentic_runner.tools.agent_output import (
     MAX_STEPS,
     MAX_TOOL_TARGET_CHARS,
     AgentOutputParser,
+    StderrBuffer,
     format_denials,
     merge_usage,
 )
@@ -507,6 +508,101 @@ def test_stderr_buffer_redacts_secret_split_across_chunks() -> None:
     assert custom not in parser.stderr_text
     assert "secret-xyz" not in parser.stderr_text
     assert parser.stderr_text.count("***") == 3
+
+
+@pytest.mark.parametrize(
+    ("first_chunk", "max_chars", "secrets", "forbidden"),
+    [
+        (
+            "sk-ant-api03-1234567890abcdef1234567890 done\n",
+            55,
+            (),
+            ("sk-ant-api03-", "1234567890abcdef1234567890", "03-1234567890"),
+        ),
+        (
+            "my-super-custom-secret-token-xyz done\n",
+            55,
+            ("my-super-custom-secret-token-xyz",),
+            ("my-super-custom-secret-token-xyz", "super-custom-secret-token-xyz"),
+        ),
+        (
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\n",
+            60,
+            (),
+            ("eyJhbGciOiJIUzI1NiJ9", "payload.sig"),
+        ),
+        (
+            "https://user:s3cr3t@host/v1?key=k123456\n",
+            55,
+            (),
+            ("user:s3cr3t", "s3cr3t", "k123456"),
+        ),
+    ],
+)
+def test_stderr_buffer_redacts_before_rolling_eviction(
+    first_chunk: str,
+    max_chars: int,
+    secrets: tuple[str, ...],
+    forbidden: tuple[str, ...],
+) -> None:
+    buf = StderrBuffer(max_chars=max_chars)
+    buf.feed(first_chunk, secrets=secrets)
+    buf.feed("X" * 20)
+
+    result = buf.text
+    assert len(result) <= max_chars
+    assert result.endswith("X" * 20)
+    assert "***" in result
+    for leaked in forbidden:
+        assert leaked not in result
+
+
+@pytest.mark.parametrize(
+    ("first_chunk", "long_chunk", "max_chars", "secrets", "forbidden"),
+    [
+        (
+            "prefix sk-ant-api03-",
+            "1234567890abcdef1234567890 " + "Z" * 13,
+            40,
+            (),
+            ("sk-ant-api03-", "1234567890abcdef1234567890"),
+        ),
+        (
+            "token my-custom-",
+            "long-split-secret-value " + "Z" * 16,
+            40,
+            ("my-custom-long-split-secret-value",),
+            ("my-custom-long-split-secret-value", "long-split-secret-value"),
+        ),
+    ],
+)
+def test_stderr_buffer_redacts_split_secret_before_long_chunk_truncation(
+    first_chunk: str,
+    long_chunk: str,
+    max_chars: int,
+    secrets: tuple[str, ...],
+    forbidden: tuple[str, ...],
+) -> None:
+    buf = StderrBuffer(max_chars=max_chars)
+    buf.feed(first_chunk, secrets=secrets)
+    buf.feed(long_chunk)
+
+    result = buf.text
+    assert len(result) <= max_chars
+    assert result.endswith("Z" * 13)
+    assert "***" in result
+    for leaked in forbidden:
+        assert leaked not in result
+
+
+def test_stderr_buffer_redacts_secret_registered_after_feed_before_eviction() -> None:
+    buf = StderrBuffer(max_chars=100)
+    secret = "registered-later-secret-token"
+    buf.feed(f"error with {secret}\n")
+    buf.set_secrets([secret])
+
+    assert secret not in buf.text
+    assert "***" in buf.text
 
 
 def test_nested_error_objects_are_flattened_with_depth_limit() -> None:
