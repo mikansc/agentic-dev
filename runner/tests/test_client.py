@@ -244,7 +244,7 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
-        # The project comes with the dispatch (v8): the discover worktree is keyed by it.
+        # The project comes with the dispatch (v8): the planning workspace is keyed by it (D4).
         dispatch: dict[str, Any] = {
             "type": "DISCOVER_DISPATCH", "job_id": "dj-1", "idea_id": "i-1", "turn_id": "t-1", "kind": "chat",
             "project_id": PROJECT_ID, "repo_url": REPO_URL,
@@ -256,7 +256,7 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
         await wait_until(lambda: fake.of("DISCOVER_FINISHED"))
         finished = fake.of("DISCOVER_FINISHED")[0]
         assert (finished["status"], finished["output"], finished["turn_id"]) == ("success", "answer", "t-1")
-        assert (tmp_path / "data" / "worktrees" / PROJECT_ID / "discover").is_dir()
+        assert (tmp_path / "data" / "workspaces" / PROJECT_ID / "discover" / "repo" / ".git").exists()
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)

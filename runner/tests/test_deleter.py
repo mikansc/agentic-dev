@@ -17,7 +17,7 @@ from agentic_runner.deleter import (
     NOT_FOUND,
     CloneDeleter,
 )
-from agentic_runner.discover_worktree import DiscoverWorktree
+from agentic_runner.discover_worktree import WorkspaceRepository
 from agentic_runner.executor import Executor
 from agentic_runner.tools import git as git_tool
 from tests.conftest import OTHER_PROJECT_ID, REMOTE, REPO_URL, Recorder, card_job
@@ -68,6 +68,13 @@ def make_deleter(
         sizes=sizes,
     )
     return deleter, executor
+
+
+def workspace_repository(clone: Path, repository_id: str, folder: str = "repo") -> WorkspaceRepository:
+    """A repository of a discover turn's planning workspace (D4), read from `clone`."""
+    return WorkspaceRepository(
+        repository_id=repository_id, repo_url=REPO_URL, ref="main", label="acme/repo", folder=folder, origin=clone
+    )
 
 
 async def wait_for(predicate: Callable[[], object], timeout: float = 10.0) -> None:
@@ -218,11 +225,10 @@ async def test_discover_turn_of_another_project_using_the_same_clone_blocks(
 ) -> None:
     """A discover turn reading a worktree of the same clone blocks the deletion too (D5)."""
     deleter, executor = make_deleter(repo, tmp_path)
-    worktree = DiscoverWorktree(tmp_path / "data", repo, OTHER_PROJECT_ID)
-    worktree.active = 1
-    executor._worktrees[OTHER_PROJECT_ID] = worktree
+    workspace = executor._workspace_of(OTHER_PROJECT_ID)
 
-    result = await deleter.delete(delete_msg(force=True))
+    async with workspace.turn([workspace_repository(repo, OTHER_PROJECT_ID)]):
+        result = await deleter.delete(delete_msg(force=True))
 
     assert result["status"] == BLOCKED_ACTIVE_JOBS and result["active_jobs"] == []
     assert "deste clone" in result["message"]
@@ -236,11 +242,10 @@ async def test_discover_turn_of_another_project_in_a_renamed_clone_blocks(
     renamed = repo.with_name("design-system")
     repo.rename(renamed)
     deleter, executor = make_deleter(renamed, tmp_path)
-    worktree = DiscoverWorktree(tmp_path / "data", renamed, OTHER_PROJECT_ID)
-    worktree.active = 1
-    executor._worktrees[OTHER_PROJECT_ID] = worktree
+    workspace = executor._workspace_of(OTHER_PROJECT_ID)
 
-    result = await deleter.delete(delete_msg(force=True))
+    async with workspace.turn([workspace_repository(renamed, OTHER_PROJECT_ID)]):
+        result = await deleter.delete(delete_msg(force=True))
 
     assert result["status"] == BLOCKED_ACTIVE_JOBS and result["active_jobs"] == []
     assert "deste clone" in result["message"]
@@ -356,10 +361,8 @@ async def test_clone_in_flight_and_discover_turn_block_the_deletion(repo: Path, 
     assert repo.exists()
 
     deleter, executor = make_deleter(repo, tmp_path)
-    worktree = DiscoverWorktree(tmp_path / "data", repo, PROJECT_UUID)
-    worktree.active = 1
-    executor._worktrees[PROJECT_UUID] = worktree
-    discover = await deleter.delete(delete_msg(force=True))
+    async with executor._workspace_of(PROJECT_UUID).turn([workspace_repository(repo, PROJECT_UUID)]):
+        discover = await deleter.delete(delete_msg(force=True))
     assert discover["status"] == BLOCKED_ACTIVE_JOBS and discover["active_jobs"] == []
     assert repo.exists()
 
