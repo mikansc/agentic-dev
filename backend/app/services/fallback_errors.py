@@ -418,10 +418,15 @@ def classify_pre_v16_failure(
     cancelled: bool = False,
     connection_lost: bool = False,
 ) -> FallbackTrigger | None:
-    """Evaluate a pre-v16 `AGENT_RUN_FINISHED` failure payload without `stderr`."""
+    """Evaluate a pre-v16 `AGENT_RUN_FINISHED` failure payload without `stderr`.
+
+    Free-form `output` is intentionally excluded from allowlist matching (mirroring the Runner's
+    `classify_failure`) so prose, code, or markdown citing HTTP codes cannot trigger false-positive
+    fallbacks on generic errors.
+    """
+    _ = output
     return classify_failure_text(
         error_text=error,
-        output_text=output,
         verdict_error=(outcome == "error"),
         permission_denied=permission_denied,
         format_error=format_error,

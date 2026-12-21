@@ -55,6 +55,19 @@ def test_pre_v16_failure_classification_and_exclusions() -> None:
     assert classify_pre_v16_failure(error="Agent exited with code 1", output="generic failure") is None
 
 
+@pytest.mark.parametrize(
+    "output",
+    [
+        "I updated the test for HTTP 429 Too Many Requests and rate limiting.",
+        "Implemented check returning 401 Unauthorized when token is missing.",
+        "Documented fallback for model_not_found and 503 Service Unavailable.",
+        "Explained billing error handling and overloaded retries in README.",
+    ],
+)
+def test_pre_v16_ignores_free_form_output_for_generic_errors(output: str) -> None:
+    assert classify_pre_v16_failure(error="Agent exited with code 1", output=output) is None
+
+
 def test_summary_redacts_secret_like_tokens_and_truncates() -> None:
     api_key = "sk-ant-api03-1234567890abcdef1234567890"
     trigger = classify_pre_v16_failure(
