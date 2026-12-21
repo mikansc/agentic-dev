@@ -73,6 +73,15 @@ ruleTester.run('no-tautological-expect', rule, {
         expect(buildDraft(input)).toEqual(buildDraft(input));
       `,
     },
+    {
+      name: 'accepts exception comment placed directly above expect in a concise arrow callback',
+      code: `
+        it('checks', () =>
+          // tautological-expect-exception: valida determinismo puro.
+          expect(buildDraft(input)).toEqual(buildDraft(input)),
+        );
+      `,
+    },
   ],
   invalid: [
     {
@@ -179,6 +188,35 @@ ruleTester.run('no-tautological-expect', rule, {
           expect(formatFinishedAt(x)).toBe(formatFinishedAt(x));
         });
       `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let an exception comment on it() silence a concise arrow assertion',
+      code: `
+        // tautological-expect-exception: comment on it()
+        it('checks', () => expect(formatFinishedAt(x)).toBe(formatFinishedAt(x)));
+      `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let an exception comment on describe() silence a nested concise arrow assertion',
+      code: `
+        // tautological-expect-exception: comment on describe()
+        describe('s', () => it('c', () => expect(f(x)).toBe(f(x))));
+      `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let an exception comment on it.each() silence a concise arrow assertion',
+      code: `
+        // tautological-expect-exception: ok
+        it.each([1, 2])('case %s', (n) => expect(fn(n)).toBe(fn(n)));
+      `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let an inline comment before a concise arrow callback silence the assertion inside',
+      code: `it('checks', /* tautological-expect-exception: on callback */ () => expect(fn(1)).toBe(fn(1)));`,
       errors: [{ messageId: 'tautologicalExpect' }],
     },
   ],

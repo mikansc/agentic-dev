@@ -201,6 +201,12 @@ function hasTrailingExceptionComment(node, sourceCode) {
 function hasExceptionComment(node, sourceCode) {
   let current = node;
   while (current) {
+    if (
+      current.type === 'ArrowFunctionExpression' ||
+      current.type === 'FunctionExpression'
+    ) {
+      break;
+    }
     if (hasLeadingExceptionComment(current, sourceCode)) {
       return true;
     }
