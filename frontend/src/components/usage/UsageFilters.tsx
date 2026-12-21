@@ -2,8 +2,15 @@ import styled from 'styled-components';
 import { CheckboxField, Fieldset, Input, Label, Muted, Row, Select } from '../../components/ui';
 import type { UsageEpicOption } from '../../hooks/useUsageEpics';
 import type { UsageFilters as Filters, UsagePeriod } from '../../hooks/useUsageFilters';
-import type { ProjectRepository, UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
+import type { UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
 import { agentLabel } from './labels';
+
+export interface UsageRepositoryOption {
+  id: string;
+  label: string;
+  unlinked?: boolean;
+  unlinked_at?: string | null;
+}
 
 const PERIOD_LABELS: Record<UsagePeriod, string> = {
   '7d': 'Últimos 7 dias',
@@ -31,7 +38,7 @@ interface Props {
   filters: Filters;
   agents: UsageAgentOption[];
   epics: UsageEpicOption[];
-  repositories?: ProjectRepository[];
+  repositories?: UsageRepositoryOption[];
   onChange: (patch: Partial<Filters>) => void;
 }
 
@@ -119,7 +126,7 @@ export function UsageFilters({ filters, agents, epics, repositories = [], onChan
             <option value="none">Nível do projeto (planejamento)</option>
             {repositories.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.unlinked_at ? `${r.label} (desvinculado)` : r.label}
+                {r.unlinked || r.unlinked_at ? `${r.label} (desvinculado)` : r.label}
               </option>
             ))}
             {filters.repository &&

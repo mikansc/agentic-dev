@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
-import { makeEpicSummary } from '../../test/factories';
+import { makeEpicSummary, makeProject, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeUsageSummary } from '../../test/usage';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
@@ -169,5 +169,57 @@ describe('ProjectUsagePanel', () => {
     expect(await screen.findByTestId('usage-chart')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Consumo por agente' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Consumo por modelo' })).toBeInTheDocument();
+  });
+
+  it('includes unlinked repositories from summary.by_repository in the filter and avoids duplicates', async () => {
+    const REPO_ACTIVE = '44444444-4444-4444-8444-444444444444';
+    const REPO_UNLINKED = '55555555-5555-4555-8555-555555555555';
+    vi.spyOn(api, 'getProject').mockResolvedValue(
+      makeProject({
+        id: 'p1',
+        repositories: [makeProjectRepository({ id: REPO_ACTIVE, label: 'api' })],
+      }),
+    );
+    vi.mocked(api.getUsageSummary).mockResolvedValue(
+      makeUsageSummary({
+        by_repository: [
+          {
+            repository_id: REPO_ACTIVE,
+            label: 'api',
+            project_id: 'p1',
+            project_name: 'Alpha',
+            unlinked: false,
+            cost_usd: 1,
+            tokens: { input: 10, output: 10, cache_read: 0, cache_write: 0, total: 20 },
+            runs: 1,
+            no_data_runs: 0,
+          },
+          {
+            repository_id: REPO_UNLINKED,
+            label: 'legacy',
+            project_id: 'p1',
+            project_name: 'Alpha',
+            unlinked: true,
+            cost_usd: 2,
+            tokens: { input: 20, output: 20, cache_read: 0, cache_write: 0, total: 40 },
+            runs: 2,
+            no_data_runs: 0,
+          },
+        ],
+      }),
+    );
+    render(`/projects/p1/settings/usage?repository=${REPO_UNLINKED}`);
+    const select = await screen.findByRole('combobox', { name: 'Repositório' });
+    await waitFor(() =>
+      expect(within(select).getByRole('option', { name: 'legacy (desvinculado)' })).toBeInTheDocument(),
+    );
+    expect(select).toHaveValue(REPO_UNLINKED);
+    expect(within(select).queryByRole('option', { name: 'Repositório não encontrado' })).not.toBeInTheDocument();
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Todos os repositórios',
+      'Nível do projeto (planejamento)',
+      'api',
+      'legacy (desvinculado)',
+    ]);
   });
 });
