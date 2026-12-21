@@ -9,7 +9,10 @@ interface NotesListProps {
   status: NoteStatus;
   isLoading: boolean;
   isError: boolean;
+  /** Whether any page is loaded: a next-page or refetch failure keeps the list and shows the error inline. */
+  hasData: boolean;
   errorMessage?: string | null;
+  isRetrying?: boolean;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   busyNoteId?: string | null;
@@ -26,7 +29,9 @@ export function NotesList({
   status,
   isLoading,
   isError,
+  hasData,
   errorMessage,
+  isRetrying = false,
   hasNextPage,
   isFetchingNextPage,
   busyNoteId,
@@ -42,32 +47,37 @@ export function NotesList({
     return <LoadingState label="Carregando notas…" />;
   }
 
-  if (isError) {
-    return (
-      <Notice
-        $tone="danger"
-        role="alert"
-        action={
-          <Button type="button" $size="sm" onClick={onRetry}>
-            Tentar novamente
-          </Button>
-        }
-      >
-        {errorMessage ?? 'Não foi possível carregar as notas.'}
-      </Notice>
-    );
+  const errorNotice = isError && (
+    <Notice
+      $tone="danger"
+      role="alert"
+      action={
+        <Button type="button" $size="sm" onClick={onRetry} disabled={isRetrying}>
+          Tentar novamente
+        </Button>
+      }
+    >
+      {errorMessage ?? 'Não foi possível carregar as notas.'}
+    </Notice>
+  );
+
+  if (isError && !hasData) {
+    return errorNotice;
   }
 
   if (notes.length === 0) {
     return (
-      <EmptyState
-        title={status === 'archived' ? 'Nenhuma nota arquivada' : 'Nenhuma nota encontrada'}
-        description={
-          status === 'archived'
-            ? 'As notas arquivadas aparecerão aqui quando você arquivar uma anotação ativa.'
-            : 'Use o campo acima para capturar uma nova nota rapidamente.'
-        }
-      />
+      <Stack $gap={3}>
+        {errorNotice}
+        <EmptyState
+          title={status === 'archived' ? 'Nenhuma nota arquivada' : 'Nenhuma nota encontrada'}
+          description={
+            status === 'archived'
+              ? 'As notas arquivadas aparecerão aqui quando você arquivar uma anotação ativa.'
+              : 'Use o campo acima para capturar uma nova nota rapidamente.'
+          }
+        />
+      </Stack>
     );
   }
 
@@ -88,6 +98,8 @@ export function NotesList({
           </li>
         ))}
       </PlainList>
+
+      {errorNotice}
 
       {hasNextPage && (
         <Row $justify="center">
