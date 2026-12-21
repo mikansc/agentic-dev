@@ -37,6 +37,7 @@ export default [
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
       'hooks/no-identity-dep-reset': 'error',
+      'hooks/no-router-setter-in-timer-effect': 'error',
 
       // Gates de Design System com baseline zero (RF-03, RF-04, RF-05, RF-06, RF-07).
       'design-system/no-ui-name-collision': 'error',
