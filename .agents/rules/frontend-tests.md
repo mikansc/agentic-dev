@@ -15,6 +15,13 @@ Aplicam-se a todo arquivo `*.test.ts` e `*.test.tsx` em `frontend/src/`.
 - O setup global (`frontend/src/test/setup.ts`) restaura `vi.useRealTimers()` depois de cada teste, então ative os fake timers no próprio teste/hook.
 - Quando o avanço do relógio atualizar estado do React, envolva-o em `act(() => vi.advanceTimersByTime(...))` ou use a variante async para evitar warnings e testes instáveis.
 
+## Isolamento de rede
+- Testes de frontend NUNCA fazem requisições HTTP reais: todo método de `api` chamado por componente, página ou rota renderizada DEVE ser mockado com `vi.spyOn(api, ...)` no teste ou no `beforeEach` do arquivo.
+- Ao adicionar uma chamada nova de `api` a uma página ou componente já coberto por teste, atualize os mocks de todos os testes que o renderizam (inclusive `src/routes/AppRoutes.test.tsx`).
+- O setup global (`frontend/src/test/setup.ts`, guarda em `src/test/networkGuard.ts`) troca o adaptador do `http` por um que rejeita a requisição e falha o teste no `afterEach`, mesmo quando a página engole o erro. Não afrouxe o guarda: mocke o método.
+- Para cenário de falha, use `mockRejectedValue(...)` no método de `api`; não dependa de a rede falhar.
+- Testes que exercitam o próprio cliente HTTP sobrescrevem `http.defaults.adapter` no teste (veja `src/services/api.test.ts`); o setup reinstala o guarda depois de cada teste, então faça o override no próprio teste ou em `beforeEach`, não em `beforeAll`.
+
 ## user-event
 - Use o helper `setupUser` de `src/test/utils` (`userEvent.setup({ delay: null })`); não chame `userEvent.click/type/keyboard` diretamente.
 - Com fake timers, passe `advanceTimers: vi.advanceTimersByTime` no setup: `setupUser({ advanceTimers: vi.advanceTimersByTime })`.
