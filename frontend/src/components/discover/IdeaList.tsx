@@ -4,7 +4,7 @@ import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { Button, ErrorText, InsetCard, Muted, Panel, PlainList, Text } from '../ui';
+import { Button, ErrorText, InsetCard, Muted, Notice, Panel, PlainList, Text } from '../ui';
 import { relativeTime } from './ideaState';
 import { IdeaStatusBadge } from './IdeaStatusBadge';
 
@@ -28,7 +28,8 @@ export function IdeaList({ projectId }: { projectId: string }) {
     getNextPageParam: (last) => last.next_offset ?? undefined,
   });
 
-  if (ideas.error) return <ErrorText>{errorMessage(ideas.error)}</ErrorText>;
+  // A next-page or background refetch failure keeps `data`: only a failed first load replaces the list.
+  if (ideas.isError && ideas.data === undefined) return <ErrorText>{errorMessage(ideas.error)}</ErrorText>;
   if (ideas.isLoading) return <Muted>Carregando ideias…</Muted>;
   const items = ideas.data?.pages.flatMap((p) => p.items) ?? [];
 
@@ -65,6 +66,24 @@ export function IdeaList({ projectId }: { projectId: string }) {
             </li>
           ))}
         </PlainList>
+      )}
+      {ideas.isError && (
+        <Notice
+          $tone="danger"
+          role="alert"
+          action={
+            <Button
+              type="button"
+              $size="sm"
+              onClick={() => void (ideas.isFetchNextPageError ? ideas.fetchNextPage() : ideas.refetch())}
+              disabled={ideas.isFetching}
+            >
+              Tentar novamente
+            </Button>
+          }
+        >
+          {errorMessage(ideas.error)}
+        </Notice>
       )}
       {ideas.hasNextPage && (
         <LoadMoreButton type="button" onClick={() => void ideas.fetchNextPage()} disabled={ideas.isFetchingNextPage}>
