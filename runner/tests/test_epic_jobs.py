@@ -647,3 +647,74 @@ async def test_release_and_sync_clean_epic_workspaces_and_cache(
     assert ws_path.exists() and key in runner._workspaces
     assert not second_path.exists() and second_key not in runner._workspaces
     assert str(second_path / "repo") not in git(repo, "worktree", "list", "--porcelain")
+
+
+async def test_generate_cards_mounts_and_guards_multiple_repositories(
+    repo: Path, remote: Path, other: Path, tmp_path: Path
+) -> None:
+    """R5: multi-repo generate_cards detaches every repository at origin/<feature_branch> and guards all folders."""
+    push_feature_branch(other)
+    # Build a second independent remote + clone ("web") under the same root directory as `repo`.
+    web_seed = tmp_path / "web-seed"
+    web_remote = tmp_path / "web-remote.git"
+    web_clone = repo.parent / "web"
+    web_seed.mkdir()
+    git(web_seed, "init", "-q", "-b", "main")
+    git(web_seed, "config", "user.email", "w@example.com")
+    git(web_seed, "config", "user.name", "Web")
+    (web_seed / "README.md").write_text("web\n")
+    git(web_seed, "add", "README.md")
+    git(web_seed, "commit", "-q", "-m", "web init")
+    subprocess.run(["git", "clone", "-q", "--bare", str(web_seed), str(web_remote)], check=True)
+    web_url = "https://github.com/acme/web.git"
+    subprocess.run(["git", "clone", "-q", str(web_remote), str(web_clone)], check=True)
+    git(web_clone, "config", "user.email", "w@example.com")
+    git(web_clone, "config", "user.name", "Web")
+    git(web_clone, "remote", "set-url", "origin", web_url)
+    git(web_clone, "config", f"url.{web_remote}.insteadOf", web_url)
+    # Push a distinct commit to BRANCH on web_remote.
+    web_other = tmp_path / "web-other"
+    subprocess.run(["git", "clone", "-q", str(web_remote), str(web_other)], check=True)
+    git(web_other, "config", "user.email", "w@example.com")
+    git(web_other, "config", "user.name", "Web")
+    git(web_other, "checkout", "-q", "-B", BRANCH)
+    (web_other / "web-feature.txt").write_text("web feature\n")
+    git(web_other, "add", "web-feature.txt")
+    git(web_other, "commit", "-q", "-m", "web feature")
+    git(web_other, "push", "-q", "origin", BRANCH)
+
+    web_repo_id = "22222222-2222-2222-2222-222222222222"
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    job = epic_job(
+        "generate_cards",
+        epic_id=EPIC_ID,
+        feature_branch=BRANCH,
+        repositories=[
+            {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "api", "folder": "api"},
+            {"repository_id": web_repo_id, "repo_url": web_url, "base_branch": BRANCH, "label": "web", "folder": "web"},
+        ],
+        steps=steps(
+            {
+                "name": "Gerador",
+                "can_write": False,
+                "command": "echo stray > stray.txt; echo dirty >> api/README.md; echo dirty >> web/README.md; echo ok",
+            }
+        ),
+    )
+    await runner.run_epic_job(job)
+
+    assert finished(rec)["status"] == "success"
+    ws_path = epic_workspace_path(tmp_path / "data", PROJECT_ID, EPIC_ID)
+    for folder, expected_remote, marker, expected_text in (
+        ("api", remote, "feature.txt", "feature\n"),
+        ("web", web_remote, "web-feature.txt", "web feature\n"),
+    ):
+        assert git(ws_path / folder, "branch", "--show-current").strip() == ""
+        assert git(ws_path / folder, "rev-parse", "HEAD").strip() == git(expected_remote, "rev-parse", BRANCH).strip()
+        assert (ws_path / folder / marker).read_text() == expected_text
+    assert not (ws_path / "stray.txt").exists()
+    assert (ws_path / "api" / "README.md").read_text() == "demo\n"
+    assert (ws_path / "web" / "README.md").read_text() == "web\n"
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert any(w["code"] == "write_attempt" for w in run["warnings"])
