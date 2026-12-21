@@ -10,6 +10,8 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  // Without boards the creation form sends no board_id; the test that picks a board mocks its own list.
+  vi.spyOn(api, 'listBoards').mockResolvedValue([]);
 });
 
 const ROUTE = { route: '/projects/p1/epics', path: '/projects/:projectId/epics' };
