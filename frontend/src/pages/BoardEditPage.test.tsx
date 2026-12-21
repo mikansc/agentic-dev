@@ -71,6 +71,18 @@ describe('BoardEditPage (feature 026)', () => {
     expect(update).toHaveBeenCalledWith('b2', { name: 'Speckit flow' });
   });
 
+  it('sets and clears the board default repository', async () => {
+    const update = vi.spyOn(api, 'updateBoard').mockResolvedValue({ ...spec, default_repository_id: 'repo-1' });
+    render();
+    const select = await screen.findByLabelText('Repositório padrão');
+    await user.selectOptions(select, 'repo-1');
+    expect(update).toHaveBeenCalledWith('b2', { default_repository_id: 'repo-1' });
+
+    update.mockResolvedValueOnce({ ...spec, default_repository_id: null });
+    await user.selectOptions(select, '');
+    expect(update).toHaveBeenCalledWith('b2', { default_repository_id: null });
+  });
+
   it('shows the columns with Backlog and the final column fixed', async () => {
     render();
     await screen.findByRole('list', { name: 'Colunas do quadro' });

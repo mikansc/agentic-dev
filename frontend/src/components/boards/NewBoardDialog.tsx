@@ -1,9 +1,10 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useContext, useState, type FormEvent } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { Board } from '../../types/api';
 import { isValidPrefix, normalizePrefix, PREFIX_MAX, suggestPrefix } from '../../utils/boardPrefix';
+import { ProjectContext } from '../layout/ProjectContext';
 import { Button, ErrorText, Input, Label, Modal, Muted, Row, Stack, TextArea } from '../ui';
 
 export const BOARD_NAME_MAX = 60;
@@ -35,16 +36,29 @@ export function NewBoardDialog({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const contextProject = useContext(ProjectContext)?.project;
+  const repositories = useQuery({
+    queryKey: ['projectRepositories', projectId],
+    queryFn: () => api.listProjectRepositories(projectId),
+    initialData: contextProject?.id === projectId ? contextProject.repositories : undefined,
+  });
+  const activeRepositories = (repositories.data ?? []).filter((repo) => repo.unlinked_at == null);
   const taken = boards.map((b) => b.prefix);
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState('');
   const [prefixEdited, setPrefixEdited] = useState(false);
   const [description, setDescription] = useState('');
+  const [defaultRepositoryId, setDefaultRepositoryId] = useState('');
   const shownPrefix = prefixEdited ? prefix : name.trim() ? suggestPrefix(name, taken) : '';
 
   const create = useMutation({
     mutationFn: () =>
-      api.createBoard(projectId, { name: name.trim(), prefix: shownPrefix, description: description.trim() || null }),
+      api.createBoard(projectId, {
+        name: name.trim(),
+        prefix: shownPrefix,
+        description: description.trim() || null,
+        ...(defaultRepositoryId ? { default_repository_id: defaultRepositoryId } : {}),
+      }),
     onSuccess: (board) => {
       // In the cache before navigating: the edit page looks the new board up by its prefix.
       queryClient.setQueryData<Board[]>(queryKeys.boards(projectId), (old) => [...(old ?? []), board]);
@@ -95,6 +109,23 @@ export function NewBoardDialog({
           {description.trim().length}/{BOARD_DESCRIPTION_MAX}
         </Muted>
         {fieldError('description') && <ErrorText role="alert">{fieldError('description')}</ErrorText>}
+        {activeRepositories.length > 0 && (
+          <Label>
+            Repositório padrão (opcional)
+            <Input
+              as="select"
+              value={defaultRepositoryId}
+              onChange={(e) => setDefaultRepositoryId(e.target.value)}
+            >
+              <option value="">Nenhum</option>
+              {activeRepositories.map((repo) => (
+                <option key={repo.id} value={repo.id}>
+                  {repo.label}
+                </option>
+              ))}
+            </Input>
+          </Label>
+        )}
         {create.error && !field && <ErrorText role="alert">{errorMessage(create.error)}</ErrorText>}
           <Row $justify="flex-end">
             <Button type="button" onClick={onClose}>
