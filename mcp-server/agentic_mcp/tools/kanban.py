@@ -179,21 +179,13 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "use github_issue_number ou clear_github_issue=true, não os dois",
                 detalhes={"campos": [{"campo": "clear_github_issue", "regra": "não combina com github_issue_number"}]},
             )
-        card_id = await resolve_card(client, card_id, project_id)
-        resolved_repo: str | None = None
-        if repository_id is not None:
-            repo_project_id = project_id
-            if repo_project_id is None:
-                current_card = await client.get(f"/cards/{card_id}")
-                repo_project_id = str(current_card["project_id"])
-            resolved_repo = await resolve_repository_ref(client, repo_project_id, repository_id)
         body: dict[str, Any] = {
             "title": title,
             "description": description,
             "type": type,
             "epic_id": epic_id,
             "github_issue_number": github_issue_number,
-            "repository_id": resolved_repo,
+            "repository_id": repository_id,
         }
         if unlink:
             body["epic_id"] = None
@@ -205,6 +197,13 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id",
                 detalhes={"campos": [{"campo": "title", "regra": "ao menos um campo"}]},
             )
+        card_id = await resolve_card(client, card_id, project_id)
+        if repository_id is not None:
+            repo_project_id = project_id
+            if repo_project_id is None:
+                current_card = await client.get(f"/cards/{card_id}")
+                repo_project_id = str(current_card["project_id"])
+            body["repository_id"] = await resolve_repository_ref(client, repo_project_id, repository_id)
         keep_null: list[str] = []
         if unlink:
             keep_null.append("epic_id")
