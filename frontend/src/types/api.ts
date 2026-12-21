@@ -33,6 +33,8 @@ export interface Board {
   name: string;
   description: string | null;
   is_default: boolean;
+  /** Default repository link for new cards on this board; null leaves resolution to the project (D7). */
+  default_repository_id?: string | null;
   /** Non-archived cards on the board. */
   active_cards: number;
   created_at: string;
@@ -357,6 +359,20 @@ export const CARD_TYPE_LABELS: Record<CardType, string> = {
   study: 'Estudo',
 };
 
+export interface CardRepositoryRef {
+  id: string;
+  label: string;
+  slug: string;
+  unlinked: boolean;
+}
+
+export interface CardIssueRefData {
+  number: number;
+  repository_id: string;
+  repository_slug: string;
+  url: string;
+}
+
 export interface TaskCard {
   id: string;
   project_id: string;
@@ -385,6 +401,9 @@ export interface TaskCard {
   resume_step_index: number | null;
   /** Who triggered the card's last dispatch, whose runner runs it (D13); null when never dispatched. */
   requested_by?: RequestedBy | null;
+  /** The repository the card targets (D7); null only on the epic's controller card (D8). */
+  repository_id?: string | null;
+  repository?: CardRepositoryRef | null;
   /** Traceability to the epic: PRD requirements and technical decisions the card serves (feature 029). */
   requirement_refs?: string[];
   decision_keys?: string[];
@@ -395,6 +414,8 @@ export interface TaskCard {
   merge_conflict_at?: string | null;
   /** Optional linked GitHub issue number; null when unlinked. */
   github_issue_number: number | null;
+  /** Issue reference mounted against the card's repository link (D7); null without issue or on controllers. */
+  issue?: CardIssueRefData | null;
   is_archived: boolean;
   archived_at: string | null;
   created_at: string;
@@ -413,6 +434,8 @@ export interface CardInput {
   board_id?: string;
   /** Optional GitHub issue number; null clears the link on update or omits on create. */
   github_issue_number?: number | null;
+  /** Target repository link for the card (D7); omitted uses the board default or unique active link. */
+  repository_id?: string;
 }
 
 // ---------- epics (feature 029) ----------

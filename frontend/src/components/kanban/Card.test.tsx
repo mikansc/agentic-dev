@@ -283,4 +283,37 @@ describe('Card action', () => {
     expect(onOpen).not.toHaveBeenCalled();
     expect(onToggle).not.toHaveBeenCalled();
   });
+
+  it('shows the repository label on regular cards and hides it on epic controllers', () => {
+    const { unmount } = renderWithProviders(
+      <CardContent
+        card={makeCard({
+          type: 'task',
+          repository_id: 'r-web',
+          repository: { id: 'r-web', label: 'Web', slug: 'acme/web', unlinked: false },
+          github_issue_number: 12,
+          issue: { number: 12, repository_id: 'r-web', repository_slug: 'acme/web', url: 'https://github.com/acme/web/issues/12' },
+        })}
+      />,
+      client(),
+    );
+    expect(screen.getByText('Web')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Closes #12' })).toHaveAttribute('href', 'https://github.com/acme/web/issues/12');
+    unmount();
+
+    renderWithProviders(
+      <CardContent
+        card={makeCard({
+          type: 'epic',
+          repository_id: null,
+          repository: null,
+          github_issue_number: null,
+          issue: null,
+        })}
+      />,
+      client(),
+    );
+    expect(screen.queryByText('Web')).not.toBeInTheDocument();
+    expect(screen.getByText('Épico')).toBeInTheDocument();
+  });
 });

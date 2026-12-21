@@ -167,6 +167,7 @@ export interface BoardCreate {
   name: string;
   prefix: string;
   description: string | null;
+  default_repository_id?: string | null;
 }
 
 /** PATCH /boards/{id}: only what changes; `is_default` only accepts true. */
@@ -174,6 +175,7 @@ export interface BoardUpdate {
   name?: string;
   description?: string | null;
   is_default?: true;
+  default_repository_id?: string | null;
 }
 
 /** The user has no usable GitHub authorization: they must sign in with GitHub again (409). */

@@ -144,12 +144,22 @@ export function LogViewer({ card: initial, onClose }: { card: TaskCard; onClose:
         <StatusBadge status={card.status} queuePosition={positionOfCard(card.id)} />
         <Muted>Coluna: {columnName}</Muted>
         {card.epic_id && <Muted>Épico: {card.epic_title ?? '…'}</Muted>}
+        {card.type !== 'epic' && card.repository && (
+          <Muted>
+            Repositório: <InlineCode>{card.repository.label}</InlineCode>
+            {card.repository.unlinked ? ' (desvinculado)' : ''}
+          </Muted>
+        )}
         {card.pr_url && (
           <a href={card.pr_url} target="_blank" rel="noreferrer">
             {card.pr_merged_at ? 'Pull request (mergeado)' : 'Pull request'}
           </a>
         )}
-        <CardIssueRef issueNumber={card.github_issue_number} />
+        <CardIssueRef
+          issueNumber={card.github_issue_number}
+          issue={card.issue}
+          repositorySlug={card.repository?.slug}
+        />
         {card.branch_name && (
           <Muted>
             Branch: <InlineCode>{card.branch_name}</InlineCode>

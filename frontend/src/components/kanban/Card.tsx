@@ -1,6 +1,6 @@
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowRightLeft, GitBranch, GitPullRequest, Package } from 'lucide-react';
+import { ArrowRightLeft, FolderGit2, GitBranch, GitPullRequest, Package } from 'lucide-react';
 import { useState, type KeyboardEvent } from 'react';
 import styled from 'styled-components';
 import { useCurrentUserId } from '../../hooks/useCurrentUsername';
@@ -136,6 +136,12 @@ export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
         requestedBy={card.requested_by}
         currentUserId={currentUserId}
       />
+      {card.type !== 'epic' && card.repository && (
+        <Meta title={card.repository.slug}>
+          <FolderGit2 size={11} aria-hidden /> {card.repository.label}
+          {card.repository.unlinked ? ' (desvinculado)' : ''}
+        </Meta>
+      )}
       {card.branch_name && (
         <Meta title={card.branch_name}>
           <GitBranch size={11} /> {card.branch_name}
@@ -146,7 +152,11 @@ export function CardContent({ card, queuePosition, onMove }: CardContentProps) {
           <GitPullRequest size={11} aria-hidden /> {card.pr_merged_at ? 'PR mergeado' : 'PR aberto'}
         </Meta>
       )}
-      <CardIssueRef issueNumber={card.github_issue_number} />
+      <CardIssueRef
+        issueNumber={card.github_issue_number}
+        issue={card.issue}
+        repositorySlug={card.repository?.slug}
+      />
       {card.merge_conflict_at && <Conflict role="status">{MERGE_CONFLICT_TEXT}</Conflict>}
       {card.last_error && <Error>{card.last_error}</Error>}
     </>

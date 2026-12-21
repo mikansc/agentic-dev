@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { draftKey, writeDraft } from '../../services/preferences';
-import { makeCard, makeEpicSummary } from '../../test/factories';
+import { makeBoard, makeCard, makeEpicSummary, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { CardFormDialog } from './CardFormDialog';
@@ -472,5 +472,51 @@ describe('CardFormDialog (edit)', () => {
     await user.clear(screen.getByLabelText(/issue do github/i));
     await user.click(screen.getByRole('button', { name: /salvar/i }));
     expect(update).toHaveBeenCalledWith('card-1', { github_issue_number: null });
+  });
+
+  it('pre-selects the board default repository, locks outside Backlog, and clears issue on repository change', async () => {
+    const apiRepo = makeProjectRepository({ id: 'r-api', label: 'API', repo_slug: 'acme/api', unlinked_at: null });
+    const webRepo = makeProjectRepository({ id: 'r-web', label: 'Web', repo_slug: 'acme/web', unlinked_at: null });
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([apiRepo, webRepo]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b1', default_repository_id: 'r-web' })]);
+    const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard({ repository_id: 'r-web' }));
+
+    const { unmount } = renderWithProviders(<CardFormDialog projectId="p1" boardId="b1" onClose={() => {}} />);
+    const select = await screen.findByLabelText(/repositório/i);
+    await waitFor(() => expect(select).toHaveValue('r-web'));
+    await user.type(screen.getByLabelText(/título/i), 'Novo card');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ repository_id: 'r-web' }));
+    unmount();
+
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard({ repository_id: 'r-api', github_issue_number: null }));
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        card={makeCard({ column: 'backlog', repository_id: 'r-web', github_issue_number: 42 })}
+        onClose={() => {}}
+      />,
+    );
+    const editSelect = await screen.findByLabelText(/repositório/i);
+    await waitFor(() => expect(editSelect).toHaveValue('r-web'));
+    await user.selectOptions(editSelect, 'r-api');
+    expect(screen.getByRole('status')).toHaveTextContent(/issue vinculada foi limpa/i);
+    expect(screen.getByLabelText(/issue do github/i)).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(update).toHaveBeenCalledWith('card-1', { repository_id: 'r-api', github_issue_number: null });
+  });
+
+  it('disables the repository selector when editing a card outside Backlog', async () => {
+    const apiRepo = makeProjectRepository({ id: 'r-api', label: 'API', repo_slug: 'acme/api', unlinked_at: null });
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([apiRepo]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b1' })]);
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        card={makeCard({ column: 'doing', repository_id: 'r-api' })}
+        onClose={() => {}}
+      />,
+    );
+    expect(await screen.findByLabelText(/repositório/i)).toBeDisabled();
   });
 });
