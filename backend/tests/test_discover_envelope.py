@@ -274,9 +274,18 @@ def card(**overrides: Any) -> dict[str, Any]:
 
 
 def test_cards_envelope_is_parsed() -> None:
-    envelope = parse_cards_envelope("Pronto:\n```json\n" + json.dumps({"type": "cards", "cards": [card()]}) + "\n```")
+    envelope = parse_cards_envelope(
+        "Pronto:\n```json\n" + json.dumps({"type": "cards", "cards": [card(repository=" API ")]}) + "\n```"
+    )
     assert isinstance(envelope, CardsEnvelope)
     assert envelope.cards[0].decision_keys == ["D2"] and envelope.cards[0].requirement_refs == ["RF-07"]
+    assert envelope.cards[0].repository == "API"
+
+
+def test_cards_envelope_normalizes_blank_repository_to_none() -> None:
+    envelope = parse_cards_envelope(json.dumps({"type": "cards", "cards": [card(repository="   ")]}))
+    assert isinstance(envelope, CardsEnvelope)
+    assert envelope.cards[0].repository is None
 
 
 @pytest.mark.parametrize(

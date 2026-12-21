@@ -168,7 +168,15 @@ def test_progress_counts_the_cards_per_repository(client: TestClient) -> None:
 
 CARDS = {
     "type": "cards",
-    "cards": [{"title": "Sessões", "description": "", "requirement_refs": ["RF-01"], "decision_keys": ["D1"]}],
+    "cards": [
+        {
+            "title": "Sessões",
+            "description": "",
+            "repository": "api",
+            "requirement_refs": ["RF-01"],
+            "decision_keys": ["D1"],
+        }
+    ],
 }
 
 
@@ -408,6 +416,83 @@ def test_the_generation_needs_only_the_affected_clones(client: TestClient) -> No
         [generate] = finish(machine, prepare_web, pr_url="https://github.com/acme/web/pull/2")
         assert generate["action"] == "generate_cards"
         assert clone_requests(project) == []
+
+
+def test_generated_cards_resolve_alias_slug_and_folder_into_the_target_board_backlog(client: TestClient) -> None:
+    project = three_repo_project(client)
+    api, web, _ = ids(project)
+    board = client.post(
+        f"/api/v1/projects/{project['id']}/boards", json={"name": "Épicos", "prefix": "EP"}
+    ).json()
+    with runner_online(client, project) as runner:
+        epic, _ = refined(client, project, runner)
+        assert approve(client, epic, board_id=board["id"]).status_code == 200
+        [prepare_api] = epic_dispatches(runner)
+        [prepare_web] = finish(runner, prepare_api, pr_url="https://github.com/acme/api/pull/1")
+        [generate] = finish(runner, prepare_web, pr_url="https://github.com/acme/web/pull/2")
+        envelope = {
+            "type": "cards",
+            "cards": [
+                {"title": "By alias", "repository": "API", "requirement_refs": ["RF-01"], "decision_keys": ["D1"]},
+                {"title": "By slug", "repository": "ACME/WEB", "requirement_refs": ["RF-01"], "decision_keys": ["D2"]},
+                {"title": "By folder", "repository": "web/", "requirement_refs": ["RF-01"], "decision_keys": ["D2"]},
+            ],
+        }
+        finish(runner, generate, output=json.dumps(envelope))
+
+    assert client.get(epic_url(epic)).json()["status"] == "executing"
+    cards = client.get(f"/api/v1/projects/{project['id']}/board", params={"board_id": board["id"]}).json()
+    epic_cards = [(c["title"], c["board_id"], c["column"], c["repository_id"]) for c in cards if c["type"] == "task"]
+    assert epic_cards == [
+        ("By alias", board["id"], "backlog", api),
+        ("By slug", board["id"], "backlog", web),
+        ("By folder", board["id"], "backlog", web),
+    ]
+
+
+def test_multi_repo_generation_rejects_missing_or_unaffected_repository_and_retries(client: TestClient) -> None:
+    project = three_repo_project(client)
+    with runner_online(client, project) as runner:
+        epic, prepare_api = approved(client, project, runner)
+        [prepare_web] = finish(runner, prepare_api, pr_url="https://github.com/acme/api/pull/1")
+        [generate] = finish(runner, prepare_web, pr_url="https://github.com/acme/web/pull/2")
+
+        # Card citing docs (active in project, but outside the epic's affected set) fails atomically.
+        outside = {
+            "type": "cards",
+            "cards": [
+                {"title": "OK", "repository": "api", "requirement_refs": ["RF-01"], "decision_keys": ["D1"]},
+                {"title": "Fora", "repository": "docs", "requirement_refs": ["RF-01"], "decision_keys": ["D1"]},
+            ],
+        }
+        finish(runner, generate, output=json.dumps(outside))
+        failed = client.get(epic_url(epic)).json()
+        assert failed["status"] == "prepare_failed"
+        assert failed["prepare_error"] == "Card cita repositório fora do épico: docs"
+        assert [c for c in client.get(f"/api/v1/projects/{project['id']}/board").json() if c["type"] == "task"] == []
+
+        # Retry re-runs card generation.
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [retry_gen] = epic_dispatches(runner)
+        assert (retry_gen["action"], retry_gen["context"]["scope"]) == ("generate_cards", "all")
+
+        # Missing repository in a multi-repo epic also fails without creating cards.
+        missing = {
+            "type": "cards",
+            "cards": [{"title": "Sem repo", "requirement_refs": ["RF-01"], "decision_keys": ["D1"]}],
+        }
+        finish(runner, retry_gen, output=json.dumps(missing))
+        failed_missing = client.get(epic_url(epic)).json()
+        assert failed_missing["status"] == "prepare_failed"
+        assert "Sem repo" in failed_missing["prepare_error"]
+        assert "api" in failed_missing["prepare_error"] and "web" in failed_missing["prepare_error"]
+        assert [c for c in client.get(f"/api/v1/projects/{project['id']}/board").json() if c["type"] == "task"] == []
+
+        # Retry again succeeds once every card names an affected repository.
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [retry_ok] = epic_dispatches(runner)
+        finish(runner, retry_ok, output=json.dumps(CARDS))
+        assert client.get(epic_url(epic)).json()["status"] == "executing"
 
 
 # ---------- cards follow the branch of their repository (D13) ----------
