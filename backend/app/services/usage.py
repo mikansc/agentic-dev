@@ -493,6 +493,7 @@ def parse_query(
             errors.append({"loc": ["query", "epic_id"], "msg": "Must be an epic id or `none`"})
     if errors or tz is None:
         raise ValidationFailed("Invalid usage query", errors=errors)
+    local_day_range(date_from, date_to, tz)
     return tz, key, epic
 
 

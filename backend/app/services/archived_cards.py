@@ -19,7 +19,7 @@ from app.schemas.task_card import (
 )
 from app.services import cards as card_service
 from app.services.errors import ValidationFailed
-from app.services.local_days import load_timezone, start_of_local_day
+from app.services.local_days import LocalDayOutOfRangeError, load_timezone, start_of_local_day
 
 NONE_FILTER = "none"
 FilterValue = uuid.UUID | Literal["none"]
@@ -157,14 +157,14 @@ def parse_archived_filters(
         if date_from is not None:
             try:
                 start_of_local_day(date_from, tz)
-            except OverflowError:
+            except (OverflowError, LocalDayOutOfRangeError):
                 errors.append(
                     {"loc": ["query", "from"], "msg": "`from` is outside the supported date range"}
                 )
         if date_to is not None:
             try:
                 start_of_local_day(date_to + timedelta(days=1), tz)
-            except OverflowError:
+            except (OverflowError, LocalDayOutOfRangeError):
                 errors.append(
                     {"loc": ["query", "to"], "msg": "`to` is outside the supported date range"}
                 )
