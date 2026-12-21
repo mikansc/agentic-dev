@@ -2,7 +2,7 @@ import styled from 'styled-components';
 import { CheckboxField, Fieldset, Input, Label, Muted, Row, Select } from '../../components/ui';
 import type { UsageEpicOption } from '../../hooks/useUsageEpics';
 import type { UsageFilters as Filters, UsagePeriod } from '../../hooks/useUsageFilters';
-import type { UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
+import type { ProjectRepository, UsageAgentOption, UsageRunStatus, UsageSource } from '../../types/api';
 import { agentLabel } from './labels';
 
 const PERIOD_LABELS: Record<UsagePeriod, string> = {
@@ -31,10 +31,11 @@ interface Props {
   filters: Filters;
   agents: UsageAgentOption[];
   epics: UsageEpicOption[];
+  repositories?: ProjectRepository[];
   onChange: (patch: Partial<Filters>) => void;
 }
 
-export function UsageFilters({ filters, agents, epics, onChange }: Props) {
+export function UsageFilters({ filters, agents, epics, repositories = [], onChange }: Props) {
   const toggleStatus = (status: UsageRunStatus) =>
     onChange({
       status: filters.status.includes(status) ? filters.status.filter((s) => s !== status) : [...filters.status, status],
@@ -107,6 +108,28 @@ export function UsageFilters({ filters, agents, epics, onChange }: Props) {
           )}
         </ShrinkSelect>
       </Label>
+      {(repositories.length > 0 || filters.repository) && (
+        <Label>
+          <Muted>Repositório</Muted>
+          <ShrinkSelect
+            value={filters.repository ?? ''}
+            onChange={(e) => onChange({ repository: e.target.value || null })}
+          >
+            <option value="">Todos os repositórios</option>
+            <option value="none">Nível do projeto (planejamento)</option>
+            {repositories.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.unlinked_at ? `${r.label} (desvinculado)` : r.label}
+              </option>
+            ))}
+            {filters.repository &&
+              filters.repository !== 'none' &&
+              !repositories.some((r) => r.id === filters.repository) && (
+                <option value={filters.repository}>Repositório não encontrado</option>
+              )}
+          </ShrinkSelect>
+        </Label>
+      )}
       <Label>
         <Muted>Origem</Muted>
         <ShrinkSelect

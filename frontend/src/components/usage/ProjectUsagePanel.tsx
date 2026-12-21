@@ -11,6 +11,7 @@ import { UsageFilters } from './UsageFilters';
 import { UsageCandidates } from './UsageCandidates';
 import { UsageCallList } from './UsageCallList';
 import { UsageModelTable } from './UsageModelTable';
+import { UsageRepositoryTable } from './UsageRepositoryTable';
 
 // Recharts is only needed here: kept out of the initial bundle.
 const UsageChart = lazy(() => import('./UsageChart'));
@@ -23,6 +24,7 @@ function formatDay(iso: string): string {
 export function ProjectUsagePanel({ projectId }: { projectId: string }) {
   const { filters, query, callQuery, update } = useUsageFilters(projectId);
   const epics = useUsageEpics(projectId);
+  const project = useQuery({ queryKey: queryKeys.project(projectId), queryFn: () => api.getProject(projectId) });
   const agents = useQuery({ queryKey: queryKeys.usageAgents(projectId), queryFn: () => api.getUsageAgents(projectId) });
   const summary = useQuery({ queryKey: queryKeys.usageSummary(query), queryFn: () => api.getUsageSummary(query) });
   const data = summary.data;
@@ -31,7 +33,13 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
   return (
     <>
       <Muted>Tokens e custo estimado das execuções do Claude disparadas pela plataforma neste projeto.</Muted>
-      <UsageFilters filters={filters} agents={agents.data ?? []} epics={epics} onChange={update} />
+      <UsageFilters
+        filters={filters}
+        agents={agents.data ?? []}
+        epics={epics}
+        repositories={project.data?.repositories ?? []}
+        onChange={update}
+      />
       {summary.isPending && <Muted>Carregando…</Muted>}
       {summary.error && (
         <Row $gap={2}>
@@ -70,6 +78,9 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
                 <UsageChart summary={data} />
               </Suspense>
               <UsageAgentTable agents={data.agents} />
+              {data.by_repository && data.by_repository.length > 0 && (
+                <UsageRepositoryTable rows={data.by_repository} />
+              )}
               {data.models.length > 0 && <UsageModelTable models={data.models} />}
             </>
           )}

@@ -1651,12 +1651,25 @@ export interface UsageTotals {
 }
 
 /** GET /projects/{id}/epics/{id}/usage: everything the epic consumed, over its whole history. */
+export interface UsageRepositoryRow {
+  repository_id: string | null;
+  label: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  unlinked?: boolean;
+  cost_usd: number | null;
+  tokens: TokenTotals;
+  runs: number;
+  no_data_runs: number;
+}
+
 export interface EpicUsage {
   cost_usd: number;
   tokens: TokenTotals;
   runs: number;
   /** Records without a cost: their tokens are in `tokens`, their US$ is not in `cost_usd` (partial estimate). */
   no_data_runs: number;
+  by_repository?: UsageRepositoryRow[];
 }
 
 export interface UsageBucket {
@@ -1706,6 +1719,7 @@ export interface UsageSummary {
   series: { series_keys: string[]; buckets: UsageBucket[] };
   agents: UsageAgentRow[];
   models: UsageModelRow[];
+  by_repository?: UsageRepositoryRow[];
 }
 
 export interface UsageAgentOption {
@@ -1727,6 +1741,8 @@ export interface UsageQuery {
   status?: UsageRunStatus[];
   /** An epic id or `none` (usage without an epic). */
   epic_id?: string;
+  /** A repository link id or `none` (project-level planning usage). */
+  repository_id?: string;
 }
 
 export interface RunModelUsage {
@@ -1827,6 +1843,8 @@ export interface AgentCallQuery {
   order?: SortOrder;
   limit?: number;
   offset?: number;
+  /** A repository link id or `none` (project-level planning usage). */
+  repository_id?: string;
 }
 
 /** A stage a call happened in (from the call groups), to fill the stage filter. */
