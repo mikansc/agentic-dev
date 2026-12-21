@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 
+from agentic_runner.discover_worktree import PlanningWorkspace, WorkspaceRepository, epic_workspace_path
 from agentic_runner.executor import Executor, build_card_generation_prompt
-from tests.conftest import PROJECT_ID, FakeGh, Recorder, epic_job, git, steps
+from tests.conftest import PROJECT_ID, REPO_URL, FakeGh, Recorder, epic_job, git, steps
 
 BRANCH = "epic/e-1-auth"
 ADR = "docs/adr/e-1-D1-oauth.md"
@@ -171,6 +172,56 @@ async def test_generate_cards_runs_the_steps_in_the_epic_worktree(
     worktree = runner.worktrees_of(PROJECT_ID, repo).epic_path("e-1")
     assert str(worktree.resolve()) in rec.output() or str(worktree) in rec.output()
     assert git(worktree, "branch", "--show-current").strip() == BRANCH
+
+
+async def test_the_workspace_builder_mounts_the_epic_generation_layout(
+    repo: Path, remote: Path, other: Path, tmp_path: Path
+) -> None:
+    """D4/D14: the generation's layout is the same builder at `workspaces/<project>/epics/<epic>/`, with each
+    repository detached at `origin/<feature_branch>`; the generation itself is not wired to it yet."""
+    git(other, "checkout", "-q", "-b", BRANCH)
+    (other / "feature.txt").write_text("feature\n")
+    git(other, "add", "feature.txt")
+    git(other, "commit", "-q", "-m", "feature")
+    git(other, "push", "-q", "origin", BRANCH)
+    epic_id = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d"
+    path = epic_workspace_path(tmp_path / "data", PROJECT_ID, epic_id)
+    assert path == tmp_path / "data" / "workspaces" / PROJECT_ID / "epics" / epic_id
+    workspace = PlanningWorkspace(path)
+    repository = WorkspaceRepository(
+        repository_id=PROJECT_ID, repo_url=REPO_URL, ref=BRANCH, label="acme/repo", folder="repo", origin=repo
+    )
+
+    async def log(_stream: str, _chunk: str) -> None:
+        pass
+
+    async with workspace.turn([repository]):
+        await workspace.prepare([repository], log)
+
+    assert (path / "repo" / "feature.txt").read_text() == "feature\n"
+    assert git(path / "repo", "branch", "--show-current").strip() == ""
+    assert git(path / "repo", "rev-parse", "HEAD").strip() == git(remote, "rev-parse", BRANCH).strip()
+
+
+async def test_generate_cards_ignores_the_repositories_for_now(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    """EPIC_DISPATCH brings `repositories` (D4), but the generation keeps running in the epic's worktree."""
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    repositories = [
+        {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": "main", "label": "acme/repo", "folder": "repo"}
+    ]
+    job = epic_job(
+        "generate_cards",
+        feature_branch=BRANCH,
+        repositories=repositories,
+        steps=steps({"name": "Gerador", "command": "pwd > /dev/stderr; echo ok"}),
+    )
+    await runner.run_epic_job(job)
+
+    assert finished(rec)["status"] == "success"
+    assert not (tmp_path / "data" / "workspaces").exists()
 
 
 async def test_failed_step_fails_the_generation(repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh) -> None:
