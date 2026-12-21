@@ -58,7 +58,7 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
           : `Card ${moved.key} movido para outro quadro.`,
         // D11: without the destination board loaded there is no address to link to.
         action: destination
-          ? { label: 'Abrir card no destino', to: boardCardPath(card.project_id, moved.id, prefix) }
+          ? { label: 'Abrir card no destino', to: boardCardPath(card.project_id, moved.key, prefix) }
           : undefined,
       });
       onClose();

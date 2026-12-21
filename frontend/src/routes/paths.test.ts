@@ -39,6 +39,7 @@ describe('projectPath', () => {
     expect(projectPath('a')).toBe('/projects/a/board');
     expect(projectPath('a', 'epics', 'archive')).toBe('/projects/a/epics/archive');
     expect(projectPath('a', 'epics', 'active')).toBe('/projects/a/epics');
+    expect(projectPath('a', 'finished')).toBe('/projects/a/finished');
     expect(projectPath('a', 'settings')).toBe('/projects/a/settings');
     expect(projectPath('a', 'settings', 'general')).toBe('/projects/a/settings');
     expect(projectPath('a', 'settings', 'usage')).toBe('/projects/a/settings/usage');
@@ -49,6 +50,7 @@ describe('parseProjectPath', () => {
   it('reads project, section and tab', () => {
     expect(parseProjectPath('/projects/a/settings/boards/SPEC')).toEqual({ projectId: 'a', section: 'settings', tab: 'boards' });
     expect(parseProjectPath('/projects/a/board')).toEqual({ projectId: 'a', section: 'board', tab: null });
+    expect(parseProjectPath('/projects/a/finished')).toEqual({ projectId: 'a', section: 'finished', tab: null });
     expect(parseProjectPath('/projects/a/settings')).toEqual({ projectId: 'a', section: 'settings', tab: null });
     expect(parseProjectPath('/projects/a/settings/usage')).toEqual({ projectId: 'a', section: 'settings', tab: 'usage' });
   });
@@ -76,6 +78,7 @@ describe('switchProjectPath', () => {
     ['/projects/a/board', '/projects/b/board'],
     ['/projects/a/epics', '/projects/b/epics'],
     ['/projects/a/epics/archive', '/projects/b/epics/archive'],
+    ['/projects/a/finished', '/projects/b/finished'],
     ['/projects/a/settings/pipelines/discover', '/projects/b/settings/pipelines'],
     ['/projects/a/settings/boards/SPEC', '/projects/b/settings/boards'],
     // The board of the Kanban is per project: switching drops `?board=` (FR-025).
@@ -126,10 +129,11 @@ describe('properties and boards (feature 026)', () => {
     expect(boardPath('a', 'SPEC')).toBe('/projects/a/board?board=SPEC');
   });
 
-  it('adds the open card to the board address (D5)', () => {
-    expect(boardCardPath('a', 'c1')).toBe('/projects/a/board?card=c1');
-    expect(boardCardPath('a', 'c1', null)).toBe('/projects/a/board?card=c1');
-    expect(boardCardPath('a', 'c1', 'SPEC')).toBe('/projects/a/board?board=SPEC&card=c1');
+  it('adds the open card key to the board address (D5, D11)', () => {
+    expect(boardCardPath('a', 'AD-1')).toBe('/projects/a/board?card=AD-1');
+    expect(boardCardPath('a', 'AD-1', null)).toBe('/projects/a/board?card=AD-1');
+    expect(boardCardPath('a', 'SPEC-1', 'SPEC')).toBe('/projects/a/board?board=SPEC&card=SPEC-1');
+    expect(boardCardPath('a', 'DEV/1', 'DEV')).toBe('/projects/a/board?board=DEV&card=DEV%2F1');
   });
 });
 
@@ -153,6 +157,13 @@ describe('settings area', () => {
 
   it.each(['/', '/projects/a/settings', '/settingsx', '/tokens', '/login'])('%s is outside it', (path) => {
     expect(isSettingsPath(path)).toBe(false);
+  });
+});
+
+describe('finished section', () => {
+  it('is labeled Finalizados between Épicos and Propriedades', () => {
+    expect(SECTION_LABELS.finished).toBe('Finalizados');
+    expect(Object.keys(SECTION_LABELS)).toEqual(['board', 'discover', 'epics', 'finished', 'settings']);
   });
 });
 

@@ -15,6 +15,17 @@ describe('LocationBar', () => {
     expect(within(nav).getAllByText('E2E')).toHaveLength(1);
   });
 
+  it('shows Finalizados as the current section, keeping the project link to the board', () => {
+    renderWithProviders(<LocationBar project={makeProject({ id: 'p1', name: 'E2E' })} section="finished" />, {
+      route: '/projects/p1/finished',
+    });
+    const nav = screen.getByRole('navigation', { name: 'Localização' });
+    expect(within(nav).getByRole('link', { name: 'E2E' })).toHaveAttribute('href', '/projects/p1/board');
+    const heading = within(nav).getByRole('heading', { level: 1, name: 'Finalizados' });
+    expect(heading).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).queryByRole('link', { name: 'Épicos' })).not.toBeInTheDocument();
+  });
+
   it('ends the trail on the epic title when inside one', () => {
     renderWithProviders(
       <LocationBar project={makeProject({ id: 'p1', name: 'E2E' })} section="epics" epic={{ id: 'e1', title: 'Autenticação' }} />,

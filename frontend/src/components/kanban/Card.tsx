@@ -199,7 +199,14 @@ export function Card({
         ref={setNodeRef}
         $dragging={isDragging}
         style={{ transform: CSS.Translate.toString(transform) }}
-        onClick={() => (selection ? selection.onToggle(card.id) : onOpen(card))}
+        onClick={(event) => {
+          if (selection) {
+            selection.onToggle(card.id);
+            return;
+          }
+          event.currentTarget.focus();
+          onOpen(card);
+        }}
         data-testid={`card-${card.id}`}
         {...attributes}
         {...listeners}

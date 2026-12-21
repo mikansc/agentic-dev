@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeEpicSummary } from '../../test/factories';
+import { api } from '../../services/api';
+import { makeEpicSummary, makeMe } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { EpicReport, RunResult } from '../../types/api';
 import { COLLAPSE_LINES, ReportView } from './EpicReport';
@@ -9,7 +10,9 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
 });
+afterEach(() => vi.restoreAllMocks());
 
 function makeResult(overrides: Partial<RunResult> = {}): RunResult {
   return {

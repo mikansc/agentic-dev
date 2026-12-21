@@ -70,3 +70,74 @@ describe('no-identity-dep-reset ESLint gate', () => {
     expect(messages).toEqual([]);
   });
 });
+
+describe('no-router-setter-in-timer-effect ESLint gate', () => {
+  it('reports a timer effect depending on useSearchParams setter', async () => {
+    const messages = await lintProbe(`
+      import { useEffect } from 'react';
+      import { useSearchParams } from 'react-router';
+
+      export function Probe({ qInput }: { qInput: string }) {
+        const [, setParams] = useSearchParams();
+        useEffect(() => {
+          const timer = setTimeout(() => {
+            setParams({ q: qInput }, { replace: true });
+          }, 400);
+          return () => clearTimeout(timer);
+        }, [qInput, setParams]);
+        return null;
+      }
+    `);
+
+    expect(
+      messages.filter((message) => message.ruleId === 'hooks/no-router-setter-in-timer-effect'),
+    ).toEqual([
+      expect.objectContaining({ ruleId: 'hooks/no-router-setter-in-timer-effect', severity: 2 }),
+    ]);
+  });
+
+  it('accepts a timer effect reading setParams via ref', async () => {
+    const messages = await lintProbe(`
+      import { useEffect, useRef } from 'react';
+      import { useSearchParams } from 'react-router';
+
+      export function Probe({ qInput }: { qInput: string }) {
+        const [, setParams] = useSearchParams();
+        const setParamsRef = useRef(setParams);
+        useEffect(() => {
+          setParamsRef.current = setParams;
+        }, [setParams]);
+        useEffect(() => {
+          const timer = setTimeout(() => {
+            setParamsRef.current({ q: qInput }, { replace: true });
+          }, 400);
+          return () => clearTimeout(timer);
+        }, [qInput]);
+        return null;
+      }
+    `);
+
+    expect(messages).toEqual([]);
+  });
+
+  it('accepts an explicitly justified router-setter-timer exception', async () => {
+    const messages = await lintProbe(`
+      import { useEffect } from 'react';
+      import { useSearchParams } from 'react-router';
+
+      export function Probe({ qInput }: { qInput: string }) {
+        const [, setParams] = useSearchParams();
+        // router-setter-timer-exception: reiniciar o timer a cada navegação é intencional.
+        useEffect(() => {
+          const timer = setTimeout(() => {
+            setParams({ q: qInput }, { replace: true });
+          }, 400);
+          return () => clearTimeout(timer);
+        }, [qInput, setParams]);
+        return null;
+      }
+    `);
+
+    expect(messages).toEqual([]);
+  });
+});

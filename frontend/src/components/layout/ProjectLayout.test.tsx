@@ -12,6 +12,8 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+  vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
 });
 
 vi.mock('../../hooks/useWebSocket', async (importOriginal) => {

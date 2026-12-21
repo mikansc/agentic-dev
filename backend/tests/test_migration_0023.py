@@ -66,7 +66,7 @@ class Seed:
     def card(self, epic: str | None) -> str:
         cid = _id()
         self.number += 1
-        # The models' schema (0050+) gives every task card a repository (D7).
+        # The models' schema (0051+) gives every task card a repository (D7).
         card_columns = {row[1] for row in self.conn.execute("PRAGMA table_info(task_cards)")}
         extra_column, extra_value = (", repository_id", ", ?") if "repository_id" in card_columns else ("", "")
         self.conn.execute(

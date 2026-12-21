@@ -1,175 +1,45 @@
-"""0048 creates project_repositories and moves the legacy project repository fields into one link."""
+"""0048 adds the partial index used by the finalized-cards listing (D6, RNF-03)."""
 
 import sqlite3
-import uuid
 from pathlib import Path
 
-import pytest
 from alembic import command
 
+from app.models import TaskCard
 from tests.test_migration_0002_data import alembic_config
 
-NOW = "2026-12-20 00:00:00"
+INDEX = "ix_task_cards_project_archived"
 
 
-def _id() -> str:
-    return uuid.uuid4().hex
-
-
-def _columns(db: Path, table: str) -> set[str]:
+def _index_sql(db: Path) -> str | None:
     with sqlite3.connect(db) as conn:
-        return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?", (INDEX,)).fetchone()
+        return row[0] if row is not None else None
 
 
-def test_upgrade_migrates_each_project_into_one_link_with_the_same_uuid(tmp_path: Path) -> None:
+def test_upgrade_creates_the_partial_index_and_downgrade_drops_it(tmp_path: Path) -> None:
     db = tmp_path / "m0048.db"
     cfg = alembic_config(db)
     command.upgrade(cfg, "0047")
-
-    first, second = _id(), _id()
-    with sqlite3.connect(db) as conn:
-        conn.execute(
-            "INSERT INTO projects (id, name, description, repo_url, default_branch, worktree_setup_command, adr_dir, "
-            "created_at, updated_at) VALUES (?, 'Um', 'Desc', 'git@github.com:Acme/Demo.git', 'trunk', 'uv sync', "
-            "'docs/decisions', ?, ?)",
-            (first, NOW, NOW),
-        )
-        conn.execute(
-            "INSERT INTO projects (id, name, repo_url, default_branch, adr_dir, created_at, updated_at) "
-            "VALUES (?, 'Dois', 'https://github.com/acme/other', 'main', 'docs/adr', ?, ?)",
-            (second, NOW, NOW),
-        )
-        conn.commit()
-
-    assert {"repo_url", "default_branch", "worktree_setup_command", "adr_dir"} <= _columns(db, "projects")
+    assert _index_sql(db) is None
 
     command.upgrade(cfg, "0048")
 
-    assert "project_repositories" in {
-        row[0] for row in sqlite3.connect(db).execute("SELECT name FROM sqlite_master WHERE type='table'")
-    }
-    assert not ({"repo_url", "default_branch", "worktree_setup_command", "adr_dir"} & _columns(db, "projects"))
+    sql = _index_sql(db)
+    assert sql is not None
+    assert "CREATE INDEX" in sql and INDEX in sql
+    assert "(project_id, archived_at, id)" in sql
+    assert "WHERE is_archived" in sql
     with sqlite3.connect(db) as conn:
-        rows = conn.execute(
-            "SELECT id, project_id, repo_url, repo_slug, alias, default_branch, worktree_setup_command, adr_dir, "
-            "position, unlinked_at, unlinked_by_id, created_at, updated_at FROM project_repositories ORDER BY project_id"
-        ).fetchall()
-    by_project = {row[1]: row for row in rows}
-    assert set(by_project) == {first, second}
-    assert by_project[first][0] == first  # same UUID as the project
-    assert by_project[first][2:9] == (
-        "git@github.com:Acme/Demo.git",
-        "acme/demo",
-        None,
-        "trunk",
-        "uv sync",
-        "docs/decisions",
-        0,
-    )
-    assert by_project[first][9:] == (None, None, NOW, NOW)
-    assert by_project[second][0] == second and by_project[second][3] == "acme/other"
-
-
-def test_unique_repository_and_active_alias_constraints(tmp_path: Path) -> None:
-    db = tmp_path / "m0048_unique.db"
-    cfg = alembic_config(db)
-    command.upgrade(cfg, "0048")
-    project, first, second, alias_user = _id(), _id(), _id(), _id()
-    with sqlite3.connect(db) as conn:
-        conn.execute("INSERT INTO projects (id, name) VALUES (?, 'P')", (project,))
-        conn.execute(
-            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, alias, default_branch, adr_dir, "
-            "position, created_at, updated_at) VALUES (?, ?, 'https://github.com/a/b', 'a/b', 'App', 'main', 'docs/adr', 0, ?, ?)",
-            (first, project, NOW, NOW),
-        )
-        conn.commit()
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, alias, default_branch, adr_dir, "
-                "position, created_at, updated_at) VALUES (?, ?, 'https://github.com/a/c', 'a/c', 'app', 'main', 'docs/adr', 1, ?, ?)",
-                (second, project, NOW, NOW),
-            )
-        conn.rollback()
-        # Same repository again is unique per project.
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, alias, default_branch, adr_dir, "
-                "position, created_at, updated_at) VALUES (?, ?, 'https://github.com/A/B', 'a/b', 'Other', 'main', 'docs/adr', 1, ?, ?)",
-                (second, project, NOW, NOW),
-            )
-        conn.rollback()
-        # Once unlinked, the alias is free; reactivation preserves the row.
-        conn.execute(
-            "UPDATE project_repositories SET unlinked_at = ?, unlinked_by_id = ? WHERE id = ?",
-            (NOW, alias_user, first),
-        )
-        conn.execute(
-            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, alias, default_branch, adr_dir, "
-            "position, created_at, updated_at) VALUES (?, ?, 'https://github.com/a/c', 'a/c', 'app', 'main', 'docs/adr', 1, ?, ?)",
-            (second, project, NOW, NOW),
-        )
-        conn.commit()
-
-
-def test_downgrade_restores_only_the_first_link(tmp_path: Path) -> None:
-    db = tmp_path / "m0048_down.db"
-    cfg = alembic_config(db)
-    command.upgrade(cfg, "0047")
-    project = _id()
-    with sqlite3.connect(db) as conn:
-        conn.execute(
-            "INSERT INTO projects (id, name, repo_url, default_branch, worktree_setup_command, adr_dir, created_at, updated_at) "
-            "VALUES (?, 'P', 'https://github.com/a/primeiro', 'main', NULL, 'docs/adr', ?, ?)",
-            (project, NOW, NOW),
-        )
-        conn.commit()
-    command.upgrade(cfg, "0048")
-    with sqlite3.connect(db) as conn:
-        conn.execute(
-            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, worktree_setup_command, "
-            "adr_dir, position, created_at, updated_at) VALUES (?, ?, 'https://github.com/a/segundo', 'a/segundo', 'dev', 'npm ci', "
-            "'adr', 1, ?, ?)",
-            (_id(), project, NOW, NOW),
-        )
-        conn.commit()
+        columns = [row[2] for row in conn.execute(f"PRAGMA index_info({INDEX!r})")]
+    assert columns == ["project_id", "archived_at", "id"]
 
     command.downgrade(cfg, "0047")
-
-    assert "project_repositories" not in {
-        row[0] for row in sqlite3.connect(db).execute("SELECT name FROM sqlite_master WHERE type='table'")
-    }
-    with sqlite3.connect(db) as conn:
-        row = conn.execute(
-            "SELECT repo_url, default_branch, worktree_setup_command, adr_dir FROM projects WHERE id = ?", (project,)
-        ).fetchone()
-    assert row == ("https://github.com/a/primeiro", "main", None, "docs/adr")
+    assert _index_sql(db) is None
 
 
-def test_downgrade_prefers_active_link_over_unlinked_first_position(tmp_path: Path) -> None:
-    db = tmp_path / "m0048_down_active.db"
-    cfg = alembic_config(db)
-    command.upgrade(cfg, "0048")
-    project = _id()
-    with sqlite3.connect(db) as conn:
-        conn.execute("INSERT INTO projects (id, name) VALUES (?, 'P')", (project,))
-        conn.execute(
-            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, "
-            "adr_dir, position, unlinked_at, created_at, updated_at) "
-            "VALUES (?, ?, 'https://github.com/a/desvinculado', 'a/desvinculado', 'legacy', 'docs/adr', 0, ?, ?, ?)",
-            (_id(), project, NOW, NOW, NOW),
-        )
-        conn.execute(
-            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, "
-            "worktree_setup_command, adr_dir, position, unlinked_at, created_at, updated_at) "
-            "VALUES (?, ?, 'https://github.com/a/ativo', 'a/ativo', 'main', 'uv sync', 'adr', 1, NULL, ?, ?)",
-            (_id(), project, NOW, NOW),
-        )
-        conn.commit()
-
-    command.downgrade(cfg, "0047")
-
-    with sqlite3.connect(db) as conn:
-        row = conn.execute(
-            "SELECT repo_url, default_branch, worktree_setup_command, adr_dir FROM projects WHERE id = ?", (project,)
-        ).fetchone()
-    assert row == ("https://github.com/a/ativo", "main", "uv sync", "adr")
+def test_model_declares_the_same_partial_index() -> None:
+    table_index = next(index for index in TaskCard.__table__.indexes if index.name == INDEX)
+    assert [column.name for column in table_index.expressions] == ["project_id", "archived_at", "id"]
+    assert table_index.dialect_options["sqlite"]["where"].text == "is_archived"
+    assert table_index.dialect_options["postgresql"]["where"].text == "is_archived"

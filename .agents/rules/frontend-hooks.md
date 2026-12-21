@@ -1,11 +1,11 @@
 ---
 trigger: always_on
-description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset).
+description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset), para chaves de cache derivadas de entidades (matriz de invalidação do WebSocket), para erro de próxima página em useInfiniteQuery e para filtros sincronizados na URL (gate hooks/no-router-setter-in-timer-effect).
 ---
 
-# Hooks e efeitos de reset (`frontend/`)
+# Hooks, efeitos de reset e queries paginadas (`frontend/`)
 
-Aplicam-se a todo código em `frontend/src/`. O gate `hooks/no-identity-dep-reset` (erro em `npm run lint`) bloqueia efeitos que resetam estado local usando objeto/array/referência instável nas dependências.
+Aplicam-se a todo código em `frontend/src/`. Os gates `hooks/no-identity-dep-reset` e `hooks/no-router-setter-in-timer-effect` (erro em `npm run lint`) bloqueiam, respectivamente, efeitos que resetam estado local com objeto/array/referência instável e efeitos com timer que dependem de setters instáveis de router.
 
 ## Chave estável para efeitos que resetam estado
 
@@ -40,3 +40,76 @@ useEffect(() => { ... }, [error]);
 ```
 
 Use exceções com parcimônia; não silencie o gate sem justificativa real. A regra ignora arquivos `*.test.*` e aceita o marcador `identity-dep-reset-exception` ou `identidade de referência intencional`.
+
+## Chaves de cache derivadas de entidades
+
+Toda factory de `queryKeys` (`frontend/src/hooks/useWebSocket.ts`) cujo dado vem de uma ou mais entidades do backend (cards, épicos, boards, agentes, ideias, máquinas...) **DEVE** declarar, em `queryKeyInvalidationMatrix` no mesmo arquivo, as entidades-fonte e os eventos `ServerEvent` que as mutam.
+
+- Cada entrada mapeia `evento → efeito` (`invalidate`, `remove` ou `set`). Uma chave sem evento declara `events: {}` e **DEVE** registrar em `reason` por que nenhum evento a altera (ex.: mutação só pelo próprio usuário, polling com `refetchInterval`, dado global sem evento WebSocket).
+- `applyServerEvent` **DEVE** aplicar o efeito declarado em todos os branches desses eventos. Chaves derivadas ou agregadas (opções de filtro, resumos, contagens) cobrem os eventos de **todas** as entidades-fonte — por exemplo, `archivedCardFilters` deriva de cards e de épicos e reage a `CARD_*` e `EPIC_*`.
+- A ressincronização da reconexão (`onOpen` de `useWebSocket`) fica fora da matriz; ao criar uma chave que não pode perder eventos enquanto o socket está fechado, invalide-a também ali.
+- Ao criar uma factory ou um evento novo, atualize a matriz no mesmo commit. O teste de contrato `frontend/src/hooks/useWebSocket.contract.test.ts` popula o cache com cada chave, aplica cada evento via `applyServerEvent` e falha quando: uma factory não tem entrada; uma chave sem evento não tem `reason`; um par declarado não produz o efeito; ou um evento não declarado altera a chave.
+- Efeitos condicionais (ex.: `CARD_UPDATED` só invalida `archivedCards` quando o card foi arquivado) usam no contrato o evento de exemplo que exercita o branch e **DEVEM** ter teste de comportamento próprio em `frontend/src/hooks/useWebSocket.test.ts`, com verificação negativa conforme [frontend-tests.md](./frontend-tests.md).
+- A matriz não descobre sozinha um evento esquecido na declaração: na revisão, confira as entidades-fonte da chave contra os eventos de todas elas.
+
+## Erro de próxima página em `useInfiniteQuery`
+
+No TanStack Query v5, uma falha de `fetchNextPage()` ou de refetch em background também muda `status` para `"error"` **mantendo** `data`; `isError`/`error` não distinguem falha da primeira página de falha incremental. Telas e componentes com `useInfiniteQuery` **DEVEM**:
+
+- Só substituir o conteúdo por erro de tela cheia quando não houver dados carregados: `isError && data === undefined`.
+- Com dados presentes, manter a lista, o total e os botões e exibir o erro de paginação/refetch em `Notice` inline junto à lista.
+- Repetir apenas o que falhou: `isFetchNextPageError ? fetchNextPage() : refetch()`, com o botão desabilitado durante `isFetching`.
+
+```tsx
+const hasData = query.data !== undefined;
+const retry = (
+  <Button
+    type="button"
+    $size="sm"
+    onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
+    disabled={query.isFetching}
+  >
+    Tentar novamente
+  </Button>
+);
+
+if (query.isError && !hasData) return <Notice $tone="danger" role="alert" action={retry}>{message}</Notice>;
+// ...lista já carregada...
+{query.isError && hasData && <Notice $tone="danger" role="alert" action={retry}>{message}</Notice>}
+```
+
+Referência: `frontend/src/components/discover/NotesSourceScreen.tsx` e `frontend/src/components/discover/IssuesSourceScreen.tsx`.
+
+Todo teste de erro de paginação **DEVE** cobrir a falha da página N>1, a preservação dos itens já carregados e o `offset` chamado no retry (ex.: `expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1 }))`), com verificação negativa conforme [frontend-tests.md](./frontend-tests.md).
+
+## Filtros sincronizados na URL
+
+### Debounce e timers que gravam na URL
+
+Efeitos (`useEffect`/`useLayoutEffect`) com `setTimeout`/`setInterval` que gravam filtros na URL **NÃO DEVEM** depender da identidade de `setSearchParams`/`setParams`/`navigate` (nem de `useCallback` que dependa deles). O setter de `useSearchParams` é recriado a cada mudança de URL; incluí-lo nas dependências reinicia o debounce quando outro filtro muda.
+
+- Leia o setter atual via `useRef` (atualizado em efeito separado) ou `useEffectEvent` e dependa apenas do valor digitado e do valor atual da URL.
+- O gate ESLint `hooks/no-router-setter-in-timer-effect` (em `frontend/eslint/hooks/rules/no-router-setter-in-timer-effect.js`) falha em `npm run lint` quando um efeito com `setTimeout`/`setInterval` inclui setter de `useSearchParams`/`useNavigate` (ou `useCallback` dependente dele) nas dependências.
+- Quando reiniciar o timer a cada navegação for intencional, registre a justificativa imediatamente antes do efeito com o marcador `// router-setter-timer-exception: <motivo>` (ou `identidade do setter intencional`).
+- Todo debounce de URL **DEVE** ter teste com fake timers que altera outro filtro/parâmetro dentro da janela do debounce e prova que o timer não foi reiniciado (referência: `frontend/src/hooks/useFinishedFilters.test.tsx`).
+
+### Paginação infinita filtrada
+
+Quando a chave normalizada de `useInfiniteQuery` muda ao trocar filtros, descarte a variante anterior do cache para que voltar a um filtro comece em `offset: 0` sem restaurar páginas antigas nem refazer cada página acumulada:
+
+```tsx
+const queryKey = useMemo(() => queryKeys.notesList(filterParams), [filterParams]);
+const previousKey = useRef<readonly unknown[] | null>(null);
+
+useEffect(() => {
+  const previous = previousKey.current;
+  previousKey.current = queryKey;
+  if (previous && JSON.stringify(previous) !== JSON.stringify(queryKey)) {
+    queryClient.removeQueries({ queryKey: previous, exact: true });
+  }
+}, [queryKey, queryClient]);
+```
+
+- Referências: `frontend/src/pages/FinishedPage.tsx`, `frontend/src/pages/NotesPage.tsx` e `frontend/src/components/discover/NotesSourceScreen.tsx`.
+- **Exceção conhecida:** `frontend/src/components/discover/IssuesSourceScreen.tsx` mantém `staleTime` de 60 s sem descarte para evitar rate limit da API do GitHub; não aplique descarte lá sem revisar esse contrato.
+- Todo `useInfiniteQuery` com filtros **DEVE** ter teste de regressão: carregar página 2, trocar o filtro, voltar ao filtro anterior com refetch pendente e verificar chamada com `offset: 0`, cache com no máximo 1 página e ausência do item da página 2 (com verificação negativa conforme [frontend-tests.md](./frontend-tests.md)).

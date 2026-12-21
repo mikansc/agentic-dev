@@ -1,13 +1,13 @@
-"""0053 charges card executions to their card's repository (or the legacy link) and leaves the project level NULL (D18)."""
+"""0053 moves the feature PR to `epic_repositories` and gives prepared or preparing epics their row (D11, D12)."""
 
 import sqlite3
 import uuid
 from pathlib import Path
+from typing import Any
 
 from alembic import command
 
 from tests.test_migration_0002_data import alembic_config
-from tests.test_migration_0050 import _seed_project
 
 NOW = "2026-12-21 00:00:00"
 
@@ -21,35 +21,34 @@ def _columns(db: Path, table: str) -> set[str]:
         return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
-def _link(conn: sqlite3.Connection, project_id: str, slug: str, position: int) -> str:
+def _epic(conn: sqlite3.Connection, project_id: str, status: str, **values: Any) -> str:
+    epic_id = _id()
+    fields = {
+        "id": epic_id,
+        "project_id": project_id,
+        "title": "E",
+        "objective": "",
+        "prd": "",
+        "status": status,
+        "technical_revision": 2,
+        "created_at": NOW,
+        "updated_at": NOW,
+        **values,
+    }
+    conn.execute(
+        f"INSERT INTO epics ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})", tuple(fields.values())
+    )
+    return epic_id
+
+
+def _link(conn: sqlite3.Connection, project_id: str, slug: str, position: int, unlinked: bool = False) -> str:
     link_id = _id()
     conn.execute(
         "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, adr_dir, position, "
-        "created_at, updated_at) VALUES (?, ?, ?, ?, 'main', 'docs/adr', ?, ?, ?)",
-        (link_id, project_id, f"https://github.com/{slug}", slug, position, NOW, NOW),
+        "unlinked_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'main', 'docs/adr', ?, ?, ?, ?)",
+        (link_id, project_id, f"https://github.com/{slug}", slug, position, NOW if unlinked else None, NOW, NOW),
     )
     return link_id
-
-
-def _run(conn: sqlite3.Connection, project_id: str, card_id: str) -> str:
-    run_id = _id()
-    conn.execute(
-        "INSERT INTO agent_runs (id, project_id, card_id, job_id, scope, target, step_index, agent_snapshot, output, "
-        "skills_called, warnings, status) VALUES (?, ?, ?, ?, 'column', 'doing', 0, '{}', '', '[]', '[]', 'success')",
-        (run_id, project_id, card_id, _id()),
-    )
-    return run_id
-
-
-def _record(conn: sqlite3.Connection, project_id: str, source: str, run_id: str | None = None) -> str:
-    record_id = _id()
-    conn.execute(
-        "INSERT INTO usage_records (id, agent_run_id, project_id, source, agent_name, run_status, occurred_at, state, "
-        "input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, 'Dev', 'success', ?, 'none', 0, 0, 0, 0, ?, ?)",
-        (record_id, run_id, project_id, source, NOW, NOW, NOW),
-    )
-    return record_id
 
 
 def test_upgrade_and_downgrade_0053(tmp_path: Path) -> None:
@@ -57,35 +56,66 @@ def test_upgrade_and_downgrade_0053(tmp_path: Path) -> None:
     cfg = alembic_config(db)
     command.upgrade(cfg, "0052")
 
-    project_id, board_id, card_id = _id(), _id(), _id()
+    project_id, job_id = _id(), _id()
     with sqlite3.connect(db) as conn:
-        _seed_project(conn, project_id, board_id)
-        legacy = _link(conn, project_id, "acme/api", 0)
-        web = _link(conn, project_id, "acme/web", 1)
-        conn.execute(
-            "INSERT INTO task_cards (id, project_id, board_id, repository_id, number, type, title, description, "
-            "\"column\", position, status, agentic_execution, requirement_refs, decision_keys, is_archived, "
-            "auto_resume_attempts, auto_resume_pending, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, 1, 'task', 'T', '', 'backlog', 0, 'idle', 1, '[]', '[]', 0, 0, 0, ?, ?)",
-            (card_id, project_id, board_id, web, NOW, NOW),
+        conn.execute("INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'P', ?, ?)", (project_id, NOW, NOW))
+        _link(conn, project_id, "acme/old", 0, unlinked=True)
+        legacy = _link(conn, project_id, "acme/demo", 1)
+        _link(conn, project_id, "acme/web", 2)
+        executing = _epic(
+            conn,
+            project_id,
+            "executing",
+            feature_branch="epic/abc-x",
+            feature_pr_url="https://github.com/acme/demo/pull/7",
+            feature_pr_state="open",
+            approved_revision=2,
         )
-        with_card = _record(conn, project_id, "card", _run(conn, project_id, card_id))
-        # The run (and its card) is gone: the record falls back to the legacy link.
-        orphan = _record(conn, project_id, "card")
-        planning = {source: _record(conn, project_id, source) for source in ("discover", "epic", "backend")}
+        updating = _epic(
+            conn, project_id, "preparing", feature_branch="epic/abc-y", job_action="update_adrs", job_id=job_id,
+            approved_revision=3, feature_pr_url="https://github.com/acme/demo/pull/8", feature_pr_state="open",
+        )
+        failed = _epic(conn, project_id, "prepare_failed", job_action="prepare", prepare_error="git push recusado")
+        queued = _epic(conn, project_id, "preparing", job_action="prepare", job_queued_at=NOW)
+        generating = _epic(
+            conn, project_id, "prepare_failed", feature_branch="epic/abc-z", job_action="generate_cards",
+            approved_revision=1, prepare_error="Resposta do gerador de cards inválida",
+        )
+        planning = _epic(conn, project_id, "planning")
         conn.commit()
 
     command.upgrade(cfg, "0053")
 
-    assert "repository_id" in _columns(db, "usage_records")
+    assert {"feature_pr_url", "feature_pr_state"}.isdisjoint(_columns(db, "epics"))
+    assert "job_repository_id" in _columns(db, "epics")
     with sqlite3.connect(db) as conn:
-        rows = dict(conn.execute("SELECT id, repository_id FROM usage_records").fetchall())
-        assert rows[with_card] == web
-        assert rows[orphan] == legacy
-        assert [rows[record] for record in planning.values()] == [None, None, None]
-        indexes = {row[1] for row in conn.execute("PRAGMA index_list(usage_records)")}
-        assert "ix_usage_records_project_id_repository_id" in indexes
+        rows = {
+            row[0]: row[1:]
+            for row in conn.execute(
+                "SELECT epic_id, repository_id, position, prepare_status, prepare_action, prepare_error, "
+                "prepared_revision, feature_pr_url, feature_pr_state, attempts, failures FROM epic_repositories"
+            )
+        }
+        jobs = dict(conn.execute("SELECT id, job_repository_id FROM epics").fetchall())
+
+    # Every row points at the legacy link: the first active one, not the unlinked link at position 0.
+    assert {row[0] for row in rows.values()} == {legacy}
+    assert rows[executing][1:] == (1, "done", "prepare", None, 2, "https://github.com/acme/demo/pull/7", "open", 1, 0)
+    assert rows[updating][2:] == ("running", "update_adrs", None, 3, "https://github.com/acme/demo/pull/8", "open", 1, 0)
+    assert rows[failed][2:] == ("failed", "prepare", "git push recusado", None, None, None, 1, 1)
+    assert rows[queued][2:] == ("pending", "prepare", None, None, None, None, 0, 0)
+    # The branch exists and the generation failed: the repository is done; the retry repeats the generation.
+    assert rows[generating][2:6] == ("done", "prepare", None, 1)
+    assert planning not in rows
+    assert (jobs[updating], jobs[failed], jobs[queued]) == (legacy, legacy, legacy)
+    assert (jobs[executing], jobs[generating], jobs[planning]) == (None, None, None)
 
     command.downgrade(cfg, "0052")
 
-    assert "repository_id" not in _columns(db, "usage_records")
+    assert "job_repository_id" not in _columns(db, "epics")
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'epic_repositories'").fetchone() is None
+        prs = {row[0]: row[1:] for row in conn.execute("SELECT id, feature_pr_url, feature_pr_state FROM epics")}
+    assert prs[executing] == ("https://github.com/acme/demo/pull/7", "open")
+    assert prs[updating] == ("https://github.com/acme/demo/pull/8", "open")
+    assert prs[failed] == (None, None)

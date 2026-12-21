@@ -1,9 +1,9 @@
-"""0052 moves the feature PR to `epic_repositories` and gives prepared or preparing epics their row (D11, D12)."""
+"""0052 adds tech_decision_versions.repository_ids and backfills existing versions with the legacy link (D9, D10)."""
 
+import json
 import sqlite3
 import uuid
 from pathlib import Path
-from typing import Any
 
 from alembic import command
 
@@ -21,34 +21,38 @@ def _columns(db: Path, table: str) -> set[str]:
         return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
-def _epic(conn: sqlite3.Connection, project_id: str, status: str, **values: Any) -> str:
-    epic_id = _id()
-    fields = {
-        "id": epic_id,
-        "project_id": project_id,
-        "title": "E",
-        "objective": "",
-        "prd": "",
-        "status": status,
-        "technical_revision": 2,
-        "created_at": NOW,
-        "updated_at": NOW,
-        **values,
-    }
+def _seed_epic_version(
+    conn: sqlite3.Connection,
+    *,
+    project_id: str,
+    epic_id: str,
+    round_id: str,
+    decision_id: str,
+    version_id: str,
+) -> None:
+    conn.execute("INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'P', ?, ?)", (project_id, NOW, NOW))
     conn.execute(
-        f"INSERT INTO epics ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})", tuple(fields.values())
+        "INSERT INTO epics (id, project_id, title, objective, prd, status, created_at, updated_at) "
+        "VALUES (?, ?, 'E', 'Obj', 'PRD', 'technical', ?, ?)",
+        (epic_id, project_id, NOW, NOW),
     )
-    return epic_id
-
-
-def _link(conn: sqlite3.Connection, project_id: str, slug: str, position: int, unlinked: bool = False) -> str:
-    link_id = _id()
     conn.execute(
-        "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, adr_dir, position, "
-        "unlinked_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'main', 'docs/adr', ?, ?, ?, ?)",
-        (link_id, project_id, f"https://github.com/{slug}", slug, position, NOW if unlinked else None, NOW, NOW),
+        "INSERT INTO tech_rounds (id, epic_id, kind, seq, scope, changed_outside_scope, started_at) "
+        "VALUES (?, ?, 'initial', 1, '[]', '[]', ?)",
+        (round_id, epic_id, NOW),
     )
-    return link_id
+    conn.execute(
+        "INSERT INTO tech_decisions (id, epic_id, key, position, current_version, review_state, created_at, updated_at) "
+        "VALUES (?, ?, 'D1', 0, 1, 'approved', ?, ?)",
+        (decision_id, epic_id, NOW, NOW),
+    )
+    conn.execute(
+        "INSERT INTO tech_decision_versions "
+        "(id, decision_id, version, round_id, title, description, requirement_refs, cross_cutting, "
+        " tradeoffs, impacts, created_at) "
+        "VALUES (?, ?, 1, ?, 'T', 'Desc', '[]', 0, 'TO', 'Imp', ?)",
+        (version_id, decision_id, round_id, NOW),
+    )
 
 
 def test_upgrade_and_downgrade_0052(tmp_path: Path) -> None:
@@ -56,66 +60,74 @@ def test_upgrade_and_downgrade_0052(tmp_path: Path) -> None:
     cfg = alembic_config(db)
     command.upgrade(cfg, "0051")
 
-    project_id, job_id = _id(), _id()
+    project_id, epic_id, round_id, decision_id, version_id = _id(), _id(), _id(), _id(), _id()
+    unlinked_link, later_link = _id(), _id()
+    orphan_project_id, orphan_epic_id, orphan_round_id, orphan_decision_id, orphan_version_id = (
+        _id(),
+        _id(),
+        _id(),
+        _id(),
+        _id(),
+    )
+
     with sqlite3.connect(db) as conn:
-        conn.execute("INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, 'P', ?, ?)", (project_id, NOW, NOW))
-        _link(conn, project_id, "acme/old", 0, unlinked=True)
-        legacy = _link(conn, project_id, "acme/demo", 1)
-        _link(conn, project_id, "acme/web", 2)
-        executing = _epic(
+        _seed_epic_version(
             conn,
-            project_id,
-            "executing",
-            feature_branch="epic/abc-x",
-            feature_pr_url="https://github.com/acme/demo/pull/7",
-            feature_pr_state="open",
-            approved_revision=2,
+            project_id=project_id,
+            epic_id=epic_id,
+            round_id=round_id,
+            decision_id=decision_id,
+            version_id=version_id,
         )
-        updating = _epic(
-            conn, project_id, "preparing", feature_branch="epic/abc-y", job_action="update_adrs", job_id=job_id,
-            approved_revision=3, feature_pr_url="https://github.com/acme/demo/pull/8", feature_pr_state="open",
+        # First by position is unlinked, second is active (legacy link must prefer active link).
+        conn.execute(
+            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, adr_dir, "
+            "position, unlinked_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'main', 'docs/adr', 0, ?, ?, ?)",
+            (unlinked_link, project_id, "https://github.com/acme/old", "acme/old", NOW, NOW, NOW),
         )
-        failed = _epic(conn, project_id, "prepare_failed", job_action="prepare", prepare_error="git push recusado")
-        queued = _epic(conn, project_id, "preparing", job_action="prepare", job_queued_at=NOW)
-        generating = _epic(
-            conn, project_id, "prepare_failed", feature_branch="epic/abc-z", job_action="generate_cards",
-            approved_revision=1, prepare_error="Resposta do gerador de cards inválida",
+        conn.execute(
+            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, adr_dir, "
+            "position, created_at, updated_at) VALUES (?, ?, ?, ?, 'main', 'docs/adr', 1, ?, ?)",
+            (project_id, project_id, "https://github.com/acme/demo", "acme/demo", NOW, NOW),
         )
-        planning = _epic(conn, project_id, "planning")
+        conn.execute(
+            "INSERT INTO project_repositories (id, project_id, repo_url, repo_slug, default_branch, adr_dir, "
+            "position, created_at, updated_at) VALUES (?, ?, ?, ?, 'main', 'docs/adr', 2, ?, ?)",
+            (later_link, project_id, "https://github.com/acme/web", "acme/web", NOW, NOW),
+        )
+        # Project without any link keeps default [] instead of failing the upgrade.
+        _seed_epic_version(
+            conn,
+            project_id=orphan_project_id,
+            epic_id=orphan_epic_id,
+            round_id=orphan_round_id,
+            decision_id=orphan_decision_id,
+            version_id=orphan_version_id,
+        )
         conn.commit()
 
     command.upgrade(cfg, "0052")
 
-    assert {"feature_pr_url", "feature_pr_state"}.isdisjoint(_columns(db, "epics"))
-    assert "job_repository_id" in _columns(db, "epics")
+    assert "repository_ids" in _columns(db, "tech_decision_versions")
     with sqlite3.connect(db) as conn:
-        rows = {
-            row[0]: row[1:]
-            for row in conn.execute(
-                "SELECT epic_id, repository_id, position, prepare_status, prepare_action, prepare_error, "
-                "prepared_revision, feature_pr_url, feature_pr_state, attempts, failures FROM epic_repositories"
-            )
-        }
-        jobs = dict(conn.execute("SELECT id, job_repository_id FROM epics").fetchall())
+        rows = dict(conn.execute("SELECT id, repository_ids FROM tech_decision_versions").fetchall())
+        assert json.loads(rows[version_id]) == [str(uuid.UUID(project_id))]
+        assert json.loads(rows[orphan_version_id]) == []
 
-    # Every row points at the legacy link: the first active one, not the unlinked link at position 0.
-    assert {row[0] for row in rows.values()} == {legacy}
-    assert rows[executing][1:] == (1, "done", "prepare", None, 2, "https://github.com/acme/demo/pull/7", "open", 1, 0)
-    assert rows[updating][2:] == ("running", "update_adrs", None, 3, "https://github.com/acme/demo/pull/8", "open", 1, 0)
-    assert rows[failed][2:] == ("failed", "prepare", "git push recusado", None, None, None, 1, 1)
-    assert rows[queued][2:] == ("pending", "prepare", None, None, None, None, 0, 0)
-    # The branch exists and the generation failed: the repository is done; the retry repeats the generation.
-    assert rows[generating][2:6] == ("done", "prepare", None, 1)
-    assert planning not in rows
-    assert (jobs[updating], jobs[failed], jobs[queued]) == (legacy, legacy, legacy)
-    assert (jobs[executing], jobs[generating], jobs[planning]) == (None, None, None)
+        # Default value when omitted in a raw INSERT is [].
+        new_version_id = _id()
+        conn.execute(
+            "INSERT INTO tech_decision_versions "
+            "(id, decision_id, version, round_id, title, description, requirement_refs, cross_cutting, "
+            " tradeoffs, impacts, created_at) "
+            "VALUES (?, ?, 2, ?, 'T2', 'Desc2', '[]', 0, 'TO', 'Imp', ?)",
+            (new_version_id, decision_id, round_id, NOW),
+        )
+        new_val = conn.execute(
+            "SELECT repository_ids FROM tech_decision_versions WHERE id = ?", (new_version_id,)
+        ).fetchone()[0]
+        assert json.loads(new_val) == []
 
     command.downgrade(cfg, "0051")
 
-    assert "job_repository_id" not in _columns(db, "epics")
-    with sqlite3.connect(db) as conn:
-        assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'epic_repositories'").fetchone() is None
-        prs = {row[0]: row[1:] for row in conn.execute("SELECT id, feature_pr_url, feature_pr_state FROM epics")}
-    assert prs[executing] == ("https://github.com/acme/demo/pull/7", "open")
-    assert prs[updating] == ("https://github.com/acme/demo/pull/8", "open")
-    assert prs[failed] == (None, None)
+    assert "repository_ids" not in _columns(db, "tech_decision_versions")

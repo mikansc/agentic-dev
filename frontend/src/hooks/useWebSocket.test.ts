@@ -257,6 +257,36 @@ describe('applyServerEvent', () => {
     expect(client.getQueryData(queryKeys.cardRuns('card-1'))).toBeUndefined();
   });
 
+  it('refreshes the epic list and progress of a deleted card without the epic cached (issue #431)', () => {
+    const client = new QueryClient();
+    for (const key of [queryKeys.epics('p1'), queryKeys.epicProgress('p1', 'e1'), queryKeys.epicReport('p1', 'e1')]) {
+      client.setQueryData(key, {});
+    }
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: 'e1' });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+    expect(
+      [queryKeys.epics('p1'), queryKeys.epicProgress('p1', 'e1'), queryKeys.epicReport('p1', 'e1')].map(stale),
+    ).toEqual([true, true, true]);
+  });
+
+  it('updates the card opened by key on CARD_UPDATED, leaving other cards alone (issue #431)', () => {
+    const client = new QueryClient();
+    const other = makeCard({ id: 'other', key: 'AG-2' });
+    client.setQueryData(queryKeys.cardByKey('p1', 'AG-1'), makeCard({ key: 'AG-1' }));
+    client.setQueryData(queryKeys.cardByKey('p1', 'AG-2'), other);
+
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ key: 'AG-1', column: 'review' }) });
+    expect(client.getQueryData<TaskCard>(queryKeys.cardByKey('p1', 'AG-1'))?.column).toBe('review');
+    expect(client.getQueryData(queryKeys.cardByKey('p1', 'AG-2'))).toBe(other);
+  });
+
+  it('drops the usage of a deleted epic (issue #431)', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.epicUsage('p1', 'e1'), {});
+    applyServerEvent(client, 'p1', { type: 'EPIC_DELETED', epic_id: 'e1' });
+    expect(client.getQueryState(queryKeys.epicUsage('p1', 'e1'))).toBeUndefined();
+  });
+
   it('refreshes the chain view of a card on its events', () => {
     const client = new QueryClient();
     client.setQueryData(queryKeys.cardChain('card-1'), { steps: [] });
@@ -287,6 +317,34 @@ describe('applyServerEvent', () => {
     expect(logStore.get(taskLogKey('card-9'))).toEqual([{ stream: 'stdout', chunk: 'hi\n' }]);
   });
 
+  it('refreshes the finalized cards when a card is archived or deleted', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.archivedCards('p1'), { pages: [], pageParams: [] });
+    const stale = () => client.getQueryState(queryKeys.archivedCards('p1'))?.isInvalidated;
+
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ title: 'Ainda ativo' }) });
+    expect(stale()).toBe(false);
+
+    applyServerEvent(client, 'p1', { type: 'CARD_UPDATED', card: makeCard({ is_archived: true, archived_at: '2026-12-01T10:00:00Z' }) });
+    expect(stale()).toBe(true);
+
+    client.setQueryData(queryKeys.archivedCards('p1'), { pages: [], pageParams: [] });
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: 'e1' });
+    expect(stale()).toBe(true);
+  });
+
+  it('invalidates the filtered variants of the finalized cards through the base key and their filter options', () => {
+    const client = new QueryClient();
+    const filtered = queryKeys.archivedCards('p1', { q: 'login' });
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    client.setQueryData(queryKeys.archivedCardFilters('p1'), { epics: [], requesters: [], has_unrequested: false });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+
+    applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: null });
+    expect(stale(filtered)).toBe(true);
+    expect(stale(queryKeys.archivedCardFilters('p1'))).toBe(true);
+  });
+
   it('refreshes the epic, the lists and the boards on EPIC_UPDATED and EPIC_DELETED', () => {
     const client = new QueryClient();
     for (const key of [queryKeys.epic('p1', 'e1'), queryKeys.epics('p1'), queryKeys.archivedEpics('p1'), queryKeys.board('p1', 'b1')]) {
@@ -306,6 +364,30 @@ describe('applyServerEvent', () => {
 
     applyServerEvent(client, 'p1', { type: 'EPIC_DELETED', epic_id: 'e1' });
     expect(client.getQueryData(queryKeys.epic('p1', 'e1'))).toBeUndefined();
+  });
+
+  it('invalidates the finalized lists and their options on EPIC_UPDATED and EPIC_DELETED', () => {
+    const client = new QueryClient();
+    const filtered = queryKeys.archivedCards('p1', { epic_id: 'e1' });
+    const filters = queryKeys.archivedCardFilters('p1');
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    client.setQueryData(filters, { epics: [], requesters: [], has_unrequested: false });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+
+    applyServerEvent(client, 'p1', {
+      type: 'EPIC_UPDATED',
+      epic_id: 'e1',
+      status: 'executing',
+      archived: true,
+      product_in_review: false,
+    });
+    expect(stale(filters)).toBe(true);
+
+    client.setQueryData(filtered, { pages: [], pageParams: [] });
+    client.setQueryData(filters, { epics: [], requesters: [], has_unrequested: false });
+    applyServerEvent(client, 'p1', { type: 'EPIC_DELETED', epic_id: 'e1' });
+    expect(stale(filtered)).toBe(true);
+    expect(stale(filters)).toBe(true);
   });
 
   it('refreshes the idea list and the idea on DISCOVER_UPDATED', () => {

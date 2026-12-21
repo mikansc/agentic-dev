@@ -24,6 +24,8 @@ describe('UsageTriage', () => {
     vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
     vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
   });
   afterEach(() => vi.restoreAllMocks());
 

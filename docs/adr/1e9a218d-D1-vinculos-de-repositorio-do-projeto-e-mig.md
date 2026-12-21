@@ -7,7 +7,7 @@ Hoje o repositório é um atributo do projeto (`projects.repo_url`, `default_bra
 - Nova tabela `project_repositories` (vínculo): `project_id`, `repo_url` canônica, `repo_slug`, `alias` opcional, `default_branch`, `worktree_setup_command`, `adr_dir`, `position`, `unlinked_at`, `unlinked_by_id`.
 - Único (projeto, `repo_slug`); apelido único entre vínculos ativos; mínimo de um vínculo ativo garantido pelo serviço.
 - `projects` perde os quatro campos.
-- A migração `0048` cria um vínculo por projeto existente com o mesmo UUID do projeto.
+- A migração `0049` cria um vínculo por projeto existente com o mesmo UUID do projeto.
 
 ## Consequências
 - Cards, decisões, épicos, clones e consumo passam a referenciar o vínculo.

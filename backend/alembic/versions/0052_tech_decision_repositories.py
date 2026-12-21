@@ -1,10 +1,10 @@
 """tech_decision_repositories: impacted repository IDs per decision version (epic 1e9a218d, D9, D10).
 
 Adds `tech_decision_versions.repository_ids` (JSON list, default `[]`, immutable per version) and backfills
-existing versions with the project's legacy repository link using the same ordering as 0049/0050.
+existing versions with the project's legacy repository link using the same ordering as 0050/0051.
 
-Revision ID: 0051
-Revises: 0050
+Revision ID: 0052
+Revises: 0051
 Create Date: 2026-12-21
 """
 
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0051"
-down_revision: str | None = "0050"
+revision: str = "0052"
+down_revision: str | None = "0051"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

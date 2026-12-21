@@ -45,12 +45,10 @@ interface Props {
   boardId: string;
   /** Shows only the cards of this epic (feature 029). */
   epicId?: string;
-  /** Deep link (D5): opens this card in the drawer once, when the board loads. */
-  openCardId?: string;
   onOpenCard: (card: TaskCard) => void;
 }
 
-export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Props) {
+export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
   const queryClient = useQueryClient();
   const boardKey = queryKeys.board(projectId, boardId, epicId);
   const board = useQuery({ queryKey: boardKey, queryFn: () => api.getBoard(projectId, boardId, epicId) });
@@ -75,16 +73,6 @@ export function Board({ projectId, boardId, epicId, openCardId, onOpenCard }: Pr
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor),
   );
-  /** Last card opened from the deep link: a refetch must not reopen the drawer the user already closed (D9). */
-  const openedCardId = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!openCardId || openedCardId.current === openCardId) return;
-    const card = board.data?.find((item) => item.id === openCardId);
-    if (!card) return;
-    openedCardId.current = openCardId;
-    onOpenCard(card);
-  }, [openCardId, board.data, onOpenCard]);
 
   const byColumn = useMemo(() => {
     const groups: Record<ColumnKey, TaskCard[]> = Object.fromEntries(

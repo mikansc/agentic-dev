@@ -117,6 +117,7 @@ Todos os arquivos `USXXX - <Nome>.md` deste diretório seguem exatamente a estru
 | US030 | Controlar Execução, Parada e Reinício de Cadeias de Agentes no Card | P1 | UC028 | [US030 - Controlar Execucao, Parada e Reinicio de Cadeias de Agentes no Card.md](./US030%20-%20Controlar%20Execucao,%20Parada%20e%20Reinicio%20de%20Cadeias%20de%20Agentes%20no%20Card.md) |
 | US031 | Produzir, Recuperar e Editar Handoffs Estruturados Entre Colunas | P1 | UC029 | [US031 - Produzir, Recuperar e Editar Handoffs Estruturados Entre Colunas.md](./US031%20-%20Produzir,%20Recuperar%20e%20Editar%20Handoffs%20Estruturados%20Entre%20Colunas.md) |
 | US032 | Acompanhar Logs em Tempo Real, Respostas e Fila de Vagas do Card | P1 | UC030 | [US032 - Acompanhar Logs em Tempo Real, Respostas e Fila de Vagas do Card.md](./US032%20-%20Acompanhar%20Logs%20em%20Tempo%20Real,%20Respostas%20e%20Fila%20de%20Vagas%20do%20Card.md) |
+| US043 | Consultar Cards Finalizados do Projeto com Filtros e Paginação | P1 | UC041 | [US043 - Consultar Cards Finalizados do Projeto com Filtros e Paginacao.md](./US043%20-%20Consultar%20Cards%20Finalizados%20do%20Projeto%20com%20Filtros%20e%20Paginacao.md) |
 
 ### Local Runner, Clones Locais e Execução Isolada
 | ID | User Story | Prioridade | Casos de Uso | Arquivo |
