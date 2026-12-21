@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal
 
-from agentic_runner.ids import canonical_project_id, project_worktrees_root
+from agentic_runner.ids import canonical_repository_id, repository_worktrees_root
 from agentic_runner.tools import git
 from agentic_runner.tools.process import run_capture, run_streaming
 
@@ -54,14 +54,22 @@ class JobWorktreeError(RuntimeError):
 
 
 class JobWorktrees:
-    def __init__(self, data_dir: Path, origin_repo: Path, project_id: str) -> None:
-        # The project's clone; the executor points it at `<root>/<repo>` each time it resolves a job.
+    def __init__(
+        self,
+        data_dir: Path,
+        origin_repo: Path,
+        repository_id: str,
+        *,
+        origin_lock: asyncio.Lock | None = None,
+    ) -> None:
+        # The repository's clone; the executor points it at `<root>/<repo>` each time it resolves a job.
         self.origin = origin_repo
-        # The canonical id names the project and its folder: an alias in another case is the same project.
-        self.project_id = canonical_project_id(project_id)
-        self.root = project_worktrees_root(data_dir, self.project_id)
-        # Serializes git calls on the clone: concurrent fetch/worktree add fight over `.git/*.lock` (R12).
-        self.origin_lock = asyncio.Lock()
+        # The canonical id names the repository link and its folder: an alias in another case is the same link.
+        self.repository_id = canonical_repository_id(repository_id)
+        self.project_id = self.repository_id
+        self.root = repository_worktrees_root(data_dir, self.repository_id)
+        # Serializes git calls on the clone: shared across repository_ids pointing to the same physical clone.
+        self.origin_lock = origin_lock if origin_lock is not None else asyncio.Lock()
         self._locks: dict[Path, asyncio.Lock] = {}
 
     def card_path(self, card_id: str) -> Path:

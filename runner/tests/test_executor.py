@@ -510,8 +510,8 @@ async def test_ssh_or_differently_cased_origin_matches_the_project(repo: Path, o
     ("field", "value", "error"),
     [
         ("repo_url", "not a url", "URL de repositório inválida"),
-        ("project_id", None, "Job sem project_id"),
-        ("project_id", "proj-1", "project_id inválido"),
+        ("project_id", None, "Job sem repository_id"),
+        ("project_id", "proj-1", "repository_id inválido"),
     ],
 )
 async def test_job_without_a_usable_project_fails(repo: Path, field: str, value: object, error: str) -> None:
@@ -1660,7 +1660,7 @@ async def test_measurement_runs_outside_the_slots_and_coalesces(repo: Path) -> N
         release.set()
     await meter.wait()
     assert len(sizes) == 2
-    assert [m["project_id"] for m in rec.of("REPO_STATS")] == [PROJECT_ID, PROJECT_ID]
+    assert [m["repository_id"] for m in rec.of("REPO_STATS")] == [PROJECT_ID, PROJECT_ID]
 
 
 async def test_failed_measurement_keeps_the_job_status(repo: Path) -> None:
@@ -1966,3 +1966,30 @@ async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
 
     assert ensure_bodies == ["Original description\n\nCloses #123", "Plain description"]
     assert merge_bodies == ["Original description\n\nCloses #123"]
+
+
+def test_two_repositories_sharing_clone_share_origin_lock(repo: Path, tmp_path: Path) -> None:
+    """Two repository_ids pointing to the same physical clone share one origin_lock (v16)."""
+    executor = Executor(repo.parent, Recorder(), data_dir=tmp_path / "data")
+    repo_a = "11111111-1111-4111-8111-111111111111"
+    repo_b = "22222222-2222-4222-8222-222222222222"
+    wt_a = executor.worktrees_of(repo_a, repo)
+    wt_b = executor.worktrees_of(repo_b, repo)
+    assert wt_a is not wt_b
+    assert wt_a.origin_lock is wt_b.origin_lock
+
+
+async def test_card_job_uses_repository_id_for_worktree_and_clone_used(repo: Path, tmp_path: Path) -> None:
+    """v16: JOB_DISPATCH with repository_id puts the worktree under <data_dir>/worktrees/<repository_id>."""
+    rec = Recorder()
+    used: list[tuple[str, Path]] = []
+    data_dir = tmp_path / "data"
+    executor = Executor(repo.parent, rec, data_dir=data_dir)
+    executor.on_clone_used = lambda rid, path: used.append((rid, path))
+    repo_id = "11111111-1111-4111-8111-111111111111"
+    job = card_job([{"name": "A", "command": "echo ok"}], repository_id=repo_id)
+    await executor.run_card_job(job)
+
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    assert (data_dir / "worktrees" / repo_id / "cards" / job["task_id"]).is_dir()
+    assert used == [(repo_id, repo)]

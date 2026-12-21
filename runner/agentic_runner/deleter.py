@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.executor import Executor
-from agentic_runner.ids import canonical_project_id, project_worktrees_root
+from agentic_runner.ids import canonical_repository_id, repository_worktrees_root
 from agentic_runner.repos import clone_destination, locate_clone, normalize_remote, repo_name
 from agentic_runner.repo_stats import SizeMeter
 from agentic_runner.tools import git
@@ -80,45 +80,47 @@ class CloneDeleter:
     async def delete(self, message: dict[str, Any]) -> dict[str, Any]:
         """Carries out a CLONE_DELETE and returns its CLONE_DELETE_RESULT (sent by the client after RUNNER_REPOS)."""
         request_id = str(message.get("request_id") or "")
-        project_id = str(message.get("project_id") or "")
+        repository_id = str(message.get("repository_id") or message.get("project_id") or "")
         base: dict[str, Any] = {
             "type": "CLONE_DELETE_RESULT",
             "request_id": request_id,
-            "project_id": project_id,
+            "repository_id": repository_id,
         }
-        if not request_id or not project_id:
-            return self._result(base, ERROR, message="CLONE_DELETE sem request_id ou project_id")
-        # The project id is a UUID: canonicalize it before any comparison or path is built, so an alias in
+        if message.get("project_id"):
+            base["project_id"] = str(message["project_id"])
+        if not request_id or not repository_id:
+            return self._result(base, ERROR, message="CLONE_DELETE sem request_id ou repository_id")
+        # The repository id is a UUID: canonicalize it before any comparison or path is built, so an alias in
         # another case (the same inode on a case-insensitive filesystem) cannot bypass the active-job checks.
         try:
-            project_id = canonical_project_id(project_id)
+            repository_id = canonical_repository_id(repository_id)
         except ValueError:
-            return self._result(base, ERROR, message=f"project_id inválido: {project_id!r}")
-        base["project_id"] = project_id
+            return self._result(base, ERROR, message=f"repository_id inválido: {repository_id!r}")
+        base["repository_id"] = repository_id
 
         repo_url = message.get("repo_url")
         clone, error = await self._resolve_clone(
-            project_id, repo_url if isinstance(repo_url, str) and repo_url else None
+            repository_id, repo_url if isinstance(repo_url, str) and repo_url else None
         )
         if error is not None:
             return self._result(base, ERROR, message=error)
         # The dispatch destination, still kept when the deletion uses a renamed clone: a job that has not
         # resolved its clone yet is registered there, not at the real folder (M1).
         dispatch = clone_destination(self.root_dir, repo_url) if repo_url else None
-        worktrees = self._worktrees_path(project_id)
+        worktrees = self._worktrees_path(repository_id)
         if worktrees is None:
             return self._result(
-                base, ERROR, message=f"Worktrees fora de {self.data_dir / 'worktrees'}: {project_id!r} recusado"
+                base, ERROR, message=f"Worktrees fora de {self.data_dir / 'worktrees'}: {repository_id!r} recusado"
             )
 
-        # `project_id` and `repo_url` come from the same message, but the clone folder is not unique per
-        # project: jobs, discover turns and clones in flight of any project using the same clone folder
-        # block the deletion too (v11, D5/D9). They block even with `force`. A job dispatched before it
+        # `repository_id` and `repo_url` come from the same message, but the clone folder is not unique per
+        # repository link: jobs, discover turns and clones in flight of any project using the same clone folder
+        # block the deletion too (v11/v16, D5/D9). They block even with `force`. A job dispatched before it
         # resolved its clone is still registered under `<root>/<repo>`, so that destination is checked too.
         destinations = [clone] if dispatch is None else [clone, dispatch]
-        jobs = self.executor.active_jobs_of(project_id)
-        cloning = self.is_cloning(project_id)
-        discover = self.executor.discover_turn_active(project_id)
+        jobs = self.executor.active_jobs_of(repository_id)
+        cloning = self.is_active(repository_id) if hasattr(self, "is_active") else self.is_cloning(repository_id)
+        discover = self.executor.discover_turn_active(repository_id)
         for destination in destinations:
             jobs = self._merge_jobs(jobs, self.executor.active_jobs_at(destination))
             cloning = cloning or self.is_cloning_at(destination)
@@ -144,22 +146,22 @@ class CloneDeleter:
                     ),
                 )
 
-        # Nothing of the project should be measured while it is removed (v11): a late REPO_STATS would
+        # Nothing of the repository should be measured while it is removed (v11/v16): a late REPO_STATS would
         # resurrect a size for a clone the cloud already considers deleted.
         if self.sizes is not None:
-            self.sizes.cancel(project_id)
+            self.sizes.cancel(repository_id)
         removed = await self._remove(clone, worktrees)
-        self.executor.forget_project(project_id, clone)
+        self.executor.forget_repository(repository_id, clone)
         logger.info(
-            "Clone of project %s %s: clone=%s worktrees=%s",
-            project_id,
+            "Clone of repository %s %s: clone=%s worktrees=%s",
+            repository_id,
             "deleted" if removed else "not found",
             clone,
             worktrees,
         )
         if removed:
             return self._result(base, DELETED, message=None)
-        return self._result(base, NOT_FOUND, message="O clone e as worktrees do projeto não existem nesta máquina")
+        return self._result(base, NOT_FOUND, message="O clone e as worktrees do repositório não existem nesta máquina")
 
     async def _resolve_clone(self, project_id: str, repo_url: str | None) -> tuple[Path | None, str | None]:
         """The clone to delete, or the reason its path is refused (D10, D11).
@@ -202,10 +204,10 @@ class CloneDeleter:
             return None, f"O caminho {known} é um link simbólico e não será removido"
         return known, None
 
-    def _worktrees_path(self, project_id: str) -> Path | None:
-        """`<data_dir>/worktrees/<project_id>`, or None when it would resolve outside `<data_dir>/worktrees`."""
+    def _worktrees_path(self, repository_id: str) -> Path | None:
+        """`<data_dir>/worktrees/<repository_id>`, or None when it would resolve outside `<data_dir>/worktrees`."""
         parent = self.data_dir / "worktrees"
-        path = project_worktrees_root(self.data_dir, project_id)
+        path = repository_worktrees_root(self.data_dir, repository_id)
         if not _confined(path, parent) or path.is_symlink():
             return None
         return path
