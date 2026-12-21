@@ -220,6 +220,25 @@ describe('ReportView', () => {
       expect(within(tasks).getByText('api')).toBeInTheDocument();
     });
 
+    it('renders the repositories section when only project_level_usage is present', () => {
+      renderWithProviders(
+        <ReportView
+          report={makeReport({
+            repositories: [],
+            project_level_usage: {
+              cost_usd: 0.5,
+              tokens: { input: 50, output: 50, cache_read: 0, cache_write: 0, total: 100 },
+              runs: 1,
+              no_data_runs: 0,
+            },
+          })}
+        />,
+      );
+      const section = screen.getByRole('region', { name: 'Repositórios' });
+      expect(within(section).getByText('Nível do projeto (planejamento)')).toBeInTheDocument();
+      expect(within(section).getByText('100')).toBeInTheDocument();
+    });
+
     it('omits the repositories section for v1/v2 snapshots', () => {
       renderWithProviders(<ReportView report={makeReport({ repositories: [], project_level_usage: null })} />);
       expect(screen.queryByRole('region', { name: 'Repositórios' })).not.toBeInTheDocument();

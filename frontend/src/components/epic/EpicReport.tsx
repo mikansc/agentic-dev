@@ -198,7 +198,7 @@ export function ReportView({ report }: { report: Report }) {
         {!report.technical_summary && report.decisions.length === 0 && <Muted>Sem épico técnico.</Muted>}
       </Stack>
 
-      {report.repositories && report.repositories.length > 0 && (
+      {((report.repositories && report.repositories.length > 0) || Boolean(report.project_level_usage)) && (
         <Stack as="section" $gap={2} aria-label="Repositórios">
           <SectionHeader title="Repositórios" level={3} />
           <TableContainer data-table-scroll>
@@ -214,7 +214,7 @@ export function ReportView({ report }: { report: Report }) {
                 </tr>
               </thead>
               <tbody>
-                {report.repositories.map((repo) => (
+                {(report.repositories ?? []).map((repo) => (
                   <tr key={repo.repository_id}>
                     <Td>
                       <Row $gap={2} $align="center">
