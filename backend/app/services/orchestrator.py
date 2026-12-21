@@ -3126,6 +3126,7 @@ class Orchestrator:
             message=discover_service.turn_content(turn, trigger),
             transcript=render_transcript(earlier),
             step=step,
+            repositories=await repository_service.dispatch_repositories(session, project.id),
         )
         sent = False
         if runner is not None:
@@ -3198,7 +3199,19 @@ class Orchestrator:
             await self._broadcast_conversation(session, idea)
             return
         harnesses = required_harnesses([self._discover_step(turn)])
-        await self._wait_discover_for_clone(session, idea, turn, owner_id, required_harnesses=harnesses)
+        # A multi-repository turn waits for the batch of every active repository again (D4, D5), not only
+        # for the first one.
+        repo_ids = [r.id for r in await repository_service.active_repositories(session, idea.project_id)]
+        multi = len(repo_ids) > 1
+        await self._wait_discover_for_clone(
+            session,
+            idea,
+            turn,
+            owner_id,
+            required_harnesses=harnesses,
+            repository_ids=repo_ids if multi else None,
+            min_protocol=MULTI_REPO_PROTOCOL_VERSION if multi else None,
+        )
 
     async def _technical_context(self, session: AsyncSession, idea: DiscoverIdea) -> dict[str, Any]:
         """The PRD and decisions a technical turn works on (feature 029); empty for product ideas."""

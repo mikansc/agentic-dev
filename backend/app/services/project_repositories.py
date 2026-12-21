@@ -1,5 +1,6 @@
 """Repository links of a project (epic 1e9a218d, D1 and D15)."""
 
+import re
 import uuid
 from typing import Any, NoReturn, cast
 
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Epic, EpicStatus, KanbanBoard, Project, ProjectRepository, TaskCard
 from app.models.mixins import utcnow
 from app.schemas.project import ProjectRepositoryCreate, ProjectRepositoryRead, ProjectRepositoryUpdate
+from app.schemas.ws_messages import DispatchRepository
 from app.services.errors import (
     DuplicateAliasError,
     DuplicateRepositoryError,
@@ -22,6 +24,11 @@ from app.services.errors import (
     ValidationFailed,
 )
 from app.services.runners import repo_slug as slug_of_url
+
+# What a workspace folder may not contain (D4): anything but letters, digits, dots, dashes and underscores.
+_FOLDER_UNSAFE = re.compile(r"[^a-z0-9._-]+")
+# Matches runner's `FOLDER_PATTERN` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`).
+_FOLDER_MAX_LENGTH = 100
 
 
 async def active_repositories(session: AsyncSession, project_id: uuid.UUID) -> list[ProjectRepository]:
@@ -54,6 +61,48 @@ async def first_active(session: AsyncSession, project_id: uuid.UUID) -> ProjectR
     if link is None:
         raise NotFoundError("Project has no active repository")
     return link
+
+
+def _safe_folder(name: str, *, max_length: int = _FOLDER_MAX_LENGTH) -> str:
+    """`name` reduced to `[a-z0-9._-]`, without leading or trailing `._-`, capped at `max_length`."""
+    sanitized = _FOLDER_UNSAFE.sub("-", name.lower()).strip("._-")
+    return sanitized[:max_length].rstrip("._-") or "repo"
+
+
+def workspace_folders(links: list[ProjectRepository]) -> dict[uuid.UUID, str]:
+    """The folder of each link in the planning workspace (D4): `<repo>` of its slug; links sharing a repository
+    name get `<owner>-<repo>`, and a numeric suffix settles what still collides. Folders are compared in
+    lower case, so they never collide on a case-insensitive filesystem."""
+    names = {link.id: _safe_folder(link.repo_slug.rsplit("/", 1)[-1]) for link in links}
+    shared = {name for name in names.values() if list(names.values()).count(name) > 1}
+    folders: dict[uuid.UUID, str] = {}
+    taken: set[str] = set()
+    for link in links:
+        base = names[link.id] if names[link.id] not in shared else _safe_folder(link.repo_slug.replace("/", "-"))
+        folder, n = base, 2
+        while folder in taken:
+            suffix = f"-{n}"
+            prefix = base[: _FOLDER_MAX_LENGTH - len(suffix)].rstrip("._-") or "repo"
+            folder, n = f"{prefix}{suffix}", n + 1
+        taken.add(folder)
+        folders[link.id] = folder
+    return folders
+
+
+async def dispatch_repositories(session: AsyncSession, project_id: uuid.UUID) -> list[DispatchRepository]:
+    """DISCOVER_DISPATCH / EPIC_DISPATCH `repositories` (v16, D4): the active links with their folders."""
+    links = await active_repositories(session, project_id)
+    folders = workspace_folders(links)
+    return [
+        DispatchRepository(
+            repository_id=link.id,
+            repo_url=link.repo_url,
+            base_branch=link.default_branch,
+            label=link.label,
+            folder=folders[link.id],
+        )
+        for link in links
+    ]
 
 
 async def get_repository(

@@ -517,6 +517,17 @@ class EpicPullRequest(BaseModel):
     body: str
 
 
+class DispatchRepository(BaseModel):
+    """A repository of the project's planning workspace (v16, D4): the runner checks it out, detached at
+    `origin/<base_branch>`, in `<workspace>/<folder>/`. `folder` is unique in the project, case-insensitively."""
+
+    repository_id: uuid.UUID
+    repo_url: str
+    base_branch: str
+    label: str
+    folder: str
+
+
 class EpicDispatch(_Msg):
     """A job on an epic's feature branch (feature 029, contracts/runner-protocol.md)."""
 
@@ -535,6 +546,9 @@ class EpicDispatch(_Msg):
     pr: EpicPullRequest | None = None
     steps: list[StepSpec] = Field(default_factory=list)
     context: dict[str, Any] = Field(default_factory=dict)
+    # v16 (D4): the project's active repositories, for the generation's planning workspace; runners before
+    # v16 ignore it, and this card's runner does not use it yet.
+    repositories: list[DispatchRepository] = Field(default_factory=list)
 
 
 class DiscoverDispatch(_Msg):
@@ -558,6 +572,9 @@ class DiscoverDispatch(_Msg):
     # The history without `message`, only used when the session cannot be resumed.
     transcript: str
     step: StepSpec
+    # v16 (D4): every active repository of the project, each read in its own folder of the read-only
+    # workspace. Runners before v16 ignore it and read `repo_url` alone.
+    repositories: list[DispatchRepository] = Field(default_factory=list)
 
 
 class RunnerRescanProject(BaseModel):

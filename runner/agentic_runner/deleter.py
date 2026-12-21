@@ -10,11 +10,14 @@ correlated CLONE_DELETE_RESULT. The rules, in order:
    before anything is removed (RNF-02, RNF-03).
 2. Active jobs block the deletion, with or without `force`: card, epic and discover jobs of the project, and
    any job, discover turn or clone in flight using the same clone folder whatever its project, since two
-   projects may share a clone (RF-03, D5/D8/D9). The result lists the jobs.
+   projects may share a clone (RF-03, D5/D8/D9). A discover turn reading a planning workspace uses the clone
+   of each of its repositories (epic 1e9a218d, D4). The result lists the jobs.
 3. Without `force`, pending git state blocks it too (RF-04): a dirty clone or worktree, a branch whose commits
    are not on the remote, or a stash. `force` skips only this check (RF-05).
 4. The folders are removed in a thread (`asyncio.to_thread`), so heartbeats keep flowing (RNF-04). The
-   destination lock is the Cloner's, so a clone of the same folder never races the removal.
+   destination lock is the Cloner's, so a clone of the same folder never races the removal. The worktrees
+   checked out from the clone in any planning workspace (`<data_dir>/workspaces`, D4) go with it: they are
+   read-only, so they are not git-checked.
 
 `repo_url` may be absent (D11): the clone is then resolved from the project's worktrees left on disk.
 """
@@ -28,7 +31,7 @@ from typing import Any
 
 from agentic_runner.executor import Executor
 from agentic_runner.ids import canonical_repository_id, repository_worktrees_root
-from agentic_runner.repos import clone_destination, locate_clone, normalize_remote, repo_name
+from agentic_runner.repos import clone_destination, locate_clone, normalize_remote, repo_name, same_path
 from agentic_runner.repo_stats import SizeMeter
 from agentic_runner.tools import git
 
@@ -289,9 +292,60 @@ class CloneDeleter:
             "stash_count": stashes,
         }
 
+    def _workspace_worktrees(self, clone: Path | None) -> list[Path]:
+        """The worktrees of `clone` in every planning workspace (D4): `workspaces/<project>/discover/<folder>` and
+        `workspaces/<project>/epics/<epic>/<folder>`. The clone is read from each worktree's `.git` file, so
+        worktrees left by a clone already gone are found too; symlinks are never followed."""
+        if clone is None:
+            return []
+        root = self.data_dir / "workspaces"
+        commons: list[Path] = []
+        for project in self._children(root):
+            commons += self._children(project / "discover", parent=project)
+            for epic in self._children(project / "epics", parent=project):
+                commons += self._children(epic)
+        found: list[Path] = []
+        for common in commons:
+            for entry in self._children(common):
+                if same_path(self._worktree_clone(entry), clone):
+                    found.append(entry)
+        return found
+
+    @staticmethod
+    def _children(path: Path, *, parent: Path | None = None) -> list[Path]:
+        """Real (not symlinked) folders under `path`; with `parent`, `path` itself is the only child."""
+        if parent is not None:
+            return [path] if path.is_dir() and not path.is_symlink() else []
+        if not path.is_dir() or path.is_symlink():
+            return []
+        return [entry for entry in sorted(path.iterdir()) if entry.is_dir() and not entry.is_symlink()]
+
+    @staticmethod
+    def _worktree_clone(path: Path) -> Path | None:
+        """The clone a linked worktree belongs to, from its `.git` file (`gitdir: <clone>/.git/worktrees/<n>`)."""
+        try:
+            lines = (path / ".git").read_text().splitlines()
+        except OSError:
+            return None
+        if not lines or not lines[0].startswith("gitdir:"):
+            return None
+        raw = lines[0].removeprefix("gitdir:").strip()
+        if not raw:
+            return None
+        gitdir = Path(raw)
+        if not gitdir.is_absolute():
+            gitdir = (path / gitdir).resolve()
+        if gitdir.parent.name != "worktrees" or gitdir.parent.parent.name != ".git":
+            return None
+        return gitdir.parent.parent.parent
+
     async def _remove(self, clone: Path | None, worktrees: Path) -> bool:
-        """Removes the clone and the project's worktrees, in a thread; returns whether anything was removed."""
+        """Removes the clone, the project's worktrees and the clone's workspace worktrees, in a thread; returns
+        whether anything was removed."""
         removed = False
+        for worktree in self._workspace_worktrees(clone):
+            await asyncio.to_thread(shutil.rmtree, worktree)
+            removed = True
         if clone is not None and clone.exists():
             async with self.destination_lock(clone):
                 await asyncio.to_thread(shutil.rmtree, clone)

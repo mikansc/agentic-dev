@@ -18,7 +18,7 @@
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Conversa técnica e fechamento com decisões numeradas
 - **Dado** um épico ativo em `planning` sem `product_in_review` e sem conversa técnica prévia,
-- **Quando** o usuário inicia o refinamento (`POST .../technical/start`), conversa por mensagens/perguntas estruturadas (acompanhando `ThinkingIndicator` com eventual badge de `effort` do snapshot e `DISCOVER_LOG`, preservando `--resume` se apenas `effort` mudar) e clica em **Fechar refinamento** (`POST .../technical/close`),
+- **Quando** o usuário inicia o refinamento (`POST .../technical/start`), conversa por mensagens/perguntas estruturadas sobre todos os repositórios ativos do projeto (no workspace `<data-dir>/workspaces/<project_id>/discover/`, acompanhando `ThinkingIndicator` com eventual badge de `effort` do snapshot e `DISCOVER_LOG`, preservando `--resume` se apenas `effort` mudar e recuperando via `session_reset` caso a sessão estivesse na worktree legada) e clica em **Fechar refinamento** (`POST .../technical/close`),
 - **Então** o sistema gera `technical_summary` e decisões (`D1`, `D2`…) com `requirement_refs` (ou `cross_cutting = true`), `tradeoffs`, `impacts` e `adr` opcional (com fallback via `Instructor`/`LiteLLM` se necessário), incrementando `technical_revision` e fechando a rodada inicial.
 
 ### CA02 - Avaliação individual (`Aprovado | Revisar`) e rodadas de revisão focadas
