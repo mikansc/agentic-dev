@@ -110,6 +110,23 @@ ruleTester.run('no-router-setter-in-timer-effect', rule, {
       `,
     },
     {
+      name: 'accepts the alternative identidade do setter intencional exception comment',
+      code: `
+        import { useEffect } from 'react';
+        import { useSearchParams } from 'react-router';
+
+        export function useFilters(qInput: string, urlQKey: string) {
+          const [, setParams] = useSearchParams();
+          // identidade do setter intencional: debounce deve reiniciar quando a URL muda.
+          useEffect(() => {
+            if (qInput === urlQKey) return;
+            const timer = setTimeout(() => setParams({ q: qInput }), 400);
+            return () => clearTimeout(timer);
+          }, [qInput, urlQKey, setParams]);
+        }
+      `,
+    },
+    {
       name: 'accepts a timer effect depending on a useCallback that does not depend on router setters',
       code: `
         import { useCallback, useEffect } from 'react';
@@ -220,6 +237,116 @@ ruleTester.run('no-router-setter-in-timer-effect', rule, {
         {
           messageId: 'routerSetterInTimerEffect',
           data: { dependency: 'outer' },
+        },
+      ],
+    },
+    {
+      name: 'does not let an exception comment before the second effect suppress the first',
+      code: `
+        import { useEffect } from 'react';
+        import { useSearchParams } from 'react-router';
+
+        export function useFilters(qInput: string, urlQKey: string) {
+          const [, setParams] = useSearchParams();
+          useEffect(() => {
+            const timer = setTimeout(() => setParams({ q: qInput }), 400);
+            return () => clearTimeout(timer);
+          }, [qInput, setParams]);
+
+          // router-setter-timer-exception: only for the second effect.
+          useEffect(() => {
+            const timer = setTimeout(() => setParams({ q: urlQKey }), 400);
+            return () => clearTimeout(timer);
+          }, [urlQKey, setParams]);
+        }
+      `,
+      errors: [
+        {
+          messageId: 'routerSetterInTimerEffect',
+          data: { dependency: 'setParams' },
+          line: 10,
+        },
+      ],
+    },
+    {
+      name: 'does not let an exception comment before return suppress the preceding effect',
+      code: `
+        import { useEffect } from 'react';
+        import { useSearchParams } from 'react-router';
+
+        export function Probe({ qInput }: { qInput: string }) {
+          const [, setParams] = useSearchParams();
+          useEffect(() => {
+            const timer = setTimeout(() => setParams({ q: qInput }), 400);
+            return () => clearTimeout(timer);
+          }, [qInput, setParams]);
+          // router-setter-timer-exception: note about something else.
+          return null;
+        }
+      `,
+      errors: [
+        {
+          messageId: 'routerSetterInTimerEffect',
+          data: { dependency: 'setParams' },
+          line: 10,
+        },
+      ],
+    },
+    {
+      name: 'does not let an exception comment after the hook suppress its effect',
+      code: `
+        import { useEffect } from 'react';
+        import { useSearchParams } from 'react-router';
+
+        export function useTest(qInput: string) {
+          const [, setParams] = useSearchParams();
+          useEffect(() => {
+            const timer = setTimeout(() => setParams({ q: qInput }), 400);
+            return () => clearTimeout(timer);
+          }, [qInput, setParams]);
+        }
+
+        // router-setter-timer-exception: applies to useOther only.
+        export function useOther(qInput: string) {
+          const [, setParams] = useSearchParams();
+          useEffect(() => {
+            const timer = setTimeout(() => setParams({ q: qInput }), 400);
+            return () => clearTimeout(timer);
+          }, [qInput, setParams]);
+        }
+      `,
+      errors: [
+        {
+          messageId: 'routerSetterInTimerEffect',
+          data: { dependency: 'setParams' },
+          line: 10,
+        },
+        {
+          messageId: 'routerSetterInTimerEffect',
+          data: { dependency: 'setParams' },
+          line: 19,
+        },
+      ],
+    },
+    {
+      name: 'does not let a trailing exception comment on the previous statement suppress the next effect',
+      code: `
+        import { useEffect } from 'react';
+        import { useSearchParams } from 'react-router';
+
+        export function useFilters(qInput: string) {
+          const [, setParams] = useSearchParams(); // router-setter-timer-exception: not for the effect below
+          useEffect(() => {
+            const timer = setTimeout(() => setParams({ q: qInput }), 400);
+            return () => clearTimeout(timer);
+          }, [qInput, setParams]);
+        }
+      `,
+      errors: [
+        {
+          messageId: 'routerSetterInTimerEffect',
+          data: { dependency: 'setParams' },
+          line: 10,
         },
       ],
     },

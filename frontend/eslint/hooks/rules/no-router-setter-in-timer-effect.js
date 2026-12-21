@@ -78,23 +78,29 @@ function bodySchedulesTimer(node) {
 }
 
 function hasExceptionComment(node, sourceCode) {
-  let current = node;
-  for (let depth = 0; current && depth < 3; depth += 1) {
-    if (
-      sourceCode
-        .getCommentsBefore(current)
-        .some((comment) => EXCEPTION_COMMENT.test(comment.value))
-    ) {
-      return true;
-    }
-    if (
-      sourceCode
-        .getCommentsAfter(current)
-        .some((comment) => EXCEPTION_COMMENT.test(comment.value))
-    ) {
-      return true;
-    }
+  const candidates = [node];
+  let current = node.parent;
+  while (
+    current &&
+    (TS_WRAPPERS.has(current.type) ||
+      (current.type === 'UnaryExpression' && current.operator === 'void'))
+  ) {
+    candidates.push(current);
     current = current.parent;
+  }
+  if (current?.type === 'ExpressionStatement') {
+    candidates.push(current);
+  }
+
+  for (const candidate of candidates) {
+    const prevToken = sourceCode.getTokenBefore(candidate);
+    const hasMatch = sourceCode
+      .getCommentsBefore(candidate)
+      .filter((comment) => !prevToken || comment.loc.start.line > prevToken.loc.end.line)
+      .some((comment) => EXCEPTION_COMMENT.test(comment.value));
+    if (hasMatch) {
+      return true;
+    }
   }
   return false;
 }
