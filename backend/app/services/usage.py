@@ -151,6 +151,13 @@ async def _epic_of(session: AsyncSession, run: AgentRun | None, turn: DiscoverTu
     return await session.scalar(select(DiscoverIdea.epic_id).where(DiscoverIdea.id == turn.idea_id))
 
 
+async def _repository_of(session: AsyncSession, run: AgentRun | None) -> uuid.UUID | None:
+    """The repository a call is charged to: its card's for a card execution, None for the project level (D18)."""
+    if run is None or run.card_id is None:
+        return None
+    return await session.scalar(select(TaskCard.repository_id).where(TaskCard.id == run.card_id))
+
+
 async def record_usage(
     session: AsyncSession,
     *,
@@ -198,6 +205,7 @@ async def record_usage(
         discover_turn_id=turn.id if turn is not None else None,
         project_id=owner_project,
         epic_id=await _epic_of(session, run, turn),
+        repository_id=await _repository_of(session, run),
         source=source,
         agent_id=agent_id,
         agent_name=str(snapshot.get("name") or "?")[:200],

@@ -41,6 +41,7 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
         ),
         Index("ix_usage_records_project_id_cost_usd", "project_id", "cost_usd"),
         Index("ix_usage_records_project_id_epic_id", "project_id", "epic_id"),
+        Index("ix_usage_records_project_id_repository_id", "project_id", "repository_id"),
     )
 
     agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -52,6 +53,11 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     # The epic the usage belongs to; kept apart from the run so it survives deleting the card or run.
     epic_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("epics.id", ondelete="SET NULL"), default=None)
+    # The card's repository link (D18); NULL for the project level (discover, technical, card generation, epic and
+    # backend calls). Kept apart from the run so it survives deleting the card or run.
+    repository_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("project_repositories.id", ondelete="SET NULL"), default=None
+    )
     source: Mapped[UsageSource] = mapped_column(str_enum(UsageSource))
     agent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"), default=None)
     agent_name: Mapped[str] = mapped_column(String(200))
