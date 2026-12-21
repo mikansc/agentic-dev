@@ -61,6 +61,18 @@ ruleTester.run('no-tautological-expect', rule, {
         expect(buildDraft(input)).toEqual(buildDraft(input));
       `,
     },
+    {
+      name: 'accepts trailing exception comment on the same statement line',
+      code: `expect(buildDraft(input)).toEqual(buildDraft(input)); // tautological-expect-exception: idempotente`,
+    },
+    {
+      name: 'accepts exception comment in a contiguous comment block directly above the statement',
+      code: `
+        // tautological-expect-exception: valida determinismo puro.
+        // comentário complementar imediatamente acima do expect.
+        expect(buildDraft(input)).toEqual(buildDraft(input));
+      `,
+    },
   ],
   invalid: [
     {
@@ -108,6 +120,55 @@ ruleTester.run('no-tautological-expect', rule, {
         expect(pureFn(1)).toBe(pureFn(1));
         expect(otherFn(2)).toBe(otherFn(2));
       `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let an exception comment between two expects silence the first one',
+      code: `
+        expect(firstFn(1)).toBe(firstFn(1));
+        // tautological-expect-exception: vale apenas para a linha abaixo.
+        expect(secondFn(2)).toBe(secondFn(2));
+      `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let a trailing exception comment on the previous expect silence the next one',
+      code: `
+        expect(firstFn(1)).toBe(firstFn(1)); // tautological-expect-exception: reason
+        expect(secondFn(2)).toBe(secondFn(2));
+      `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let a trailing exception comment on another statement silence the next expect',
+      code: `
+        const a = 1; // tautological-expect-exception: belongs to const a!
+        expect(f(1)).toBe(f(1));
+      `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let an exception comment separated by a blank line silence an expect',
+      code: `
+        expect(a(1)).toBe(a(1));
+
+        // tautological-expect-exception: for b only
+        expect(b(2)).toBe(b(2));
+      `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let a standalone exception comment separated by a blank line above silence an expect',
+      code: `
+        // tautological-expect-exception: belongs to something else
+
+        expect(b(2)).toBe(b(2));
+      `,
+      errors: [{ messageId: 'tautologicalExpect' }],
+    },
+    {
+      name: 'does not let an inline block exception comment on the previous statement silence the next expect on the same line',
+      code: `expect(firstFn(1)).toBe(firstFn(1)); /* tautological-expect-exception: for first */ expect(secondFn(2)).toBe(secondFn(2));`,
       errors: [{ messageId: 'tautologicalExpect' }],
     },
     {

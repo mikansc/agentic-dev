@@ -154,21 +154,57 @@ function areNodesEquivalent(rawA, rawB) {
   return true;
 }
 
+function hasLeadingExceptionComment(node, sourceCode) {
+  if (!node.loc) return false;
+  const comments = sourceCode.getCommentsBefore(node);
+  let expectedLine = node.loc.start.line;
+  for (let i = comments.length - 1; i >= 0; i -= 1) {
+    const comment = comments[i];
+    if (!comment.loc) continue;
+    if (comment.loc.end.line > expectedLine) continue;
+    if (expectedLine - comment.loc.end.line > 1) break;
+    const tokenBefore = sourceCode.getTokenBefore(comment);
+    const sameLineAsPreviousToken =
+      tokenBefore &&
+      tokenBefore.loc &&
+      tokenBefore.loc.end.line === comment.loc.start.line;
+    if (comment.loc.end.line < node.loc.start.line && sameLineAsPreviousToken) {
+      break;
+    }
+    if (
+      comment.loc.end.line === node.loc.start.line &&
+      sameLineAsPreviousToken &&
+      tokenBefore.value === ';'
+    ) {
+      break;
+    }
+    if (EXCEPTION_COMMENT.test(comment.value)) {
+      return true;
+    }
+    expectedLine = comment.loc.start.line;
+  }
+  return false;
+}
+
+function hasTrailingExceptionComment(node, sourceCode) {
+  if (!node.loc) return false;
+  return sourceCode
+    .getCommentsAfter(node)
+    .some(
+      (comment) =>
+        comment.loc &&
+        comment.loc.start.line === node.loc.end.line &&
+        EXCEPTION_COMMENT.test(comment.value),
+    );
+}
+
 function hasExceptionComment(node, sourceCode) {
   let current = node;
   while (current) {
-    if (
-      sourceCode
-        .getCommentsBefore(current)
-        .some((comment) => EXCEPTION_COMMENT.test(comment.value))
-    ) {
+    if (hasLeadingExceptionComment(current, sourceCode)) {
       return true;
     }
-    if (
-      sourceCode
-        .getCommentsAfter(current)
-        .some((comment) => EXCEPTION_COMMENT.test(comment.value))
-    ) {
+    if (hasTrailingExceptionComment(current, sourceCode)) {
       return true;
     }
     if (current.type.endsWith('Statement') || current.type.endsWith('Declaration')) {
