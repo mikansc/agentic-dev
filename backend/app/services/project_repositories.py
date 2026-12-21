@@ -107,7 +107,9 @@ async def resolve_card_repository(
     only active link. With several active links and no default, the card needs a choice (422
     `repository_required`, listing them); an unlinked link is refused (`repository_unlinked`).
 
-    REST, MCP (through REST) and the epic's card generation share this rule."""
+    REST and MCP (through REST) enforce this rule; epic card generation (`epic_execution._create_cards`)
+    currently falls back to `first_active` on `RepositoryRequiredError` when there are multiple active
+    links and no board default."""
     if repository_id is not None:
         return ensure_active_link(await get_repository(session, project_id, repository_id))
     if board.default_repository_id is not None:
