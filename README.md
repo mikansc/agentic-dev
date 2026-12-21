@@ -788,7 +788,8 @@ avisa disso, então siga esta ordem:
 1. **Implante o backend.** A migração roda sozinha no deploy; em ambiente local, rode `alembic upgrade head`.
 2. **Revise a página Modelos** (`/settings/models`, menu do avatar → **Configurações**) logo depois de implantar. Cada
    entrada importada tem o identificador também como título. Corrija os identificadores errados; a alteração vale
-   para todos os agentes vinculados. Excluir uma entrada em uso devolve esses agentes ao modelo padrão. Editar e
+   para todos os agentes vinculados. Excluir uma entrada em uso devolve esses agentes ao modelo padrão (quem a usa
+   como fallback fica sem fallback). Editar e
    excluir exigem `settings.manage`.
 3. **Atualize o runner** e reinicie-o. O protocolo continua na versão 7, então o runner antigo não é recusado: ele
    segue rodando sem `--model`, sem nenhum aviso, e o modelo dos agentes continua sem efeito.
