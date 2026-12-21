@@ -13,7 +13,7 @@ export function formatDecisionRepositories(repositories: DecisionRepository[]): 
 /** Chips of the repositories a decision version impacts, or "Projeto" for a project-level conceptual decision. */
 export function RepositoryChips({ repositories }: { repositories: DecisionRepository[] }) {
   return (
-    <Row as="span" $gap={1} aria-label="Repositórios">
+    <Row as="span" $inline $gap={1} aria-label="Repositórios">
       {repositories.length === 0 ? (
         <Badge $variant="outline">Projeto</Badge>
       ) : (
