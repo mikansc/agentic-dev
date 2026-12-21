@@ -1,0 +1,223 @@
+const TS_WRAPPERS = new Set([
+  'TSAsExpression',
+  'TSTypeAssertion',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+  'TSInstantiationExpression',
+  'ChainExpression',
+  'AwaitExpression',
+  'ParenthesizedExpression',
+]);
+
+const IGNORED_AST_KEYS = new Set([
+  'loc',
+  'range',
+  'start',
+  'end',
+  'parent',
+  'tokens',
+  'comments',
+  'leadingComments',
+  'trailingComments',
+  'extra',
+]);
+
+const EXCEPTION_COMMENT =
+  /tautological-expect-exception|asser[cç][aã]o\s+tautol[oó]gica\s+intencional/i;
+
+function unwrapExpression(node) {
+  let current = node;
+  while (current && TS_WRAPPERS.has(current.type)) {
+    current = current.type === 'AwaitExpression' ? current.argument : current.expression;
+  }
+  return current;
+}
+
+function isPropertyName(memberNode, name) {
+  return (
+    !memberNode.computed &&
+    memberNode.property &&
+    memberNode.property.type === 'Identifier' &&
+    memberNode.property.name === name
+  );
+}
+
+function isExpectCall(node) {
+  if (!node || node.type !== 'CallExpression') return false;
+  const callee = unwrapExpression(node.callee);
+  if (!callee) return false;
+  if (callee.type === 'Identifier' && callee.name === 'expect') {
+    return true;
+  }
+  if (
+    callee.type === 'MemberExpression' &&
+    isPropertyName(callee, 'soft')
+  ) {
+    const obj = unwrapExpression(callee.object);
+    return Boolean(obj && obj.type === 'Identifier' && obj.name === 'expect');
+  }
+  return false;
+}
+
+/**
+ * Resolves a matcher call such as:
+ * - expect(actual).toBe(expected)
+ * - expect.soft(actual).toEqual(expected)
+ * - expect(actual).resolves.toBe(expected)
+ * - expect(actual).rejects.toEqual(expected)
+ *
+ * Returns null if the call is negated via `.not`.
+ */
+function parseExpectMatcherCall(callNode) {
+  const callee = unwrapExpression(callNode.callee);
+  if (!callee || callee.type !== 'MemberExpression') return null;
+  if (callee.computed || !callee.property || callee.property.type !== 'Identifier') {
+    return null;
+  }
+
+  let current = unwrapExpression(callee.object);
+  let sawModifier = false;
+
+  while (current && current.type === 'MemberExpression') {
+    if (isPropertyName(current, 'not')) {
+      return null;
+    }
+    if (!sawModifier && (isPropertyName(current, 'resolves') || isPropertyName(current, 'rejects'))) {
+      sawModifier = true;
+      current = unwrapExpression(current.object);
+      continue;
+    }
+    return null;
+  }
+
+  if (!isExpectCall(current)) return null;
+  if (current.arguments.length < 1 || callNode.arguments.length < 1) return null;
+
+  return {
+    actual: current.arguments[0],
+    expected: callNode.arguments[0],
+    matcher: callee.property.name,
+  };
+}
+
+function areNodesEquivalent(rawA, rawB) {
+  const a = unwrapExpression(rawA);
+  const b = unwrapExpression(rawB);
+
+  if (a === b) return true;
+  if (!a || !b || a.type !== b.type) return false;
+
+  if (a.type === 'Literal') {
+    if (a.regex || b.regex) {
+      return Boolean(
+        a.regex &&
+          b.regex &&
+          a.regex.pattern === b.regex.pattern &&
+          a.regex.flags === b.regex.flags,
+      );
+    }
+    if (a.bigint !== undefined || b.bigint !== undefined) {
+      return a.bigint === b.bigint;
+    }
+    return typeof a.value === typeof b.value && Object.is(a.value, b.value);
+  }
+
+  if (a.type === 'TemplateElement') {
+    return a.value?.raw === b.value?.raw && a.value?.cooked === b.value?.cooked;
+  }
+
+  const keysA = Object.keys(a).filter((key) => !IGNORED_AST_KEYS.has(key));
+  const keysB = Object.keys(b).filter((key) => !IGNORED_AST_KEYS.has(key));
+  if (keysA.length !== keysB.length) return false;
+
+  for (const key of keysA) {
+    const valA = a[key];
+    const valB = b[key];
+
+    if (valA === valB) continue;
+    if (Array.isArray(valA) || Array.isArray(valB)) {
+      if (!Array.isArray(valA) || !Array.isArray(valB) || valA.length !== valB.length) {
+        return false;
+      }
+      for (let i = 0; i < valA.length; i += 1) {
+        if (!areNodesEquivalent(valA[i], valB[i])) return false;
+      }
+      continue;
+    }
+    if (valA && valB && typeof valA === 'object' && typeof valB === 'object') {
+      if (!areNodesEquivalent(valA, valB)) return false;
+      continue;
+    }
+    return false;
+  }
+
+  return true;
+}
+
+function hasExceptionComment(node, sourceCode) {
+  let current = node;
+  while (current) {
+    if (
+      sourceCode
+        .getCommentsBefore(current)
+        .some((comment) => EXCEPTION_COMMENT.test(comment.value))
+    ) {
+      return true;
+    }
+    if (
+      sourceCode
+        .getCommentsAfter(current)
+        .some((comment) => EXCEPTION_COMMENT.test(comment.value))
+    ) {
+      return true;
+    }
+    if (current.type.endsWith('Statement') || current.type.endsWith('Declaration')) {
+      break;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
+/** @type {import('eslint').Rule.RuleModule} */
+export default {
+  meta: {
+    type: 'problem',
+    docs: {
+      description:
+        'Bloqueia asserções tautológicas em que o valor esperado chama a mesma função com os mesmos argumentos do valor sob teste.',
+    },
+    schema: [],
+    messages: {
+      tautologicalExpect:
+        "Asserção tautológica: '{{actual}}' é comparado com a mesma chamada via '.{{matcher}}(...)'. Use um valor esperado literal ou calculado por caminho independente.",
+    },
+  },
+  create(context) {
+    const sourceCode = context.sourceCode ?? context.getSourceCode();
+
+    return {
+      CallExpression(node) {
+        const parsed = parseExpectMatcherCall(node);
+        if (!parsed) return;
+
+        const actual = unwrapExpression(parsed.actual);
+        const expected = unwrapExpression(parsed.expected);
+        if (!actual || !expected) return;
+        if (actual.type !== 'CallExpression' || expected.type !== 'CallExpression') return;
+
+        if (!areNodesEquivalent(actual, expected)) return;
+        if (hasExceptionComment(node, sourceCode)) return;
+
+        context.report({
+          node,
+          messageId: 'tautologicalExpect',
+          data: {
+            actual: sourceCode.getText(parsed.actual),
+            matcher: parsed.matcher,
+          },
+        });
+      },
+    };
+  },
+};
