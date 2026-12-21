@@ -49,7 +49,7 @@ from app.models import (
     TechRound,
 )
 from app.models.mixins import utcnow
-from app.schemas.ws_messages import EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
+from app.schemas.ws_messages import DispatchRepository, EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
 from app.services import default_agents
 from app.services import boards as board_service
 from app.services import discover_envelope, epic_repositories
@@ -61,7 +61,6 @@ from app.services.errors import (
     EpicArchivedError,
     EpicCompletionBlockedError,
     EpicStateError,
-    RepositoryRequiredError,
 )
 
 logger = logging.getLogger(__name__)
@@ -191,15 +190,32 @@ async def _changed_since(session: AsyncSession, epic: Epic, revision: int) -> se
 
 
 async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> dict[str, Any]:
-    """What the card generator reads: the PRD, the approved decisions (only the changed ones for
-    `scope=changed`) and, then, the existing cards so it does not repeat them (R11)."""
+    """What the card generator reads: the PRD, the affected repositories (label, slug, folder and feature
+    branch), the approved decisions with their repositories (only the changed ones for `scope=changed`) and,
+    then, the existing cards with their repository so it does not repeat them (R11, D14)."""
     decisions = await _decisions(session, epic.id)
     if scope == "changed":
         changed = await _changed_since(session, epic, epic.cards_generated_revision or 0)
         decisions = [d for d in decisions if d.id in changed]
+    links = await generation_repositories(session, epic)
+    folders = repository_service.workspace_folders(
+        await repository_service.active_repositories(session, epic.project_id)
+    )
+    feature_branch = epic.feature_branch or feature_branch_name(epic)
+    # Every link, unlinked ones too, in the project's order: a decision or a card may cite one that left.
+    labels = {link.id: link.label for link in await repository_service.all_repositories(session, epic.project_id)}
     context: dict[str, Any] = {
         "prd": epic.prd,
         "scope": scope,
+        "repositories": [
+            {
+                "label": link.label,
+                "slug": link.repo_slug,
+                "folder": folders[link.id],
+                "feature_branch": feature_branch,
+            }
+            for link in links
+        ],
         "decisions": [
             {
                 "key": d.key,
@@ -209,6 +225,10 @@ async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> d
                 "cross_cutting": v.cross_cutting,
                 "tradeoffs": v.tradeoffs,
                 "impacts": v.impacts,
+                # Empty for a project-level decision (D10).
+                "repositories": [
+                    label for repository_id, label in labels.items() if repository_id in epic_repositories.repository_ids_of(v)
+                ],
             }
             for d in decisions
         ],
@@ -221,19 +241,40 @@ async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> d
             .order_by(TaskCard.created_at)
         )
         context["existing_cards"] = [
-            {"title": c.title, "requirement_refs": list(c.requirement_refs), "decision_keys": list(c.decision_keys)}
+            {
+                "title": c.title,
+                "requirement_refs": list(c.requirement_refs),
+                "decision_keys": list(c.decision_keys),
+                "repository": labels.get(c.repository_id) if c.repository_id is not None else None,
+            }
             for c in cards.all()
         ]
     return context
 
 
+async def generation_repositories(session: AsyncSession, epic: Epic) -> list[ProjectRepository]:
+    """The repositories the card generation sees and assigns cards to (D8, D14): the affected ones, in the
+    project's order; an epic without any (approved before the affected repositories existed) uses the
+    repository its job runs in."""
+    links = await epic_repositories.affected_links(session, epic)
+    return links or [await _fallback_job_repository(session, epic)]
+
+
 async def job_repository(session: AsyncSession, epic: Epic) -> ProjectRepository:
     """The repository the epic's job runs in: the one being prepared (D12); for the card generation, the first
-    repository with the feature branch, else the project's first active link."""
+    affected repository (D8), else the first repository with the feature branch, else the project's first
+    active link."""
     if epic.job_action in PREPARE_ACTIONS and epic.job_repository_id is not None:
         link = await session.get(ProjectRepository, epic.job_repository_id)
         if link is not None:
             return link
+    affected = await epic_repositories.affected_links(session, epic)
+    if affected:
+        return affected[0]
+    return await _fallback_job_repository(session, epic)
+
+
+async def _fallback_job_repository(session: AsyncSession, epic: Epic) -> ProjectRepository:
     for row in await epic_repositories.rows_of(session, epic.id):
         if row.has_branch and row.repository.unlinked_at is None:
             return row.repository
@@ -258,17 +299,38 @@ async def build_dispatch(
         base_branch=repository.default_branch,
         feature_branch=epic.feature_branch or feature_branch_name(epic),
         setup_command=repository.worktree_setup_command,
-        repositories=await repository_service.dispatch_repositories(session, project.id),
     )
     if action in PREPARE_ACTIONS:
         message.adr_dir = repository.adr_dir
         message.adrs = await adr_files(session, epic, repository)
         message.commit_message = f"docs(adr): decisões técnicas de {epic.title}"
         message.pr = EpicPullRequest(title=epic.title, body=await feature_pr_body(session, epic, repository))
+        message.repositories = await repository_service.dispatch_repositories(session, project.id)
     else:
         message.steps = steps
         message.context = await generation_context(session, epic, epic.job_scope or "all")
+        message.repositories = await generation_dispatch_repositories(session, epic, message.feature_branch)
     return message
+
+
+async def generation_dispatch_repositories(
+    session: AsyncSession, epic: Epic, feature_branch: str
+) -> list[DispatchRepository]:
+    """EPIC_DISPATCH `repositories` of a card generation (D14): only the affected repositories, each checked out
+    at `origin/<feature_branch>` (carried as `base_branch`) in its folder of the planning workspace."""
+    folders = repository_service.workspace_folders(
+        await repository_service.active_repositories(session, epic.project_id)
+    )
+    return [
+        DispatchRepository(
+            repository_id=link.id,
+            repo_url=link.repo_url,
+            base_branch=feature_branch,
+            label=link.label,
+            folder=folders[link.id],
+        )
+        for link in await generation_repositories(session, epic)
+    ]
 
 
 # ---------- transitions ----------
@@ -453,7 +515,15 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
             from app.services.orchestrator import orchestrator
 
             await orchestrator._broadcast_runs(epic.project_id, [last_run])
-    cards = await _create_cards(session, epic, envelope.cards)
+    links = await generation_repositories(session, epic)
+    folders = repository_service.workspace_folders(
+        await repository_service.active_repositories(session, epic.project_id)
+    )
+    repositories, error = resolve_card_repositories(envelope.cards, links, folders)
+    if error is not None:
+        _fail(epic, error)
+        return []
+    cards = await _create_cards(session, epic, envelope.cards, repositories)
     epic.cards_generated_revision = epic.approved_revision
     _done(epic)
     return cards
@@ -546,25 +616,47 @@ def _done(epic: Epic) -> None:
     epic.waiting_clone_at = None
 
 
-async def _create_cards(session: AsyncSession, epic: Epic, generated: list[Any]) -> list[TaskCard]:
-    """The generated cards at the end of the target board's Backlog, numbered by the board. Decision
-    keys that are not decisions of the epic are dropped (contracts/agent-envelope.md)."""
+def resolve_card_repositories(
+    generated: list[Any],
+    links: list[ProjectRepository],
+    folders: dict[uuid.UUID, str],
+) -> tuple[list[ProjectRepository], str | None]:
+    """Resolves each generated card's repository against the epic's affected links (D9, D10, D14).
+
+    With a single affected link, omitting `repository` selects it implicitly; with several, every card must
+    cite one. Any unknown reference or one outside the affected set fails naming the repository."""
+    resolved: list[ProjectRepository] = []
+    choices = ", ".join(link.label for link in links)
+    for data in generated:
+        ref = (getattr(data, "repository", None) or "").strip()
+        if not ref:
+            if len(links) == 1:
+                resolved.append(links[0])
+                continue
+            return [], f"Card sem repositório definido ({data.title.strip()}): informe repository entre {choices}"
+        link = repository_service.resolve_repository_ref(ref, links, folders)
+        if link is None:
+            return [], f"Card cita repositório fora do épico: {ref}"
+        resolved.append(link)
+    return resolved, None
+
+
+async def _create_cards(
+    session: AsyncSession, epic: Epic, generated: list[Any], repositories: list[ProjectRepository]
+) -> list[TaskCard]:
+    """The generated cards at the end of the target board's Backlog, numbered by the board, each with its
+    resolved repository. Decision keys that are not decisions of the epic are dropped
+    (contracts/agent-envelope.md)."""
     from app.services.orchestrator import orchestrator
 
     board = await session.get(KanbanBoard, epic.target_board_id) if epic.target_board_id else None
     if board is None:
         board = await board_service.get_default_board(session, epic.project_id)
     known = {d.key for d in await _decisions(session, epic.id)}
-    try:
-        repository = await repository_service.resolve_card_repository(session, epic.project_id, board)
-    except RepositoryRequiredError:
-        # Several links and no board default: generating per repository is the multi-repository generation
-        # work; until then the cards target the project's first active link, as their dispatch did.
-        repository = await repository_service.first_active(session, epic.project_id)
     first = await board_service.allocate_card_numbers(session, board, len(generated))
     position = await orchestrator._next_position(session, board.id, INITIAL_KEY)
     cards = []
-    for i, data in enumerate(generated):
+    for i, (data, repository) in enumerate(zip(generated, repositories, strict=True)):
         unknown = [k for k in data.decision_keys if k not in known]
         if unknown:
             logger.warning("Epic %s: dropping unknown decision keys %s from a generated card", epic.id, unknown)

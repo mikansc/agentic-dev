@@ -174,17 +174,13 @@ def _resolve_decision_repositories(
         return ([str(active[0].id)], None) if len(active) == 1 else ([], None)
     if not refs:
         return [], None
-    by_alias = {link.alias.strip().lower(): link for link in active if link.alias and link.alias.strip()}
-    by_slug = {link.repo_slug.strip().lower(): link for link in active}
-    by_folder = {folders[link.id].strip().lower(): link for link in active}
     resolved: list[str] = []
     seen: set[uuid.UUID] = set()
     for raw in refs:
         token = raw.strip()
         if not token:
             continue
-        key = token.lower()
-        link = by_alias.get(key) or by_slug.get(key) or by_folder.get(key.rstrip("/"))
+        link = project_repositories.resolve_repository_ref(token, active, folders)
         if link is None:
             return [], f"Resposta de fechamento cita repositório desconhecido: {token}"
         if link.id not in seen:

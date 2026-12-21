@@ -96,7 +96,7 @@ def test_card_generator_prompt_has_the_rule(rule: str, passage: str) -> None:
 
 
 def test_card_generator_prompt_has_the_card_sections() -> None:
-    for passage in ("## Objetivo", "## Escopo", "## Dependências", "Fora do escopo"):
+    for passage in ("## Objetivo", "## Escopo", "## Dependências", "Fora do escopo", "## Repositório do card", "`repository`"):
         assert passage in CARD_GENERATOR.prompt
     assert CARD_GENERATOR.can_write is False and CARD_GENERATOR.command is None
 

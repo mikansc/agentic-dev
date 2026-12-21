@@ -22,9 +22,9 @@
 - **Então** o épico vai para `preparing` e, um repositório afetado por vez, os runners do aprovador criam a worktree do épico, a branch `epic/<id8>-<slug>` a partir da branch base do vínculo, gravam deterministicamente as ADRs do repositório e do projeto em `<adr_dir>/<id8>-<key>-<slug>.md` do vínculo e abrem o PR draft daquele repositório via `gh`; repositórios não citados pelas decisões não recebem branch nem PR. Ao fim, disparam `generate_cards` (`scope = "all"`, levando `StepSpec.effort` e registrando `effort` no `agent_snapshot` do `AgentRun`).
 
 ### CA02 - Geração automática de cards rastreáveis no Backlog
-- **Dado** a resposta do agente `card_generation` (recuperada via `Instructor`/`LiteLLM` se necessário),
+- **Dado** os repositórios afetados preparados e montados em `<data_dir>/workspaces/<project_id>/epics/<epic_id>/` (somente leitura, destacados em `origin/<feature_branch>`, sem comando de preparo e protegidos pelo `workspace_guard`), e a resposta do agente `card_generation` (recuperada via `Instructor`/`LiteLLM` se necessário),
 - **Quando** o backend processa `EPIC_FINISHED` de `generate_cards`,
-- **Então** cria os cards atomicamente no Backlog do `target_board_id` com `type = "task"`, `requested_by_id = epic.requested_by_id`, `requirement_refs` e `decision_keys` válidas, move o épico para `executing`, dispara `trigger_column` se Backlog tiver agentes e emite `EPIC_UPDATED` e `CARD_UPDATED`.
+- **Então** resolve `cards[].repository` contra os repositórios afetados (`alias` → `owner/repo` → pasta, sem diferenciar maiúsculas; implícito quando há um único afetado), cria os cards atomicamente no Backlog do `target_board_id` com `type = "task"`, `repository_id`, `requested_by_id = epic.requested_by_id`, `requirement_refs` e `decision_keys` válidas, move o épico para `executing`, dispara `trigger_column` se Backlog tiver agentes e emite `EPIC_UPDATED` e `CARD_UPDATED`.
 
 ### CA03 - Recuperação de falha (`prepare_failed`) e geração incremental após revisão
 - **Dado** falha no `prepare`/`update_adrs`/`generate_cards`, ou reaprovação após revisão de decisões (`cards_generated_revision < approved_revision`),
@@ -41,6 +41,7 @@
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Decisão em `Revisar`, rodada aberta ou revisão desatualizada:** Aprovação recusada com `409 epic_state` / `409 round_open` / `409 technical_changed`.
 - **CB02 - Falha no `git`/`gh`, setup de worktree ou agente:** O repositório fica `failed`, os concluídos são preservados e o épico registra `prepare_failed` com `prepare_error` nomeando o repositório («Falha ao preparar web: …») para retry seguro.
+- **CB05 - Card sem repositório ou fora do conjunto afetado:** Em épico com mais de um repositório afetado, card sem `repository` falha a geração atomicamente com `Card sem repositório definido (<title>): informe repository entre <rótulos>` (`backend/app/services/epic_execution.py:636`), e referência desconhecida ou fora do conjunto falha com `Card cita repositório fora do épico: <ref>` (`backend/app/services/epic_execution.py:639`), deixando o épico em `prepare_failed` sem criar cards; **Tentar de novo** refaz a geração (`backend/tests/test_epic_repositories.py::test_multi_repo_generation_rejects_missing_or_unaffected_repository_and_retries`).
 - **CB04 - Nenhum repositório afetado:** Sem decisão ativa que cite repositório do projeto, a aprovação é recusada com `409 no_affected_repositories` e o `ApproveDialog` pede para revisar as decisões (`backend/app/services/epics.py:174`, `backend/tests/test_epic_repositories.py::test_approval_without_affected_repositories_is_refused`).
 - **CB03 - Runner legado (`protocol_version < 12`) em `generate_cards` com `effort`:** O `AgentRun` recebe `RunWarning` `effort_ignored` e a plataforma transmite aviso ao vivo via `EPIC_LOG` sem bloquear a geração de cards.
 

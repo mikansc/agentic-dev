@@ -191,6 +191,11 @@ Fora do escopo: restaurar épico arquivado.
 
 Os mesmos requisitos e decisões vão também em `requirement_refs` e `decision_keys` do card.
 
+## Repositório do card
+
+Quando houver mais de um repositório afetado, preencha `repository` em cada card com o apelido, `owner/repo` ou \
+pasta de um repositório afetado; em épicos com um único repositório afetado, a referência é implícita.
+
 ## Ordem e cobertura
 
 - Devolva os cards na ordem de execução: nenhum card vem antes de um card de que ele depende.

@@ -146,22 +146,28 @@ def test_generate_cards_dispatch_carries_the_agent_effort(client: TestClient) ->
 
 
 def test_epic_dispatch_carries_the_workspace_repositories(client: TestClient) -> None:
-    """D4: EPIC_DISPATCH brings the same `repositories` as a discover turn, for the generation to use later."""
+    """D4/D14: a preparation brings the same `repositories` as a discover turn; the generation brings the affected
+    repository checked out at the feature branch, and the context names it with its folder."""
     project = make_project(client)
     with runner_online(client, project) as runner:
         _, _, prepare = refine_and_approve(client, project, runner)
         [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
 
-    expected = [
-        {
-            "repository_id": project["repositories"][0]["id"],
-            "repo_url": "https://github.com/acme/demo",
-            "base_branch": "main",
-            "label": "acme/demo",
-            "folder": "demo",
-        }
+    repository = {
+        "repository_id": project["repositories"][0]["id"],
+        "repo_url": "https://github.com/acme/demo",
+        "label": "acme/demo",
+        "folder": "demo",
+    }
+    branch = prepare["feature_branch"]
+    assert prepare["repositories"] == [{**repository, "base_branch": "main"}]
+    assert generate["repositories"] == [{**repository, "base_branch": branch}]
+    # The legacy single-repository path of v14/v15 runners keeps its repository and base branch.
+    assert (generate["repository_id"], generate["base_branch"]) == (repository["repository_id"], "main")
+    assert generate["context"]["repositories"] == [
+        {"label": "acme/demo", "slug": "acme/demo", "folder": "demo", "feature_branch": branch}
     ]
-    assert prepare["repositories"] == expected and generate["repositories"] == expected
+    assert {tuple(d["repositories"]) for d in generate["context"]["decisions"]} == {("acme/demo",)}
 
 
 def test_generated_cards_keep_the_envelope_order_at_the_end_of_the_backlog(client: TestClient) -> None:

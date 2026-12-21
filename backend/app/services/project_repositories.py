@@ -89,6 +89,22 @@ def workspace_folders(links: list[ProjectRepository]) -> dict[uuid.UUID, str]:
     return folders
 
 
+def resolve_repository_ref(
+    ref: str,
+    links: list[ProjectRepository],
+    folders: dict[uuid.UUID, str],
+) -> ProjectRepository | None:
+    """Resolves a repository reference (alias, `owner/repo` slug or workspace folder, ignoring case and a
+    trailing slash on folders) against `links`. Precedence: alias -> repo_slug -> folder (D9)."""
+    key = ref.strip().lower()
+    if not key:
+        return None
+    by_alias = {link.alias.strip().lower(): link for link in links if link.alias and link.alias.strip()}
+    by_slug = {link.repo_slug.strip().lower(): link for link in links}
+    by_folder = {folders[link.id].strip().lower(): link for link in links if link.id in folders}
+    return by_alias.get(key) or by_slug.get(key) or by_folder.get(key.rstrip("/"))
+
+
 async def dispatch_repositories(session: AsyncSession, project_id: uuid.UUID) -> list[DispatchRepository]:
     """DISCOVER_DISPATCH / EPIC_DISPATCH `repositories` (v16, D4): the active links with their folders."""
     links = await active_repositories(session, project_id)

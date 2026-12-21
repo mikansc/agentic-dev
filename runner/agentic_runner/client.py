@@ -432,12 +432,24 @@ class RunnerClient:
         elif kind == "WORKTREE_RELEASE":
             # Background task: waiting for the worktree's job must not block the message loop (FR-038).
             target_id = str(message.get("repository_id") or message["project_id"])
-            self.executor.release_worktree(target_id, str(message.get("kind")), str(message.get("id") or ""))
+            ws_project_id = str(message.get("project_id") or target_id)
+            self.executor.release_worktree(
+                target_id,
+                str(message.get("kind")),
+                str(message.get("id") or ""),
+                workspace_project_id=ws_project_id,
+            )
         elif kind == "WORKTREE_SYNC":
             cards, epics = message.get("cards"), message.get("epics")
             if isinstance(cards, list) and isinstance(epics, list):
                 target_id = str(message.get("repository_id") or message["project_id"])
-                self.executor.sync_worktrees(target_id, [str(c) for c in cards], [str(e) for e in epics])
+                ws_project_id = str(message.get("project_id") or target_id)
+                self.executor.sync_worktrees(
+                    target_id,
+                    [str(c) for c in cards],
+                    [str(e) for e in epics],
+                    workspace_project_id=ws_project_id,
+                )
             else:  # a malformed list would remove every worktree
                 logger.warning("Ignoring WORKTREE_SYNC without card and epic lists")
         elif kind == "ERROR":
