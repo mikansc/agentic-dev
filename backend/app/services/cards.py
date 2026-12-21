@@ -12,16 +12,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.models import INITIAL_KEY, AgentRun, CardStatus, CardType, Epic, EpicStatus, TaskCard
+from app.models import INITIAL_KEY, AgentRun, CardStatus, CardType, Epic, EpicStatus, ProjectRepository, TaskCard
 from app.schemas.task_card import TaskCardCreate, TaskCardUpdate
 from app.schemas.ws_messages import CardDeletedEvent
 from app.services import boards as board_service
+from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.epic_archive import ACTIVE_CARD_STATUSES, ensure_active
 from app.services.errors import (
     CardNotEditableError,
     EpicCardAlreadyExistsError,
     EpicStateError,
+    IssueRepositoryMismatchError,
     NotFoundError,
     ValidationFailed,
 )
@@ -95,6 +97,51 @@ async def _commit_card_change(session: AsyncSession) -> None:
         raise
 
 
+async def _target_repository(
+    session: AsyncSession, card: TaskCard, target_type: CardType, data: TaskCardUpdate
+) -> tuple[bool, ProjectRepository | None]:
+    """Whether the edited card's repository changes, and the one it ends with (D7, D8).
+
+    Becoming the epic's controller clears it; `repository_id` picks another active link (the Backlog rule
+    already applied); leaving `epic` resolves one like a new card does, in any column, or fails with 422."""
+    if target_type == CardType.EPIC:
+        return card.repository_id is not None, None
+    if "repository_id" in data.model_fields_set:
+        assert data.repository_id is not None  # the schema refuses `repository_id: null`
+        if data.repository_id == card.repository_id:
+            return False, None
+        return True, await repository_service.resolve_card_repository(
+            session, card.project_id, card.board, data.repository_id
+        )
+    if card.repository_id is None:
+        return True, await repository_service.resolve_card_repository(session, card.project_id, card.board)
+    return False, None
+
+
+def _ensure_issue_in_repository(issue_repository: str | None, repository: ProjectRepository | None) -> None:
+    """An issue given by URL must live in the card's repository; numbers always resolve in it (D7)."""
+    if issue_repository is None or repository is None:
+        return
+    if issue_repository != repository.repo_slug.lower():
+        raise IssueRepositoryMismatchError(
+            f"A issue informada é do repositório '{issue_repository}', mas o card é do repositório "
+            f"'{repository.label}'. Informe uma issue de '{repository.repo_slug}'.",
+            errors=[{"loc": ["body", "github_issue_number"], "msg": "issue_repository_mismatch"}],
+        )
+
+
+def _ensure_issue_follows_repository(card: TaskCard, data: TaskCardUpdate) -> None:
+    """Moving a card with an issue to another repository needs the issue decided in the same request:
+    `github_issue_number` null or an issue of the new repository (D7)."""
+    if card.github_issue_number is None or "github_issue_number" in data.model_fields_set:
+        return
+    raise ValidationFailed(
+        "O card tem uma issue vinculada ao repositório atual. Ao trocar de repositório, informe a issue do "
+        "novo repositório ou remova o vínculo (github_issue_number nulo).",
+        errors=[{"loc": ["body", "github_issue_number"], "msg": "required when repository_id changes"}],
+    )
+
+
 async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCardCreate) -> TaskCard:
     """New card at the end of the board's Backlog (the default board when none is given), standalone
     or linked to `data.epic_id`."""
@@ -105,6 +152,13 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
     if data.type == CardType.EPIC and epic is not None:
         _ensure_epic_accepts_controller(epic)
         await _ensure_unique_epic_controller(session, epic.id)
+    # The epic's controller never targets a repository (D8); any other card resolves one (D7).
+    repository = (
+        None
+        if data.type == CardType.EPIC
+        else await repository_service.resolve_card_repository(session, project_id, board, data.repository_id)
+    )
+    _ensure_issue_in_repository(data.github_issue_repository, repository)
     issue_number = data.github_issue_number
     assert issue_number is None or isinstance(issue_number, int)
     card = TaskCard(
@@ -119,6 +173,8 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         position=await orchestrator._next_position(session, board.id, INITIAL_KEY),
         agentic_execution=False if data.type == CardType.EPIC else data.agentic_execution,
         github_issue_number=issue_number,
+        repository_id=repository.id if repository is not None else None,
+        repository_link=repository,
     )
     session.add(card)
     await _commit_card_change(session)
@@ -164,6 +220,19 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
             _ensure_epic_accepts_controller(target_epic)
         await _ensure_unique_epic_controller(session, target_epic_id, exclude_card_id=card.id)
 
+    repository_changes, repository = await _target_repository(session, card, target_type, data)
+    if repository_changes and card.repository_id is not None and repository is not None:
+        _ensure_issue_follows_repository(card, data)
+    if "github_issue_number" in fields and data.github_issue_repository is not None:
+        current = card.repository or (
+            await session.get(ProjectRepository, card.repository_id) if card.repository_id is not None else None
+        )
+        _ensure_issue_in_repository(data.github_issue_repository, repository if repository_changes else current)
+
+    if repository_changes:
+        # Both the key and the relationship: the card read shows the new label before any reload.
+        card.repository_id = repository.id if repository is not None else None
+        card.repository_link = repository
     if "type" in fields:
         assert data.type is not None  # the schema refuses `type: null`
         card.type = data.type

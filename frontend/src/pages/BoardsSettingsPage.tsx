@@ -55,18 +55,24 @@ export function BoardsSettingsPage() {
       {boards.isLoading && <LoadingState label="Carregando quadros…" role="status" />}
       {boards.error && <ErrorText>{errorMessage(boards.error)}</ErrorText>}
       <PlainList $gap={2} aria-label="Quadros do projeto">
-        {boards.data?.map((board) => (
-          <li key={board.id}>
-            <InsetCard as={Link} $interactive to={boardSettingsPath(project.id, board.prefix)}>
-              <Row>
-                <strong>{board.name}</strong>
-                <Badge $mono>{board.prefix}</Badge>
-                {board.is_default && <Badge $tone="primary">Padrão</Badge>}
-              </Row>
-              {board.description && <Muted>{board.description}</Muted>}
-            </InsetCard>
-          </li>
-        ))}
+        {boards.data?.map((board) => {
+          const defaultRepo = project.repositories.find(
+            (repo) => repo.id === board.default_repository_id && repo.unlinked_at == null,
+          );
+          return (
+            <li key={board.id}>
+              <InsetCard as={Link} $interactive to={boardSettingsPath(project.id, board.prefix)}>
+                <Row>
+                  <strong>{board.name}</strong>
+                  <Badge $mono>{board.prefix}</Badge>
+                  {board.is_default && <Badge $tone="primary">Padrão</Badge>}
+                  {defaultRepo && <Badge>{defaultRepo.label}</Badge>}
+                </Row>
+                {board.description && <Muted>{board.description}</Muted>}
+              </InsetCard>
+            </li>
+          );
+        })}
       </PlainList>
       {creating && (
         <NewBoardDialog

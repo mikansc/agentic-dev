@@ -1928,6 +1928,11 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             archived_at=epic_checkout.completed_at,
         ),
     }
+    # Every card but an epic's controller targets its project's repository (D7, D8).
+    repositories = {repo.project_id: repo.id for repo in (await session.scalars(select(ProjectRepository))).all()}
+    for card in cards.values():
+        if card.type != CardType.EPIC:
+            card.repository_id = repositories[card.project_id]
     session.add_all(cards.values())
     await session.flush()
     context.cards = cards

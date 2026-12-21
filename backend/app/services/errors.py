@@ -243,7 +243,8 @@ class RepositoryUnlinkBlockedError(ConflictError):
 
 
 class RepositoryRequiredError(DomainError):
-    """A project must be created with at least one repository (D2, D21)."""
+    """A repository must be chosen (D2, D7, D21): a project needs at least one, and a card of a project with
+    several active links and no board default needs one (`repositories` lists the choices)."""
 
     status_code = 422
     code = "repository_required"
@@ -253,6 +254,12 @@ class RepositoryUnlinkedError(ConflictError):
     """The repository link is unlinked and read-only until the same repository is added again (D15, D21)."""
 
     code = "repository_unlinked"
+
+
+class IssueRepositoryMismatchError(ValidationFailed):
+    """The issue URL points to another repository than the card's (D7, D21)."""
+
+    code = "issue_repository_mismatch"
 
 
 class GitHubIssuesPermissionError(DomainError):

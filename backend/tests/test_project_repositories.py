@@ -266,7 +266,7 @@ def test_unlink_blocks_on_active_cards_and_epics(client: TestClient) -> None:
     )
     pid = project["id"]
     link = project["repositories"][0]
-    card = client.post(f"/api/v1/projects/{pid}/cards", json={"title": "Card ativo"}).json()
+    card = client.post(f"/api/v1/projects/{pid}/cards", json={"title": "Card ativo", "repository_id": link["id"]}).json()
     epic = client.post(f"/api/v1/projects/{pid}/epics", json={"title": "Épico ativo"}).json()
     blocked = client.delete(f"/api/v1/projects/{pid}/repositories/{link['id']}")
     assert blocked.status_code == 409, blocked.text
@@ -294,6 +294,43 @@ def test_unlink_blocks_on_active_cards_and_epics(client: TestClient) -> None:
     unlinked = client.delete(f"/api/v1/projects/{pid}/repositories/{link['id']}")
     assert unlinked.status_code == 204, unlinked.text
     assert client.get(f"/api/v1/projects/{pid}/repositories").json()[0]["id"] != link["id"]
+
+
+def test_unlink_is_blocked_only_by_cards_of_that_repository_and_clears_board_defaults(client: TestClient) -> None:
+    project = _post_project(
+        client,
+        [{"repo_url": _repo_url("acme", "api")}, {"repo_url": _repo_url("acme", "web")}],
+    )
+    pid = project["id"]
+    api_link, web_link = project["repositories"]
+    board = default_board(client, pid)
+
+    async def target_and_default(session: AsyncSession) -> None:
+        from app.models import KanbanBoard
+
+        stored = await session.get(KanbanBoard, uuid.UUID(board["id"]))
+        assert stored is not None
+        stored.default_repository_id = uuid.UUID(web_link["id"])
+
+    run_db(target_and_default)
+    card = client.post(f"/api/v1/projects/{pid}/cards", json={"title": "Card da API", "repository_id": api_link["id"]})
+    assert card.status_code == 201, card.text
+
+    blocked = client.delete(f"/api/v1/projects/{pid}/repositories/{api_link['id']}")
+    assert blocked.status_code == 409 and blocked.json()["code"] == "repository_unlink_blocked"
+    assert blocked.json()["blockers"]["cards"] == [{"card_id": card.json()["id"], "key": card.json()["key"]}]
+
+    unlinked = client.delete(f"/api/v1/projects/{pid}/repositories/{web_link['id']}")
+    assert unlinked.status_code == 204, unlinked.text
+
+    async def board_default(session: AsyncSession) -> uuid.UUID | None:
+        from app.models import KanbanBoard
+
+        stored = await session.get(KanbanBoard, uuid.UUID(board["id"]))
+        assert stored is not None
+        return stored.default_repository_id
+
+    assert run_db(board_default) is None
 
 
 def test_unlinked_link_is_read_only_and_readding_same_slug_reactivates_same_row(client: TestClient) -> None:
@@ -525,9 +562,11 @@ def test_concurrent_unlinks_cannot_leave_project_with_zero_active_repositories(
     orig_blockers = repository_service._blockers
     raced = False
 
-    async def race_during_blockers(session: AsyncSession, project_id: uuid.UUID) -> dict[str, object]:
+    async def race_during_blockers(
+        session: AsyncSession, project_id: uuid.UUID, link_id: uuid.UUID
+    ) -> dict[str, object]:
         nonlocal raced
-        result = await orig_blockers(session, project_id)
+        result = await orig_blockers(session, project_id, link_id)
         if not raced:
             raced = True
             async with db.session() as other:

@@ -117,7 +117,7 @@ def test_a_machine_with_only_another_repository_makes_the_card_wait_for_its_targ
         machine_online(client, _machine(client, "alpha", []), "alpha", sync=False) as alpha,
         machine_online(client, _machine(client, "beta", [WEB]), "beta", sync=False) as beta,
     ):
-        card = _card(client, project["id"])
+        card = _card(client, project["id"], repository_id=api_id)
         # beta has a clone of the project, but not the target repository's: no dispatch (R1).
         assert _move(client, card)["status"] == "waiting_clone"
         assert _dispatches(sync_runner(beta)) == []
@@ -144,7 +144,7 @@ def test_a_legacy_link_does_not_let_a_machine_with_another_repository_take_the_c
     project = _multi_repo_project(client)
     _legacy_first_link(project)
     with machine_online(client, _machine(client, "beta", [WEB]), "beta", sync=False) as beta:
-        card = _card(client, project["id"])
+        card = _card(client, project["id"], repository_id=project["id"])
         assert _move(client, card)["status"] == "waiting_clone"
         assert _dispatches(sync_runner(beta)) == []
         [request] = clone_requests(project)
@@ -241,7 +241,7 @@ def test_an_ended_request_fails_only_the_items_that_waited_on_it(client: TestCli
         machine_online(client, _machine(client, "beta", []), "beta", sync=False) as beta,
     ):
         sync_runner(alpha)
-        card = _card(client, project["id"])
+        card = _card(client, project["id"], repository_id=api_id)
         assert _move(client, card)["status"] == "waiting_clone"
         [single] = clone_requests(project)
         assert str(single.repository_id) == api_id and single.batch_id is None

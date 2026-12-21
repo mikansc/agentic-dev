@@ -180,6 +180,7 @@ describe('BoardPage', () => {
       epic_id: null,
       board_id: 'b2',
       github_issue_number: null,
+      repository_id: 'repo-1',
     });
   });
 

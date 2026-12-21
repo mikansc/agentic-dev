@@ -84,6 +84,47 @@ async def resolve_active_repository(
     return links[0]
 
 
+def repository_choices(links: list[ProjectRepository]) -> list[dict[str, str]]:
+    """The links named in a `repository_required` error, so the client can offer them (D21)."""
+    return [{"id": str(link.id), "label": link.label, "slug": link.repo_slug} for link in links]
+
+
+def ensure_active_link(link: ProjectRepository) -> ProjectRepository:
+    if link.unlinked_at is not None:
+        raise RepositoryUnlinkedError(
+            f"O repositório '{link.label}' está desvinculado do projeto. Escolha um repositório ativo."
+        )
+    return link
+
+
+async def resolve_card_repository(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    board: KanbanBoard,
+    repository_id: uuid.UUID | None = None,
+) -> ProjectRepository:
+    """The repository a card targets (D7): the one asked for, else the board's default, else the project's
+    only active link. With several active links and no default, the card needs a choice (422
+    `repository_required`, listing them); an unlinked link is refused (`repository_unlinked`).
+
+    REST and MCP (through REST) enforce this rule; epic card generation (`epic_execution._create_cards`)
+    currently falls back to `first_active` on `RepositoryRequiredError` when there are multiple active
+    links and no board default."""
+    if repository_id is not None:
+        return ensure_active_link(await get_repository(session, project_id, repository_id))
+    if board.default_repository_id is not None:
+        link = await session.get(ProjectRepository, board.default_repository_id)
+        if link is not None and link.project_id == project_id and link.unlinked_at is None:
+            return link
+    links = await active_repositories(session, project_id)
+    if len(links) == 1:
+        return links[0]
+    raise RepositoryRequiredError(
+        "Selecione o repositório do card: o projeto tem mais de um repositório e o quadro não tem um padrão.",
+        repositories=repository_choices(links),
+    )
+
+
 async def to_read(link: ProjectRepository) -> ProjectRepositoryRead:
     return ProjectRepositoryRead.model_validate(link)
 
@@ -255,19 +296,23 @@ async def update_repository(
     return link
 
 
-async def _blockers(session: AsyncSession, project_id: uuid.UUID) -> dict[str, object]:
-    """Cards and epics that still reference the project's repository.
+async def _blockers(session: AsyncSession, project_id: uuid.UUID, link_id: uuid.UUID) -> dict[str, object]:
+    """Cards and epics that still reference the repository link.
 
-    Cards and epics do not yet store a repository id (that is the per-item multi-repository work):
-    any unarchived card or non-completed/non-archived epic of the project conservatively blocks the unlink,
-    as required by D15. When one item targets a repository, only its link is returned.
+    Cards target one repository (D7): only the unarchived cards of this link block it. Epics do not store a
+    repository yet (that is the per-epic multi-repository work): any non-completed, non-archived epic of
+    the project conservatively blocks the unlink, as required by D15.
     """
     cards = list(
         (
             await session.execute(
                 select(TaskCard.id, KanbanBoard.prefix, TaskCard.number)
                 .join(KanbanBoard, KanbanBoard.id == TaskCard.board_id)
-                .where(TaskCard.project_id == project_id, TaskCard.is_archived.is_(False))
+                .where(
+                    TaskCard.project_id == project_id,
+                    TaskCard.repository_id == link_id,
+                    TaskCard.is_archived.is_(False),
+                )
                 .order_by(TaskCard.created_at)
             )
         ).all()
@@ -307,7 +352,7 @@ async def unlink_repository(
         raise LastRepositoryError(
             "Não é possível desvincular o último repositório ativo do projeto. Inclua outro repositório antes."
         )
-    blockers = await _blockers(session, project_id)
+    blockers = await _blockers(session, project_id, link_id)
     if blockers["cards"] or blockers["epics"]:
         raise RepositoryUnlinkBlockedError(
             f"O repositório '{link.label}' ainda tem trabalho ativo no projeto. "
@@ -341,6 +386,13 @@ async def unlink_repository(
         raise LastRepositoryError(
             "Não é possível desvincular o último repositório ativo do projeto. Inclua outro repositório antes."
         )
+    # A board's default repository is always an active link (D7): the unlink clears it in the same transaction.
+    await session.execute(
+        update(KanbanBoard)
+        .where(KanbanBoard.project_id == project_id, KanbanBoard.default_repository_id == link_id)
+        .values(default_repository_id=None)
+        .execution_options(synchronize_session="fetch")
+    )
     await session.commit()
     await session.refresh(link)
     return link

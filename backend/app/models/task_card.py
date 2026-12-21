@@ -3,7 +3,20 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import inspect
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, text, true
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    text,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -12,6 +25,7 @@ from app.models.mixins import Timestamps, UUIDPrimaryKey, utcnow
 from app.models.types import JSONType, str_enum
 
 from app.models.epic import Epic
+from app.models.project_repository import ProjectRepository
 from app.models.user import User
 
 if TYPE_CHECKING:
@@ -31,6 +45,8 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
             sqlite_where=text("type = 'epic' AND epic_id IS NOT NULL"),
             postgresql_where=text("type = 'epic' AND epic_id IS NOT NULL"),
         ),
+        # Every card targets one repository of the project; only the epic's controller card has none (D7, D8).
+        CheckConstraint("type = 'epic' OR repository_id IS NOT NULL", name="repository_unless_epic"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -46,7 +62,12 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     # Traceability of epic cards: PRD requirement ids and technical decision keys the card serves.
     requirement_refs: Mapped[list[str]] = mapped_column(JSONType, default=list)
     decision_keys: Mapped[list[str]] = mapped_column(JSONType, default=list)
-    # Optional GitHub issue number linked to the card (ADR ebeccf26-D1, RF-01).
+    # The repository link the card's work runs in (epic 1e9a218d, D7). No cascade: unlinking keeps the row,
+    # and the unlink is refused while unarchived cards target it. None only on the epic's controller (D8).
+    repository_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("project_repositories.id"), index=True, default=None
+    )
+    # Optional GitHub issue number linked to the card (ADR ebeccf26-D1, RF-01); it lives in `repository_id`.
     github_issue_number: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     # The card's pull request (to the epic's feature branch, or to the base branch) and its merge.
     pr_url: Mapped[str | None] = mapped_column(Text, default=None)
@@ -105,6 +126,8 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     epic: Mapped["Epic | None"] = relationship(back_populates="cards", lazy="joined")
     # Joined too: the board tells the user's queued cards from a colleague's (D13). Set it with the id.
     requested_by_user: Mapped["User | None"] = relationship(lazy="joined")
+    # Joined like the board: card reads show the repository's label (D20). Set it with the id.
+    repository_link: Mapped[ProjectRepository | None] = relationship(lazy="joined")
     logs: Mapped[list["AgentRunLog"]] = relationship(
         back_populates="card", cascade="all, delete-orphan", order_by="AgentRunLog.seq"
     )
@@ -121,6 +144,28 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
         None while the loaded user is not the current `requested_by_id` (changed and not reloaded)."""
         user = inspect(self).attrs.requested_by_user.loaded_value
         return user if isinstance(user, User) and user.id == self.requested_by_id else None
+
+    @property
+    def repository(self) -> ProjectRepository | None:
+        """The card's repository link when it is loaded with the card; never a lazy load, and None while the
+        loaded link is not the current `repository_id` (changed and not reloaded)."""
+        link = inspect(self).attrs.repository_link.loaded_value
+        return link if isinstance(link, ProjectRepository) and link.id == self.repository_id else None
+
+    @property
+    def issue(self) -> dict[str, object] | None:
+        """Issue reference resolved against the card's repository link when loaded; None otherwise (D7)."""
+        if self.github_issue_number is None:
+            return None
+        link = self.repository
+        if link is None:
+            return None
+        return {
+            "number": self.github_issue_number,
+            "repository_id": link.id,
+            "repository_slug": link.repo_slug,
+            "url": f"https://github.com/{link.repo_slug}/issues/{self.github_issue_number}",
+        }
 
     @property
     def key(self) -> str:

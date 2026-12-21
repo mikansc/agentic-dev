@@ -4,7 +4,7 @@
 - **ID:** US039
 - **Épico / Domínio:** Observabilidade de Consumo, Triagem e Servidor MCP
 - **Prioridade:** P1
-- **Superfícies:** Endpoint HTTP Remoto (`POST /mcp` e `POST /mcp/`), CLI Local (`agentic-mcp` via `stdio`), 71 Tools MCP (`read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `notes.py`, `config.py`, `templates.py`)
+- **Superfícies:** Endpoint HTTP Remoto (`POST /mcp` e `POST /mcp/`), CLI Local (`agentic-mcp` via `stdio`), 72 Tools MCP (`read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `notes.py`, `config.py`, `templates.py`)
 - **Casos de Uso Relacionados:** [UC037](../use-cases/UC037%20-%20Integrar%20Assistentes%20Externos%20via%20Servidor%20MCP%20Local%20ou%20Remoto.md)
 
 ## 2. História de Usuário
@@ -21,7 +21,7 @@
 - **Quando** um cliente MCP envia `POST /mcp` com `Authorization: Bearer <token>` ou executa `agentic-mcp` com `AGENTIC_MCP_URL` e `AGENTIC_MCP_TOKEN`,
 - **Então** o servidor autentica a identidade do usuário dono do token, permite uso concorrente por múltiplos usuários e recusa cookies de sessão web (`401` `WWW-Authenticate: Bearer`) e tokens de escopo `runner` (`403`).
 
-### CA02 - Paridade de fluxo entre as 71 tools com endereçamento amigável e limites de contexto
+### CA02 - Paridade de fluxo entre as 72 tools com endereçamento amigável e limites de contexto
 - **Dado** um assistente conectado operando descoberta (`get_current_user`, `list_projects`, `get_project`, `list_project_repositories`, `get_kanban_board`, `list_epics`, `list_models`, `list_repo_templates`), configuração de projeto e vínculos (`create_project` com `repositories`, `update_project` somente `name`/`description`, `add_project_repository`, `update_project_repository`, `unlink_project_repository`), Discover (`confirm_idea` com `board_id` opcional), Épicos (`create_epic` com `board_id` opcional e criação automática do card controlador `type = "epic"`), Kanban (incluindo `type` em cards, regras do card `epic` e `set_column_handoff`), Notas e configuração,
 - **Quando** chama as tools referenciando quadros por UUID ou prefixo (`SPEC`), cards por UUID ou chave (`SPEC-7`) e templates por nome ou UUID,
 - **Então** listas retornam paginadas (50 padrão, máx. 200; logs até 2000), textos longos truncam com segurança em 20.000 chars (`truncated: true`, `truncated_note`), campos de segredo/hash nunca são expostos, `set_column_handoff` em `review` sem `PR writer` retorna `warning` orientativo, `list_project_repositories` lista apenas vínculos ativos, `add_project_repository` reativa o mesmo slug desvinculado, `unlink_project_repository` faz desvínculo lógico devolvendo erros de bloqueio com `blockers`, e `create_project_from_template` cria repositório privado + projeto novo (com um vínculo ativo, retornando `project`, `repository`, `warnings` e `runner_setup`) ou vincula o novo repositório a um projeto existente quando `project_id` é informado (com `alias` opcional, retornando `repository`, `github` e `warnings`).
@@ -37,7 +37,7 @@
 - **Então** cada execução traz `outcome` (`success`, `error` ou `null`) e `outcome_reason` (motivo do veredito de erro ou `null`), com execuções puladas e as anteriores à migração `0039` marcadas como `outcome = null`.
 
 ## 5. Regras e Restrições de Negócio
-- **RN01:** Todas as 71 tools delegam integralmente às rotas REST `/api/v1/*` (em processo via `ASGITransport` no modo HTTP ou HTTPS no `stdio`), garantindo 100% de consistência com regras de negócio, permissões do dono e validações.
+- **RN01:** Todas as 72 tools delegam integralmente às rotas REST `/api/v1/*` (em processo via `ASGITransport` no modo HTTP ou HTTPS no `stdio`), garantindo 100% de consistência com regras de negócio, permissões do dono e validações.
 - **RN02:** Operações administrativas fora da v1 (excluir projeto/épico, gerenciar usuários, emitir/revogar tokens, operar clones/runners) permanecem restritas fora do MCP.
 - **RN03:** `POST /mcp` é stateless (`GET /mcp` não mantém streams SSE abertos); quando `AGENTIC_MCP_HTTP_ENABLED=false`, responde `404`.
 - **RN04:** As tools de templates (`list_repo_templates` e `create_project_from_template`) delegam a `GET /api/v1/repo-templates`, `POST /api/v1/projects/from-template` e `POST /api/v1/projects/{project_id}/repositories/from-template`; o PAT pessoal do GitHub nunca é lido nem exposto, e o CRUD de templates e a gestão de PAT permanecem fora do MCP (D7).
@@ -48,6 +48,6 @@
 - **CB02 - Validação de `Host` em deploys públicos:** `AGENTIC_MCP_ALLOWED_HOSTS` protege contra DNS rebinding quando configurado.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Modos HTTP `/mcp` e `stdio`, isolamento `read`/`write`/`runner`/cookie, 71 tools funcionais (incluindo vínculos de repositório: criação multi-repositório, listar, adicionar/reativar, editar e desvincular com bloqueios), paginação, truncamento em 20k chars, `confirm=true`, criação por template com avisos e tradução de erros semânticos.
+- **Critérios de Verificação:** Modos HTTP `/mcp` e `stdio`, isolamento `read`/`write`/`runner`/cookie, 72 tools funcionais (incluindo vínculos de repositório: criação multi-repositório, listar, adicionar/reativar, editar e desvincular com bloqueios), paginação, truncamento em 20k chars, `confirm=true`, criação por template com avisos e tradução de erros semânticos.
 - **Referências no Código:** `mcp-server/agentic_mcp/server.py`, `mcp-server/agentic_mcp/http.py`, `mcp-server/agentic_mcp/cli.py`, `mcp-server/agentic_mcp/results.py`, `mcp-server/agentic_mcp/tools/` (`read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `notes.py`, `config.py`, `templates.py`), `backend/app/main.py`, `backend/app/services/project_repositories.py`, `backend/app/services/errors.py`.
 - **Specs e ADRs Associados:** `specs/010-agentic-dev-mcp-server/spec.md`, `specs/011-remote-mcp-endpoint/spec.md`, `specs/011-remote-mcp-endpoint/adr-0008-remote-mcp-endpoint.md`, `docs/adr/0e59abf6-D4-contrato-mcp-de-criacao-edicao-e-leitura.md`, `docs/adr/dbea89f9-D6-tool-mcp-set-column-handoff-com-aviso-ca.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`, `docs/adr/fefb9785-D2-unicidade-do-card-epico-por-epico-e-regr.md`, `docs/adr/fefb9785-D3-bloqueio-total-de-agentes-automatico-e-m.md`, `docs/adr/fefb9785-D5-conclusao-do-epico-na-entrada-do-card-ep.md`, `docs/adr/449a84ee-D7-novas-tools-mcp-list-repo-templates-e-cr.md`.

@@ -82,6 +82,9 @@ async def list_epic_cards(epic_id: uuid.UUID, session: SessionDep, include_archi
 async def create_project_card(project_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
     """New card in the Backlog of `board_id` (default board when omitted); `epic_id` and
     `github_issue_number` (positive int, `#N`, or GitHub issue URL) are optional.
+
+    `repository_id` omitted resolves the board's default repository, else the project's only active link,
+    else 422 `repository_required` listing the links (D7); an unlinked link is a 409 `repository_unlinked`.
     """
     return await card_service.create_card(session, project_id, data)
 
@@ -131,13 +134,13 @@ async def read_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
 async def update_card(card_id: uuid.UUID, data: TaskCardUpdate, session: SessionDep) -> TaskCard:
     """Edit a card's fields; it keeps its column, position, board, number and key (D2).
 
-    `title`, `description`, `epic_id` and `github_issue_number` (positive int, `#N`, GitHub issue URL,
-    or `null` to unlink) stay restricted to a card idle in the Backlog, not archived, of an active
+    `title`, `description`, `epic_id`, `repository_id` and `github_issue_number` (positive int, `#N`, GitHub
+    issue URL, or `null` to unlink) stay restricted to a card idle in the Backlog, not archived, of an active
     epic; `epic_id: null` is rejected with 422 when the resulting card type is `epic`.
     A payload with only `type` edits the type in any column and status, including a running job, and
     on an archived card; a card that is not archived stays read-only while its epic is archived. A
     payload mixing `type` with another field follows the Backlog rule and applies nothing when
-    refused.
+    refused. Becoming `epic` clears the repository; leaving it resolves one like a new card (D7, D8).
     """
     return await card_service.update_card(session, await get_card(session, card_id), data)
 
