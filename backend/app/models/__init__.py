@@ -7,6 +7,7 @@ from app.models.discover import DiscoverIdea, DiscoverMessage, DiscoverTurn
 from app.models.discover_restart import DiscoverRestart
 from app.models.epic import Epic
 from app.models.epic_archive import EpicArchiveEvent, EpicDeletion
+from app.models.epic_repository import EpicRepository
 from app.models.enums import (
     AgentRunStatus,
     AuditEventType,
@@ -40,6 +41,8 @@ from app.models.enums import (
     ModelHarness,
     NoteStatus,
     PipelineScope,
+    PrepareAction,
+    PrepareStatus,
     ProviderKind,
     TechRoundKind,
     TokenScope,
@@ -104,6 +107,7 @@ __all__ = [
     "EpicArchiveAction",
     "EpicArchiveEvent",
     "EpicDeletion",
+    "EpicRepository",
     "EpicStatus",
     "FeaturePrState",
     "GitHubAuthorization",
@@ -121,6 +125,8 @@ __all__ = [
     "PersonalAccessToken",
     "PipelineScope",
     "PipelineStep",
+    "PrepareAction",
+    "PrepareStatus",
     "Project",
     "ProjectRepository",
     "ProviderKind",

@@ -86,7 +86,7 @@ def test_a_refused_clone_fails_the_epic_with_the_same_message_as_the_cards(clien
 
     failed = epic_body(client, epic)
     assert failed["status"] == "prepare_failed"
-    assert failed["prepare_error"] == "Clone recusado pelo usuário"
+    assert failed["prepare_error"] == "Falha ao preparar acme/demo: Clone recusado pelo usuário"
     assert failed["job_action"] == "prepare" and failed["job_state"] is None
 
 
@@ -114,8 +114,9 @@ def test_a_definitive_clone_failure_fails_the_preparation(client: TestClient) ->
     failed = epic_body(client, epic)
     assert failed["status"] == "prepare_failed"
     assert failed["prepare_error"] == (
-        "Não foi possível clonar acme/demo: Autenticação ou permissão."
+        "Falha ao preparar acme/demo: Não foi possível clonar acme/demo: Autenticação ou permissão."
     )
+    assert [(r["status"], r["failures"]) for r in failed["repositories"]] == [("failed", 1)]
     assert failed["job_state"] is None
 
 

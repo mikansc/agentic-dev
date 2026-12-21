@@ -13,6 +13,7 @@ import {
   type ProviderProfile,
   type EpicSummary,
   type Epic,
+  type EpicRepository,
   type GitHubOwnerList,
   type GitHubRepoOptions,
   type GitHubRepository,
@@ -235,6 +236,28 @@ export function makeEpicSummary(overrides: Partial<EpicSummary> = {}): EpicSumma
   };
 }
 
+export function makeEpicRepository(overrides: Partial<EpicRepository> = {}): EpicRepository {
+  return {
+    repository_id: 'r1',
+    label: 'api',
+    repo_url: 'https://github.com/acme/api',
+    default_branch: 'main',
+    adr_dir: 'docs/adr',
+    position: 0,
+    status: null,
+    action: 'prepare',
+    error: null,
+    has_branch: false,
+    feature_pr_url: null,
+    feature_pr_state: null,
+    attempts: 0,
+    failures: 0,
+    cards_total: 0,
+    cards_done: 0,
+    ...overrides,
+  };
+}
+
 export function makeEpic(overrides: Partial<Epic> = {}): Epic {
   return {
     ...makeEpicSummary(),
@@ -255,6 +278,8 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     completed_at: null,
     job_action: null,
     job_state: null,
+    job_repository_id: null,
+    repositories: [],
     source_idea_id: null,
     technical_conversation_id: null,
     open_round: null,

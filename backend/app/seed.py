@@ -71,6 +71,7 @@ from app.models import (
     EpicArchiveAction,
     EpicArchiveEvent,
     EpicDeletion,
+    EpicRepository,
     EpicStatus,
     FeaturePrState,
     GitHubAuthorization,
@@ -86,6 +87,8 @@ from app.models import (
     PersonalAccessToken,
     PipelineScope,
     PipelineStep,
+    PrepareAction,
+    PrepareStatus,
     Project,
     ProjectRepository,
     ProviderKind,
@@ -142,6 +145,7 @@ RESET_ORDER: tuple[str, ...] = (
     "tech_decisions",
     "tech_rounds",
     "epic_archive_events",
+    "epic_repositories",
     "epics",
     "epic_deletions",
     "discover_restarts",
@@ -1112,8 +1116,6 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             approved_revision=2,
             target_board_id=boards["p1-main"].id,
             feature_branch="epic/kanban-handoffs",
-            feature_pr_url="https://github.com/acme/agentic-dev/pull/42",
-            feature_pr_state=FeaturePrState.OPEN,
             cards_generated_revision=2,
         ),
         "e2": Epic(
@@ -1149,8 +1151,6 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             approved_revision=1,
             target_board_id=boards["p2-main"].id,
             feature_branch="epic/checkout-expresso",
-            feature_pr_url="https://github.com/acme/loja-virtual/pull/17",
-            feature_pr_state=FeaturePrState.MERGED,
             completed_at=now - timedelta(days=30),
         ),
         "e4": Epic(
@@ -1169,7 +1169,6 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             approved_revision=1,
             target_board_id=boards["p1-main"].id,
             feature_branch="epic/relatorio-uso",
-            feature_pr_state=FeaturePrState.MERGED,
             completed_at=now - timedelta(days=40),
             archived_at=now - timedelta(days=35),
             archived_by=context.root.github_login,
@@ -1181,6 +1180,29 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
     session.add_all(epics.values())
     await session.flush()
     context.epics = epics
+    # Each prepared epic has its branch and feature PR in the project's repository (epic 1e9a218d, D11).
+    links = {link.project_id: link for link in (await session.scalars(select(ProjectRepository))).all()}
+    feature_prs: dict[str, tuple[PrepareStatus, PrepareAction, str | None, FeaturePrState | None]] = {
+        "e1": (PrepareStatus.DONE, PrepareAction.PREPARE, "https://github.com/acme/agentic-dev/pull/42", FeaturePrState.OPEN),
+        "e2": (PrepareStatus.PENDING, PrepareAction.UPDATE_ADRS, None, None),
+        "e3": (PrepareStatus.DONE, PrepareAction.PREPARE, "https://github.com/acme/loja-virtual/pull/17", FeaturePrState.MERGED),
+        "e4": (PrepareStatus.DONE, PrepareAction.PREPARE, None, FeaturePrState.MERGED),
+    }
+    for key, (status, action, pr_url, pr_state) in feature_prs.items():
+        epic = epics[key]
+        session.add(
+            EpicRepository(
+                epic_id=epic.id,
+                repository_id=links[epic.project_id].id,
+                position=links[epic.project_id].position,
+                prepare_status=status,
+                prepare_action=action,
+                prepared_revision=epic.approved_revision,
+                feature_pr_url=pr_url,
+                feature_pr_state=pr_state,
+                attempts=1 if status == PrepareStatus.DONE else 0,
+            )
+        )
 
     rounds = {
         "r1": TechRound(

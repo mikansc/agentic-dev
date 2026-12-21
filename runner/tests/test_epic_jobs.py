@@ -82,6 +82,18 @@ async def test_prepare_creates_the_branch_adrs_and_a_draft_pr(
     assert git(repo, "branch", "--show-current").strip() == "main"
 
 
+async def test_prepare_names_the_repository_in_the_log(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    """Epic 1e9a218d, D12: one job per affected repository; the log says which one and from which base."""
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job(repository_label="web"))
+
+    assert finished(rec)["status"] == "success"
+    log = "".join(m["chunk"] for m in rec.of("LOG_STREAM"))
+    assert f"Repositório web: branch {BRANCH} a partir de main" in log
+
+
 async def test_prepare_reuses_an_existing_branch_and_pr(
     repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
 ) -> None:

@@ -96,7 +96,9 @@ def test_approval_prepares_the_branch_then_generates_the_cards(client: TestClien
         [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
         after_prepare = client.get(epic_url(epic)).json()
         assert after_prepare["feature_branch"] == prepare["feature_branch"]
-        assert (after_prepare["feature_pr_url"], after_prepare["feature_pr_state"]) == ("https://github.com/acme/demo/pull/7", "open")
+        assert [(pr["url"], pr["state"], pr["label"]) for pr in after_prepare["feature_prs"]] == [
+            ("https://github.com/acme/demo/pull/7", "open", "acme/demo")
+        ]
         assert after_prepare["status"] == "preparing" and after_prepare["job_action"] == "generate_cards"
 
         assert generate["action"] == "generate_cards" and generate["context"]["scope"] == "all"
@@ -239,7 +241,18 @@ def test_prepare_failure_and_retry(client: TestClient) -> None:
         epic, _, prepare = refine_and_approve(client, project, runner)
         finish(runner, prepare, status="failed", error="git push recusado")
         failed = client.get(epic_url(epic)).json()
-        assert (failed["status"], failed["prepare_error"], failed["feature_branch"]) == ("prepare_failed", "git push recusado", None)
+        assert (failed["status"], failed["prepare_error"], failed["feature_branch"]) == (
+            "prepare_failed",
+            "Falha ao preparar acme/demo: git push recusado",
+            None,
+        )
+        [repository] = failed["repositories"]
+        assert (repository["status"], repository["error"], repository["attempts"], repository["failures"]) == (
+            "failed",
+            "git push recusado",
+            1,
+            1,
+        )
         assert client.post(epic_url(epic, "/cards/generate")).json()["code"] == "epic_state"
         assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
         [again] = dispatches(runner)
@@ -396,7 +409,8 @@ def test_final_column_merges_into_the_feature_branch_without_finalizing_pr(clien
         assert [m for m in messages if m["type"] == "EPIC_DISPATCH"] == []
 
     current = client.get(epic_url(epic)).json()
-    assert (current["status"], current["feature_pr_state"], current["job_action"]) == ("executing", "open", None)
+    assert (current["status"], current["job_action"]) == ("executing", None)
+    assert [pr["state"] for pr in current["feature_prs"]] == ["open"]
 
 
 def test_merge_conflict_sends_the_card_back_to_its_last_agent_column(client: TestClient) -> None:

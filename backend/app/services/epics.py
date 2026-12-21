@@ -25,14 +25,23 @@ from app.models import (
     User,
 )
 from app.models.mixins import utcnow
-from app.schemas.epic import ColumnCount, EpicCreate, EpicProgress, EpicRead, EpicSummary, EpicUpdate
+from app.schemas.epic import (
+    ColumnCount,
+    EpicCreate,
+    EpicProgress,
+    EpicRead,
+    EpicSummary,
+    EpicUpdate,
+    RepositoryCount,
+)
 from app.schemas.task_card import TaskCardRead
 from app.schemas.tech_decision import TechDecisionRead, TechRoundRead
-from app.services import epic_execution, epic_technical
+from app.services import epic_execution, epic_repositories, epic_technical, project_repositories
 from app.services.epic_archive import broadcast_epic, ensure_active, ensure_product_not_in_review
 from app.services.errors import (
     BoardNotFoundError,
     EpicStateError,
+    NoAffectedRepositoriesError,
     NotFoundError,
     RoundOpenError,
     TechnicalChangedError,
@@ -128,6 +137,9 @@ async def approve_epic(
     There must be active decisions, every one approved, and no round open; `board_id` (any board of the
     project) receives the cards. `technical_revision` never goes back, even when a reconfirmed PRD archives
     the technical epic, so the active decisions (not the revision) tell whether it was refined.
+
+    The affected repositories (cited by the active decisions) are prepared; without any, the approval is
+    refused with `no_affected_repositories` (epic 1e9a218d, D5, D10).
     """
     ensure_active(epic)
     if epic.status != EpicStatus.PLANNING:
@@ -157,6 +169,10 @@ async def approve_epic(
     board = await session.get(KanbanBoard, board_id)
     if board is None or board.project_id != epic.project_id:
         raise BoardNotFoundError("Quadro não encontrado no projeto")
+    affected = await epic_repositories.affected_links(session, epic)
+    if not affected:
+        raise NoAffectedRepositoriesError(epic_repositories.NO_AFFECTED)
+    await epic_repositories.apply_approval(session, epic, affected)
     epic.approved_at = utcnow()
     epic.approved_by_id = user.id
     epic.approved_revision = revision
@@ -189,12 +205,14 @@ async def card_counts(session: AsyncSession, epic_ids: Iterable[uuid.UUID]) -> d
 
 async def summaries(session: AsyncSession, epics: list[Epic]) -> list[EpicSummary]:
     counts = await card_counts(session, (e.id for e in epics))
+    prs = await epic_repositories.feature_prs(session, (e.id for e in epics))
     return [
         EpicSummary.model_validate(e).model_copy(
             update={
                 "cards_total": counts.get(e.id, (0, 0))[0],
                 "cards_done": counts.get(e.id, (0, 0))[1],
                 "product_in_review": e.product_review_at is not None,
+                "feature_prs": prs.get(e.id, []),
             }
         )
         for e in epics
@@ -252,6 +270,8 @@ _COMPUTED = {
     "cards",
     "job_state",
     "product_in_review",
+    "feature_prs",
+    "repositories",
 }
 
 
@@ -285,6 +305,7 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             **fields,
             "cards_total": total,
             "cards_done": done,
+            "feature_prs": (await epic_repositories.feature_prs(session, [epic.id])).get(epic.id, []),
             "prd_approved_by": await _login(session, epic.prd_approved_by_id),
             "product_in_review": epic.product_review_at is not None,
             "approved_by": await _login(session, epic.approved_by_id),
@@ -296,6 +317,7 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "cards": [TaskCardRead.model_validate(card) for card in epic.cards],
             # A failed job keeps its action (for "Tentar de novo") but is neither queued nor running.
             "job_state": epic_execution.job_state(epic),
+            "repositories": await epic_repositories.read(session, epic),
         }
     )
 
@@ -316,11 +338,20 @@ async def progress(session: AsyncSession, epic: Epic) -> EpicProgress:
         .group_by(KanbanBoard.id, KanbanBoard.name, TaskCard.column, BoardColumn.name, BoardColumn.position)
         .order_by(KanbanBoard.name, BoardColumn.position)
     )
+    by_column = [
+        ColumnCount(board_id=board_id, board_name=board_name, column=column, column_name=column_name or column, count=count)
+        for board_id, board_name, column, column_name, _, count in rows.all()
+    ]
+    # Cards per repository (D11), in the project's order of its links.
+    per_repository = await epic_repositories.card_counts(session, epic.id)
+    links = await project_repositories.all_repositories(session, epic.project_id)
     return EpicProgress(
         total=total,
         done=done,
-        by_column=[
-            ColumnCount(board_id=board_id, board_name=board_name, column=column, column_name=column_name or column, count=count)
-            for board_id, board_name, column, column_name, _, count in rows.all()
+        by_column=by_column,
+        by_repository=[
+            RepositoryCount(repository_id=link.id, label=link.label, total=counts[0], done=counts[1])
+            for link in links
+            if (counts := per_repository.get(link.id)) is not None
         ],
     )

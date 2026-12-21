@@ -268,6 +268,7 @@ def test_running_jobs_are_described_for_stop() -> None:
     from agentic_runner.executor import describe_job
 
     assert describe_job(epic_job("generate_cards"))["label"] == "generate_cards do épico e-1"
+    assert describe_job(epic_job("prepare", repository_label="web"))["label"] == "prepare do épico e-1 em web"
     discover = describe_job({"type": "DISCOVER_DISPATCH", "job_id": "d-1", "idea_id": "i-1"})
     assert discover["kind"] == "discover" and discover["label"] == "turno de discover da ideia i-1"
 
@@ -1000,6 +1001,18 @@ def test_card_prompt_cites_the_epic_and_its_decisions() -> None:
     assert "- D2: OAuth" in prompt
     # Standalone cards have no epic section.
     assert "## Épico" not in build_card_prompt(card_job([{"name": "Dev"}]), card_job([{"name": "Dev"}])["steps"][0])
+
+
+def test_card_prompt_of_a_repository_without_the_feature_branch_targets_its_base_branch() -> None:
+    """Epic 1e9a218d, D13: only the repositories the epic prepared have its feature branch."""
+    job = card_job(
+        [{"name": "Dev"}],
+        base_branch="develop",
+        epic={"id": "e-1", "title": "Auth", "feature_branch": None, "decisions": []},
+    )
+    prompt = build_card_prompt(job, job["steps"][0])
+    assert "não tem a feature branch do épico: seu PR aponta para a branch base `develop`" in prompt
+    assert "Seu PR aponta para a feature branch" not in prompt
 
 
 def test_write_agents_prompt_keeps_temporary_files_in_the_worktree() -> None:

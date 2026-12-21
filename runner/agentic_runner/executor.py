@@ -313,7 +313,8 @@ def describe_job(job: dict[str, Any]) -> dict[str, str]:
     if kind == "JOB_DISPATCH":
         info = {"kind": "card", "label": f"card {job.get('title') or job.get('task_id')} (coluna {column_label(job)})"}
     elif kind == "EPIC_DISPATCH":
-        info = {"kind": "epic", "label": f"{job.get('action')} do épico {job.get('epic_id')}"}
+        where = f" em {job['repository_label']}" if job.get("repository_label") else ""
+        info = {"kind": "epic", "label": f"{job.get('action')} do épico {job.get('epic_id')}{where}"}
     else:
         info = {"kind": "discover", "label": f"turno de discover da ideia {job.get('idea_id')}"}
     return {"job_id": str(job["job_id"]), **info, "started_at": _now()}
@@ -325,7 +326,8 @@ def job_target(job: dict[str, Any]) -> str:
     if kind == "JOB_DISPATCH":
         return f"task {job.get('task_id')}"
     if kind == "EPIC_DISPATCH":
-        return f"epic {job.get('epic_id')} ({job.get('action')})"
+        where = f", {job['repository_label']}" if job.get("repository_label") else ""
+        return f"epic {job.get('epic_id')} ({job.get('action')}{where})"
     return f"idea {job.get('idea_id')}"
 
 
@@ -335,12 +337,16 @@ def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
 
 
 def render_epic_context(epic: dict[str, Any], base_branch: str) -> str:
-    """The epic a card belongs to (feature 029): its title, the feature branch the card's PR targets and the
-    decisions the card implements."""
-    lines = [
-        f"## Épico: {epic.get('title', '')}",
-        f"Este card faz parte do épico. Seu PR aponta para a feature branch `{epic.get('feature_branch') or base_branch}`.",
-    ]
+    """The epic a card belongs to (feature 029): its title, the branch the card's PR targets and the decisions the
+    card implements. The feature branch exists only in the repositories the epic prepared; a card of another
+    repository targets its base branch (epic 1e9a218d, D13)."""
+    feature_branch = epic.get("feature_branch")
+    target = (
+        f"Seu PR aponta para a feature branch `{feature_branch}`."
+        if feature_branch
+        else f"O repositório deste card não tem a feature branch do épico: seu PR aponta para a branch base `{base_branch}`."
+    )
+    lines = [f"## Épico: {epic.get('title', '')}", f"Este card faz parte do épico. {target}"]
     decisions = epic.get("decisions") or []
     if decisions:
         lines.append("Decisões técnicas que este card implementa:")
@@ -1488,6 +1494,13 @@ class Executor:
                 clone = worktrees.origin
                 await self._note_partial_clone(clone, log)
                 path = worktrees.epic_path(str(epic_id))
+                if job.get("repository_label"):
+                    # One job per affected repository (epic 1e9a218d, D12): the log names the one being prepared.
+                    await log(
+                        "system",
+                        f"Repositório {job['repository_label']}: branch {job['feature_branch']} "
+                        f"a partir de {job['base_branch']}\n",
+                    )
                 async with worktrees.lock(path):
                     await worktrees.ensure_epic_worktree(str(epic_id), job["feature_branch"], job["base_branch"], log)
                     result.update(await handler(job, path, log))

@@ -3,7 +3,15 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeEpic, makeIdea, makeIdeaMessage, makeIdeaTurn, makeProject } from '../../test/factories';
+import {
+  makeBoard,
+  makeEpic,
+  makeEpicRepository,
+  makeIdea,
+  makeIdeaMessage,
+  makeIdeaTurn,
+  makeProject,
+} from '../../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../../test/utils';
 import type { Epic, Idea, TechDecision, TechRound } from '../../types/api';
 import { TechnicalTab } from './TechnicalTab';
@@ -172,6 +180,7 @@ describe('TechnicalTab approval (feature 029, US3)', () => {
     technical_summary: 'Resumo',
     technical_revision: 1,
     decisions: [decision, second],
+    repositories: [makeEpicRepository()],
   });
 
   it('sends the decisions marked Revisar with their comments', async () => {
