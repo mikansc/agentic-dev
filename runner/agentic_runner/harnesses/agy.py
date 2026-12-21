@@ -71,6 +71,16 @@ def _agy_event(line: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) and "event" in value else None
 
 
+def _extract_subtype(raw: Any) -> str | None:
+    """Normalize a string or numeric (non-bool) error code into a subtype string."""
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        return stripped if stripped else None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return str(raw)
+    return None
+
+
 class AgyOutputParser:
     """Parses `agy --output-format stream-json` NDJSON output into `OutputParser` fields."""
 
@@ -202,9 +212,8 @@ class AgyOutputParser:
             err = event.get("error")
             source: Mapping[str, Any] = err if isinstance(err, Mapping) else event
             for key in ("error_code", "code", "error_type", "type", "subtype", "status"):
-                raw = source.get(key)
-                if isinstance(raw, str) and raw.strip():
-                    self.error_subtype = redact_text(raw.strip(), self._secrets)
+                if (sub := _extract_subtype(source.get(key))) is not None:
+                    self.error_subtype = redact_text(sub, self._secrets)
                     break
             if err is not None:
                 record_error_details(self.error_details, err, self._secrets)
@@ -234,15 +243,13 @@ class AgyOutputParser:
             self.is_error = status != "SUCCESS"
             if self.is_error:
                 for key in ("error_code", "error_type", "subtype"):
-                    raw_sub = res.get(key)
-                    if isinstance(raw_sub, str) and raw_sub.strip():
-                        self.error_subtype = redact_text(raw_sub.strip(), self._secrets)
+                    if (sub := _extract_subtype(res.get(key))) is not None:
+                        self.error_subtype = redact_text(sub, self._secrets)
                         break
                 if self.error_subtype is None and isinstance(raw_error, Mapping):
                     for key in ("code", "type", "status"):
-                        raw_sub = raw_error.get(key)
-                        if isinstance(raw_sub, str) and raw_sub.strip():
-                            self.error_subtype = redact_text(raw_sub.strip(), self._secrets)
+                        if (sub := _extract_subtype(raw_error.get(key))) is not None:
+                            self.error_subtype = redact_text(sub, self._secrets)
                             break
                 if self.error_subtype is None and status:
                     self.error_subtype = redact_text(status, self._secrets)
@@ -278,9 +285,8 @@ class AgyOutputParser:
             raw_err = update.get("error")
             if isinstance(raw_err, Mapping) and self.error_subtype is None:
                 for key in ("code", "type", "status"):
-                    raw_sub = raw_err.get(key)
-                    if isinstance(raw_sub, str) and raw_sub.strip():
-                        self.error_subtype = redact_text(raw_sub.strip(), self._secrets)
+                    if (sub := _extract_subtype(raw_err.get(key))) is not None:
+                        self.error_subtype = redact_text(sub, self._secrets)
                         break
             if raw_err is not None:
                 record_error_details(self.error_details, raw_err, self._secrets)

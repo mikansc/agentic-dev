@@ -488,3 +488,21 @@ def test_agy_explicit_secrets_redacted_in_stream_json_error_metadata() -> None:
     assert parser2.error_text is not None
     assert feed_secret not in parser2.error_text
     assert all(feed_secret not in item for item in parser2.error_details)
+
+
+def test_agy_numeric_error_code_sets_error_subtype() -> None:
+    err_parser = AgyOutputParser(REPO)
+    feed(err_parser, {"event": "error", "error": {"code": 429, "message": "Too many"}})
+    assert err_parser.error_subtype == "429"
+
+    res_parser = AgyOutputParser(REPO)
+    feed(res_parser, {"event": "result", "result": {"status": "ERROR", "error": {"code": 503, "message": "Down"}}})
+    assert res_parser.error_subtype == "503"
+
+    step_parser = AgyOutputParser(REPO)
+    feed(step_parser, {"event": "step_update", "step_update": {"error": {"code": 500, "message": "Boom"}}})
+    assert step_parser.error_subtype == "500"
+
+    bool_parser = AgyOutputParser(REPO)
+    feed(bool_parser, {"event": "error", "error": {"code": True, "message": "Ignored bool"}})
+    assert bool_parser.error_subtype is None
