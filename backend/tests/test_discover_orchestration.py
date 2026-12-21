@@ -686,8 +686,21 @@ def test_technical_turn_carries_the_epic_context(client: TestClient) -> None:
         sync_runner(runner)
         finish_discover_turn(client, idea, decisions, runner=runner)
 
+    default_link = project["repositories"][0]
     assert first["conversation_kind"] == "technical" and first["kind"] == "chat"
-    assert first["context"] == {"prd": "# PRD\n- RF-01 Login", "technical_summary": None, "decisions": []}
+    assert first["context"] == {
+        "prd": "# PRD\n- RF-01 Login",
+        "technical_summary": None,
+        "repositories": [
+            {
+                "label": default_link["label"],
+                "slug": default_link["repo_slug"],
+                "folder": default_link["repo_slug"].rsplit("/", 1)[-1],
+                "base_branch": default_link["default_branch"],
+            }
+        ],
+        "decisions": [],
+    }
     assert first["step"]["name"] == "Arquiteto técnico"
     # No slot is taken: the turn is not in the project's slot queue.
     assert client.get(f"/api/v1/projects/{project['id']}/slot-queue").json()["items"] == []
@@ -708,6 +721,7 @@ def test_technical_turn_carries_the_epic_context(client: TestClient) -> None:
             "title": "OAuth",
             "description": "d",
             "requirement_refs": ["RF-01"],
+            "repositories": [{"id": default_link["id"], "label": default_link["label"], "unlinked": False}],
             "cross_cutting": False,
             "tradeoffs": "t",
             "impacts": "i",

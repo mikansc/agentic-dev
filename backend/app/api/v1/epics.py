@@ -175,7 +175,10 @@ async def decision_versions(
 ) -> list[TechDecisionVersionRead]:
     """Every version of a decision, oldest first."""
     epic = await _get(session, project_id, epic_id)
-    return [TechDecisionVersionRead.model_validate(v) for v in await technical_service.versions(session, epic, key)]
+    repo_map = await technical_service.repositories_by_id(session, epic.project_id)
+    return [
+        technical_service.version_read(v, repo_map) for v in await technical_service.versions(session, epic, key)
+    ]
 
 
 @router.get("/projects/{project_id}/epics/{epic_id}/report", response_model=EpicReport)

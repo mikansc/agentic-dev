@@ -27,8 +27,8 @@ from app.models import (
 from app.models.mixins import utcnow
 from app.schemas.epic import ColumnCount, EpicCreate, EpicProgress, EpicRead, EpicSummary, EpicUpdate
 from app.schemas.task_card import TaskCardRead
-from app.schemas.tech_decision import TechDecisionRead, TechDecisionVersionRead, TechRoundRead
-from app.services import epic_execution
+from app.schemas.tech_decision import TechDecisionRead, TechRoundRead
+from app.services import epic_execution, epic_technical
 from app.services.epic_archive import broadcast_epic, ensure_active, ensure_product_not_in_review
 from app.services.errors import (
     BoardNotFoundError,
@@ -209,6 +209,8 @@ async def _login(session: AsyncSession, user_id: uuid.UUID | None) -> str | None
 
 async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecisionRead]:
     """The epic's active decisions that were not removed, in order, with their current and previous versions."""
+    project_id = await session.scalar(select(Epic.project_id).where(Epic.id == epic_id))
+    repo_map = await epic_technical.repositories_by_id(session, project_id) if project_id is not None else {}
     decisions = (
         await session.scalars(
             select(TechDecision)
@@ -230,8 +232,8 @@ async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[Tech
                 review_state=decision.review_state,
                 review_comment=decision.review_comment,
                 changed_in_round_seq=decision.changed_in_round_seq,
-                current=TechDecisionVersionRead.model_validate(by_version[decision.current_version]),
-                previous=TechDecisionVersionRead.model_validate(previous) if previous is not None else None,
+                current=epic_technical.version_read(by_version[decision.current_version], repo_map),
+                previous=epic_technical.version_read(previous, repo_map) if previous is not None else None,
                 versions_count=len(decision.versions),
             )
         )
