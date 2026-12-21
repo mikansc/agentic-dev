@@ -175,6 +175,7 @@ describe('ReportView', () => {
 
   describe('repositories section (v3)', () => {
     it('renders the repositories section, project-level planning row and card badge', () => {
+      const baseCard = makeReport().cards[0]!;
       const report = makeReport({
         repositories: [
           {
@@ -203,7 +204,7 @@ describe('ReportView', () => {
         },
         cards: [
           {
-            ...makeReport().cards[0],
+            ...baseCard,
             repository: { id: 'repo-1', label: 'api', repo_url: 'https://github.com/acme/api' },
           },
         ],

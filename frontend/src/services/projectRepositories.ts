@@ -34,7 +34,7 @@ export function repositoryLabels(project: Project): string[] {
 export function repositorySummaryLabel(project: Project): string | undefined {
   const repos = project.repositories;
   if (repos.length === 0) return undefined;
-  if (repos.length === 1) return repos[0].repo_url;
+  if (repos.length === 1) return repos[0]?.repo_url;
   const shown = repos.slice(0, 2).map((r) => r.label).join(', ');
   const suffix = repos.length > 2 ? '…' : '';
   return `${repos.length} repositórios · ${shown}${suffix}`;

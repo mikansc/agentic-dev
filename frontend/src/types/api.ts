@@ -998,7 +998,7 @@ export interface RunSummaryItem {
   duration_seconds: number;
 }
 
-export interface CardRepositoryRef {
+export interface ReportCardRepositoryRef {
   id: string;
   label: string;
   repo_url: string;
@@ -1039,7 +1039,7 @@ export interface CardReport {
   archived_at: string | null;
   latest_runs: RunResult[];
   /** Present in snapshots v3+ (D18). */
-  repository?: CardRepositoryRef | null;
+  repository?: ReportCardRepositoryRef | null;
 }
 
 export interface EpicReport {
