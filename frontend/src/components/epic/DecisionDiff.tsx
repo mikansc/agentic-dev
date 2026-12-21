@@ -2,6 +2,7 @@ import styled from 'styled-components';
 import type { TechDecisionVersion } from '../../types/api';
 import { lineDiff } from '../../utils/lineDiff';
 import { CodeBlock, Text } from '../ui';
+import { formatDecisionRepositories } from './RepositoryChips';
 
 const Line = styled(Text)<{ $type: 'same' | 'add' | 'del' }>`
   display: block;
@@ -16,9 +17,11 @@ const SIGN = { same: ' ', add: '+', del: '-' } as const;
 /** A version as plain text, so its fields can be compared line by line. */
 export function versionText(v: TechDecisionVersion): string {
   const refs = v.cross_cutting ? 'Transversal' : v.requirement_refs.join(', ');
+  const repos = formatDecisionRepositories(v.repositories);
   return [
     `# ${v.title}`,
     `Requisitos: ${refs}`,
+    `Repositórios: ${repos}`,
     '',
     v.description,
     '',

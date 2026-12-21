@@ -471,12 +471,19 @@ export interface EpicSummary {
   updated_at: string;
 }
 
+export interface DecisionRepository {
+  id: string;
+  label: string;
+  unlinked: boolean;
+}
+
 export interface TechDecisionVersion {
   version: number;
   round_id: string;
   title: string;
   description: string;
   requirement_refs: string[];
+  repositories: DecisionRepository[];
   cross_cutting: boolean;
   tradeoffs: string;
   impacts: string;

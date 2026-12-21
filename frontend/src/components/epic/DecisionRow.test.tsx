@@ -20,6 +20,7 @@ function version(overrides: Partial<TechDecisionVersion> = {}): TechDecisionVers
     title: 'Chat técnico sobre o Discover',
     description: 'Uma ideia technical por épico.',
     requirement_refs: ['RF-01', 'US-02'],
+    repositories: [{ id: 'repo-1', label: 'Backend', unlinked: false }],
     cross_cutting: false,
     tradeoffs: 'Acoplamento ao Discover',
     impacts: 'discover.py',
@@ -51,6 +52,7 @@ describe('DecisionRow (feature 029)', () => {
     expect(screen.getByText('Chat técnico sobre o Discover')).toBeInTheDocument();
     expect(screen.getByText('RF-01')).toBeInTheDocument();
     expect(screen.getByText('US-02')).toBeInTheDocument();
+    expect(screen.getByText('Backend')).toBeInTheDocument();
     expect(screen.queryByText('Ver ADR')).not.toBeInTheDocument();
     expect(screen.queryByText(/Histórico/)).not.toBeInTheDocument();
     await user.click(screen.getByText('Trade-offs e impactos'));
@@ -67,6 +69,28 @@ describe('DecisionRow (feature 029)', () => {
     );
     expect(screen.getByText('Transversal')).toBeInTheDocument();
     expect(screen.getByText('Ver ADR')).toBeInTheDocument();
+  });
+
+  it('shows "Projeto" for project-level decisions and "(desvinculado)" for unlinked repositories', async () => {
+    const v1 = version({
+      version: 1,
+      repositories: [
+        { id: 'repo-1', label: 'Backend', unlinked: false },
+        { id: 'repo-2', label: 'acme/old', unlinked: true },
+      ],
+    });
+    const v2 = version({ version: 2, title: 'Decisão conceitual', repositories: [] });
+    vi.spyOn(api, 'getDecisionVersions').mockResolvedValue([v1, v2]);
+
+    renderWithProviders(
+      <DecisionRow projectId="p1" epicId="e1" decision={decision({ current: v2, versions_count: 2 })} />,
+    );
+    expect(screen.getByText('Projeto')).toBeInTheDocument();
+
+    await user.click(screen.getByText('Histórico (2 versões)'));
+    const list = await screen.findByRole('list', { name: 'Versões de D1' });
+    expect(list).toHaveTextContent('Backend');
+    expect(list).toHaveTextContent('acme/old (desvinculado)');
   });
 
   it('loads the history when opened', async () => {
