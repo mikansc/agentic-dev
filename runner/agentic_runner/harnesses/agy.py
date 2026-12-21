@@ -256,6 +256,7 @@ class AgyOutputParser:
                     record_error_details(self.error_details, self._result, self._secrets)
             else:
                 self.error_subtype = None
+                self.error_details.clear()
             if isinstance(res.get("usage"), dict):
                 tokens = _agy_tokens(res["usage"])
                 duration_sec = res.get("duration_seconds")

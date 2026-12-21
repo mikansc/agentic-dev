@@ -206,6 +206,9 @@ class AgentOutputParser:
                 if isinstance(err_type, str) and err_type.strip():
                     self.error_subtype = redact_text(err_type.strip(), self._secrets)
                 record_error_details(self.error_details, err, self._secrets)
+            elif isinstance(err, str) and err.strip():
+                self.error_subtype = redact_text(err.strip(), self._secrets)
+                record_error_details(self.error_details, err, self._secrets)
             elif err is not None:
                 record_error_details(self.error_details, err, self._secrets)
             if message := event.get("message"):
@@ -220,7 +223,9 @@ class AgentOutputParser:
             subtype = raw_subtype.strip() if isinstance(raw_subtype, str) and raw_subtype.strip() else None
             self.is_error = bool(event.get("is_error")) or (subtype or "success") != "success"
             if self.is_error:
-                if subtype and subtype != "success":
+                if subtype and subtype != "success" and (
+                    self.error_subtype is None or subtype != "error_during_execution"
+                ):
                     self.error_subtype = redact_text(subtype, self._secrets)
                 if event.get("error") is not None:
                     record_error_details(self.error_details, event.get("error"), self._secrets)
@@ -230,6 +235,7 @@ class AgentOutputParser:
                     record_error_details(self.error_details, self._result, self._secrets)
             else:
                 self.error_subtype = None
+                self.error_details.clear()
             self.permission_denials = [d for d in event.get("permission_denials") or [] if isinstance(d, dict)]
             if isinstance(event.get("usage"), dict):
                 self._final_usage = _result_usage(event)

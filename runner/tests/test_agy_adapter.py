@@ -427,7 +427,14 @@ def test_agy_error_event_and_success_clears_error_subtype() -> None:
     assert err_parser.error_details == ["UNAVAILABLE | Service unavailable (503)"]
 
     ok_parser = AgyOutputParser(REPO)
-    feed(ok_parser, {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}})
+    feed(
+        ok_parser,
+        {
+            "event": "step_update",
+            "step_update": {"error": {"code": "UNAVAILABLE", "message": "503 Service Unavailable"}},
+        },
+        {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
+    )
     assert ok_parser.is_error is False
     assert ok_parser.error_subtype is None
     assert ok_parser.error_details == []

@@ -227,3 +227,17 @@ def test_nested_json_error_payloads_classify_in_both_parsers() -> None:
     agy_trigger = classify_failure(parser=agy, error_message="Agent exited with code 1")
     assert agy_trigger is not None
     assert agy_trigger.reason_code == "provider_or_model_unavailable"
+
+
+def test_transient_error_cleared_on_success_is_not_classified() -> None:
+    agy = AgyOutputParser()
+    agy.feed(
+        json.dumps(
+            {
+                "event": "step_update",
+                "step_update": {"error": {"code": "UNAVAILABLE", "message": "503 Service Unavailable"}},
+            }
+        )
+    )
+    agy.feed(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "done"}}))
+    assert classify_failure(parser=agy, error_message="Agent exited with code 1") is None

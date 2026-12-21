@@ -439,7 +439,7 @@ def test_error_metadata_capture_and_secret_redaction() -> None:
     parser.feed_stderr(f"stderr token {secret_value} and {api_key}\n", secrets=[secret_value])
 
     assert parser.is_error is True
-    assert parser.error_subtype == "error_during_execution"
+    assert parser.error_subtype == "rate_limit"
     assert parser.error_text is not None
     assert api_key not in parser.error_text
     assert "***" in parser.error_text
@@ -466,10 +466,20 @@ def test_error_event_and_success_clears_error_subtype() -> None:
     assert err_parser.error_details == ["overloaded_error | Overloaded"]
 
     ok_parser = AgentOutputParser(REPO)
-    feed(ok_parser, {"type": "result", "subtype": "success", "is_error": False, "result": "all good"})
+    feed(
+        ok_parser,
+        {"type": "assistant", "error": "rate_limit", "message": {"id": "m1", "content": []}},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "all good"},
+    )
     assert ok_parser.is_error is False
     assert ok_parser.error_subtype is None
     assert ok_parser.error_details == []
+
+    str_err_parser = AgentOutputParser(REPO)
+    feed(str_err_parser, {"type": "error", "error": "overloaded_error"})
+    assert str_err_parser.is_error is True
+    assert str_err_parser.error_subtype == "overloaded_error"
+    assert str_err_parser.error_details == ["overloaded_error"]
 
 
 def test_stderr_buffer_is_bounded_and_keeps_latest_lines() -> None:
