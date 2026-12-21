@@ -26,6 +26,7 @@ from app.models import (
     ModelHarness,
     PipelineScope,
     Project,
+    ProjectRepository,
     TaskCard,
     UsageRecord,
     UsageRecordModel,
@@ -52,6 +53,7 @@ from app.schemas.usage import (
     UsageBucket,
     UsageModelRow,
     UsageRange,
+    UsageRepositoryRow,
     UsageSeries,
     UsageSummaryRead,
     UsageTotals,
@@ -505,6 +507,33 @@ def parse_query(
     return tz, key, epic
 
 
+NO_REPOSITORY: Final = "none"
+RepositoryFilter = uuid.UUID | Literal["none"] | None
+
+
+def parse_repository(repository_id: str | None) -> RepositoryFilter:
+    """The `repository_id` filter (D18): a link id, `none` for the project level (planning), or None for all."""
+    if repository_id is None:
+        return None
+    if repository_id == NO_REPOSITORY:
+        return NO_REPOSITORY
+    try:
+        return uuid.UUID(repository_id)
+    except ValueError:
+        raise ValidationFailed(
+            "Invalid usage query",
+            errors=[{"loc": ["query", "repository_id"], "msg": "Must be a repository id or `none`"}],
+        ) from None
+
+
+def _repository_condition(repository: RepositoryFilter) -> ColumnElement[bool] | None:
+    if repository == NO_REPOSITORY:
+        return UsageRecord.repository_id.is_(None)
+    if repository is not None:
+        return UsageRecord.repository_id == repository
+    return None
+
+
 @dataclass(frozen=True)
 class AgentKey:
     """An agent of the dashboard: its id, a platform backend service, or project + name once deleted (research R6, R11)."""
@@ -642,6 +671,7 @@ def _token_totals(tokens: list[int]) -> TokenTotals:
 def _filters(
     start: datetime, end: datetime, project_id: uuid.UUID | None, agent: AgentKey | None,
     source: UsageSource | None, statuses: Sequence[str] | None, epic: uuid.UUID | Literal["none"] | None = None,
+    repository: RepositoryFilter = None,
 ) -> list[ColumnElement[bool]]:
     conditions = [UsageRecord.occurred_at >= start, UsageRecord.occurred_at < end]
     if project_id is not None:
@@ -656,7 +686,51 @@ def _filters(
         conditions.append(UsageRecord.epic_id.is_(None))
     elif epic is not None:
         conditions.append(UsageRecord.epic_id == epic)
+    if (repository_condition := _repository_condition(repository)) is not None:
+        conditions.append(repository_condition)
     return conditions
+
+
+async def _repository_rows(
+    session: AsyncSession, by_repository: dict[uuid.UUID | None, "_Acc"], projects_of: dict[uuid.UUID, uuid.UUID]
+) -> list[UsageRepositoryRow]:
+    """The usage per repository link, in each project's link order, and the project level (planning) last (D18).
+
+    The label is the link's current one; `projects_of` maps each link to its project."""
+    links = {
+        link.id: link
+        for link in await session.scalars(
+            select(ProjectRepository).where(ProjectRepository.id.in_([key for key in by_repository if key is not None]))
+        )
+    }
+    project_names = dict(
+        (await session.execute(select(Project.id, Project.name).where(Project.id.in_(set(projects_of.values()))))).all()
+    )
+    rows: list[tuple[tuple[Any, ...], UsageRepositoryRow]] = []
+    for repository_id, acc in by_repository.items():
+        link = links.get(repository_id) if repository_id is not None else None
+        project_id = link.project_id if link is not None else None
+        project_name = project_names.get(project_id) if project_id is not None else None
+        order = (
+            (1, "", 0, "") if link is None
+            else (0, (project_name or "").lower(), link.position, str(link.id))
+        )
+        rows.append((
+            order,
+            UsageRepositoryRow(
+                repository_id=repository_id if link is not None else None,
+                label=link.label if link is not None else None,
+                project_id=project_id,
+                project_name=project_name,
+                unlinked=link is not None and link.unlinked_at is not None,
+                cost_usd=_money(acc.cost),
+                tokens=acc.token_totals(),
+                runs=acc.runs,
+                no_data_runs=acc.no_data,
+            ),
+        ))
+    rows.sort(key=lambda item: item[0])
+    return [row for _, row in rows]
 
 
 async def _names(session: AsyncSession, project_ids: set[uuid.UUID], agent_ids: set[uuid.UUID]) -> tuple[
@@ -696,16 +770,18 @@ async def summarize(
     source: UsageSource | None = None,
     statuses: Sequence[str] | None = None,
     epic_id: str | None = None,
+    repository_id: str | None = None,
 ) -> UsageSummaryRead:
     """Aggregates the usage records of the range in Python, by local day of `tz_name` (research R5)."""
     tz, agent_key, epic = parse_query(date_from, date_to, tz_name, agent, epic_id)
+    repository = parse_repository(repository_id)
     start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
     end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
-    conditions = _filters(start, end, project_id, agent_key, source, statuses, epic)
+    conditions = _filters(start, end, project_id, agent_key, source, statuses, epic, repository)
     rows = (
         await session.execute(
             select(
-                UsageRecord.project_id, UsageRecord.agent_id, UsageRecord.agent_name, UsageRecord.agent_version,
+                UsageRecord.project_id, UsageRecord.repository_id, UsageRecord.agent_id, UsageRecord.agent_name, UsageRecord.agent_version,
                 UsageRecord.source, UsageRecord.occurred_at, UsageRecord.state, UsageRecord.cost_usd,
                 UsageRecord.duration_ms, UsageRecord.num_turns, *(getattr(UsageRecord, name) for name in TOKEN_FIELDS),
             ).where(*conditions)
@@ -728,12 +804,17 @@ async def summarize(
     by_agent: dict[str, _Acc] = defaultdict(_Acc)
     by_version: dict[str, dict[int | None, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
     by_bucket: dict[date, dict[str, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
+    by_repository: dict[uuid.UUID | None, _Acc] = defaultdict(_Acc)
+    repository_projects: dict[uuid.UUID, uuid.UUID] = {}
     identity: dict[str, tuple[uuid.UUID | None, uuid.UUID, str, bool]] = {}
     for row in rows:
         key = AgentKey.of(row.agent_id, row.project_id, row.agent_name, row.source)
         is_deleted = row.agent_id is None and row.source != UsageSource.BACKEND
         identity.setdefault(key, (row.agent_id, row.project_id, row.agent_name, is_deleted))
         totals.add(row)
+        by_repository[row.repository_id].add(row)
+        if row.repository_id is not None:
+            repository_projects[row.repository_id] = row.project_id
         by_agent[key].add(row)
         by_version[key][row.agent_version].add(row)
         local_day = _utc(row.occurred_at).astimezone(tz).date()
@@ -826,30 +907,60 @@ async def summarize(
         series=UsageSeries(series_keys=series_keys, buckets=buckets),
         agents=agents,
         models=model_list,
+        by_repository=await _repository_rows(session, by_repository, repository_projects),
     )
 
 
-async def epic_usage(session: AsyncSession, epic_id: uuid.UUID) -> EpicUsageRead:
-    """Total consumption of an epic over its whole history, in one aggregate query.
+async def epic_usage(session: AsyncSession, epic_id: uuid.UUID, repository_id: str | None = None) -> EpicUsageRead:
+    """Total consumption of an epic over its whole history, and its share per repository (D18).
 
-    `no_data_runs` counts the records without a cost (no data or partial): their tokens are summed, their US$ is not."""
+    `repository_id` narrows it to one link or to the project level (`none`). `no_data_runs` counts the records
+    without a cost (no data or partial): their tokens are summed, their US$ is not."""
+    repository = parse_repository(repository_id)
+    conditions = [UsageRecord.epic_id == epic_id]
+    if (repository_condition := _repository_condition(repository)) is not None:
+        conditions.append(repository_condition)
     sums = [func.coalesce(func.sum(getattr(UsageRecord, name)), 0) for name in TOKEN_FIELDS]
-    row = (
+    grouped = (
         await session.execute(
             select(
+                UsageRecord.repository_id,
+                UsageRecord.project_id,
                 func.count(UsageRecord.id),
                 func.count(UsageRecord.id).filter(UsageRecord.cost_usd.is_(None)),
                 func.sum(UsageRecord.cost_usd),
                 *sums,
-            ).where(UsageRecord.epic_id == epic_id)
+            )
+            .where(*conditions)
+            .group_by(UsageRecord.repository_id, UsageRecord.project_id)
         )
-    ).one()
-    runs, no_data, cost, *tokens = row
+    ).all()
+    total_runs = total_no_data = 0
+    total_cost = Decimal(0)
+    total_tokens = [0, 0, 0, 0]
+    by_repository: dict[uuid.UUID | None, _Acc] = defaultdict(_Acc)
+    repository_projects: dict[uuid.UUID, uuid.UUID] = {}
+    for repo_id, project_id, runs, no_data, cost, *tokens in grouped:
+        amount = None if cost is None else Decimal(str(cost))
+        total_runs += runs
+        total_no_data += no_data
+        total_cost += amount or Decimal(0)
+        acc = by_repository[repo_id]
+        acc.runs += runs
+        acc.no_data += no_data
+        if amount is not None:
+            acc.cost = (acc.cost or Decimal(0)) + amount
+        for i, value in enumerate(tokens):
+            total_tokens[i] += int(value)
+            acc.tokens[i] += int(value)
+        if repo_id is not None:
+            repository_projects[repo_id] = project_id
     return EpicUsageRead(
-        cost_usd=_money(None if cost is None else Decimal(str(cost))) or 0.0,
-        tokens=_token_totals([int(t) for t in tokens]),
-        runs=runs,
-        no_data_runs=no_data,
+        cost_usd=_money(total_cost) or 0.0,
+        tokens=_token_totals(total_tokens),
+        runs=total_runs,
+        no_data_runs=total_no_data,
+        by_repository=await _repository_rows(session, by_repository, repository_projects),
     )
 
 
@@ -919,6 +1030,7 @@ async def list_calls(
     stage_key: str | None = None,
     statuses: Sequence[str] | None = None,
     states: Sequence[UsageState] | None = None,
+    repository_id: str | None = None,
     sort: CallSort = "cost",
     order: SortOrder = "desc",
     limit: int = 50,
@@ -928,9 +1040,10 @@ async def list_calls(
 
     `steps_since` looks at the whole project: filters and paging do not move it."""
     tz, agent_key, _ = parse_query(date_from, date_to, tz_name, agent)
+    repository = parse_repository(repository_id)
     start = datetime.combine(date_from, time.min, tz).astimezone(UTC)
     end = datetime.combine(date_to + timedelta(days=1), time.min, tz).astimezone(UTC)
-    conditions = _filters(start, end, project_id, agent_key, None, statuses)
+    conditions = _filters(start, end, project_id, agent_key, None, statuses, repository=repository)
     if stage_kind is not None:
         conditions.append(UsageRecord.stage_kind == stage_kind)
     if stage_key is not None:

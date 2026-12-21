@@ -87,9 +87,12 @@ async def epic_progress(project_id: uuid.UUID, epic_id: uuid.UUID, session: Sess
 
 
 @router.get("/projects/{project_id}/epics/{epic_id}/usage", response_model=EpicUsageRead)
-async def epic_usage(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> EpicUsageRead:
-    """Tokens and US$ spent on the epic, over its whole history (Discover, card generation and cards)."""
-    return await usage_service.epic_usage(session, (await _get(session, project_id, epic_id)).id)
+async def epic_usage(
+    project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, repository_id: str | None = None
+) -> EpicUsageRead:
+    """Tokens and US$ spent on the epic, over its whole history (Discover, card generation and cards), with its
+    share per repository; `repository_id` (an id or `none`) narrows it (D18)."""
+    return await usage_service.epic_usage(session, (await _get(session, project_id, epic_id)).id, repository_id)
 
 
 @router.post(
