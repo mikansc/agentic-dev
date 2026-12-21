@@ -114,7 +114,7 @@ def test_a_definitive_clone_failure_fails_the_preparation(client: TestClient) ->
     failed = epic_body(client, epic)
     assert failed["status"] == "prepare_failed"
     assert failed["prepare_error"] == (
-        "Não foi possível clonar o repositório: Autenticação ou permissão."
+        "Não foi possível clonar acme/demo: Autenticação ou permissão."
     )
     assert failed["job_state"] is None
 

@@ -211,17 +211,28 @@ def stored_projects(runner: Runner) -> set[uuid.UUID]:
     return found
 
 
-async def touch_last_used(session: AsyncSession, runner_id: uuid.UUID, project_id: uuid.UUID) -> None:
-    """Records that a job of the project finished on the machine (D7): the project's activity in
-    /runners/me. The row is created when the machine has no measurement of that clone yet; the upsert
-    keeps concurrent finishes of the same machine from racing on the composite primary key, and the
-    caller's transaction commits it with the outcome of the job."""
+def stored_repositories(runner: Runner) -> set[uuid.UUID]:
+    """Repository links the machine served when it last reported its clones (kept in `system_info`)."""
+    raw = runner.system_info.get("repositories")
+    if raw is None:
+        return stored_projects(runner)
+    found: set[uuid.UUID] = set()
+    for value in raw:
+        try:
+            found.add(uuid.UUID(str(value)))
+        except ValueError:
+            continue
+    return found
+
+
+async def touch_last_used(session: AsyncSession, runner_id: uuid.UUID, repository_id: uuid.UUID) -> None:
+    """Records that a job of the repository finished on the machine (D7): the activity in /runners/me."""
     now = utcnow()
     insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
     await session.execute(
         insert(RunnerRepoStat)
-        .values(runner_id=runner_id, project_id=project_id, last_used_at=now)
-        .on_conflict_do_update(index_elements=["runner_id", "project_id"], set_={"last_used_at": now})
+        .values(runner_id=runner_id, repository_id=repository_id, last_used_at=now)
+        .on_conflict_do_update(index_elements=["runner_id", "repository_id"], set_={"last_used_at": now})
     )
 
 
@@ -261,31 +272,49 @@ async def read_runners(
     runners = list(
         (await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))).all()
     )
-    served = {r.id: live[r.id].projects if r.id in live else stored_projects(r) for r in runners}
-    stats: dict[tuple[uuid.UUID, uuid.UUID], RunnerRepoStat] = {}
+    served = {r.id: live[r.id].repositories if r.id in live else stored_repositories(r) for r in runners}
+    stats_by_repo: dict[tuple[uuid.UUID, uuid.UUID], RunnerRepoStat] = {}
     if runners:
         stat_rows = await session.scalars(
             select(RunnerRepoStat).where(RunnerRepoStat.runner_id.in_([r.id for r in runners]))
         )
-        stats = {(row.runner_id, row.project_id): row for row in stat_rows}
-    removed = {
-        (runner_id, project_id)
-        for (runner_id, project_id), stat in stats.items()
-        if stat.removed_externally_at is not None
+        stats_by_repo = {(row.runner_id, row.repository_id): row for row in stat_rows}
+    wanted_repos = (set().union(*served.values()) if served else set()) | {
+        repo_id for _, repo_id in stats_by_repo
     }
-    wanted = (set().union(*served.values()) if served else set()) | {project_id for _, project_id in removed}
+    repos_by_id: dict[uuid.UUID, ProjectRepository] = {}
     projects_by_id: dict[uuid.UUID, Project] = {}
-    repositories_by_project: dict[uuid.UUID, ProjectRepository] = {}
-    if wanted:
-        project_rows = await session.scalars(select(Project).where(Project.id.in_(wanted)))
-        projects_by_id = {project.id: project for project in project_rows}
+    if wanted_repos:
         link_rows = await session.scalars(
-            select(ProjectRepository)
-            .where(ProjectRepository.project_id.in_(wanted), ProjectRepository.unlinked_at.is_(None))
-            .order_by(ProjectRepository.position, ProjectRepository.created_at, ProjectRepository.id)
+            select(ProjectRepository).where(ProjectRepository.id.in_(wanted_repos))
         )
-        for link in link_rows:
-            repositories_by_project.setdefault(link.project_id, link)
+        repos_by_id = {link.id: link for link in link_rows}
+        wanted_projects = {link.project_id for link in repos_by_id.values()}
+        if wanted_projects:
+            project_rows = await session.scalars(select(Project).where(Project.id.in_(wanted_projects)))
+            projects_by_id = {project.id: project for project in project_rows}
+    stats: dict[tuple[uuid.UUID, uuid.UUID], RunnerRepoStat] = {}
+    repositories_by_project: dict[uuid.UUID, ProjectRepository] = {}
+    for (rid, repo_id), row in stats_by_repo.items():
+        link = repos_by_id.get(repo_id)
+        if link is None:
+            continue
+        stats.setdefault((rid, link.project_id), row)
+        repositories_by_project.setdefault(link.project_id, link)
+    for rid, repo_ids in served.items():
+        for repo_id in repo_ids:
+            link = repos_by_id.get(repo_id)
+            if link is not None:
+                repositories_by_project.setdefault(link.project_id, link)
+    removed = {
+        (runner_id, repos_by_id[repo_id].project_id)
+        for (runner_id, repo_id), stat in stats_by_repo.items()
+        if stat.removed_externally_at is not None and repo_id in repos_by_id
+    }
+    served_projects_map = {
+        rid: {repos_by_id[repo_id].project_id for repo_id in repo_ids if repo_id in repos_by_id}
+        for rid, repo_ids in served.items()
+    }
     timeout = get_settings().heartbeat_timeout_seconds
     now = time.monotonic()
     result = []
@@ -296,7 +325,7 @@ async def read_runners(
         protocol_version = conn.protocol_version if conn is not None else None
         # A clone removed outside the platform is no longer cloned: it is listed apart (D6, D7).
         removed_ids = {pid for rid, pid in removed if rid == runner.id}
-        cloned_ids = {pid for pid in served[runner.id] if pid in projects_by_id} - removed_ids
+        cloned_ids = {pid for pid in served_projects_map[runner.id] if pid in projects_by_id} - removed_ids
         projects = sorted(
             (
                 RunnerProject(

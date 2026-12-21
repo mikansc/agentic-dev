@@ -1021,12 +1021,16 @@ class Orchestrator:
         *,
         required_harnesses: Iterable[str] = (),
     ) -> None:
-        """The requester has a machine online but none with the project's clone (D1): the card waits in
-        `waiting_clone`, with no timeout (RF-03, RF-04), on the owner's single request of the project, opened
-        here awaiting the confirmation when there is none (D4, RF-21). The requester's tabs show the modal (D9)."""
+        """The requester has a machine online but none with the repository's clone (D1, D5)."""
         await self._enqueue_card(session, card, CardStatus.WAITING_CLONE, start_index)
+        repo = await repository_service.first_active(session, card.project_id)
         request, created = await clone_service.open_for_dispatch(
-            session, owner_id, card.project_id, self.connections, required_harnesses=required_harnesses
+            session,
+            owner_id,
+            card.project_id,
+            self.connections,
+            required_harnesses=required_harnesses,
+            repository_ids=[repo.id],
         )
         if request is None:
             return
@@ -2467,8 +2471,9 @@ class Orchestrator:
             if card.status != CardStatus.RUNNING or (msg.job_id is not None and msg.job_id != card.current_job_id):
                 logger.info("Ignoring stale JOB_FINISHED for card %s", card.id)
                 return
-            # The machine ran a job of this project: /runners/me shows it as the project's last activity (D7).
-            await runner_service.touch_last_used(session, conn.runner_id, card.project_id)
+            # The machine ran a job of this repository: /runners/me shows it as the last activity (D7).
+            repo = await repository_service.first_active(session, card.project_id)
+            await runner_service.touch_last_used(session, conn.runner_id, repo.id)
             card.current_job_id = None
             card.current_runner_id = None
             card.current_runner_protocol_version = None
@@ -2728,9 +2733,15 @@ class Orchestrator:
                 return
             target: uuid.UUID | list[uuid.UUID] = repo_ids if is_multi_repo_gen else epic.project_id
             if self.connections.needs_clone(owner_id, target, harnesses=harnesses, min_protocol=min_protocol):
-                # The approver has a machine online but none with the project's clone (D1): the job waits
-                # for the clone instead of running on a machine that cannot run it (D2, RF-02, RF-03).
-                await self._wait_epic_for_clone(session, epic, owner_id, required_harnesses=harnesses)
+                # The approver has a machine online but none with the required clone(s) (D1, D5).
+                await self._wait_epic_for_clone(
+                    session,
+                    epic,
+                    owner_id,
+                    required_harnesses=harnesses,
+                    repository_ids=repo_ids if is_multi_repo_gen else [repo_ids[0]] if repo_ids else None,
+                    min_protocol=min_protocol,
+                )
                 return
             if not self.connections.has_runner_for(
                 owner_id, target, any_machine=True, harnesses=harnesses, min_protocol=min_protocol
@@ -2794,16 +2805,21 @@ class Orchestrator:
         owner_id: uuid.UUID,
         *,
         required_harnesses: Iterable[str] = (),
+        repository_ids: Iterable[uuid.UUID] | None = None,
+        min_protocol: int | None = None,
     ) -> None:
-        """The approver's machine online has no clone of the project (D1): the epic's job waits in
-        `waiting_clone`, with no timeout (RF-03, RF-04), on the owner's single request of the project,
-        opened here awaiting the confirmation when there is none (D4, RF-21). The owner's tabs show the
-        modal (D9)."""
+        """The approver's machine online has no clone of the required repository(ies) (D1, D5)."""
         epic.waiting_clone_at = utcnow()
         await session.commit()
         await self.broadcast_epic(epic)
         request, created = await clone_service.open_for_dispatch(
-            session, owner_id, epic.project_id, self.connections, required_harnesses=required_harnesses
+            session,
+            owner_id,
+            epic.project_id,
+            self.connections,
+            required_harnesses=required_harnesses,
+            repository_ids=repository_ids,
+            min_protocol=min_protocol,
         )
         if request is None:
             return
@@ -2849,8 +2865,9 @@ class Orchestrator:
             elif not conn.serves(epic.project_id):
                 logger.info("Ignoring stale EPIC_FINISHED for epic %s", msg.epic_id)
             else:
-                # The machine ran a job of this project: /runners/me shows it as the last activity (D7).
-                await runner_service.touch_last_used(session, conn.runner_id, epic.project_id)
+                # The machine ran a job of this repository: /runners/me shows it as the last activity (D7).
+                repo = await repository_service.first_active(session, epic.project_id)
+                await runner_service.touch_last_used(session, conn.runner_id, repo.id)
                 cards = await epic_execution.on_epic_finished(session, epic, msg)
                 await session.commit()
                 await self.broadcast_epic(epic)
@@ -2936,7 +2953,15 @@ class Orchestrator:
         if owner_id is not None and self.connections.needs_clone(
             owner_id, target, harnesses=harnesses, min_protocol=min_protocol
         ):
-            await self._wait_discover_for_clone(session, idea, turn, owner_id, required_harnesses=harnesses)
+            await self._wait_discover_for_clone(
+                session,
+                idea,
+                turn,
+                owner_id,
+                required_harnesses=harnesses,
+                repository_ids=repo_ids,
+                min_protocol=min_protocol,
+            )
             return False
         runner = self.connections.pick_runner(
             turn.requested_by_id,
@@ -3012,16 +3037,21 @@ class Orchestrator:
         owner_id: uuid.UUID,
         *,
         required_harnesses: Iterable[str] = (),
+        repository_ids: Iterable[uuid.UUID] | None = None,
+        min_protocol: int | None = None,
     ) -> None:
-        """The requester's machines online have no clone of the project (D1): the turn stays persisted in
-        `waiting_clone`, with no timeout (RF-03, RF-04), still the idea's active turn, and goes on once the
-        clone is in place (D2, D7). The owner's single request of the project is opened awaiting the
-        confirmation when there is none (D4, RF-21), and their tabs show the modal (D9)."""
+        """The requester's machines online lack one or more clones of the project (D1, D5)."""
         turn.status = DiscoverTurnStatus.WAITING_CLONE
         await session.commit()
         await self._broadcast_idea_state(session, idea)
         request, created = await clone_service.open_for_dispatch(
-            session, owner_id, idea.project_id, self.connections, required_harnesses=required_harnesses
+            session,
+            owner_id,
+            idea.project_id,
+            self.connections,
+            required_harnesses=required_harnesses,
+            repository_ids=repository_ids,
+            min_protocol=min_protocol,
         )
         if request is None:
             return
@@ -3122,8 +3152,9 @@ class Orchestrator:
                 return
             if not conn.serves(idea.project_id):
                 return
-            # The machine ran a turn of this project: /runners/me shows it as the last activity (D7).
-            await runner_service.touch_last_used(session, conn.runner_id, idea.project_id)
+            # The machine ran a turn of this repository: /runners/me shows it as the last activity (D7).
+            repo = await repository_service.first_active(session, idea.project_id)
+            await runner_service.touch_last_used(session, conn.runner_id, repo.id)
             status = {
                 "success": DiscoverTurnStatus.SUCCEEDED,
                 "failed": DiscoverTurnStatus.FAILED,
