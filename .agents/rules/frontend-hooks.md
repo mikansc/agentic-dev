@@ -1,9 +1,9 @@
 ---
 trigger: always_on
-description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset) e para chaves de cache derivadas de entidades (matriz de invalidação do WebSocket).
+description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset), para chaves de cache derivadas de entidades (matriz de invalidação do WebSocket) e para erro de próxima página em useInfiniteQuery.
 ---
 
-# Hooks e efeitos de reset (`frontend/`)
+# Hooks, efeitos de reset e queries paginadas (`frontend/`)
 
 Aplicam-se a todo código em `frontend/src/`. O gate `hooks/no-identity-dep-reset` (erro em `npm run lint`) bloqueia efeitos que resetam estado local usando objeto/array/referência instável nas dependências.
 
@@ -51,3 +51,33 @@ Toda factory de `queryKeys` (`frontend/src/hooks/useWebSocket.ts`) cujo dado vem
 - Ao criar uma factory ou um evento novo, atualize a matriz no mesmo commit. O teste de contrato `frontend/src/hooks/useWebSocket.contract.test.ts` popula o cache com cada chave, aplica cada evento via `applyServerEvent` e falha quando: uma factory não tem entrada; uma chave sem evento não tem `reason`; um par declarado não produz o efeito; ou um evento não declarado altera a chave.
 - Efeitos condicionais (ex.: `CARD_UPDATED` só invalida `archivedCards` quando o card foi arquivado) usam no contrato o evento de exemplo que exercita o branch e **DEVEM** ter teste de comportamento próprio em `frontend/src/hooks/useWebSocket.test.ts`, com verificação negativa conforme [frontend-tests.md](./frontend-tests.md).
 - A matriz não descobre sozinha um evento esquecido na declaração: na revisão, confira as entidades-fonte da chave contra os eventos de todas elas.
+
+## Erro de próxima página em `useInfiniteQuery`
+
+No TanStack Query v5, uma falha de `fetchNextPage()` ou de refetch em background também muda `status` para `"error"` **mantendo** `data`; `isError`/`error` não distinguem falha da primeira página de falha incremental. Telas e componentes com `useInfiniteQuery` **DEVEM**:
+
+- Só substituir o conteúdo por erro de tela cheia quando não houver dados carregados: `isError && data === undefined`.
+- Com dados presentes, manter a lista, o total e os botões e exibir o erro de paginação/refetch em `Notice` inline junto à lista.
+- Repetir apenas o que falhou: `isFetchNextPageError ? fetchNextPage() : refetch()`, com o botão desabilitado durante `isFetching`.
+
+```tsx
+const hasData = query.data !== undefined;
+const retry = (
+  <Button
+    type="button"
+    $size="sm"
+    onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
+    disabled={query.isFetching}
+  >
+    Tentar novamente
+  </Button>
+);
+
+if (query.isError && !hasData) return <Notice $tone="danger" role="alert" action={retry}>{message}</Notice>;
+// ...lista já carregada...
+{query.isError && hasData && <Notice $tone="danger" role="alert" action={retry}>{message}</Notice>}
+```
+
+Referência: `frontend/src/components/discover/NotesSourceScreen.tsx` e `frontend/src/components/discover/IssuesSourceScreen.tsx`.
+
+Todo teste de erro de paginação **DEVE** cobrir a falha da página N>1, a preservação dos itens já carregados e o `offset` chamado no retry (ex.: `expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1 }))`), com verificação negativa conforme [frontend-tests.md](./frontend-tests.md).
