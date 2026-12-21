@@ -24,6 +24,7 @@ from app.models import (
     DiscoverRestart,
     DiscoverTurn,
     Epic,
+    EpicRepository,
     EpicArchiveEvent,
     EpicDeletion,
     GitHubAuthorization,
@@ -604,7 +605,8 @@ def test_seed_creates_epics_with_decisions_and_discover(fresh_database: str) -> 
     epic = scalar(select(Epic).where(Epic.title == "Kanban com handoffs"))
     assert epic.status.value == "executing"
     assert epic.target_board_id is not None
-    assert epic.feature_pr_state.value == "open"
+    prs = scalar(select(EpicRepository.feature_pr_state).where(EpicRepository.epic_id == epic.id))
+    assert prs is not None and prs.value == "open"
     assert count(TechDecision) == 4
     assert count(TechDecisionVersion) == 5
 

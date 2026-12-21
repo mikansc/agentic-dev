@@ -49,6 +49,16 @@ class DeleteRequest(BaseModel):
     confirm_title: str
 
 
+class FeaturePrRead(BaseModel):
+    """The epic's feature PR in one affected repository (epic 1e9a218d, D11, D13)."""
+
+    repository_id: uuid.UUID
+    label: str
+    repo_url: str
+    url: str | None = None
+    state: FeaturePrState | None = None
+
+
 class EpicSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -58,8 +68,8 @@ class EpicSummary(BaseModel):
     objective: str
     status: EpicStatus
     approved_at: datetime | None = None
-    feature_pr_url: str | None = None
-    feature_pr_state: FeaturePrState | None = None
+    # One per affected repository that has a feature PR; filled by the routes (D11).
+    feature_prs: list[FeaturePrRead] = Field(default_factory=list)
     # Cards of the epic, all and archived (done); filled by the routes.
     cards_total: int = 0
     cards_done: int = 0

@@ -34,6 +34,7 @@ from app.models import (
     KanbanBoard,
     PipelineScope,
     PipelineStep,
+    PrepareStatus,
     Project,
     TaskCard,
     TechDecision,
@@ -44,7 +45,7 @@ from app.models.mixins import utcnow
 from app.schemas.ws_messages import EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
 from app.services import default_agents
 from app.services import boards as board_service
-from app.services import discover_envelope
+from app.services import discover_envelope, epic_repositories
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.discover_envelope import parse_cards_envelope
@@ -341,8 +342,15 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
         return []
     if action == PREPARE:
         epic.feature_branch = feature_branch_name(epic)
-        epic.feature_pr_url = msg.pr_url
-        epic.feature_pr_state = FeaturePrState.OPEN
+        link = await repository_service.first_active(session, epic.project_id)
+        row = await epic_repositories.row_of(session, epic.id, link.id)
+        if row is None:
+            row = epic_repositories.new_row(epic.id, link)
+            session.add(row)
+        row.prepare_status = PrepareStatus.DONE
+        row.prepared_revision = epic.approved_revision
+        row.feature_pr_url = msg.pr_url
+        row.feature_pr_state = FeaturePrState.OPEN
         # The cards come next, in a job of their own.
         epic.job_action, epic.job_scope, epic.job_queued_at = GENERATE_CARDS, "all", utcnow()
         return []

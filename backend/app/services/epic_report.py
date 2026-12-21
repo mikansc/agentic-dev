@@ -31,6 +31,7 @@ from app.schemas.epic_report import (
     RunResult,
     RunSummaryItem,
 )
+from app.services import epic_repositories
 from app.services.errors import NotFoundError
 
 # Runs that produced a result; pending and skipped ones only count in the summary.
@@ -191,7 +192,11 @@ async def build_report(session: AsyncSession, epic_id: uuid.UUID) -> EpicReport:
     current = {d.id: next(v for v in d.versions if v.version == d.current_version) for d in decisions}
     return EpicReport(
         epic=EpicSummary.model_validate(epic, from_attributes=True).model_copy(
-            update={"cards_total": len(cards), "cards_done": sum(1 for c in cards if c.is_archived)}
+            update={
+                "cards_total": len(cards),
+                "cards_done": sum(1 for c in cards if c.is_archived),
+                "feature_prs": (await epic_repositories.feature_prs(session, [epic.id])).get(epic.id, []),
+            }
         ),
         project=ProjectRef(id=epic.project.id, name=epic.project.name),
         prd=epic.prd,

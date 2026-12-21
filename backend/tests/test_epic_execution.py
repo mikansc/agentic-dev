@@ -96,7 +96,9 @@ def test_approval_prepares_the_branch_then_generates_the_cards(client: TestClien
         [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
         after_prepare = client.get(epic_url(epic)).json()
         assert after_prepare["feature_branch"] == prepare["feature_branch"]
-        assert (after_prepare["feature_pr_url"], after_prepare["feature_pr_state"]) == ("https://github.com/acme/demo/pull/7", "open")
+        assert [(pr["url"], pr["state"], pr["label"]) for pr in after_prepare["feature_prs"]] == [
+            ("https://github.com/acme/demo/pull/7", "open", "acme/demo")
+        ]
         assert after_prepare["status"] == "preparing" and after_prepare["job_action"] == "generate_cards"
 
         assert generate["action"] == "generate_cards" and generate["context"]["scope"] == "all"
@@ -396,7 +398,8 @@ def test_final_column_merges_into_the_feature_branch_without_finalizing_pr(clien
         assert [m for m in messages if m["type"] == "EPIC_DISPATCH"] == []
 
     current = client.get(epic_url(epic)).json()
-    assert (current["status"], current["feature_pr_state"], current["job_action"]) == ("executing", "open", None)
+    assert (current["status"], current["job_action"]) == ("executing", None)
+    assert [pr["state"] for pr in current["feature_prs"]] == ["open"]
 
 
 def test_merge_conflict_sends_the_card_back_to_its_last_agent_column(client: TestClient) -> None:

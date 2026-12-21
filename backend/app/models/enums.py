@@ -52,6 +52,22 @@ class FeaturePrState(StrEnum):
     MERGED = "merged"
 
 
+class PrepareStatus(StrEnum):
+    """Where an affected repository's preparation is (epic 1e9a218d, D11, D12)."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class PrepareAction(StrEnum):
+    """What an affected repository's preparation does: create the feature branch, or update its ADRs (D11)."""
+
+    PREPARE = "prepare"
+    UPDATE_ADRS = "update_adrs"
+
+
 class TechRoundKind(StrEnum):
     INITIAL = "initial"
     REVIEW = "review"

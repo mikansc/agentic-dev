@@ -28,7 +28,7 @@ from app.models.mixins import utcnow
 from app.schemas.epic import ColumnCount, EpicCreate, EpicProgress, EpicRead, EpicSummary, EpicUpdate
 from app.schemas.task_card import TaskCardRead
 from app.schemas.tech_decision import TechDecisionRead, TechRoundRead
-from app.services import epic_execution, epic_technical
+from app.services import epic_execution, epic_repositories, epic_technical
 from app.services.epic_archive import broadcast_epic, ensure_active, ensure_product_not_in_review
 from app.services.errors import (
     BoardNotFoundError,
@@ -189,12 +189,14 @@ async def card_counts(session: AsyncSession, epic_ids: Iterable[uuid.UUID]) -> d
 
 async def summaries(session: AsyncSession, epics: list[Epic]) -> list[EpicSummary]:
     counts = await card_counts(session, (e.id for e in epics))
+    prs = await epic_repositories.feature_prs(session, (e.id for e in epics))
     return [
         EpicSummary.model_validate(e).model_copy(
             update={
                 "cards_total": counts.get(e.id, (0, 0))[0],
                 "cards_done": counts.get(e.id, (0, 0))[1],
                 "product_in_review": e.product_review_at is not None,
+                "feature_prs": prs.get(e.id, []),
             }
         )
         for e in epics
@@ -252,6 +254,7 @@ _COMPUTED = {
     "cards",
     "job_state",
     "product_in_review",
+    "feature_prs",
 }
 
 
@@ -285,6 +288,7 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             **fields,
             "cards_total": total,
             "cards_done": done,
+            "feature_prs": (await epic_repositories.feature_prs(session, [epic.id])).get(epic.id, []),
             "prd_approved_by": await _login(session, epic.prd_approved_by_id),
             "product_in_review": epic.product_review_at is not None,
             "approved_by": await _login(session, epic.approved_by_id),
