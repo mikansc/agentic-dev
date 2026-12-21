@@ -314,7 +314,10 @@ def test_parser_error_status_raw_mode_and_caps() -> None:
     err = AgyOutputParser(REPO)
     feed(err, {"event": "result", "result": {"status": "FAILED", "response": "boom"}})
     assert err.is_error is True
-    assert err.error_text == "boom"
+    assert err.output == "boom"
+    # Free-form `response` prose is never error metadata (R11).
+    assert err.error_text is None
+    assert err.error_details == []
 
     raw = AgyOutputParser(REPO)
     shown = feed(raw, "\n", "plain line\n", '{"event": "result"}\n')
@@ -374,3 +377,135 @@ def test_is_session_not_found_detects_stderr_and_mismatched_conversation_id() ->
     assert adapter.is_session_not_found('warning: conversation "old-uuid" not found\n', None, "old-uuid") is True
     # Exit 0 silent new conversation_id without stderr warning -> detected via mismatch.
     assert adapter.is_session_not_found("", parser, "old-uuid") is True
+
+
+def test_agy_error_metadata_capture_and_secret_redaction() -> None:
+    api_key = "ghp_1234567890abcdefghij1234567890"
+    custom_secret = "agy-secret-value-xyz"
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "agent_response",
+                "error": {"code": "RESOURCE_EXHAUSTED", "message": f"Quota exceeded ({api_key})"},
+            },
+        },
+        {
+            "event": "result",
+            "result": {
+                "status": "ERROR",
+                "error_code": "RESOURCE_EXHAUSTED",
+                "error": {"message": f"429 quota exceeded for {api_key}"},
+            },
+        },
+    )
+    parser.feed_stderr(f"failed with {custom_secret} and {api_key}\n", secrets=[custom_secret])
+
+    assert parser.is_error is True
+    assert parser.error_subtype == "RESOURCE_EXHAUSTED"
+    assert parser.error_text is not None
+    assert api_key not in parser.error_text
+    assert "***" in parser.error_text
+    joined = "\n".join(parser.error_details)
+    assert "RESOURCE_EXHAUSTED" in joined
+    assert "quota exceeded" in joined
+    assert api_key not in joined
+    assert custom_secret not in parser.stderr_text
+    assert api_key not in parser.stderr_text
+
+
+def test_agy_error_event_and_success_clears_error_subtype() -> None:
+    err_parser = AgyOutputParser(REPO)
+    feed(
+        err_parser,
+        {
+            "event": "error",
+            "error": {"code": "UNAVAILABLE", "message": "Service unavailable (503)"},
+        },
+    )
+    assert err_parser.is_error is True
+    assert err_parser.error_subtype == "UNAVAILABLE"
+    assert err_parser.error_details == ["UNAVAILABLE | Service unavailable (503)"]
+
+    ok_parser = AgyOutputParser(REPO)
+    feed(
+        ok_parser,
+        {
+            "event": "step_update",
+            "step_update": {"error": {"code": "UNAVAILABLE", "message": "503 Service Unavailable"}},
+        },
+        {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
+    )
+    assert ok_parser.is_error is False
+    assert ok_parser.error_subtype is None
+    assert ok_parser.error_details == []
+
+
+def test_agy_nested_error_objects_are_flattened() -> None:
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {
+            "event": "error",
+            "error": {"status": "FAILED", "error": {"code": 503, "message": "Overloaded"}},
+        },
+        {
+            "event": "error",
+            "error": {"error": {"code": 429, "message": "Too many"}},
+        },
+    )
+    assert parser.error_details == [
+        "FAILED | code=503 | Overloaded",
+        "code=429 | Too many",
+    ]
+
+
+def test_agy_explicit_secrets_redacted_in_stream_json_error_metadata() -> None:
+    custom_secret = "my-custom-agy-auth-token-xyz"
+    parser = AgyOutputParser(REPO)
+    parser.set_secrets([custom_secret])
+    feed(
+        parser,
+        {
+            "event": "step_update",
+            "step_update": {"error": {"code": "UNAVAILABLE", "message": f"failed {custom_secret}"}},
+        },
+        {
+            "event": "result",
+            "result": {"status": "ERROR", "error": f"denied for {custom_secret}"},
+        },
+    )
+    assert parser.error_text is not None
+    assert custom_secret not in parser.error_text
+    assert "***" in parser.error_text
+    assert all(custom_secret not in item for item in parser.error_details)
+
+    feed_secret = "my-agy-feed-secret-999"
+    parser2 = AgyOutputParser(REPO)
+    parser2.feed(
+        json.dumps({"event": "error", "error": {"code": "UNAVAILABLE", "message": f"boom {feed_secret}"}}),
+        secrets=[feed_secret],
+    )
+    assert parser2.error_text is not None
+    assert feed_secret not in parser2.error_text
+    assert all(feed_secret not in item for item in parser2.error_details)
+
+
+def test_agy_numeric_error_code_sets_error_subtype() -> None:
+    err_parser = AgyOutputParser(REPO)
+    feed(err_parser, {"event": "error", "error": {"code": 429, "message": "Too many"}})
+    assert err_parser.error_subtype == "429"
+
+    res_parser = AgyOutputParser(REPO)
+    feed(res_parser, {"event": "result", "result": {"status": "ERROR", "error": {"code": 503, "message": "Down"}}})
+    assert res_parser.error_subtype == "503"
+
+    step_parser = AgyOutputParser(REPO)
+    feed(step_parser, {"event": "step_update", "step_update": {"error": {"code": 500, "message": "Boom"}}})
+    assert step_parser.error_subtype == "500"
+
+    bool_parser = AgyOutputParser(REPO)
+    feed(bool_parser, {"event": "error", "error": {"code": True, "message": "Ignored bool"}})
+    assert bool_parser.error_subtype is None

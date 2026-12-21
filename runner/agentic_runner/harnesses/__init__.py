@@ -7,6 +7,7 @@ from agentic_runner.harnesses.base import (
     OutputParser,
     binary_available,
     filter_agent_env,
+    redact_text,
     validate_effort,
     validate_model_identifier,
 )
@@ -32,6 +33,7 @@ __all__ = [
     "detect_available_harnesses",
     "filter_agent_env",
     "get_adapter",
+    "redact_text",
     "validate_effort",
     "validate_model_identifier",
 ]

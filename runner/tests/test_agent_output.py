@@ -4,11 +4,13 @@ from typing import Any
 
 import pytest
 
+from agentic_runner.tools import agent_output
 from agentic_runner.tools.agent_output import (
     MAX_STEP_TOOLS,
     MAX_STEPS,
     MAX_TOOL_TARGET_CHARS,
     AgentOutputParser,
+    StderrBuffer,
     format_denials,
     merge_usage,
 )
@@ -416,3 +418,294 @@ def test_merge_usage_with_steps_on_one_side_only_and_cap() -> None:
     capped = merge_usage(big.usage, big.usage)
     assert capped is not None and len(capped["steps"]) == MAX_STEPS and capped["truncated"] is True
     assert capped["steps"][-1]["position"] == MAX_STEPS
+
+
+def test_error_metadata_capture_and_secret_redaction() -> None:
+    secret_value = "my-custom-provider-token-12345"
+    api_key = "sk-proj-1234567890abcdef1234567890"
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        {"type": "assistant", "error": "rate_limit", "message": {"id": "m1", "content": []}},
+        {
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": True,
+            "result": f"API call failed with key {api_key}",
+            "errors": [
+                {"type": "rate_limit_error", "message": f"429 Too Many Requests for {api_key}"},
+                "quota exceeded",
+            ],
+        },
+    )
+    parser.feed_stderr(f"stderr token {secret_value} and {api_key}\n", secrets=[secret_value])
+
+    assert parser.is_error is True
+    assert parser.error_subtype == "rate_limit"
+    assert parser.error_text is not None
+    assert api_key not in parser.error_text
+    assert "***" in parser.error_text
+    joined_details = "\n".join(parser.error_details)
+    assert "rate_limit_error" in joined_details
+    assert "quota exceeded" in joined_details
+    assert api_key not in joined_details
+    assert secret_value not in parser.stderr_text
+    assert api_key not in parser.stderr_text
+    assert "***" in parser.stderr_text
+
+
+def test_error_event_and_success_clears_error_subtype() -> None:
+    err_parser = AgentOutputParser(REPO)
+    feed(
+        err_parser,
+        {
+            "type": "error",
+            "error": {"type": "overloaded_error", "message": "Overloaded"},
+        },
+    )
+    assert err_parser.is_error is True
+    assert err_parser.error_subtype == "overloaded_error"
+    assert err_parser.error_details == ["overloaded_error | Overloaded"]
+
+    ok_parser = AgentOutputParser(REPO)
+    feed(
+        ok_parser,
+        {"type": "assistant", "error": "rate_limit", "message": {"id": "m1", "content": []}},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "all good"},
+    )
+    assert ok_parser.is_error is False
+    assert ok_parser.error_subtype is None
+    assert ok_parser.error_details == []
+
+    str_err_parser = AgentOutputParser(REPO)
+    feed(str_err_parser, {"type": "error", "error": "overloaded_error"})
+    assert str_err_parser.is_error is True
+    assert str_err_parser.error_subtype == "overloaded_error"
+    assert str_err_parser.error_details == ["overloaded_error"]
+
+
+def test_stderr_buffer_is_bounded_and_keeps_latest_lines() -> None:
+    parser = AgentOutputParser(REPO)
+    parser.feed_stderr("A" * 10_000)
+    parser.feed_stderr("B" * 10_000)
+    assert len(parser.stderr_text) == 16_000
+    assert parser.stderr_text.endswith("B" * 10_000)
+    assert parser.stderr_text.startswith("A" * 6_000)
+
+
+def test_stderr_buffer_redacts_secret_split_across_chunks() -> None:
+    parser = AgentOutputParser(REPO)
+    api_key = "sk-ant-api03-1234567890abcdef1234567890"
+    custom = "my-custom-split-secret-xyz"
+    parser.feed_stderr("API failed with sk-ant-api03-")
+    parser.feed_stderr("1234567890abcdef1234567890\n")
+    parser.feed_stderr("and sk-ant-api03-1234567890abcdef", secrets=[custom])
+    parser.feed_stderr("1234567890 plus my-custom-split-")
+    parser.feed_stderr("secret-xyz\n")
+
+    assert api_key not in parser.stderr_text
+    assert "1234567890abcdef1234567890" not in parser.stderr_text
+    assert "1234567890\n" not in parser.stderr_text
+    assert custom not in parser.stderr_text
+    assert "secret-xyz" not in parser.stderr_text
+    assert parser.stderr_text.count("***") == 3
+
+
+@pytest.mark.parametrize(
+    ("first_chunk", "max_chars", "secrets", "forbidden"),
+    [
+        (
+            "sk-ant-api03-1234567890abcdef1234567890 done\n",
+            55,
+            (),
+            ("sk-ant-api03-", "1234567890abcdef1234567890", "03-1234567890"),
+        ),
+        (
+            "my-super-custom-secret-token-xyz done\n",
+            55,
+            ("my-super-custom-secret-token-xyz",),
+            ("my-super-custom-secret-token-xyz", "super-custom-secret-token-xyz"),
+        ),
+        (
+            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\n",
+            60,
+            (),
+            ("eyJhbGciOiJIUzI1NiJ9", "payload.sig"),
+        ),
+        (
+            "https://user:s3cr3t@host/v1?key=k123456\n",
+            55,
+            (),
+            ("user:s3cr3t", "s3cr3t", "k123456"),
+        ),
+    ],
+)
+def test_stderr_buffer_redacts_before_rolling_eviction(
+    first_chunk: str,
+    max_chars: int,
+    secrets: tuple[str, ...],
+    forbidden: tuple[str, ...],
+) -> None:
+    buf = StderrBuffer(max_chars=max_chars)
+    buf.feed(first_chunk, secrets=secrets)
+    buf.feed("X" * 20)
+
+    result = buf.text
+    assert len(result) <= max_chars
+    assert result.endswith("X" * 20)
+    assert "***" in result
+    for leaked in forbidden:
+        assert leaked not in result
+
+
+@pytest.mark.parametrize(
+    ("first_chunk", "long_chunk", "max_chars", "secrets", "forbidden"),
+    [
+        (
+            "prefix sk-ant-api03-",
+            "1234567890abcdef1234567890 " + "Z" * 13,
+            40,
+            (),
+            ("sk-ant-api03-", "1234567890abcdef1234567890"),
+        ),
+        (
+            "token my-custom-",
+            "long-split-secret-value " + "Z" * 16,
+            40,
+            ("my-custom-long-split-secret-value",),
+            ("my-custom-long-split-secret-value", "long-split-secret-value"),
+        ),
+    ],
+)
+def test_stderr_buffer_redacts_split_secret_before_long_chunk_truncation(
+    first_chunk: str,
+    long_chunk: str,
+    max_chars: int,
+    secrets: tuple[str, ...],
+    forbidden: tuple[str, ...],
+) -> None:
+    buf = StderrBuffer(max_chars=max_chars)
+    buf.feed(first_chunk, secrets=secrets)
+    buf.feed(long_chunk)
+
+    result = buf.text
+    assert len(result) <= max_chars
+    assert result.endswith("Z" * 13)
+    assert "***" in result
+    for leaked in forbidden:
+        assert leaked not in result
+
+
+def test_stderr_buffer_redacts_secret_registered_after_feed_before_eviction() -> None:
+    buf = StderrBuffer(max_chars=100)
+    secret = "registered-later-secret-token"
+    buf.feed(f"error with {secret}\n")
+    buf.set_secrets([secret])
+
+    assert secret not in buf.text
+    assert "***" in buf.text
+
+
+def test_stderr_buffer_redaction_cost_is_amortized_for_verbose_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    # R12: past `max_chars`, re-redacting the whole buffer on every line costs O(lines * max_chars).
+    redacted_chars = 0
+    original = agent_output.redact_text
+
+    def counting_redact(text: str, secrets: Any = ()) -> str:
+        nonlocal redacted_chars
+        redacted_chars += len(text)
+        return original(text, secrets)
+
+    monkeypatch.setattr(agent_output, "redact_text", counting_redact)
+    secret = "verbose-cli-secret-token-123"
+    buf = StderrBuffer()
+    lines = [f"line {i:06d} talking to provider with {secret} ok\n" for i in range(20_000)]
+    fed_chars = sum(len(line) for line in lines)
+    for line in lines:
+        buf.feed(line, secrets=[secret])
+
+    assert redacted_chars <= 3 * fed_chars
+    result = buf.text
+    assert len(result) <= 16_000
+    assert result.endswith("line 019999 talking to provider with *** ok\n")
+    assert secret not in result
+
+
+@pytest.mark.parametrize("filler", [1, 7, 23, 60])
+def test_stderr_buffer_compaction_never_leaks_secret_at_eviction_boundary(filler: int) -> None:
+    max_chars = 50
+    secret = "boundary-secret-value-xyz"
+    buf = StderrBuffer(max_chars=max_chars)
+    buf.set_secrets([secret])
+    for _ in range(40):
+        buf.feed("-" * filler)
+        buf.feed(f"k={secret}\n")
+        result = buf.text
+        assert len(result) <= max_chars
+        assert secret not in result
+        for size in range(6, len(secret)):
+            assert secret[:size] not in result
+            assert secret[-size:] not in result
+
+
+def test_nested_error_objects_are_flattened_with_depth_limit() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        {
+            "type": "error",
+            "error": {"status": "ERROR", "error": {"code": 429, "message": "Quota exceeded"}},
+        },
+        {
+            "type": "error",
+            "error": {"error": {"code": 503, "message": "Too many"}},
+        },
+    )
+    assert parser.error_details == [
+        "ERROR | code=429 | Quota exceeded",
+        "code=503 | Too many",
+    ]
+
+    deep = AgentOutputParser(REPO)
+    feed(
+        deep,
+        {
+            "type": "error",
+            "error": {"error": {"error": {"error": {"code": 503, "message": "deep"}}}},
+        },
+    )
+    assert deep.error_details
+    assert "503" in deep.error_details[0]
+
+
+def test_explicit_secrets_redacted_in_stream_json_error_metadata() -> None:
+    custom_secret = "my-custom-anthropic-auth-token-xyz"
+    parser = AgentOutputParser(REPO)
+    parser.set_secrets([custom_secret])
+    feed(
+        parser,
+        {"type": "assistant", "error": f"rate_limit ({custom_secret})", "message": {"id": "m1", "content": []}},
+        {
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": True,
+            "result": f"failed with {custom_secret}",
+            "errors": [{"type": "rate_limit_error", "message": f"429 token={custom_secret}"}],
+        },
+    )
+    assert parser.error_text is not None
+    assert custom_secret not in parser.error_text
+    assert "***" in parser.error_text
+    assert parser.error_subtype is not None
+    assert custom_secret not in parser.error_subtype
+    assert all(custom_secret not in item for item in parser.error_details)
+
+    feed_secret = "my-second-custom-token-abc"
+    parser2 = AgentOutputParser(REPO)
+    parser2.feed(
+        json.dumps({"type": "error", "error": {"type": "overloaded_error", "message": f"bad {feed_secret}"}}),
+        secrets=[feed_secret],
+    )
+    assert parser2.error_text is not None
+    assert feed_secret not in parser2.error_text
+    assert all(feed_secret not in item for item in parser2.error_details)
