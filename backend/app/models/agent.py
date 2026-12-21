@@ -18,7 +18,16 @@ if TYPE_CHECKING:
     from app.models.usage import UsageRecord
 
 # Fields whose change alters what the runner executes; editing any of them bumps `Agent.version`.
-EXECUTION_FIELDS = ("model_id", "prompt", "skills", "command", "can_write", "effort")
+EXECUTION_FIELDS = (
+    "model_id",
+    "prompt",
+    "skills",
+    "command",
+    "can_write",
+    "effort",
+    "fallback_model_id",
+    "fallback_effort",
+)
 
 
 class Agent(UUIDPrimaryKey, Timestamps, Base):
@@ -60,10 +69,16 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     can_write: Mapped[bool] = mapped_column(Boolean, default=False)
     # Optional reasoning effort the agent picked among its model's `available_efforts` (D2).
     effort: Mapped[str | None] = mapped_column(String(20), default=None)
+    # Optional single fallback model (any CLI harness) and its reasoning effort (epic f80aaa16, D1).
+    fallback_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_catalog.id", ondelete="RESTRICT"), index=True, default=None
+    )
+    fallback_effort: Mapped[str | None] = mapped_column(String(20), default=None)
     version: Mapped[int] = mapped_column(Integer, default=1)
 
     project: Mapped["Project | None"] = relationship(back_populates="agents")
-    model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined")
+    model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined", foreign_keys=[model_id])
+    fallback_model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined", foreign_keys=[fallback_model_id])
 
     @property
     def is_global(self) -> bool:
@@ -73,6 +88,7 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
         return {
             "name": self.name,
             "model": self.model.identifier if self.model is not None else None,
+            "model_title": self.model.title if self.model is not None else None,
             "harness": self.model.harness if self.model is not None else ModelHarness.CLAUDE.value,
             # Only the profile's id (never its token): Discover compares it between turns to decide on --resume (D9).
             "provider_profile_id": (
@@ -85,6 +101,15 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
             "command": self.command,
             "can_write": self.can_write,
             "effort": self.effort,
+            "fallback_model": self.fallback_model.identifier if self.fallback_model is not None else None,
+            "fallback_model_title": self.fallback_model.title if self.fallback_model is not None else None,
+            "fallback_harness": self.fallback_model.harness if self.fallback_model is not None else None,
+            "fallback_effort": self.fallback_effort,
+            "fallback_provider_profile_id": (
+                str(self.fallback_model.provider_profile_id)
+                if self.fallback_model is not None and self.fallback_model.provider_profile_id is not None
+                else None
+            ),
             "version": self.version,
         }
 
@@ -182,6 +207,9 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     # Whether this run's dispatch asked for the handoff block (feature 027/016): persisted at dispatch so
     # the job's end follows the snapshot even if the chain or column flags change while it runs.
     produce_handoff: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # Fallback execution metadata and deferred primary attempt logs (epic f80aaa16, D5).
+    fallback_info: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
+    fallback_primary_logs: Mapped[str | None] = mapped_column(Text, deferred=True, default=None)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 

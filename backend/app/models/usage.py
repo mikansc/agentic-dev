@@ -28,6 +28,7 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
         # Deleting the run or turn leaves both null (SET NULL), so only "both set" is invalid.
         CheckConstraint("agent_run_id IS NULL OR discover_turn_id IS NULL", name="run_xor_turn"),
         CheckConstraint("state = 'complete' OR cost_usd IS NULL", name="cost_only_when_complete"),
+        UniqueConstraint("agent_run_id", "attempt_index", name="uq_usage_records_agent_run_attempt"),
         Index("ix_usage_records_occurred_at_project_id", "occurred_at", "project_id"),
         # The call groups of one project in a period.
         Index("ix_usage_records_project_id_occurred_at", "project_id", "occurred_at"),
@@ -44,8 +45,9 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
     )
 
     agent_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("agent_runs.id", ondelete="SET NULL"), unique=True, default=None
+        ForeignKey("agent_runs.id", ondelete="SET NULL"), default=None
     )
+    attempt_index: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     discover_turn_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("discover_turns.id", ondelete="SET NULL"), unique=True, default=None
     )
