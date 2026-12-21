@@ -1208,6 +1208,8 @@ def api_clone(repo: Path, tmp_path: Path) -> Path:
     api = tmp_path / "api"
     subprocess.run(["git", "clone", "-q", str(repo), str(api)], check=True)
     git(api, "remote", "set-url", "origin", f"{API_URL}.git")
+    git(api, "config", "user.email", "t@example.com")
+    git(api, "config", "user.name", "Test")
     (api / "API.md").write_text("api\n")
     git(api, "add", "API.md")
     git(api, "commit", "-q", "-m", "api")
