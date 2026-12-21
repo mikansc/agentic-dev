@@ -34,8 +34,9 @@ from app.services.orchestrator import orchestrator
 
 ACTIVE_CARD_STATUSES = (CardStatus.RUNNING, CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 ACTIVE_RUN_STATUSES = (AgentRunStatus.PENDING, AgentRunStatus.RUNNING)
-# 1 was the delivery report (before feature 029); see schemas/epic_report.SNAPSHOT_SCHEMAS.
-SNAPSHOT_SCHEMA_VERSION = 2
+# 1 was the delivery report (before feature 029), 2 the epic report before repositories (D18); see
+# schemas/epic_report.SNAPSHOT_SCHEMAS.
+SNAPSHOT_SCHEMA_VERSION = 3
 
 logger = logging.getLogger(__name__)
 

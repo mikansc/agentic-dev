@@ -629,7 +629,7 @@ def _cost_source(sources: set[str]) -> Literal["cli", "calculated", "mixed"] | N
 
 
 @dataclass
-class _Acc:
+class UsageAcc:
     """Running sums of a group of usage records."""
 
     cost: Decimal | None = None
@@ -657,6 +657,10 @@ class _Acc:
 
     def token_totals(self) -> TokenTotals:
         return _token_totals(self.tokens)
+
+    @property
+    def cost_usd(self) -> float | None:
+        return _money(self.cost)
 
     @property
     def total_tokens(self) -> int:
@@ -692,7 +696,7 @@ def _filters(
 
 
 async def _repository_rows(
-    session: AsyncSession, by_repository: dict[uuid.UUID | None, "_Acc"], projects_of: dict[uuid.UUID, uuid.UUID]
+    session: AsyncSession, by_repository: dict[uuid.UUID | None, UsageAcc], projects_of: dict[uuid.UUID, uuid.UUID]
 ) -> list[UsageRepositoryRow]:
     """The usage per repository link, in each project's link order, and the project level (planning) last (D18).
 
@@ -800,11 +804,11 @@ async def summarize(
     data_since = await session.scalar(select(func.min(UsageRecord.occurred_at)).where(UsageRecord.state != UsageState.NONE))
 
     granularity = granularity_of(date_from, date_to)
-    totals = _Acc()
-    by_agent: dict[str, _Acc] = defaultdict(_Acc)
-    by_version: dict[str, dict[int | None, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
-    by_bucket: dict[date, dict[str, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
-    by_repository: dict[uuid.UUID | None, _Acc] = defaultdict(_Acc)
+    totals = UsageAcc()
+    by_agent: dict[str, UsageAcc] = defaultdict(UsageAcc)
+    by_version: dict[str, dict[int | None, UsageAcc]] = defaultdict(lambda: defaultdict(UsageAcc))
+    by_bucket: dict[date, dict[str, UsageAcc]] = defaultdict(lambda: defaultdict(UsageAcc))
+    by_repository: dict[uuid.UUID | None, UsageAcc] = defaultdict(UsageAcc)
     repository_projects: dict[uuid.UUID, uuid.UUID] = {}
     identity: dict[str, tuple[uuid.UUID | None, uuid.UUID, str, bool]] = {}
     for row in rows:
@@ -911,12 +915,20 @@ async def summarize(
     )
 
 
-async def epic_usage(session: AsyncSession, epic_id: uuid.UUID, repository_id: str | None = None) -> EpicUsageRead:
-    """Total consumption of an epic over its whole history, and its share per repository (D18).
+@dataclass
+class EpicUsageGroups:
+    """An epic's usage summed per repository link (None: the project level) and in total."""
 
-    `repository_id` narrows it to one link or to the project level (`none`). `no_data_runs` counts the records
-    without a cost (no data or partial): their tokens are summed, their US$ is not."""
-    repository = parse_repository(repository_id)
+    total: UsageAcc
+    by_repository: dict[uuid.UUID | None, UsageAcc]
+    projects_of: dict[uuid.UUID, uuid.UUID]
+
+
+async def epic_usage_groups(
+    session: AsyncSession, epic_id: uuid.UUID, repository: RepositoryFilter = None
+) -> EpicUsageGroups:
+    """One aggregate query: the epic's records per repository. Every record counts as a run (none included), and
+    `no_data` counts those without a cost; their tokens are summed, their US$ is not."""
     conditions = [UsageRecord.epic_id == epic_id]
     if (repository_condition := _repository_condition(repository)) is not None:
         conditions.append(repository_condition)
@@ -935,32 +947,33 @@ async def epic_usage(session: AsyncSession, epic_id: uuid.UUID, repository_id: s
             .group_by(UsageRecord.repository_id, UsageRecord.project_id)
         )
     ).all()
-    total_runs = total_no_data = 0
-    total_cost = Decimal(0)
-    total_tokens = [0, 0, 0, 0]
-    by_repository: dict[uuid.UUID | None, _Acc] = defaultdict(_Acc)
-    repository_projects: dict[uuid.UUID, uuid.UUID] = {}
+    groups = EpicUsageGroups(total=UsageAcc(), by_repository=defaultdict(UsageAcc), projects_of={})
     for repo_id, project_id, runs, no_data, cost, *tokens in grouped:
         amount = None if cost is None else Decimal(str(cost))
-        total_runs += runs
-        total_no_data += no_data
-        total_cost += amount or Decimal(0)
-        acc = by_repository[repo_id]
-        acc.runs += runs
-        acc.no_data += no_data
-        if amount is not None:
-            acc.cost = (acc.cost or Decimal(0)) + amount
-        for i, value in enumerate(tokens):
-            total_tokens[i] += int(value)
-            acc.tokens[i] += int(value)
+        for acc in (groups.total, groups.by_repository[repo_id]):
+            acc.runs += runs
+            acc.no_data += no_data
+            if amount is not None:
+                acc.cost = (acc.cost or Decimal(0)) + amount
+            for i, value in enumerate(tokens):
+                acc.tokens[i] += int(value)
         if repo_id is not None:
-            repository_projects[repo_id] = project_id
+            groups.projects_of[repo_id] = project_id
+    return groups
+
+
+async def epic_usage(session: AsyncSession, epic_id: uuid.UUID, repository_id: str | None = None) -> EpicUsageRead:
+    """Total consumption of an epic over its whole history, and its share per repository (D18).
+
+    `repository_id` narrows it to one link or to the project level (`none`). `no_data_runs` counts the records
+    without a cost (no data or partial): their tokens are summed, their US$ is not."""
+    groups = await epic_usage_groups(session, epic_id, parse_repository(repository_id))
     return EpicUsageRead(
-        cost_usd=_money(total_cost) or 0.0,
-        tokens=_token_totals(total_tokens),
-        runs=total_runs,
-        no_data_runs=total_no_data,
-        by_repository=await _repository_rows(session, by_repository, repository_projects),
+        cost_usd=_money(groups.total.cost) or 0.0,
+        tokens=groups.total.token_totals(),
+        runs=groups.total.runs,
+        no_data_runs=groups.total.no_data,
+        by_repository=await _repository_rows(session, groups.by_repository, groups.projects_of),
     )
 
 
