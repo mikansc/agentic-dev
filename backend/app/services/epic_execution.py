@@ -299,13 +299,13 @@ async def build_dispatch(
         base_branch=repository.default_branch,
         feature_branch=epic.feature_branch or feature_branch_name(epic),
         setup_command=repository.worktree_setup_command,
-        repositories=await repository_service.dispatch_repositories(session, project.id),
     )
     if action in PREPARE_ACTIONS:
         message.adr_dir = repository.adr_dir
         message.adrs = await adr_files(session, epic, repository)
         message.commit_message = f"docs(adr): decisões técnicas de {epic.title}"
         message.pr = EpicPullRequest(title=epic.title, body=await feature_pr_body(session, epic, repository))
+        message.repositories = await repository_service.dispatch_repositories(session, project.id)
     else:
         message.steps = steps
         message.context = await generation_context(session, epic, epic.job_scope or "all")
