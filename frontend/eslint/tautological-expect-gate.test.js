@@ -37,7 +37,7 @@ describe('tautological expect guardrail (issue #426)', () => {
       });
     `);
 
-    expect(messages.filter((message) => message.severity === 2)).not.toEqual([]);
+    expect(ruleErrors(messages)).toHaveLength(1);
   });
 
   it('documents independent expectations and assertions in the rendering state', () => {
