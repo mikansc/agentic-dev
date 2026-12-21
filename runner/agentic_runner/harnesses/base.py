@@ -5,6 +5,15 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from agentic_runner.tools.agent_output import (
+    MAX_ERROR_DETAIL_CHARS,
+    MAX_ERROR_DETAILS,
+    MAX_STDERR_CHARS,
+    REDACTED,
+    StderrBuffer,
+    record_error_details,
+    redact_text,
+)
 from agentic_runner.tools.command_policy import CommandPolicy
 
 # Canonical order of the effort levels the CLI harnesses accept, mirrored from the backend registry (D1/D10).
@@ -21,6 +30,8 @@ class OutputParser(Protocol):
     permission_denials: list[dict[str, Any]]
     session_id: str | None
     has_result: bool
+    error_subtype: str | None
+    error_details: list[str]
 
     @property
     def output(self) -> str: ...
@@ -31,7 +42,12 @@ class OutputParser(Protocol):
     @property
     def error_text(self) -> str | None: ...
 
+    @property
+    def stderr_text(self) -> str: ...
+
     def feed(self, line: str) -> str | None: ...
+
+    def feed_stderr(self, line: str, secrets: Sequence[str] = ()) -> None: ...
 
 
 @runtime_checkable
@@ -113,3 +129,21 @@ def validate_effort(effort: str | None, levels: Sequence[str]) -> str | None:
 def binary_available(binary: str) -> bool:
     """Return whether `binary` resolves on `PATH`."""
     return shutil.which(binary) is not None
+
+
+__all__ = [
+    "CLI_EFFORT_LEVELS",
+    "HarnessAdapter",
+    "MAX_ERROR_DETAILS",
+    "MAX_ERROR_DETAIL_CHARS",
+    "MAX_STDERR_CHARS",
+    "OutputParser",
+    "REDACTED",
+    "StderrBuffer",
+    "binary_available",
+    "filter_agent_env",
+    "record_error_details",
+    "redact_text",
+    "validate_effort",
+    "validate_model_identifier",
+]

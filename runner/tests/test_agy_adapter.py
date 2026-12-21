@@ -374,3 +374,60 @@ def test_is_session_not_found_detects_stderr_and_mismatched_conversation_id() ->
     assert adapter.is_session_not_found('warning: conversation "old-uuid" not found\n', None, "old-uuid") is True
     # Exit 0 silent new conversation_id without stderr warning -> detected via mismatch.
     assert adapter.is_session_not_found("", parser, "old-uuid") is True
+
+
+def test_agy_error_metadata_capture_and_secret_redaction() -> None:
+    api_key = "ghp_1234567890abcdefghij1234567890"
+    custom_secret = "agy-secret-value-xyz"
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "agent_response",
+                "error": {"code": "RESOURCE_EXHAUSTED", "message": f"Quota exceeded ({api_key})"},
+            },
+        },
+        {
+            "event": "result",
+            "result": {
+                "status": "ERROR",
+                "error_code": "RESOURCE_EXHAUSTED",
+                "error": {"message": f"429 quota exceeded for {api_key}"},
+            },
+        },
+    )
+    parser.feed_stderr(f"failed with {custom_secret} and {api_key}\n", secrets=[custom_secret])
+
+    assert parser.is_error is True
+    assert parser.error_subtype == "RESOURCE_EXHAUSTED"
+    assert parser.error_text is not None
+    assert api_key not in parser.error_text
+    assert "***" in parser.error_text
+    joined = "\n".join(parser.error_details)
+    assert "RESOURCE_EXHAUSTED" in joined
+    assert "quota exceeded" in joined
+    assert api_key not in joined
+    assert custom_secret not in parser.stderr_text
+    assert api_key not in parser.stderr_text
+
+
+def test_agy_error_event_and_success_clears_error_subtype() -> None:
+    err_parser = AgyOutputParser(REPO)
+    feed(
+        err_parser,
+        {
+            "event": "error",
+            "error": {"code": "UNAVAILABLE", "message": "Service unavailable (503)"},
+        },
+    )
+    assert err_parser.is_error is True
+    assert err_parser.error_subtype == "UNAVAILABLE"
+    assert err_parser.error_details == ["UNAVAILABLE | Service unavailable (503)"]
+
+    ok_parser = AgyOutputParser(REPO)
+    feed(ok_parser, {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}})
+    assert ok_parser.is_error is False
+    assert ok_parser.error_subtype is None
+    assert ok_parser.error_details == []

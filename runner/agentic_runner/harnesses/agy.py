@@ -4,14 +4,17 @@ import json
 import logging
 import re
 import shlex
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
     OutputParser,
+    StderrBuffer,
     binary_available,
+    record_error_details,
+    redact_text,
     validate_effort,
     validate_model_identifier,
 )
@@ -80,6 +83,9 @@ class AgyOutputParser:
         self.permission_denials: list[dict[str, Any]] = []
         self.session_id: str | None = None
         self.has_result = False
+        self.error_subtype: str | None = None
+        self.error_details: list[str] = []
+        self._stderr = StderrBuffer()
         self._raw: list[str] = []
         self._texts: list[str] = []
         self._result: str | None = None
@@ -115,8 +121,17 @@ class AgyOutputParser:
 
     @property
     def error_text(self) -> str | None:
-        """Final result text when the run ended in error."""
-        return self._result if self.is_error else None
+        """Redacted final result text when the run ended in error."""
+        return redact_text(self._result) if self.is_error and self._result is not None else None
+
+    @property
+    def stderr_text(self) -> str:
+        """Buffered redacted stderr lines captured during the run."""
+        return self._stderr.text
+
+    def feed_stderr(self, line: str, secrets: Sequence[str] = ()) -> None:
+        """Redact and record a stderr line emitted by the CLI process."""
+        self._stderr.feed(line, secrets)
 
     def feed(self, line: str) -> str | None:
         """Consume one stdout line and return text to emit to the live log, if any."""
@@ -163,6 +178,24 @@ class AgyOutputParser:
             if not isinstance(update, dict):
                 return None
             return self._handle_step_update(update)
+        if kind == "error":
+            self.is_error = True
+            err = event.get("error")
+            source: Mapping[str, Any] = err if isinstance(err, Mapping) else event
+            for key in ("error_code", "code", "error_type", "type", "subtype", "status"):
+                raw = source.get(key)
+                if isinstance(raw, str) and raw.strip():
+                    self.error_subtype = raw.strip()
+                    break
+            if err is not None:
+                record_error_details(self.error_details, err)
+            if event.get("errors") is not None:
+                record_error_details(self.error_details, event.get("errors"))
+            if message := event.get("message"):
+                record_error_details(self.error_details, message)
+            if self._result is None and self.error_details:
+                self._result = self.error_details[0]
+            return None
         if kind == "result":
             res = event.get("result")
             if not isinstance(res, dict):
@@ -170,8 +203,40 @@ class AgyOutputParser:
             self.has_result = True
             if not self.session_id and res.get("conversation_id"):
                 self.session_id = str(res["conversation_id"])
-            self._result = str(res.get("response") or res.get("error") or "")
-            self.is_error = str(res.get("status") or "").upper() != "SUCCESS"
+            status = str(res.get("status") or "").upper()
+            raw_error = res.get("error")
+            if isinstance(raw_error, str):
+                error_fallback = raw_error
+            elif isinstance(raw_error, Mapping):
+                error_fallback = str(raw_error.get("message") or raw_error.get("error") or raw_error.get("code") or "")
+            else:
+                error_fallback = str(raw_error) if raw_error is not None else ""
+            self._result = str(res.get("response") or error_fallback or "")
+            self.is_error = status != "SUCCESS"
+            if self.is_error:
+                for key in ("error_code", "error_type", "subtype"):
+                    raw_sub = res.get(key)
+                    if isinstance(raw_sub, str) and raw_sub.strip():
+                        self.error_subtype = raw_sub.strip()
+                        break
+                if self.error_subtype is None and isinstance(raw_error, Mapping):
+                    for key in ("code", "type", "status"):
+                        raw_sub = raw_error.get(key)
+                        if isinstance(raw_sub, str) and raw_sub.strip():
+                            self.error_subtype = raw_sub.strip()
+                            break
+                if self.error_subtype is None and status:
+                    self.error_subtype = status
+                if raw_error is not None:
+                    record_error_details(self.error_details, raw_error)
+                if res.get("errors") is not None:
+                    record_error_details(self.error_details, res.get("errors"))
+                if res.get("message") is not None:
+                    record_error_details(self.error_details, res.get("message"))
+                if self._result:
+                    record_error_details(self.error_details, self._result)
+            else:
+                self.error_subtype = None
             if isinstance(res.get("usage"), dict):
                 tokens = _agy_tokens(res["usage"])
                 duration_sec = res.get("duration_seconds")
@@ -189,6 +254,18 @@ class AgyOutputParser:
         return None
 
     def _handle_step_update(self, update: dict[str, Any]) -> str | None:
+        if update.get("error") is not None or update.get("errors") is not None:
+            raw_err = update.get("error")
+            if isinstance(raw_err, Mapping) and self.error_subtype is None:
+                for key in ("code", "type", "status"):
+                    raw_sub = raw_err.get(key)
+                    if isinstance(raw_sub, str) and raw_sub.strip():
+                        self.error_subtype = raw_sub.strip()
+                        break
+            if raw_err is not None:
+                record_error_details(self.error_details, raw_err)
+            if update.get("errors") is not None:
+                record_error_details(self.error_details, update.get("errors"))
         step_type = update.get("step_type")
         step_index = update.get("step_index")
         if step_type == "agent_response":

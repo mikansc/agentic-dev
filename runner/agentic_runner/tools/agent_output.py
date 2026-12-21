@@ -18,13 +18,20 @@ the calls of subagents.
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from agentic_runner.tools.step_summary import summarize_target
+from agentic_runner.verdict import redact_secret_like
 
 logger = logging.getLogger(__name__)
+
+# Caps for captured error metadata and stderr kept in memory on `OutputParser` instances.
+MAX_ERROR_DETAILS = 20
+MAX_ERROR_DETAIL_CHARS = 500
+MAX_STDERR_CHARS = 16_000
+REDACTED = "***"
 
 # Caps of the per-step record (ADR D3); beyond them the excess is cut and the usage is marked `truncated`.
 MAX_STEPS = 500
@@ -67,6 +74,9 @@ class AgentOutputParser:
         # Claude Code session of this run (from the `system`/`init` event); used to `--resume` it later.
         self.session_id: str | None = None
         self.has_result = False
+        self.error_subtype: str | None = None
+        self.error_details: list[str] = []
+        self._stderr = StderrBuffer()
         self._raw: list[str] = []
         self._texts: list[str] = []
         self._result: str | None = None
@@ -105,8 +115,17 @@ class AgentOutputParser:
 
     @property
     def error_text(self) -> str | None:
-        """The `result` text of a run that reported an error (e.g. "No conversation found ...")."""
-        return self._result if self.is_error else None
+        """The redacted `result` text of a run that reported an error (e.g. "No conversation found ...")."""
+        return redact_text(self._result) if self.is_error and self._result is not None else None
+
+    @property
+    def stderr_text(self) -> str:
+        """Buffered redacted stderr lines captured during the run."""
+        return self._stderr.text
+
+    def feed_stderr(self, line: str, secrets: Sequence[str] = ()) -> None:
+        """Redact and record a stderr line emitted by the CLI process."""
+        self._stderr.feed(line, secrets)
 
     def feed(self, line: str) -> str | None:
         """Consumes one stdout line; returns the text to show in the live log (None to hide it)."""
@@ -129,6 +148,14 @@ class AgentOutputParser:
                 self.session_id = str(event["session_id"])
             return None
         if kind == "assistant":
+            if err := event.get("error"):
+                if isinstance(err, str) and err.strip() and self.error_subtype is None:
+                    self.error_subtype = err.strip()
+                elif isinstance(err, Mapping):
+                    err_type = err.get("type") or err.get("code")
+                    if isinstance(err_type, str) and err_type.strip() and self.error_subtype is None:
+                        self.error_subtype = err_type.strip()
+                record_error_details(self.error_details, err)
             message = event.get("message") or {}
             if isinstance(message.get("usage"), dict):
                 key = str(message.get("id") or f"anonymous-{len(self._message_usage)}")
@@ -152,10 +179,38 @@ class AgentOutputParser:
                     else:
                         lines.append(f"⚙ {name}")
             return "".join(f"{text}\n" for text in lines) or None
+        if kind == "error":
+            self.is_error = True
+            err = event.get("error")
+            if isinstance(err, Mapping):
+                err_type = err.get("type") or err.get("code") or err.get("subtype")
+                if isinstance(err_type, str) and err_type.strip():
+                    self.error_subtype = err_type.strip()
+                record_error_details(self.error_details, err)
+            elif err is not None:
+                record_error_details(self.error_details, err)
+            if message := event.get("message"):
+                record_error_details(self.error_details, message)
+            if self._result is None and self.error_details:
+                self._result = self.error_details[0]
+            return None
         if kind == "result":
             self.has_result = True
             self._result = str(event.get("result") or "")
-            self.is_error = bool(event.get("is_error")) or event.get("subtype", "success") != "success"
+            raw_subtype = event.get("subtype")
+            subtype = raw_subtype.strip() if isinstance(raw_subtype, str) and raw_subtype.strip() else None
+            self.is_error = bool(event.get("is_error")) or (subtype or "success") != "success"
+            if self.is_error:
+                if subtype and subtype != "success":
+                    self.error_subtype = subtype
+                if event.get("error") is not None:
+                    record_error_details(self.error_details, event.get("error"))
+                if event.get("errors") is not None:
+                    record_error_details(self.error_details, event.get("errors"))
+                if self._result:
+                    record_error_details(self.error_details, self._result)
+            else:
+                self.error_subtype = None
             self.permission_denials = [d for d in event.get("permission_denials") or [] if isinstance(d, dict)]
             if isinstance(event.get("usage"), dict):
                 self._final_usage = _result_usage(event)
@@ -363,3 +418,93 @@ def _event(line: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return value if isinstance(value, dict) and "type" in value else None
+
+
+def redact_text(text: str, secrets: Sequence[str] = ()) -> str:
+    """Redact explicit secret values and secret-like tokens (API keys, PATs) from `text`."""
+    redacted = text
+    for secret in secrets:
+        if secret:
+            redacted = redacted.replace(secret, REDACTED)
+    return redact_secret_like(redacted)
+
+
+def _format_error_item(value: Any) -> list[str]:
+    """Extract concise human-readable text snippets from a CLI error field."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        stripped = value.strip()
+        return [stripped] if stripped else []
+    if isinstance(value, list):
+        items: list[str] = []
+        for entry in value:
+            items.extend(_format_error_item(entry))
+        return items
+    if isinstance(value, Mapping):
+        parts: list[str] = []
+        for key in ("code", "type", "status", "message", "error", "detail"):
+            raw = value.get(key)
+            if isinstance(raw, str) and raw.strip():
+                parts.append(raw.strip())
+            elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                parts.append(f"{key}={raw}")
+        if parts:
+            return [" | ".join(parts)]
+        try:
+            dumped = json.dumps(dict(value), ensure_ascii=False, sort_keys=True)
+        except (TypeError, ValueError):
+            dumped = str(dict(value))
+        return [dumped] if dumped else []
+    return [str(value).strip()] if str(value).strip() else []
+
+
+def record_error_details(
+    target: list[str],
+    value: Any,
+    secrets: Sequence[str] = (),
+) -> None:
+    """Append redacted, deduplicated, bounded error detail strings to `target`."""
+    for item in _format_error_item(value):
+        if len(target) >= MAX_ERROR_DETAILS:
+            return
+        cleaned = redact_text(item, secrets)[:MAX_ERROR_DETAIL_CHARS].strip()
+        if cleaned and cleaned not in target:
+            target.append(cleaned)
+
+
+class StderrBuffer:
+    """Bounded rolling buffer that stores redacted stderr text for error classification."""
+
+    def __init__(self, max_chars: int = MAX_STDERR_CHARS) -> None:
+        self._max_chars = max_chars
+        self._chunks: list[str] = []
+        self._total_chars = 0
+
+    def feed(self, line: str, secrets: Sequence[str] = ()) -> None:
+        """Redact and append a stderr line, dropping oldest text past `max_chars`."""
+        if not line:
+            return
+        redacted = redact_text(line, secrets)
+        if not redacted:
+            return
+        if len(redacted) >= self._max_chars:
+            self._chunks = [redacted[-self._max_chars :]]
+            self._total_chars = len(self._chunks[0])
+            return
+        self._chunks.append(redacted)
+        self._total_chars += len(redacted)
+        while self._total_chars > self._max_chars and self._chunks:
+            excess = self._total_chars - self._max_chars
+            head = self._chunks[0]
+            if len(head) <= excess:
+                self._chunks.pop(0)
+                self._total_chars -= len(head)
+            else:
+                self._chunks[0] = head[excess:]
+                self._total_chars -= excess
+
+    @property
+    def text(self) -> str:
+        """Return the buffered redacted stderr content."""
+        return "".join(self._chunks)

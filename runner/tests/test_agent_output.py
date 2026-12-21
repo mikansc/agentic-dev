@@ -416,3 +416,66 @@ def test_merge_usage_with_steps_on_one_side_only_and_cap() -> None:
     capped = merge_usage(big.usage, big.usage)
     assert capped is not None and len(capped["steps"]) == MAX_STEPS and capped["truncated"] is True
     assert capped["steps"][-1]["position"] == MAX_STEPS
+
+
+def test_error_metadata_capture_and_secret_redaction() -> None:
+    secret_value = "my-custom-provider-token-12345"
+    api_key = "sk-proj-1234567890abcdef1234567890"
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        {"type": "assistant", "error": "rate_limit", "message": {"id": "m1", "content": []}},
+        {
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": True,
+            "result": f"API call failed with key {api_key}",
+            "errors": [
+                {"type": "rate_limit_error", "message": f"429 Too Many Requests for {api_key}"},
+                "quota exceeded",
+            ],
+        },
+    )
+    parser.feed_stderr(f"stderr token {secret_value} and {api_key}\n", secrets=[secret_value])
+
+    assert parser.is_error is True
+    assert parser.error_subtype == "error_during_execution"
+    assert parser.error_text is not None
+    assert api_key not in parser.error_text
+    assert "***" in parser.error_text
+    joined_details = "\n".join(parser.error_details)
+    assert "rate_limit_error" in joined_details
+    assert "quota exceeded" in joined_details
+    assert api_key not in joined_details
+    assert secret_value not in parser.stderr_text
+    assert api_key not in parser.stderr_text
+    assert "***" in parser.stderr_text
+
+
+def test_error_event_and_success_clears_error_subtype() -> None:
+    err_parser = AgentOutputParser(REPO)
+    feed(
+        err_parser,
+        {
+            "type": "error",
+            "error": {"type": "overloaded_error", "message": "Overloaded"},
+        },
+    )
+    assert err_parser.is_error is True
+    assert err_parser.error_subtype == "overloaded_error"
+    assert err_parser.error_details == ["overloaded_error | Overloaded"]
+
+    ok_parser = AgentOutputParser(REPO)
+    feed(ok_parser, {"type": "result", "subtype": "success", "is_error": False, "result": "all good"})
+    assert ok_parser.is_error is False
+    assert ok_parser.error_subtype is None
+    assert ok_parser.error_details == []
+
+
+def test_stderr_buffer_is_bounded_and_keeps_latest_lines() -> None:
+    parser = AgentOutputParser(REPO)
+    parser.feed_stderr("A" * 10_000)
+    parser.feed_stderr("B" * 10_000)
+    assert len(parser.stderr_text) == 16_000
+    assert parser.stderr_text.endswith("B" * 10_000)
+    assert parser.stderr_text.startswith("A" * 6_000)
