@@ -732,7 +732,13 @@ def test_moving_controller_card_to_production_completes_executing_epic_and_relea
         assert archived_ctrl["column"] == "production"
 
         released = [m for m in sync_runner(runner) if m["type"] == "WORKTREE_RELEASE"]
-        assert {"type": "WORKTREE_RELEASE", "project_id": project["id"], "kind": "epic", "id": epic["id"]} in released
+        assert {
+            "type": "WORKTREE_RELEASE",
+            "project_id": project["id"],
+            "repository_id": project["repositories"][0]["id"],
+            "kind": "epic",
+            "id": epic["id"],
+        } in released
         assert not any(m["type"] == "JOB_DISPATCH" for m in sync_runner(runner))
 
         events: list[dict[str, Any]] = []

@@ -21,7 +21,14 @@ from app.core.harnesses import cli_harnesses
 from app.models import Project, ProjectRepository, Runner, RunnerRepoStat, TokenScope
 from app.models.enums import ModelHarness
 from app.models.mixins import utcnow
-from app.schemas.runner import RunnerProject, RunnerRead, RunnerRemovedProject
+from app.schemas.runner import (
+    RunnerClone,
+    RunnerCloneProject,
+    RunnerProject,
+    RunnerRead,
+    RunnerRemovedClone,
+    RunnerRemovedProject,
+)
 from app.schemas.ws_messages import RunnerRegister
 from app.services import personal_tokens
 from app.services.connection_manager import CLONE_DELETE_PROTOCOL_VERSION, RunnerConnection
@@ -65,18 +72,31 @@ def repo_slug(value: str) -> str | None:
     return f"{owner}/{repo}".lower()
 
 
-async def served_projects(session: AsyncSession, repos: Iterable[str]) -> frozenset[uuid.UUID]:
-    """Projects whose repository is among `repos`. Whether the owner may run them is checked at dispatch."""
+async def served_repositories(
+    session: AsyncSession, repos: Iterable[str]
+) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID]]:
+    """Active repository links and their projects matching `repos` (D3)."""
     wanted = {slug for slug in map(repo_slug, repos) if slug is not None}
     if not wanted:
-        return frozenset()
+        return frozenset(), frozenset()
     rows = await session.execute(
-        select(ProjectRepository.project_id).where(
+        select(ProjectRepository.id, ProjectRepository.project_id).where(
             ProjectRepository.unlinked_at.is_(None),
             ProjectRepository.repo_slug.in_(wanted),
         )
     )
-    return frozenset(rows.scalars())
+    repo_ids: set[uuid.UUID] = set()
+    project_ids: set[uuid.UUID] = set()
+    for repo_id, project_id in rows:
+        repo_ids.add(repo_id)
+        project_ids.add(project_id)
+    return frozenset(repo_ids), frozenset(project_ids)
+
+
+async def served_projects(session: AsyncSession, repos: Iterable[str]) -> frozenset[uuid.UUID]:
+    """Projects whose repository is among `repos`. Whether the owner may run them is checked at dispatch."""
+    _, project_ids = await served_repositories(session, repos)
+    return project_ids
 
 
 def normalize_harnesses(raw: Iterable[str] | None, *, protocol_version: int) -> list[str]:
@@ -103,8 +123,11 @@ def _system_info(
     repos: Iterable[str],
     projects: Iterable[uuid.UUID],
     harnesses: Iterable[str] | None = None,
+    repositories: Iterable[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     updated = {**info, "repos": sorted(set(repos)), "projects": sorted(str(p) for p in projects)}
+    if repositories is not None:
+        updated["repositories"] = sorted(str(r) for r in repositories)
     if harnesses is not None:
         updated["harnesses"] = sorted(set(harnesses))
     return updated
@@ -116,6 +139,8 @@ async def register(
     msg: RunnerRegister,
     projects: frozenset[uuid.UUID],
     harnesses: Iterable[str] | None = None,
+    *,
+    repositories: frozenset[uuid.UUID] | None = None,
 ) -> Runner:
     """Creates the machine's row on its first connection, or reuses it (keeping `max_parallel`); marks it online."""
     runner = await session.scalar(select(Runner).where(Runner.token_id == auth.token_id))
@@ -127,9 +152,16 @@ async def register(
         if harnesses is not None
         else normalize_harnesses(msg.harnesses, protocol_version=msg.protocol_version)
     )
+    resolved_repositories = (
+        repositories
+        if repositories is not None
+        else (await served_repositories(session, msg.repos))[0]
+    )
     runner.name = msg.runner_name
     runner.version = msg.version
-    runner.system_info = _system_info(msg.system_info, msg.repos, projects, resolved_harnesses)
+    runner.system_info = _system_info(
+        msg.system_info, msg.repos, projects, resolved_harnesses, repositories=resolved_repositories
+    )
     runner.online = True
     runner.last_seen_at = utcnow()
     await session.commit()
@@ -143,12 +175,15 @@ async def set_repos(
     projects: frozenset[uuid.UUID],
     *,
     harnesses: Iterable[str] | None = None,
+    repositories: frozenset[uuid.UUID] | None = None,
 ) -> None:
     """RUNNER_REPOS: keeps the reported repositories, served projects and optional harnesses in `system_info`."""
     runner = await session.get(Runner, runner_id)
     if runner is None:
         return
-    runner.system_info = _system_info(runner.system_info, repos, projects, harnesses)
+    runner.system_info = _system_info(
+        runner.system_info, repos, projects, harnesses, repositories=repositories
+    )
     runner.last_seen_at = utcnow()
     await session.commit()
 
@@ -183,17 +218,28 @@ def stored_projects(runner: Runner) -> set[uuid.UUID]:
     return found
 
 
-async def touch_last_used(session: AsyncSession, runner_id: uuid.UUID, project_id: uuid.UUID) -> None:
-    """Records that a job of the project finished on the machine (D7): the project's activity in
-    /runners/me. The row is created when the machine has no measurement of that clone yet; the upsert
-    keeps concurrent finishes of the same machine from racing on the composite primary key, and the
-    caller's transaction commits it with the outcome of the job."""
+def stored_repositories(runner: Runner) -> set[uuid.UUID]:
+    """Repository links the machine served when it last reported its clones (kept in `system_info`)."""
+    raw = runner.system_info.get("repositories")
+    if raw is None:
+        return stored_projects(runner)
+    found: set[uuid.UUID] = set()
+    for value in raw:
+        try:
+            found.add(uuid.UUID(str(value)))
+        except ValueError:
+            continue
+    return found
+
+
+async def touch_last_used(session: AsyncSession, runner_id: uuid.UUID, repository_id: uuid.UUID) -> None:
+    """Records that a job of the repository finished on the machine (D7): the activity in /runners/me."""
     now = utcnow()
     insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
     await session.execute(
         insert(RunnerRepoStat)
-        .values(runner_id=runner_id, project_id=project_id, last_used_at=now)
-        .on_conflict_do_update(index_elements=["runner_id", "project_id"], set_={"last_used_at": now})
+        .values(runner_id=runner_id, repository_id=repository_id, last_used_at=now)
+        .on_conflict_do_update(index_elements=["runner_id", "repository_id"], set_={"last_used_at": now})
     )
 
 
@@ -233,31 +279,49 @@ async def read_runners(
     runners = list(
         (await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))).all()
     )
-    served = {r.id: live[r.id].projects if r.id in live else stored_projects(r) for r in runners}
-    stats: dict[tuple[uuid.UUID, uuid.UUID], RunnerRepoStat] = {}
+    served = {r.id: live[r.id].repositories if r.id in live else stored_repositories(r) for r in runners}
+    stats_by_repo: dict[tuple[uuid.UUID, uuid.UUID], RunnerRepoStat] = {}
     if runners:
         stat_rows = await session.scalars(
             select(RunnerRepoStat).where(RunnerRepoStat.runner_id.in_([r.id for r in runners]))
         )
-        stats = {(row.runner_id, row.project_id): row for row in stat_rows}
-    removed = {
-        (runner_id, project_id)
-        for (runner_id, project_id), stat in stats.items()
-        if stat.removed_externally_at is not None
+        stats_by_repo = {(row.runner_id, row.repository_id): row for row in stat_rows}
+    wanted_repos = (set().union(*served.values()) if served else set()) | {
+        repo_id for _, repo_id in stats_by_repo
     }
-    wanted = (set().union(*served.values()) if served else set()) | {project_id for _, project_id in removed}
+    repos_by_id: dict[uuid.UUID, ProjectRepository] = {}
     projects_by_id: dict[uuid.UUID, Project] = {}
-    repositories_by_project: dict[uuid.UUID, ProjectRepository] = {}
-    if wanted:
-        project_rows = await session.scalars(select(Project).where(Project.id.in_(wanted)))
-        projects_by_id = {project.id: project for project in project_rows}
+    if wanted_repos:
         link_rows = await session.scalars(
-            select(ProjectRepository)
-            .where(ProjectRepository.project_id.in_(wanted), ProjectRepository.unlinked_at.is_(None))
-            .order_by(ProjectRepository.position, ProjectRepository.created_at, ProjectRepository.id)
+            select(ProjectRepository).where(ProjectRepository.id.in_(wanted_repos))
         )
-        for link in link_rows:
-            repositories_by_project.setdefault(link.project_id, link)
+        repos_by_id = {link.id: link for link in link_rows}
+        wanted_projects = {link.project_id for link in repos_by_id.values()}
+        if wanted_projects:
+            project_rows = await session.scalars(select(Project).where(Project.id.in_(wanted_projects)))
+            projects_by_id = {project.id: project for project in project_rows}
+    stats: dict[tuple[uuid.UUID, uuid.UUID], RunnerRepoStat] = {}
+    repositories_by_project: dict[uuid.UUID, ProjectRepository] = {}
+    for (rid, repo_id), row in stats_by_repo.items():
+        link = repos_by_id.get(repo_id)
+        if link is None:
+            continue
+        stats.setdefault((rid, link.project_id), row)
+        repositories_by_project.setdefault(link.project_id, link)
+    for rid, repo_ids in served.items():
+        for repo_id in repo_ids:
+            link = repos_by_id.get(repo_id)
+            if link is not None:
+                repositories_by_project.setdefault(link.project_id, link)
+    removed = {
+        (runner_id, repos_by_id[repo_id].project_id)
+        for (runner_id, repo_id), stat in stats_by_repo.items()
+        if stat.removed_externally_at is not None and repo_id in repos_by_id
+    }
+    served_projects_map = {
+        rid: {repos_by_id[repo_id].project_id for repo_id in repo_ids if repo_id in repos_by_id}
+        for rid, repo_ids in served.items()
+    }
     timeout = get_settings().heartbeat_timeout_seconds
     now = time.monotonic()
     result = []
@@ -268,7 +332,7 @@ async def read_runners(
         protocol_version = conn.protocol_version if conn is not None else None
         # A clone removed outside the platform is no longer cloned: it is listed apart (D6, D7).
         removed_ids = {pid for rid, pid in removed if rid == runner.id}
-        cloned_ids = {pid for pid in served[runner.id] if pid in projects_by_id} - removed_ids
+        cloned_ids = {pid for pid in served_projects_map[runner.id] if pid in projects_by_id} - removed_ids
         projects = sorted(
             (
                 RunnerProject(
@@ -321,9 +385,85 @@ async def read_runners(
                 )
             )
         removed_projects.sort(key=lambda p: (p.name.lower(), p.id))
-        total_size_bytes = sum(
-            stats[(runner.id, pid)].size_bytes or 0 for pid in cloned_ids if (runner.id, pid) in stats
-        )
+        clones_by_slug: dict[str, RunnerClone] = {}
+        removed_by_slug: dict[str, RunnerRemovedClone] = {}
+        seen_slug_sizes: dict[str, int] = {}
+        for repo_id in sorted(served[runner.id]):
+            link = repos_by_id.get(repo_id)
+            if link is None:
+                continue
+            project = projects_by_id.get(link.project_id)
+            if project is None:
+                continue
+            stat = stats_by_repo.get((runner.id, repo_id))
+            if stat is not None and stat.removed_externally_at is not None:
+                continue
+            slug = link.repo_slug
+            item_project = RunnerCloneProject(
+                id=project.id,
+                name=project.name,
+                repository_id=link.id,
+                label=link.label,
+                unlinked=link.unlinked_at is not None,
+                off_default_branch=off_default_branch(stat, project, link),
+            )
+            if slug not in clones_by_slug:
+                clones_by_slug[slug] = RunnerClone(
+                    repo_name=_repo_name(link.repo_url) or slug,
+                    path=known_clone_path(runner, project, stat, link),
+                    size_bytes=stat.size_bytes if stat is not None else None,
+                    worktrees_size_bytes=stat.worktrees_size_bytes if stat is not None else None,
+                    measured_at=stat.measured_at if stat is not None else None,
+                    last_activity_at=_last_activity(stat, project),
+                    dirty=stat.dirty if stat is not None else None,
+                    branch=stat.branch if stat is not None else None,
+                    off_default_branch=item_project.off_default_branch,
+                    can_delete=(
+                        online
+                        and protocol_version is not None
+                        and protocol_version >= CLONE_DELETE_PROTOCOL_VERSION
+                    ),
+                    projects=[item_project],
+                )
+            else:
+                existing_clone = clones_by_slug[slug]
+                existing_clone.projects.append(item_project)
+                if item_project.off_default_branch:
+                    existing_clone.off_default_branch = True
+                if existing_clone.size_bytes is None and stat is not None and stat.size_bytes is not None:
+                    existing_clone.size_bytes = stat.size_bytes
+            if stat is not None and stat.size_bytes is not None:
+                seen_slug_sizes.setdefault(slug, stat.size_bytes)
+
+        for (rid, repo_id), stat in stats_by_repo.items():
+            if rid != runner.id or stat.removed_externally_at is None:
+                continue
+            link = repos_by_id.get(repo_id)
+            project = projects_by_id.get(link.project_id) if link is not None else None
+            if link is None or project is None:
+                continue
+            slug = link.repo_slug
+            item_project = RunnerCloneProject(
+                id=project.id,
+                name=project.name,
+                repository_id=link.id,
+                label=link.label,
+                unlinked=link.unlinked_at is not None,
+            )
+            if slug not in removed_by_slug:
+                removed_by_slug[slug] = RunnerRemovedClone(
+                    repo_name=_repo_name(link.repo_url) or slug,
+                    path=known_clone_path(runner, project, stat, link),
+                    removed_externally_at=stat.removed_externally_at,
+                    removal_reason=stat.removal_reason,
+                    projects=[item_project],
+                )
+            else:
+                removed_by_slug[slug].projects.append(item_project)
+
+        total_size_bytes = sum(seen_slug_sizes.values())
+        clones = sorted(clones_by_slug.values(), key=lambda c: c.repo_name.lower())
+        removed_clones = sorted(removed_by_slug.values(), key=lambda c: c.repo_name.lower())
         result.append(
             RunnerRead(
                 id=runner.id,
@@ -332,12 +472,14 @@ async def read_runners(
                 version=runner.version,
                 last_seen_at=utcnow() - timedelta(seconds=silent) if silent is not None else runner.last_seen_at,
                 projects=projects,
+                clones=clones,
                 max_parallel=conn.max_parallel if conn is not None else runner.max_parallel,
                 active_jobs=conn.slot_jobs if conn is not None else 0,
                 harnesses=sorted(conn.harnesses) if conn is not None else stored_harnesses(runner),
                 total_size_bytes=total_size_bytes,
                 protocol_version=protocol_version,
                 removed_projects=removed_projects,
+                removed_clones=removed_clones,
             )
         )
     return result

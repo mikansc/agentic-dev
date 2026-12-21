@@ -23,6 +23,7 @@ export const DATA_KEPT_TEXT =
 
 export interface DeleteCloneTarget {
   projectId: string;
+  repositoryId?: string;
   runnerId: string;
   runnerName: string;
   /** Repository folder name the user repeats to force the deletion (D3); null when it is unknown. */
@@ -98,17 +99,25 @@ export function DeleteCloneModal({ target, onClose }: Props) {
 
   const remove = useMutation({
     mutationFn: ({ force, typed }: RemoveVariables) =>
-      api.deleteClone(
-        target.projectId,
-        target.runnerId,
-        force,
-        force ? typed?.trim() : undefined,
-      ),
+      target.repositoryId
+        ? api.deleteRepositoryClone(
+            target.projectId,
+            target.repositoryId,
+            target.runnerId,
+            force,
+            force ? typed?.trim() : undefined,
+          )
+        : api.deleteClone(
+            target.projectId,
+            target.runnerId,
+            force,
+            force ? typed?.trim() : undefined,
+          ),
     onMutate: () => {
       setOtherError(null);
     },
     onSuccess: (row) => {
-      applyCloneState(queryClient, target.projectId, row);
+      applyCloneState(queryClient, target.projectId, row, target.repositoryId);
       // The machine's total size, last activity and project list follow the deletion (D5, D6).
       void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners });
       onClose();

@@ -14,7 +14,7 @@ import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
-from agentic_runner.ids import project_worktrees_root
+from agentic_runner.ids import repository_worktrees_root
 from agentic_runner.tools.process import run_capture
 
 Log = Callable[[str, str], Awaitable[None]]
@@ -25,11 +25,11 @@ class DiscoverWorktreeError(RuntimeError):
 
 
 class DiscoverWorktree:
-    def __init__(self, data_dir: Path, origin: Path, project_id: str) -> None:
-        # The project's clone (`<root>/<repo>` or the renamed folder found by `origin`); one per project.
+    def __init__(self, data_dir: Path, origin: Path, repository_id: str) -> None:
+        # The repository's clone (`<root>/<repo>` or the renamed folder found by `origin`); one per repository link.
         self.origin = origin
-        # The factory canonicalizes the id: an alias in another case names this project's worktree.
-        self.path = project_worktrees_root(data_dir, project_id) / "discover"
+        # The factory canonicalizes the id: an alias in another case names this repository's worktree.
+        self.path = repository_worktrees_root(data_dir, repository_id) / "discover"
         self.active = 0
         self._lock = asyncio.Lock()
 

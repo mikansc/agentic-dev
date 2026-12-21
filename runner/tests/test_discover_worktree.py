@@ -69,7 +69,7 @@ def test_an_alias_names_the_canonical_discover_worktree(tmp_path: Path, clone: P
 
 
 def test_a_non_uuid_project_id_is_refused(tmp_path: Path, clone: Path) -> None:
-    with pytest.raises(ValueError, match="project_id inválido"):
+    with pytest.raises(ValueError, match="repository_id inválido"):
         DiscoverWorktree(tmp_path / "data", clone, "proj-1")
 
 

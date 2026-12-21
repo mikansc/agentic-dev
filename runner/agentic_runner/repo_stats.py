@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.ids import canonical_project_id, project_worktrees_root
+from agentic_runner.ids import canonical_repository_id, repository_worktrees_root
 from agentic_runner.tools import git
 
 logger = logging.getLogger(__name__)
@@ -79,26 +79,28 @@ class SizeMeter:
         # The next measurement of a project requested while one runs (one slot: requests coalesce).
         self._pending: dict[str, Path] = {}
 
-    def request(self, project_id: str, path: Path) -> None:
-        """Measures `path` for the project; the id is canonicalized, so aliases coalesce into one measurement."""
-        project_id = canonical_project_id(project_id)
-        if project_id in self._running:
-            self._pending[project_id] = path
+    def request(self, repository_id: str, path: Path) -> None:
+        """Measures `path` for the repository; the id is canonicalized, so aliases coalesce into one measurement."""
+        repository_id = canonical_repository_id(repository_id)
+        if repository_id in self._running:
+            self._pending[repository_id] = path
             return
-        self._running[project_id] = asyncio.create_task(self._measure(project_id, path), name=f"size-{project_id}")
+        self._running[repository_id] = asyncio.create_task(
+            self._measure(repository_id, path), name=f"size-{repository_id}"
+        )
 
-    def cancel(self, project_id: str) -> None:
-        """Stops the measurement of a project whose clone is being deleted (v11): nothing more is sent for it.
+    def cancel(self, repository_id: str) -> None:
+        """Stops the measurement of a repository whose clone is being deleted (v11/v16): nothing more is sent for it.
 
         The id is canonicalized first, so cancelling with an alias stops the measurement started with the
         canonical id (R3). An invalid id has no measurement to cancel and is only logged."""
         try:
-            project_id = canonical_project_id(project_id)
+            repository_id = canonical_repository_id(repository_id)
         except ValueError:
-            logger.warning("Ignoring size cancellation of invalid project_id %r", project_id)
+            logger.warning("Ignoring size cancellation of invalid repository_id %r", repository_id)
             return
-        self._pending.pop(project_id, None)
-        task = self._running.pop(project_id, None)
+        self._pending.pop(repository_id, None)
+        task = self._running.pop(repository_id, None)
         if task is not None:
             task.cancel()
 
@@ -116,31 +118,31 @@ class SizeMeter:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
-    async def _measure(self, project_id: str, path: Path) -> None:
+    async def _measure(self, repository_id: str, path: Path) -> None:
         try:
             current: Path | None = path
             while current is not None:
-                await self._measure_once(project_id, current)
-                current = self._pending.pop(project_id, None)
+                await self._measure_once(repository_id, current)
+                current = self._pending.pop(repository_id, None)
         finally:
-            self._running.pop(project_id, None)
+            self._running.pop(repository_id, None)
 
-    async def _measure_once(self, project_id: str, path: Path) -> None:
+    async def _measure_once(self, repository_id: str, path: Path) -> None:
         try:
             clone_size = await asyncio.to_thread(self.measure, path)
-            worktrees_size = await asyncio.to_thread(self._worktrees_size, project_id)
+            worktrees_size = await asyncio.to_thread(self._worktrees_size, repository_id)
         except OSError as exc:
-            logger.warning("Size of %s (project %s) not measured, keeping the last one: %s", path, project_id, exc)
+            logger.warning("Size of %s (repository %s) not measured, keeping the last one: %s", path, repository_id, exc)
             return
         measured_at = datetime.now(UTC).isoformat()
         checkout = await self.inspect(path)
         size = clone_size + (worktrees_size or 0)
         logger.info(
-            "Size of %s (project %s): %d bytes, worktrees %s %s", path, project_id, size, worktrees_size, checkout
+            "Size of %s (repository %s): %d bytes, worktrees %s %s", path, repository_id, size, worktrees_size, checkout
         )
         payload: dict[str, Any] = {
             "type": "REPO_STATS",
-            "project_id": project_id,
+            "repository_id": repository_id,
             "size_bytes": size,
             "measured_at": measured_at,
             "path": str(path),
@@ -150,12 +152,12 @@ class SizeMeter:
             payload["worktrees_size_bytes"] = worktrees_size
         await self.send(payload)
 
-    def _worktrees_size(self, project_id: str) -> int | None:
-        """Bytes of `<data_dir>/worktrees/<project_id>`, zero when the folder does not exist yet; None when
+    def _worktrees_size(self, repository_id: str) -> int | None:
+        """Bytes of `<data_dir>/worktrees/<repository_id>`, zero when the folder does not exist yet; None when
         this meter does not know a data folder."""
         if self.data_dir is None:
             return None
-        path = project_worktrees_root(self.data_dir, project_id)
+        path = repository_worktrees_root(self.data_dir, repository_id)
         if not path.is_dir():
             return 0
         return self.measure(path)

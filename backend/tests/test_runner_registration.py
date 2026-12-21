@@ -63,7 +63,13 @@ def test_runner_token_creates_a_machine_of_its_owner(client: TestClient) -> None
         ws.send_json(_register(token["token"], ["acme/demo"]))
         reply = ws.receive_json()
         assert reply["type"] == "RUNNER_REGISTERED" and reply["max_parallel"] == 2
-        assert ws.receive_json() == {"type": "WORKTREE_SYNC", "project_id": project["id"], "cards": [], "epics": []}
+        assert ws.receive_json() == {
+            "type": "WORKTREE_SYNC",
+            "project_id": project["id"],
+            "repository_id": project["repositories"][0]["id"],
+            "cards": [],
+            "epics": [],
+        }
         [runner] = _runners()
         assert str(runner.id) == reply["runner_id"]
         assert (runner.owner_id, str(runner.token_id)) == (get_user(ADMIN_EMAIL).id, token["id"])
@@ -73,6 +79,7 @@ def test_runner_token_creates_a_machine_of_its_owner(client: TestClient) -> None
             "root_dir": "/home/dev/code",
             "repos": ["acme/demo"],
             "projects": [project["id"]],
+            "repositories": [project["repositories"][0]["id"]],
             "harnesses": ["claude"],
         }
     wait_for(lambda: _runners()[0].online is False)

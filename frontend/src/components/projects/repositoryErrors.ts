@@ -12,6 +12,8 @@ export const REPOSITORY_ERRORS: Record<string, string> = {
     'O repositório ainda tem trabalho ativo no projeto. Arquive os cards e conclua ou arquive os épicos antes de desvincular.',
   repository_unlinked: 'Este vínculo está desvinculado e somente leitura. Inclua o repositório novamente para reativá-lo.',
   repository_required: 'Informe ao menos um repositório para o projeto.',
+  runner_outdated:
+    'Atualize o Local Runner para a versão mais recente (v16+) para executar ações multi-repositório.',
 };
 
 /** Backend messages already name the repository (D21); use the mapped text only when the body is just the code. */

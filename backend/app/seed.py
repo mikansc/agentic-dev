@@ -2350,11 +2350,19 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
     session.add_all([runner_one, runner_two])
     await session.flush()
 
+    p1_repo_id = await session.scalar(
+        select(ProjectRepository.id).where(ProjectRepository.project_id == context.projects["p1"].id).limit(1)
+    )
+    p2_repo_id = await session.scalar(
+        select(ProjectRepository.id).where(ProjectRepository.project_id == context.projects["p2"].id).limit(1)
+    )
+    assert p1_repo_id is not None and p2_repo_id is not None
+
     session.add_all(
         [
             RunnerRepoStat(
                 runner_id=runner_one.id,
-                project_id=context.projects["p1"].id,
+                repository_id=p1_repo_id,
                 size_bytes=125_000_000,
                 worktrees_size_bytes=35_000_000,
                 measured_at=now,
@@ -2364,7 +2372,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             RunnerRepoStat(
                 runner_id=runner_one.id,
-                project_id=context.projects["p2"].id,
+                repository_id=p2_repo_id,
                 size_bytes=80_000_000,
                 worktrees_size_bytes=12_000_000,
                 measured_at=now - timedelta(hours=1),
@@ -2374,7 +2382,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             RunnerRepoStat(
                 runner_id=runner_two.id,
-                project_id=context.projects["p1"].id,
+                repository_id=p1_repo_id,
                 size_bytes=121_500_000,
                 worktrees_size_bytes=0,
                 measured_at=now - timedelta(hours=2),
@@ -2384,6 +2392,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             CloneRequest(
                 project_id=context.projects["p1"].id,
+                repository_id=p1_repo_id,
                 runner_id=runner_one.id,
                 requested_by_id=context.root.id,
                 status=CloneStatus.SUCCEEDED,
@@ -2395,6 +2404,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             CloneRequest(
                 project_id=context.projects["p2"].id,
+                repository_id=p2_repo_id,
                 runner_id=runner_one.id,
                 requested_by_id=context.root.id,
                 status=CloneStatus.CLONING,
@@ -2405,6 +2415,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             CloneRequest(
                 project_id=context.projects["p1"].id,
+                repository_id=p1_repo_id,
                 runner_id=runner_two.id,
                 requested_by_id=ana.id,
                 status=CloneStatus.FAILED,

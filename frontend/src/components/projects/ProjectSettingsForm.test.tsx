@@ -23,7 +23,10 @@ const discardButton = () => screen.getByRole('button', { name: 'Descartar altera
 describe('ProjectSettingsForm', () => {
   // The machine and repository rows have their own tests in ProjectMachines.test.tsx and
   // ProjectRepositories.test.tsx.
-  beforeEach(() => vi.spyOn(api, 'getProjectClones').mockResolvedValue([]));
+  beforeEach(() => {
+    vi.spyOn(api, 'getProjectClones').mockResolvedValue([]);
+    vi.spyOn(api, 'getProjectClonesGrouped').mockResolvedValue({ machines: [], repositories: [] });
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it('starts with the project values and nothing to save', () => {

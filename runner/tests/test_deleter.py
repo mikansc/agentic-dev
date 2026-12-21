@@ -140,7 +140,7 @@ async def test_uppercase_project_id_cannot_bypass_an_active_job(repo: Path, tmp_
     result = await deleter.delete(delete_msg(project_id=PROJECT_UUID.upper(), force=True))
 
     assert result["status"] == BLOCKED_ACTIVE_JOBS
-    assert result["project_id"] == PROJECT_UUID
+    assert result["repository_id"] == PROJECT_UUID
     assert repo.exists()
     executor.cancel("job-1")
     await executor.shutdown(cancel=False)
@@ -344,7 +344,7 @@ async def test_uppercase_clone_in_flight_cannot_bypass_a_canonical_delete(
 async def test_a_non_uuid_project_id_is_refused(repo: Path, tmp_path: Path) -> None:
     deleter, _ = make_deleter(repo, tmp_path)
     result = await deleter.delete(delete_msg(project_id="proj-1", force=True))
-    assert result["status"] == ERROR and "project_id inválido" in result["message"]
+    assert result["status"] == ERROR and "repository_id inválido" in result["message"]
     assert repo.exists()
 
 

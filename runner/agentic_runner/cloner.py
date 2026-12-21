@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.ids import canonical_project_id
+from agentic_runner.ids import canonical_repository_id
 from agentic_runner.repos import clone_destination, is_clone, normalize_remote, repo_name, same_path
 from agentic_runner.tools import git
 from agentic_runner.tools.process import terminate
@@ -184,11 +184,13 @@ class Cloner:
         # One clone at a time per destination folder (RF-22).
         self._locks: dict[Path, asyncio.Lock] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
-        # Project of each clone in flight (v11): a CLONE_DELETE of it must wait for the clone to end.
-        self._project_of: dict[str, str] = {}
+        # Repository of each clone in flight (v16): a CLONE_DELETE of it must wait for the clone to end.
+        self._repo_of: dict[str, str] = {}
         # Destination folder of each clone in flight (v11, D8): two projects may share the same clone, so a
         # deletion is blocked by a clone into the same `<root>/<repo>`, whatever the project in the message.
         self._dest_of: dict[str, Path] = {}
+        # Project of each clone in flight (if sent by cloud), for optional echo in CLONE_PROGRESS/CLONE_RESULT.
+        self._project_for_request: dict[str, str] = {}
         # Startup and reconnections may clean at the same time: one cleanup at a time (D14).
         self._cleanup_lock = asyncio.Lock()
 
@@ -196,13 +198,13 @@ class Cloner:
     def active(self) -> list[str]:
         return list(self._tasks)
 
-    def is_active(self, project_id: str) -> bool:
-        """Whether a clone of the project is in flight (v11): deleting the folder now would race it."""
+    def is_active(self, repository_id: str) -> bool:
+        """Whether a clone of the repository is in flight (v16): deleting the folder now would race it."""
         try:
-            project_id = canonical_project_id(project_id)
+            repository_id = canonical_repository_id(repository_id)
         except ValueError:
             return False
-        return project_id in self._project_of.values()
+        return repository_id in self._repo_of.values()
 
     def is_active_at(self, dest: Path | None) -> bool:
         """Whether a clone into `dest` is in flight, whatever its project (v11, D8)."""
@@ -216,22 +218,29 @@ class Cloner:
 
     def submit(self, message: dict[str, Any]) -> asyncio.Task[None] | None:
         """Starts a CLONE_REQUEST in the background; None when malformed or already running."""
-        request_id, project_id = str(message.get("request_id") or ""), str(message.get("project_id") or "")
-        if not request_id or not project_id:
-            logger.warning("Ignoring CLONE_REQUEST without request_id or project_id")
+        request_id = str(message.get("request_id") or "")
+        raw_repo_id = message.get("repository_id") or message.get("project_id") or ""
+        raw_project_id = message.get("project_id")
+        project_id = str(raw_project_id) if raw_project_id else None
+        if not request_id or not raw_repo_id:
+            logger.warning("Ignoring CLONE_REQUEST without request_id or repository_id")
             return None
         try:
-            project_id = canonical_project_id(project_id)
+            repository_id = canonical_repository_id(raw_repo_id)
         except ValueError:
-            logger.warning("Ignoring CLONE_REQUEST for project with invalid project_id %r", project_id)
+            logger.warning("Ignoring CLONE_REQUEST for repository with invalid repository_id %r", raw_repo_id)
             return None
         if request_id in self._tasks:
             logger.info("Clone %s already running: ignoring the repeated request", request_id)
             return None
         repo_url = str(message.get("repo_url") or "")
-        task = asyncio.create_task(self._run(request_id, project_id, repo_url), name=f"clone-{request_id}")
+        if project_id is not None:
+            self._project_for_request[request_id] = project_id
+        task = asyncio.create_task(
+            self._run(request_id, repository_id, repo_url), name=f"clone-{request_id}"
+        )
         self._tasks[request_id] = task
-        self._project_of[request_id] = project_id
+        self._repo_of[request_id] = repository_id
         dest = clone_destination(self.root_dir, repo_url)
         if dest is not None:
             self._dest_of[request_id] = dest
@@ -240,8 +249,9 @@ class Cloner:
 
     def _finished(self, request_id: str) -> None:
         self._tasks.pop(request_id, None)
-        self._project_of.pop(request_id, None)
+        self._repo_of.pop(request_id, None)
         self._dest_of.pop(request_id, None)
+        self._project_for_request.pop(request_id, None)
 
     async def shutdown(self) -> None:
         tasks = list(self._tasks.values())
@@ -321,12 +331,12 @@ class Cloner:
         return None if self.markers_dir is None else self.markers_dir / f"{request_id}{MARKER_SUFFIX}"
 
     @staticmethod
-    def _write_marker(marker: Path, request_id: str, project_id: str, temp: Path) -> None:
+    def _write_marker(marker: Path, request_id: str, repository_id: str, temp: Path) -> None:
         """Records the temporary folder atomically, before it exists, so a crash leaves a trail (D7)."""
         marker.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "request_id": request_id,
-            "project_id": project_id,
+            "repository_id": repository_id,
             "path": str(temp),
             "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
@@ -351,31 +361,33 @@ class Cloner:
         except OSError as exc:
             logger.warning("Clone: could not remove %s: %s", marker, exc)
 
-    async def _run(self, request_id: str, project_id: str, repo_url: str) -> None:
-        base = {"request_id": request_id, "project_id": project_id}
+    async def _run(self, request_id: str, repository_id: str, repo_url: str) -> None:
+        base: dict[str, Any] = {"request_id": request_id, "repository_id": repository_id}
+        if (project_id := self._project_for_request.get(request_id)) is not None:
+            base["project_id"] = project_id
         if not _REQUEST_ID.fullmatch(request_id):
             # It would name the temporary folder and the marker: never let it change the path.
-            logger.warning("Clone of project %s: invalid request_id %r", project_id, request_id)
+            logger.warning("Clone of repository %s: invalid request_id %r", repository_id, request_id)
             await self.send({"type": "CLONE_RESULT", **base, "status": "failed", "category": OTHER,
                              "message": f"Identificador de clone inválido: {request_id!r}"})
             return
         expected, name = normalize_remote(repo_url), repo_name(repo_url)
         if expected is None or name is None:
-            logger.warning("Clone %s of project %s: invalid repo_url %r", request_id, project_id, repo_url)
+            logger.warning("Clone %s of repository %s: invalid repo_url %r", request_id, repository_id, repo_url)
             await self.send({"type": "CLONE_RESULT", **base, "status": "failed", "category": OTHER,
                              "message": f"URL de repositório inválida: {repo_url!r}"})
             return
         dest = self.root_dir / name
-        logger.info("Clone %s of project %s requested: %s -> %s", request_id, project_id, repo_url, dest)
+        logger.info("Clone %s of repository %s requested: %s -> %s", request_id, repository_id, repo_url, dest)
         async with self.destination_lock(dest):
             result = await self._clone(base, repo_url, expected, dest)
         if result["status"] == "success" and self.on_cloned is not None:
             try:
-                await self.on_cloned(project_id, dest)
+                await self.on_cloned(repository_id, dest)
             except Exception:  # noqa: BLE001 - the clone is done: a failed rescan must not turn it into a failure
                 logger.exception("Clone %s: reporting the new clone failed", request_id)
         logger.info(
-            "Clone %s of project %s: %s%s", request_id, project_id, result["status"],
+            "Clone %s of repository %s: %s%s", request_id, repository_id, result["status"],
             f" ({result.get('category')}: {result.get('message')})" if result["status"] != "success" else "",
         )
         await self.send(result)
@@ -401,7 +413,7 @@ class Cloner:
         marker = self._marker_path(base["request_id"])
         if marker is not None:
             try:
-                self._write_marker(marker, base["request_id"], base["project_id"], temp)
+                self._write_marker(marker, base["request_id"], base["repository_id"], temp)
             except OSError as exc:
                 return self._failed(base, dest, Failure(
                     OTHER, f"Não foi possível registrar o clone em andamento em {marker}: {exc}. Nenhuma pasta foi criada."

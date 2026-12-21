@@ -415,13 +415,13 @@ describe('BoardPage runner offline banner', () => {
       makeRunner({ id: 'r2', name: 'desktop' }),
       makeRunner({ id: 'r3', name: 'off', online: false }),
     ]);
-    const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue({} as never);
+    const rescan = vi.spyOn(api, 'rescanRunner').mockResolvedValue({} as never);
     renderBoard([{ ...mine, status: 'waiting_clone' }]);
     const banner = await screen.findByTestId('clone-missing-banner');
     await user.click(within(banner).getByRole('button', { name: CLONE_RESCAN_LABEL }));
     await waitFor(() => expect(rescan).toHaveBeenCalledTimes(2));
-    expect(rescan).toHaveBeenCalledWith('p1', 'r1');
-    expect(rescan).toHaveBeenCalledWith('p1', 'r2');
+    expect(rescan).toHaveBeenCalledWith('r1');
+    expect(rescan).toHaveBeenCalledWith('r2');
   });
 
   it('does not show the clone banner for a colleague\'s card waiting for the clone', async () => {

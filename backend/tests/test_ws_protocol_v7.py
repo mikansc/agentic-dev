@@ -183,6 +183,7 @@ def test_new_cloud_messages_shape() -> None:
     assert WorktreeSync(project_id=pid, cards=[cid], epics=[did]).model_dump(mode="json") == {
         "type": "WORKTREE_SYNC",
         "project_id": str(pid),
+        "repository_id": None,
         "cards": [str(cid)],
         "epics": [str(did)],
     }
@@ -190,6 +191,7 @@ def test_new_cloud_messages_shape() -> None:
     assert WorktreeRelease(project_id=pid, kind="card", id=cid).model_dump(mode="json") == {
         "type": "WORKTREE_RELEASE",
         "project_id": str(pid),
+        "repository_id": None,
         "kind": "card",
         "id": str(cid),
     }

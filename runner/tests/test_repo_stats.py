@@ -34,7 +34,7 @@ async def test_sends_repo_stats(tmp_path: Path) -> None:
     meter.request(PROJECT_ID, tmp_path)
     await meter.wait()
     [stats] = sent.of("REPO_STATS")
-    assert (stats["project_id"], stats["size_bytes"]) == (PROJECT_ID, 4096)
+    assert (stats["repository_id"], stats["size_bytes"]) == (PROJECT_ID, 4096)
     assert stats["measured_at"].endswith("+00:00")
     # The clone's real folder goes with the measurement, for the renamed-folder case (#256).
     assert stats["path"] == str(tmp_path)
@@ -77,13 +77,13 @@ async def test_an_alias_reports_the_canonical_project_and_its_worktrees(tmp_path
     await meter.wait()
 
     [stats] = sent.of("REPO_STATS")
-    assert stats["project_id"] == PROJECT_ID
+    assert stats["repository_id"] == PROJECT_ID
     assert stats["worktrees_size_bytes"] >= 50_000
 
 
 def test_a_non_uuid_request_is_refused(tmp_path: Path) -> None:
     meter = SizeMeter(Recorder())
-    with pytest.raises(ValueError, match="project_id inválido"):
+    with pytest.raises(ValueError, match="repository_id inválido"):
         meter.request("proj-1", tmp_path)
 
 
@@ -190,7 +190,7 @@ async def test_projects_are_measured_independently(tmp_path: Path) -> None:
     meter.request(PROJECT_ID, tmp_path)
     meter.request(OTHER_PROJECT_ID, tmp_path)
     await meter.wait()
-    assert sorted(m["project_id"] for m in sent.of("REPO_STATS")) == sorted([PROJECT_ID, OTHER_PROJECT_ID])
+    assert sorted(m["repository_id"] for m in sent.of("REPO_STATS")) == sorted([PROJECT_ID, OTHER_PROJECT_ID])
 
 
 async def test_checkout_of_a_clean_clone_on_its_branch(repo: Path) -> None:

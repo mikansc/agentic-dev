@@ -306,15 +306,36 @@ export const api = {
   /** The project's clone on each of the current user's machines (epic 3a00a718, D12). */
   getProjectClones: (id: string) =>
     data<ProjectClones>(http.get(`/projects/${id}/clones`)).then((r) => r.machines),
+  /** Project clones grouped by repository link, with fallback `machines` (D5, D13). */
+  getProjectClonesGrouped: (id: string) => data<ProjectClones>(http.get(`/projects/${id}/clones`)),
   /** "Clonar": starts the clone on the machine right away; a second click returns the same request. */
   cloneProject: (id: string, runnerId: string) => data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}`)),
+  /** "Clonar" for a specific repository link (D13). */
+  cloneRepository: (projectId: string, repositoryId: string, runnerId: string) =>
+    data<MachineClone>(http.post(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}`)),
   /** "Verificar agora": the machine scans its root now, so a clone made by hand is recognized (RF-26). */
   rescanMachine: (id: string, runnerId: string) =>
     data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}/rescan`)),
+  /** "Verificar agora" for a specific repository link (D13). */
+  rescanRepositoryMachine: (projectId: string, repositoryId: string, runnerId: string) =>
+    data<MachineClone>(http.post(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}/rescan`)),
   /** Deletes the project's clone on the machine; `force` is confirmed with the repository name (D2, D3). */
   deleteClone: (projectId: string, runnerId: string, force = false, confirmName?: string) =>
     data<MachineClone>(
       http.delete(`/projects/${projectId}/clones/${runnerId}`, {
+        data: force ? { force: true, confirm_name: confirmName } : undefined,
+      }),
+    ),
+  /** Deletes a specific repository link's clone on the machine (D13). */
+  deleteRepositoryClone: (
+    projectId: string,
+    repositoryId: string,
+    runnerId: string,
+    force = false,
+    confirmName?: string,
+  ) =>
+    data<MachineClone>(
+      http.delete(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}`, {
         data: force ? { force: true, confirm_name: confirmName } : undefined,
       }),
     ),

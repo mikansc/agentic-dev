@@ -8,6 +8,7 @@ import type {
   Epic,
   MachineClone,
   NoteListParams,
+  ProjectClones,
   ServerEvent,
   SlotQueue,
   TaskCard,
@@ -74,6 +75,7 @@ export const queryKeys = {
   slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
   /** The project's clone on each of the user's machines (epic 3a00a718, D12). */
   projectClones: (projectId: string) => ['projectClones', projectId] as const,
+  projectClonesGrouped: (projectId: string) => ['projectClones', projectId, 'grouped'] as const,
   /** The clone a card asked for, waiting for the current user's confirmation (D9, D12). */
   pendingClone: (projectId: string) => ['pendingClone', projectId] as const,
 };
@@ -114,14 +116,53 @@ function invalidateEpicDerived(client: QueryClient, projectId: string, epicId: s
 }
 
 /** Replaces the machine's row of the project's clones (D11); refetches when the row is not cached. */
-export function applyCloneState(client: QueryClient, projectId: string, machine: MachineClone): void {
+export function applyCloneState(
+  client: QueryClient,
+  projectId: string,
+  machine: MachineClone,
+  repositoryId?: string | null,
+): void {
   const key = queryKeys.projectClones(projectId);
   const rows = client.getQueryData<MachineClone[]>(key);
-  if (!rows?.some((m) => m.runner_id === machine.runner_id)) {
-    void client.invalidateQueries({ queryKey: key });
-    return;
+  if (rows !== undefined) {
+    if (!rows.some((m) => m.runner_id === machine.runner_id)) {
+      void client.invalidateQueries({ queryKey: key });
+    } else {
+      client.setQueryData<MachineClone[]>(key, rows.map((m) => (m.runner_id === machine.runner_id ? machine : m)));
+    }
   }
-  client.setQueryData<MachineClone[]>(key, rows.map((m) => (m.runner_id === machine.runner_id ? machine : m)));
+
+  const groupedKey = queryKeys.projectClonesGrouped(projectId);
+  const grouped = client.getQueryData<ProjectClones>(groupedKey);
+  if (grouped !== undefined) {
+    // Without the repository, a row cannot be told apart among several repositories: refetch instead of
+    // overwriting every repository's row of the machine (R8).
+    if (!repositoryId && (grouped.repositories?.length ?? 0) > 1) {
+      void client.invalidateQueries({ queryKey: groupedKey });
+      return;
+    }
+    const repoMatches = (grouped.repositories ?? []).filter((r) => !repositoryId || r.repository_id === repositoryId);
+    const hasMachine =
+      grouped.machines.some((m) => m.runner_id === machine.runner_id) ||
+      repoMatches.some((r) => r.machines.some((m) => m.runner_id === machine.runner_id));
+    if (!hasMachine) {
+      void client.invalidateQueries({ queryKey: groupedKey });
+      return;
+    }
+    client.setQueryData<ProjectClones>(groupedKey, {
+      machines: grouped.machines.map((m) => (m.runner_id === machine.runner_id ? machine : m)),
+      repositories: grouped.repositories?.map((repo) =>
+        !repositoryId || repo.repository_id === repositoryId
+          ? {
+              ...repo,
+              machines: repo.machines.map((m) => (m.runner_id === machine.runner_id ? machine : m)),
+            }
+          : repo,
+      ),
+    });
+  } else if (rows === undefined) {
+    void client.invalidateQueries({ queryKey: key });
+  }
 }
 
 /**
@@ -146,7 +187,13 @@ export function applyCloneRequestState(client: QueryClient, event: CloneRequestS
     return;
   }
   const cached = client.getQueryData<CloneConfirmation | null>(key);
-  if (cached?.request_id === event.request_id) client.setQueryData<CloneConfirmation | null>(key, null);
+  if (
+    cached &&
+    (cached.request_id === event.request_id ||
+      (event.batch_id && (cached.batch_id === event.batch_id || cached.request_id === event.batch_id)))
+  ) {
+    client.setQueryData<CloneConfirmation | null>(key, null);
+  }
 }
 
 /** Applies one server event to the React Query cache (and the live log store). */
@@ -264,7 +311,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: ['pendingClone'] });
       break;
     case 'CLONE_STATE':
-      applyCloneState(client, event.project_id, event.machine);
+      // The row belongs to one repository: the event's, else the machine row's own (R8).
+      applyCloneState(client, event.project_id, event.machine, event.repository_id ?? event.machine.repository_id);
       // The machine's total size, activity and project list follow the clone (D5, D6).
       applyRunnerEvent(client, event);
       break;

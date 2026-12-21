@@ -61,7 +61,7 @@ from agentic_runner.harnesses.claude import (
     write_tool_flags as write_tool_flags,
 )
 from agentic_runner.harnesses.registry import get_adapter
-from agentic_runner.ids import canonical_project_id, project_worktrees_root
+from agentic_runner.ids import canonical_repository_id, repository_worktrees_root
 from agentic_runner.job_worktrees import FOLDERS, JobWorktrees, WorktreeKind
 from agentic_runner.repos import (
     clone_destination,
@@ -154,7 +154,7 @@ class BuiltinActionError(RuntimeError):
         self.code = code
 
 
-async def _ignore_clone_missing(_project_id: str, _repo_url: str, _reason: str, _path: Path | None) -> None:
+async def _ignore_clone_missing(_repository_id: str, _repo_url: str, _reason: str, _path: Path | None) -> None:
     """Default `Executor.on_clone_missing` for tests and embeddings without a client."""
 
 
@@ -530,8 +530,10 @@ class Executor:
         self.policy = policy
         # Keeps the system awake while at least one job runs (epic 32e2969e, D4).
         self.sleep_inhibitor = sleep_inhibitor if sleep_inhibitor is not None else create_sleep_inhibitor()
-        # Card and epic worktrees of each project, by project id (D5).
+        # Card and epic worktrees of each repository link, by repository_id (v16).
         self._job_worktrees: dict[str, JobWorktrees] = {}
+        # Git origin locks keyed by resolved clone path, shared across repository_ids using the same clone.
+        self._origin_locks: dict[Path, asyncio.Lock] = {}
         # Clones already pruned in this run: stale worktree registrations go away on first use (FR-040).
         self._pruned: set[Path] = set()
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -541,8 +543,8 @@ class Executor:
         self._targets: dict[str, str] = {}
         # Card (project id, task id) of each running card job: a new job of the same card supersedes the older ones.
         self._cards: dict[str, tuple[str, str]] = {}
-        # Project of each running job (v11): lets a CLONE_DELETE see the jobs that block it.
-        self._project_of: dict[str, str] = {}
+        # Repository link of each running job (v16): lets a CLONE_DELETE see the jobs that block it.
+        self._repo_of: dict[str, str] = {}
         # Clone of each running job (v11): the dispatch destination (`<root>/<repo>`), replaced by the real
         # folder once `resolve_clone()` finds a renamed clone by `origin`. A deletion of that folder is blocked
         # even when it names another project, since two projects may share the same clone (D9).
@@ -605,30 +607,38 @@ class Executor:
         )
 
     @staticmethod
-    def _project_id(job: dict[str, Any]) -> str:
-        project_id = job.get("project_id")
-        if not project_id:
-            raise RepositoryError("Job sem project_id: o servidor precisa do protocolo v8")
+    def _repository_id(job: dict[str, Any]) -> str:
+        raw = job.get("repository_id") or job.get("project_id")
+        if not raw:
+            raise RepositoryError("Job sem repository_id: o servidor precisa do protocolo v16")
         try:
-            return canonical_project_id(project_id)
+            return canonical_repository_id(raw)
         except ValueError as exc:
-            raise RepositoryError(f"project_id inválido no job: {project_id!r}") from exc
+            raise RepositoryError(f"repository_id inválido no job: {raw!r}") from exc
 
-    def worktrees_of(self, project_id: str, origin: Path) -> JobWorktrees:
-        """The project's card and epic worktrees, created on first use; `origin` is its current clone."""
-        project_id = canonical_project_id(project_id)
-        worktrees = self._job_worktrees.get(project_id)
+    def _origin_lock(self, origin: Path) -> asyncio.Lock:
+        """Shared git lock for a physical clone folder across all repository_ids that use it."""
+        return self._origin_locks.setdefault(origin.resolve(), asyncio.Lock())
+
+    def worktrees_of(self, repository_id: str, origin: Path) -> JobWorktrees:
+        """The repository's card and epic worktrees, created on first use; `origin` is its current clone."""
+        repository_id = canonical_repository_id(repository_id)
+        origin_lock = self._origin_lock(origin)
+        worktrees = self._job_worktrees.get(repository_id)
         if worktrees is None:
-            worktrees = self._job_worktrees[project_id] = JobWorktrees(self.data_dir, origin, project_id)
+            worktrees = self._job_worktrees[repository_id] = JobWorktrees(
+                self.data_dir, origin, repository_id, origin_lock=origin_lock
+            )
         else:
             worktrees.origin = origin
+            worktrees.origin_lock = origin_lock
         return worktrees
 
     async def _project_worktrees(self, job: dict[str, Any]) -> JobWorktrees:
-        """Resolves the job's clone and returns its project's worktrees, pruning the clone on first use."""
-        project_id = self._project_id(job)
+        """Resolves the job's clone and returns its repository's worktrees, pruning the clone on first use."""
+        repository_id = self._repository_id(job)
         clone = await self.resolve_clone(job)
-        worktrees = self.worktrees_of(project_id, clone)
+        worktrees = self.worktrees_of(repository_id, clone)
         if clone not in self._pruned:
             self._pruned.add(clone)
             try:
@@ -637,23 +647,23 @@ class Executor:
                 logger.warning("git worktree prune failed in %s: %s", clone, exc)
         return worktrees
 
-    async def _known_worktrees(self, project_id: str) -> JobWorktrees | None:
-        """Worktrees of a project for release/sync, which carry no `repo_url`: the instance of an earlier
+    async def _known_worktrees(self, repository_id: str) -> JobWorktrees | None:
+        """Worktrees of a repository for release/sync, which carry no `repo_url`: the instance of an earlier
         job, else one whose clone comes from a worktree left on disk; None when there is nothing to clean."""
         try:
-            project_id = canonical_project_id(project_id)
+            repository_id = canonical_repository_id(repository_id)
         except ValueError:
-            logger.warning("Ignoring worktree maintenance of invalid project_id %r", project_id)
+            logger.warning("Ignoring worktree maintenance of invalid repository_id %r", repository_id)
             return None
-        if (known := self._job_worktrees.get(project_id)) is not None:
+        if (known := self._job_worktrees.get(repository_id)) is not None:
             return known
-        root = project_worktrees_root(self.data_dir, project_id)
+        root = repository_worktrees_root(self.data_dir, repository_id)
         for folder in (root / sub for sub in FOLDERS.values()):
             if not folder.is_dir():
                 continue
             for entry in sorted(folder.iterdir()):
                 if (entry / ".git").exists() and (origin := await git.worktree_origin(entry)) is not None:
-                    return self.worktrees_of(project_id, origin)
+                    return self.worktrees_of(repository_id, origin)
         return None
 
     @staticmethod
@@ -670,15 +680,15 @@ class Executor:
     def _clone_used(self, job: dict[str, Any], clone: Path | None) -> None:
         """After the job's *_FINISHED went out (RNF-04): asks for its clone's size, if it was resolved."""
         if clone is not None:
-            self.on_clone_used(self._project_id(job), clone)
+            self.on_clone_used(self._repository_id(job), clone)
 
     async def _clone_missing(self, job: dict[str, Any], exc: RepositoryError) -> bool:
         """D6: tells the cloud the clone vanished or is unusable; True when it was that, not the job's own data."""
-        project_id = job.get("project_id")
-        if exc.reason is None or not project_id:
+        raw_repo_id = job.get("repository_id") or job.get("project_id")
+        if exc.reason is None or not raw_repo_id:
             return False
         try:
-            canonical = canonical_project_id(project_id)
+            canonical = canonical_repository_id(raw_repo_id)
         except ValueError:
             return False
         await self.on_clone_missing(canonical, str(job.get("repo_url") or ""), exc.reason, exc.path)
@@ -692,12 +702,12 @@ class Executor:
     def described_jobs(self) -> list[dict[str, str]]:
         return [self._described[job_id] for job_id in self._tasks if job_id in self._described]
 
-    def active_jobs_of(self, project_id: str) -> list[dict[str, str]]:
-        """Running jobs of the project, as CLONE_DELETE_RESULT.active_jobs (v11, D4): job id, kind and label."""
-        project_id = canonical_project_id(project_id)
+    def active_jobs_of(self, repository_id: str) -> list[dict[str, str]]:
+        """Running jobs of the repository link, as CLONE_DELETE_RESULT.active_jobs (v11/v16, D4): job id, kind and label."""
+        repository_id = canonical_repository_id(repository_id)
         jobs: list[dict[str, str]] = []
         for job_id in self._tasks:
-            if self._project_of.get(job_id) != project_id:
+            if self._repo_of.get(job_id) != repository_id:
                 continue
             info = self._described.get(job_id)
             if info is not None:
@@ -720,9 +730,9 @@ class Executor:
                 jobs.append({"job_id": job_id, "kind": info["kind"], "label": info["label"]})
         return jobs
 
-    def discover_turn_active(self, project_id: str) -> bool:
-        """Whether a discover turn is reading the project's worktree (v11): it blocks the deletion too."""
-        worktree = self._worktrees.get(canonical_project_id(project_id))
+    def discover_turn_active(self, repository_id: str) -> bool:
+        """Whether a discover turn is reading the repository's worktree (v11/v16): it blocks the deletion too."""
+        worktree = self._worktrees.get(canonical_repository_id(repository_id))
         return worktree is not None and worktree.active > 0
 
     def discover_turn_at(self, clone: Path | None) -> bool:
@@ -731,23 +741,25 @@ class Executor:
             return False
         return any(worktree.active > 0 and same_path(worktree.origin, clone) for worktree in self._worktrees.values())
 
-    async def known_clone(self, project_id: str) -> Path | None:
-        """The project's clone known from a job or a worktree left on disk; None when nothing is known (D11)."""
-        project_id = canonical_project_id(project_id)
-        if (worktrees := self._job_worktrees.get(project_id)) is not None:
+    async def known_clone(self, repository_id: str) -> Path | None:
+        """The repository's clone known from a job or a worktree left on disk; None when nothing is known (D11)."""
+        repository_id = canonical_repository_id(repository_id)
+        if (worktrees := self._job_worktrees.get(repository_id)) is not None:
             return worktrees.origin
-        if (worktree := self._worktrees.get(project_id)) is not None:
+        if (worktree := self._worktrees.get(repository_id)) is not None:
             return worktree.origin
-        known = await self._known_worktrees(project_id)
+        known = await self._known_worktrees(repository_id)
         return None if known is None else known.origin
 
-    def forget_project(self, project_id: str, clone: Path | None = None) -> None:
-        """Drops the caches of a project whose clone was deleted (v11), so the next job starts clean."""
-        project_id = canonical_project_id(project_id)
-        self._job_worktrees.pop(project_id, None)
-        self._worktrees.pop(project_id, None)
+    def forget_repository(self, repository_id: str, clone: Path | None = None) -> None:
+        """Drops the caches of a repository whose clone was deleted (v11/v16), so the next job starts clean."""
+        repository_id = canonical_repository_id(repository_id)
+        self._job_worktrees.pop(repository_id, None)
+        self._worktrees.pop(repository_id, None)
         if clone is not None:
             self._pruned.discard(clone)
+
+    forget_project = forget_repository
 
     def submit(self, message: dict[str, Any]) -> None:
         job_id = str(message["job_id"])
@@ -762,26 +774,26 @@ class Executor:
             return
         target = job_target(message)
         logger.info("Job %s received: %s", job_id, target)
-        raw_project_id = message.get("project_id")
+        raw_repo_id = message.get("repository_id") or message.get("project_id")
         clone = clone_destination(self.root_dir, str(message.get("repo_url") or ""))
-        project_id: str | None = None
-        if raw_project_id:
+        repository_id: str | None = None
+        if raw_repo_id:
             try:
-                project_id = canonical_project_id(raw_project_id)
+                repository_id = canonical_repository_id(raw_repo_id)
             except ValueError:
-                # The job runs and fails in `_project_id`, which reports the invalid id as a job error.
-                logger.warning("Job %s has invalid project_id %r", job_id, raw_project_id)
+                # The job runs and fails in `_repository_id`, which reports the invalid id as a job error.
+                logger.warning("Job %s has invalid repository_id %r", job_id, raw_repo_id)
         was_idle = not self._tasks
         if message.get("type") == "JOB_DISPATCH":
             # The card's older jobs, taken now: the new job cancels and waits for them before its slot (AD-160).
-            card = (project_id or str(raw_project_id), str(message.get("task_id")))
+            card = (repository_id or str(raw_repo_id), str(message.get("task_id")))
             older = [task for other, task in self._tasks.items() if self._cards.get(other) == card]
             runner = functools.partial(self.run_card_job, supersedes=older)
             self._cards[job_id] = card
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
-        if project_id is not None:
-            self._project_of[job_id] = project_id
+        if repository_id is not None:
+            self._repo_of[job_id] = repository_id
         if clone is not None:
             self._clone_of[job_id] = clone
         self._described[job_id] = describe_job(message)
@@ -799,7 +811,7 @@ class Executor:
             self.sleep_inhibitor.release()
         self._described.pop(job_id, None)
         self._cards.pop(job_id, None)
-        self._project_of.pop(job_id, None)
+        self._repo_of.pop(job_id, None)
         self._clone_of.pop(job_id, None)
         target = self._targets.pop(job_id, "?")
         logger.info("Job %s left the runner: %s (slots %d/%d)", job_id, target, self.slots.active, self.slots.limit)
@@ -1439,7 +1451,7 @@ class Executor:
 
     async def _epic_generate_cards(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
         """Runs the card generation agent(s) in the epic's worktree; the backend parses the `cards` envelope."""
-        await self._prepare_worktree(self._job_worktrees[self._project_id(job)], job, path, log)
+        await self._prepare_worktree(self._job_worktrees[self._repository_id(job)], job, path, log)
         output = await self._run_steps(
             job, lambda step, chained, warnings: build_card_generation_prompt(job, step), log, cwd=path
         )
@@ -1448,12 +1460,12 @@ class Executor:
     # ---------- discover turns ----------
 
     async def _discover_worktree(self, job: dict[str, Any]) -> DiscoverWorktree:
-        """The project's discover worktree, created on first use from its clone at `<root>/<repo>` (D10)."""
-        project_id = self._project_id(job)
+        """The repository's discover worktree, created on first use from its clone at `<root>/<repo>` (D10)."""
+        repository_id = self._repository_id(job)
         clone = await self.resolve_clone(job)
-        worktree = self._worktrees.get(project_id)
+        worktree = self._worktrees.get(repository_id)
         if worktree is None:
-            worktree = self._worktrees[project_id] = DiscoverWorktree(self.data_dir, clone, project_id)
+            worktree = self._worktrees[repository_id] = DiscoverWorktree(self.data_dir, clone, repository_id)
         worktree.origin = clone
         return worktree
 

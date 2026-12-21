@@ -83,9 +83,9 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         await asyncio.wait_for(client.registered.wait(), 5)
         # The clone's size is measured after each job, by the client's meter (D13).
         assert client.executor.on_clone_used == client.sizes.request
-        # Protocol 15: the reconnect claim (session_id + active_jobs) on top of the v14 agent verdict signal.
+        # Protocol 16: repository_id in repository-scoped messages on top of v15 reconnect claims.
         register = fake.registers[0]
-        assert register["protocol_version"] == PROTOCOL_VERSION == 15
+        assert register["protocol_version"] == PROTOCOL_VERSION == 16
         assert register["session_id"] == client.session_id
         assert register["active_jobs"] == []
         assert isinstance(register["harnesses"], list)
@@ -159,7 +159,7 @@ async def test_a_job_finding_the_clone_gone_reports_it_before_the_result(repo: P
         kinds = [m["type"] for m in fake.received]
         missing = kinds.index("CLONE_MISSING")
         assert kinds.index("RUNNER_REPOS") < missing < kinds.index("JOB_FINISHED")
-        assert (fake.received[missing]["project_id"], fake.received[missing]["reason"]) == (PROJECT_ID, "missing")
+        assert (fake.received[missing]["repository_id"], fake.received[missing]["reason"]) == (PROJECT_ID, "missing")
         assert fake.received[missing]["path"] == str(repo)
         assert [m for m in fake.of("RUNNER_REPOS") if m["repos"] == []]
         assert fake.of("JOB_FINISHED")[0]["error_code"] == "clone_missing"
@@ -209,8 +209,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_15() -> None:
-    assert PROTOCOL_VERSION == 15
+def test_protocol_version_is_16() -> None:
+    assert PROTOCOL_VERSION == 16
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -446,7 +446,7 @@ async def test_rescan_measures_the_requested_projects_with_their_worktrees(repo:
         kinds = [m["type"] for m in fake.received if m["type"] in ("RUNNER_REPOS", "REPO_STATS")]
         assert kinds == ["RUNNER_REPOS", "REPO_STATS"]
         stats = fake.of("REPO_STATS")[0]
-        assert stats["project_id"] == PROJECT_ID
+        assert stats["repository_id"] == PROJECT_ID
         assert stats["path"] == str(repo)
         assert stats["worktrees_size_bytes"] >= 50_000
         assert stats["size_bytes"] == directory_size(repo) + stats["worktrees_size_bytes"]
@@ -493,7 +493,7 @@ async def test_rescan_reports_an_unusable_clone_as_clone_missing(repo: Path) -> 
         )
         await wait_until(lambda: fake.of("CLONE_MISSING"))
         missing = fake.of("CLONE_MISSING")[0]
-        assert (missing["project_id"], missing["reason"]) == (PROJECT_ID, "missing")
+        assert (missing["repository_id"], missing["reason"]) == (PROJECT_ID, "missing")
         assert missing["path"] == str(repo.parent / "absent")
         # The message loop and the session stay healthy; nothing is measured for the missing clone.
         await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
@@ -515,12 +515,12 @@ async def test_rescan_canonicalizes_the_requested_project_id(repo: Path) -> None
         (worktrees / "work.bin").write_bytes(b"x" * 50_000)
         await fake.connections[0].send(
             json.dumps(
-                {"type": "RUNNER_RESCAN", "projects": [{"project_id": PROJECT_ID.upper(), "repo_url": REPO_URL}]}
+                {"type": "RUNNER_RESCAN", "repositories": [{"repository_id": PROJECT_ID.upper(), "repo_url": REPO_URL}]}
             )
         )
         await wait_until(lambda: fake.of("REPO_STATS"))
         stats = fake.of("REPO_STATS")[0]
-        assert stats["project_id"] == PROJECT_ID
+        assert stats["repository_id"] == PROJECT_ID
         assert stats["worktrees_size_bytes"] >= 50_000
         stop.set()
         await fake.connections[0].close()
@@ -544,7 +544,7 @@ async def test_rescan_reports_clone_missing_with_the_canonical_id(repo: Path) ->
         )
         await wait_until(lambda: fake.of("CLONE_MISSING"))
         missing = fake.of("CLONE_MISSING")[0]
-        assert (missing["project_id"], missing["reason"]) == (PROJECT_ID, "missing")
+        assert (missing["repository_id"], missing["reason"]) == (PROJECT_ID, "missing")
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)
@@ -567,7 +567,7 @@ async def test_rescan_ignores_a_project_with_an_invalid_id(repo: Path) -> None:
             )
         )
         await wait_until(lambda: fake.of("REPO_STATS"))
-        assert [m["project_id"] for m in fake.of("REPO_STATS")] == [PROJECT_ID]
+        assert [m["repository_id"] for m in fake.of("REPO_STATS")] == [PROJECT_ID]
         assert fake.of("CLONE_MISSING") == []
         # The message loop and the session stay healthy after the ignored entry.
         await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
@@ -683,7 +683,7 @@ async def test_clone_request_reports_repos_right_away_outside_the_slots(
         # Then the clone's size, measured in the background (D13).
         await wait_until(lambda: fake.of("REPO_STATS"))
         stats = fake.of("REPO_STATS")[0]
-        assert stats["project_id"] == PROJECT_ID and stats["size_bytes"] > 0
+        assert stats["repository_id"] == PROJECT_ID and stats["size_bytes"] > 0
         assert client.executor.slots.active == 1
         await client.executor.slots.release()
         stop.set()
@@ -756,7 +756,7 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         register = fake.registers[0]
-        assert register["protocol_version"] == 15
+        assert register["protocol_version"] == 16
         assert register["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]
         stop.set()

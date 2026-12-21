@@ -1113,6 +1113,40 @@ export interface RunnerRemovedProject {
   removal_reason: CloneRemovalReason;
 }
 
+/** A project and repository link served by a physical clone on the machine (D15). */
+export interface RunnerCloneProject {
+  id: string;
+  name: string;
+  repository_id: string;
+  label: string;
+  unlinked: boolean;
+  off_default_branch: boolean;
+}
+
+/** A physical clone on the runner machine, consolidating all project links sharing its repo_slug (D15). */
+export interface RunnerClone {
+  repo_name: string | null;
+  path: string | null;
+  size_bytes: number | null;
+  worktrees_size_bytes: number | null;
+  measured_at: string | null;
+  last_activity_at: string | null;
+  dirty: boolean | null;
+  branch: string | null;
+  off_default_branch: boolean;
+  can_delete: boolean;
+  projects: RunnerCloneProject[];
+}
+
+/** A physical clone removed or invalidated outside the platform (D15). */
+export interface RunnerRemovedClone {
+  repo_name: string | null;
+  path: string | null;
+  removed_externally_at: string;
+  removal_reason: CloneRemovalReason;
+  projects: RunnerCloneProject[];
+}
+
 /** One of the current user's runner machines (GET /runners/me, D12). */
 export interface RunnerMachine {
   id: string;
@@ -1125,10 +1159,14 @@ export interface RunnerMachine {
   /** Last message from the machine; the moment it went offline when it is offline. */
   last_seen_at: string | null;
   projects: RunnerProject[];
+  /** Consolidated physical clones served by the machine (D15). */
+  clones?: RunnerClone[];
   /** Clone plus worktrees of every project served by the machine. */
   total_size_bytes: number;
   /** Projects whose folder disappeared outside the platform, still warned about (D6, D7). */
   removed_projects: RunnerRemovedProject[];
+  /** Consolidated physical clones removed externally (D15). */
+  removed_clones?: RunnerRemovedClone[];
   /** Card and epic jobs the machine runs at once, 1 to 8. */
   max_parallel: number;
   active_jobs: number;
@@ -1185,6 +1223,8 @@ export interface CloneRequestInfo {
 export interface MachineClone {
   runner_id: string;
   runner_name: string;
+  /** Repository link this row describes (v16, D3); absent on legacy single-repository rows. */
+  repository_id?: string | null;
   online: boolean;
   /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
   path: string | null;
@@ -1228,14 +1268,26 @@ export interface CloneGitIssue {
   stash_count: number;
 }
 
+/** Clones of one project repository across the user's machines (D5, RF-21). */
+export interface RepositoryClones {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  repo_name: string | null;
+  default_branch: string;
+  machines: MachineClone[];
+}
+
 export interface ProjectClones {
   machines: MachineClone[];
+  repositories?: RepositoryClones[];
 }
 
 /** The project's clone changed on one of the user's machines; sent to all of the user's sockets. */
 export interface CloneStateEvent {
   type: 'CLONE_STATE';
   project_id: string;
+  repository_id?: string | null;
   runner_id: string;
   machine: MachineClone;
 }
@@ -1248,15 +1300,27 @@ export interface CloneMachineOption {
   path: string | null;
   slot_jobs: number;
   max_parallel: number;
+  /** Number of missing repositories from the batch on this machine (D14). */
+  missing?: number;
+}
+
+/** One missing repository in a batch clone confirmation (D14). */
+export interface CloneConfirmationRepo {
+  repository_id: string;
+  label: string;
+  repo: string | null;
+  path: string | null;
 }
 
 /** A clone a card asked for, waiting for the current user's confirmation (RF-06, RF-07, D12). */
 export interface CloneConfirmation {
   request_id: string;
+  batch_id?: string | null;
   project_id: string;
   project_name: string;
   /** `owner/repo`. */
   repo: string;
+  repositories?: CloneConfirmationRepo[];
   machines: CloneMachineOption[];
   /** The least busy machine, pre-selected; null without machines online. */
   runner_id: string | null;
@@ -1269,6 +1333,7 @@ export interface CloneRequestStateEvent {
   type: 'CLONE_REQUEST_STATE';
   project_id: string;
   request_id: string;
+  batch_id?: string | null;
   status: CloneStatus;
   confirmation: CloneConfirmation | null;
 }
