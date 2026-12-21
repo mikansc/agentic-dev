@@ -27,7 +27,7 @@
 - Efeitos que resetam estado local DEVEM depender de uma chave estável (não da identidade de objeto/array) e ler o snapshot atual via `useEffectEvent`; siga [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md) e o gate `hooks/no-identity-dep-reset`.
 
 ## 5. Testes do Frontend (`frontend/`)
-- Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md).
+- Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md), incluindo expectativa independente da implementação, asserção no estado que renderiza e verificação negativa para correções e guardas de UI; o gate `tests/no-tautological-expect` (`npm run lint`) bloqueia chamadas idênticas nos dois lados de `expect`/`expect.soft`.
 
 ## 6. Testes do Backend (`backend/`)
 - Siga as convenções de testes (banco compartilhado pelo worker, clientes extras, trabalho em segundo plano, paralelismo e regressão) em [.agents/rules/backend-tests.md](./.agents/rules/backend-tests.md); `backend/tests/test_conventions.py` trava as que quebram outros testes.
