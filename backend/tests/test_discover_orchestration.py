@@ -145,6 +145,79 @@ def test_discover_dispatch_carries_the_agent_effort_from_the_snapshot(client: Te
     assert stored_turn(idea["active_turn"]["id"]).agent_snapshot["effort"] == "high"
 
 
+def test_single_repository_turn_carries_its_workspace_folder(client: TestClient) -> None:
+    """D4: a project of one repository uses the same workspace layout, with a single child folder."""
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        make_idea(client, project["id"])
+        dispatch = runner.receive_json()
+
+    assert dispatch["repositories"] == [
+        {
+            "repository_id": project["repositories"][0]["id"],
+            "repo_url": "https://github.com/acme/demo",
+            "base_branch": "main",
+            "label": "acme/demo",
+            "folder": "demo",
+        }
+    ]
+
+
+def test_multi_repository_turn_lists_every_active_repository_with_a_unique_folder(client: TestClient) -> None:
+    """D4: every active link goes in `repositories`, in display order; repositories sharing a name get
+    `<owner>-<repo>`, and the alias is the label."""
+    project = make_project(
+        client,
+        repositories=[
+            {"repo_url": "https://github.com/acme/api", "alias": "Backend"},
+            {"repo_url": "https://github.com/acme/web", "default_branch": "develop"},
+            {"repo_url": "https://github.com/Other/Web"},
+        ],
+    )
+    with runner_online(client, project) as runner:
+        make_idea(client, project["id"])
+        # A multi-repository machine gets one WORKTREE_SYNC per repository before the turn.
+        dispatch = receive_until(runner, lambda m: m["type"] == "DISCOVER_DISPATCH")
+
+    assert [(r["label"], r["folder"], r["base_branch"]) for r in dispatch["repositories"]] == [
+        ("Backend", "api", "main"),
+        ("acme/web", "acme-web", "develop"),
+        ("other/web", "other-web", "main"),
+    ]
+    assert [r["repository_id"] for r in dispatch["repositories"]] == [r["id"] for r in project["repositories"]]
+
+
+def test_a_multi_repository_turn_whose_clone_vanished_waits_for_the_whole_batch(client: TestClient) -> None:
+    """D4/D5: a turn sent back to the clone wait needs every repository again, as its first dispatch did."""
+    from app.models import CloneStatus
+    from tests.test_waiting_clone import clone_requests
+
+    project = make_project(
+        client,
+        repositories=[{"repo_url": "https://github.com/acme/api"}, {"repo_url": "https://github.com/acme/web"}],
+    )
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"])
+        dispatch = receive_until(runner, lambda m: m["type"] == "DISCOVER_DISPATCH")
+        runner.send_json({"type": "RUNNER_REPOS", "repos": []})
+        runner.send_json(
+            {
+                "type": "DISCOVER_FINISHED",
+                "job_id": dispatch["job_id"],
+                "idea_id": idea["id"],
+                "turn_id": dispatch["turn_id"],
+                "status": "failed",
+                "error_code": "clone_missing",
+            }
+        )
+        assert [m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH"] == []
+        assert get_idea(client, idea["id"])["active_turn"]["status"] == "waiting_clone"
+        requests = clone_requests(project)
+
+    assert {str(r.repository_id) for r in requests} == {r["id"] for r in project["repositories"]}
+    assert {r.status for r in requests} == {CloneStatus.AWAITING_CONFIRMATION}
+
+
 def test_successful_turn_records_reply_and_session(client: TestClient) -> None:
     project = make_project(client)
     with (

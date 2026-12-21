@@ -143,6 +143,25 @@ def test_generate_cards_dispatch_carries_the_agent_effort(client: TestClient) ->
     ]
 
 
+def test_epic_dispatch_carries_the_workspace_repositories(client: TestClient) -> None:
+    """D4: EPIC_DISPATCH brings the same `repositories` as a discover turn, for the generation to use later."""
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        _, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+
+    expected = [
+        {
+            "repository_id": project["repositories"][0]["id"],
+            "repo_url": "https://github.com/acme/demo",
+            "base_branch": "main",
+            "label": "acme/demo",
+            "folder": "demo",
+        }
+    ]
+    assert prepare["repositories"] == expected and generate["repositories"] == expected
+
+
 def test_generated_cards_keep_the_envelope_order_at_the_end_of_the_backlog(client: TestClient) -> None:
     project = make_project(client)
     for title in ("Antigo 1", "Antigo 2"):

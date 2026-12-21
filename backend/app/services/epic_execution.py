@@ -231,6 +231,7 @@ async def build_dispatch(
         base_branch=repository.default_branch,
         feature_branch=epic.feature_branch or feature_branch_name(epic),
         setup_command=repository.worktree_setup_command,
+        repositories=await repository_service.dispatch_repositories(session, project.id),
     )
     if action in (PREPARE, UPDATE_ADRS):
         message.adrs = await adr_files(session, epic, project)
