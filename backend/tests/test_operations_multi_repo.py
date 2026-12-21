@@ -109,16 +109,23 @@ def test_aggregates_multi_repo_indicators_within_period(client: TestClient) -> N
     single_repo_id = single["repositories"][0]["id"]
     board_id = default_board(client, multi["id"])["id"]
 
-    # Completed epics: 1 multi-repo, 1 single-repo.
+    # Completed epics: 1 multi-repo, 1 single-repo, and 1 multi-repo completed before the window but updated inside it.
     ep_multi = client.post(f"/api/v1/projects/{multi['id']}/epics", json={"title": "E-Multi"}).json()
     ep_single = client.post(f"/api/v1/projects/{single['id']}/epics", json={"title": "E-Single"}).json()
+    ep_old = client.post(f"/api/v1/projects/{multi['id']}/epics", json={"title": "E-Old-Updated"}).json()
 
     async def seed(session: AsyncSession) -> None:
         m = await session.get(Epic, uuid.UUID(ep_multi["id"]))
         s = await session.get(Epic, uuid.UUID(ep_single["id"]))
-        assert m is not None and s is not None
+        o = await session.get(Epic, uuid.UUID(ep_old["id"]))
+        assert m is not None and s is not None and o is not None
         m.status = EpicStatus.COMPLETED
+        m.completed_at = now
         s.status = EpicStatus.COMPLETED
+        s.completed_at = now
+        o.status = EpicStatus.COMPLETED
+        o.completed_at = old
+        o.updated_at = now
 
         # Multi-repo epic: api failed once and recovered, web failed and stayed failed -> 1 partial failure, 1 recovery.
         session.add_all(
@@ -144,6 +151,22 @@ def test_aggregates_multi_repo_indicators_within_period(client: TestClient) -> N
                     prepare_status=PrepareStatus.DONE,
                     failures=0,
                 ),
+                EpicRepository(
+                    epic_id=o.id,
+                    repository_id=uuid.UUID(api_id),
+                    position=0,
+                    prepare_status=PrepareStatus.DONE,
+                    failures=0,
+                    updated_at=old,
+                ),
+                EpicRepository(
+                    epic_id=o.id,
+                    repository_id=uuid.UUID(web_id),
+                    position=1,
+                    prepare_status=PrepareStatus.DONE,
+                    failures=0,
+                    updated_at=old,
+                ),
             ]
         )
 
@@ -154,7 +177,7 @@ def test_aggregates_multi_repo_indicators_within_period(client: TestClient) -> N
                 project_id=uuid.UUID(multi["id"]),
                 board_id=uuid.UUID(board_id),
                 repository_id=uuid.UUID(api_id),
-                number=2,
+                number=99,
                 title="Waiting card",
                 column="doing",
                 status=CardStatus.WAITING_CLONE,

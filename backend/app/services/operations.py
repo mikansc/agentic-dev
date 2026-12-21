@@ -225,7 +225,10 @@ async def multi_repo_metrics(session: AsyncSession, *, days: int = 30) -> MultiR
     completed_epic_ids = list(
         (
             await session.execute(
-                select(Epic.id).where(Epic.status == EpicStatus.COMPLETED, Epic.updated_at >= since)
+                select(Epic.id).where(
+                    Epic.status == EpicStatus.COMPLETED,
+                    func.coalesce(Epic.completed_at, Epic.updated_at) >= since,
+                )
             )
         )
         .scalars()
