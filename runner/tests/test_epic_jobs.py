@@ -478,3 +478,37 @@ async def test_epic_pr_body_sync_failure_is_best_effort(
     )
     assert finished(rec2)["status"] == "success"
     assert "Aviso: não foi possível atualizar o corpo do PR" in rec2.output()
+
+
+async def test_generate_cards_submit_claims_all_repositories_before_slot(repo: Path, tmp_path: Path) -> None:
+    """R1: while queued for a slot, generate_cards blocks deletion of every affected repository and clone."""
+    second_id = "9b8a7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"
+    second_url = "https://github.com/acme/web.git"
+    second_clone = repo.parent / "web"
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.slots.acquire()
+    job = epic_job(
+        "generate_cards",
+        epic_id=EPIC_ID,
+        feature_branch=BRANCH,
+        repositories=[
+            {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "api", "folder": "api"},
+            {"repository_id": second_id, "repo_url": second_url, "base_branch": BRANCH, "label": "web", "folder": "web"},
+        ],
+        steps=steps({"name": "Gerador", "command": "echo ok"}),
+    )
+    runner.submit(job)
+    try:
+        assert [j["job_id"] for j in runner.active_jobs_of(PROJECT_ID)] == ["e-job-1"]
+        assert [j["job_id"] for j in runner.active_jobs_of(second_id)] == ["e-job-1"]
+        assert [j["job_id"] for j in runner.active_jobs_at(repo)] == ["e-job-1"]
+        assert [j["job_id"] for j in runner.active_jobs_at(second_clone)] == ["e-job-1"]
+    finally:
+        runner.cancel("e-job-1")
+        await runner.shutdown()
+        await runner.slots.release()
+    assert runner.active_jobs_of(PROJECT_ID) == []
+    assert runner.active_jobs_of(second_id) == []
+    assert runner.active_jobs_at(repo) == []
+    assert runner.active_jobs_at(second_clone) == []

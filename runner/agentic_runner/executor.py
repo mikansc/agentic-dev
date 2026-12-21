@@ -920,18 +920,22 @@ class Executor:
             repo_ids.add(repository_id)
         if clone is not None:
             clones[self._clone_key(str(message.get("repo_url") or ""))] = clone
+        workspace_repos: list[dict[str, str]] = []
         if message.get("type") == "DISCOVER_DISPATCH":
-            for repo in discover_repositories(message):
-                raw_id = repo.get("repository_id")
-                if raw_id:
-                    try:
-                        repo_ids.add(canonical_repository_id(raw_id))
-                    except ValueError:
-                        logger.warning("Job %s has invalid repository_id %r", job_id, raw_id)
-                repo_url = repo.get("repo_url") or ""
-                dest = clone_destination(self.root_dir, repo_url)
-                if dest is not None:
-                    clones[self._clone_key(repo_url)] = dest
+            workspace_repos = discover_repositories(message)
+        elif message.get("type") == "EPIC_DISPATCH" and message.get("action") == "generate_cards":
+            workspace_repos = _workspace_repositories(message, fallback_ref=str(message.get("feature_branch") or ""))
+        for repo in workspace_repos:
+            raw_id = repo.get("repository_id")
+            if raw_id:
+                try:
+                    repo_ids.add(canonical_repository_id(raw_id))
+                except ValueError:
+                    logger.warning("Job %s has invalid repository_id %r", job_id, raw_id)
+            repo_url = repo.get("repo_url") or ""
+            dest = clone_destination(self.root_dir, repo_url)
+            if dest is not None:
+                clones[self._clone_key(repo_url)] = dest
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
         if repo_ids:
