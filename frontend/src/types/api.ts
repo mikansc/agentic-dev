@@ -997,6 +997,32 @@ export interface RunSummaryItem {
   duration_seconds: number;
 }
 
+export interface CardRepositoryRef {
+  id: string;
+  label: string;
+  repo_url: string;
+}
+
+export interface ReportUsage {
+  cost_usd: number | null;
+  tokens: TokenTotals;
+  runs: number;
+  no_data_runs: number;
+}
+
+export interface RepositoryReport {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  unlinked: boolean;
+  feature_pr_url: string | null;
+  feature_pr_state: string | null;
+  prepare_status: string | null;
+  cards_total: number;
+  cards_done: number;
+  usage: ReportUsage;
+}
+
 export interface CardReport {
   id: string;
   title: string;
@@ -1011,6 +1037,8 @@ export interface CardReport {
   decision_keys?: string[];
   archived_at: string | null;
   latest_runs: RunResult[];
+  /** Present in snapshots v3+ (D18). */
+  repository?: CardRepositoryRef | null;
 }
 
 export interface EpicReport {
@@ -1023,6 +1051,9 @@ export interface EpicReport {
   archive_history: ArchiveEvent[];
   run_summary: RunSummaryItem[];
   cards: CardReport[];
+  /** Present in snapshots v3+ (D18); omitted in v1/v2. */
+  repositories?: RepositoryReport[];
+  project_level_usage?: ReportUsage | null;
 }
 
 export interface AgentRun {

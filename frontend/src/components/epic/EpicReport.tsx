@@ -5,6 +5,7 @@ import { createGlobalStyle } from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import {
+  Badge,
   Button,
   CodeBlock,
   CopyButton,
@@ -18,6 +19,7 @@ import {
   Panel,
   Row,
   SectionHeader,
+  SmartLink,
   Stack,
   Table,
   TableContainer,
@@ -32,6 +34,21 @@ import { RUN_STATUS_LABELS, WARNING_TEXT } from '../runs/AgentRunList';
 import { EpicActions } from './EpicActions';
 import { EPIC_STATUS_LABELS } from './EpicStatusBadge';
 import { authorLabel } from '../../services/authorship';
+import { formatTokens, formatUsd } from '../../utils/formatUsage';
+import { PROJECT_LEVEL_LABEL } from '../usage/UsageRepositoryTable';
+
+const PREPARE_STATUS_LABELS: Record<string, string> = {
+  pending: 'Pendente',
+  running: 'Preparando',
+  done: 'Preparado',
+  failed: 'Falhou',
+};
+
+const PR_STATE_LABELS: Record<string, string> = {
+  open: 'Aberto',
+  merged: 'Integrado',
+  closed: 'Fechado',
+};
 
 /** Outputs longer than this start collapsed (expanded when printing). */
 export const COLLAPSE_LINES = 40;
@@ -181,6 +198,70 @@ export function ReportView({ report }: { report: Report }) {
         {!report.technical_summary && report.decisions.length === 0 && <Muted>Sem épico técnico.</Muted>}
       </Stack>
 
+      {report.repositories && report.repositories.length > 0 && (
+        <Stack as="section" $gap={2} aria-label="Repositórios">
+          <SectionHeader title="Repositórios" level={3} />
+          <TableContainer data-table-scroll>
+            <Table aria-label="Repositórios do épico">
+              <thead>
+                <tr>
+                  <Th>Repositório</Th>
+                  <Th>Preparação</Th>
+                  <Th>PR de feature</Th>
+                  <Th>Cards</Th>
+                  <Th>Tokens</Th>
+                  <Th>Custo</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.repositories.map((repo) => (
+                  <tr key={repo.repository_id}>
+                    <Td>
+                      <Row $gap={2} $align="center">
+                        <span>{repo.label}</span>
+                        {repo.unlinked && <Badge>Desvinculado</Badge>}
+                      </Row>
+                    </Td>
+                    <Td>{repo.prepare_status ? (PREPARE_STATUS_LABELS[repo.prepare_status] ?? repo.prepare_status) : '—'}</Td>
+                    <Td>
+                      {repo.feature_pr_url ? (
+                        <Row $gap={2} $align="center">
+                          <SmartLink href={repo.feature_pr_url} external>
+                            PR
+                          </SmartLink>
+                          {repo.feature_pr_state && (
+                            <Muted>{PR_STATE_LABELS[repo.feature_pr_state] ?? repo.feature_pr_state}</Muted>
+                          )}
+                        </Row>
+                      ) : (
+                        '—'
+                      )}
+                    </Td>
+                    <Td $numeric>
+                      {repo.cards_done}/{repo.cards_total}
+                    </Td>
+                    <Td $numeric>{formatTokens(repo.usage.tokens.total)}</Td>
+                    <Td $numeric>{formatUsd(repo.usage.cost_usd)}</Td>
+                  </tr>
+                ))}
+                {report.project_level_usage && (
+                  <tr>
+                    <Td>
+                      <Muted>{PROJECT_LEVEL_LABEL}</Muted>
+                    </Td>
+                    <Td>—</Td>
+                    <Td>—</Td>
+                    <Td $numeric>—</Td>
+                    <Td $numeric>{formatTokens(report.project_level_usage.tokens.total)}</Td>
+                    <Td $numeric>{formatUsd(report.project_level_usage.cost_usd)}</Td>
+                  </tr>
+                )}
+              </tbody>
+            </Table>
+          </TableContainer>
+        </Stack>
+      )}
+
       <Stack as="section" $gap={2} aria-label="Resumo de execuções">
         <SectionHeader title="Resumo de execuções" level={3} />
         {report.run_summary.length === 0 ? (
@@ -226,6 +307,7 @@ export function ReportView({ report }: { report: Report }) {
               <Text as="h4" $weight={600}>
                 {card.title}
               </Text>
+              {card.repository && <Badge>{card.repository.label}</Badge>}
               <Muted>{card.column_name ?? columnLabel(card.column)}</Muted>
               <StatusBadge status={card.status} />
             </Row>

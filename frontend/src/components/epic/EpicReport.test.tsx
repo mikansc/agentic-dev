@@ -172,4 +172,56 @@ describe('ReportView', () => {
       expect(screen.getByText('Sem PRD.')).toBeInTheDocument();
     });
   });
+
+  describe('repositories section (v3)', () => {
+    it('renders the repositories section, project-level planning row and card badge', () => {
+      const report = makeReport({
+        repositories: [
+          {
+            repository_id: 'repo-1',
+            label: 'api',
+            repo_url: 'https://github.com/acme/api',
+            unlinked: false,
+            feature_pr_url: 'https://github.com/acme/api/pull/7',
+            feature_pr_state: 'open',
+            prepare_status: 'done',
+            cards_total: 2,
+            cards_done: 1,
+            usage: {
+              cost_usd: 2.5,
+              tokens: { input: 100, output: 100, cache_read: 0, cache_write: 0, total: 200 },
+              runs: 2,
+              no_data_runs: 0,
+            },
+          },
+        ],
+        project_level_usage: {
+          cost_usd: 0.5,
+          tokens: { input: 50, output: 50, cache_read: 0, cache_write: 0, total: 100 },
+          runs: 1,
+          no_data_runs: 0,
+        },
+        cards: [
+          {
+            ...makeReport().cards[0],
+            repository: { id: 'repo-1', label: 'api', repo_url: 'https://github.com/acme/api' },
+          },
+        ],
+      });
+      renderWithProviders(<ReportView report={report} />);
+      const section = screen.getByRole('region', { name: 'Repositórios' });
+      expect(within(section).getByText('api')).toBeInTheDocument();
+      expect(within(section).getByText('Preparado')).toBeInTheDocument();
+      expect(within(section).getByText('Aberto')).toBeInTheDocument();
+      expect(within(section).getByText('1/2')).toBeInTheDocument();
+      expect(within(section).getByText('Nível do projeto (planejamento)')).toBeInTheDocument();
+      const tasks = screen.getByRole('region', { name: 'Tarefas' });
+      expect(within(tasks).getByText('api')).toBeInTheDocument();
+    });
+
+    it('omits the repositories section for v1/v2 snapshots', () => {
+      renderWithProviders(<ReportView report={makeReport({ repositories: [], project_level_usage: null })} />);
+      expect(screen.queryByRole('region', { name: 'Repositórios' })).not.toBeInTheDocument();
+    });
+  });
 });
