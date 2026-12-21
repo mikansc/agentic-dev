@@ -315,6 +315,35 @@ def test_reapproval_prepares_the_new_repository_and_leaves_the_one_that_left(cli
     )
 
 
+def test_reapproval_after_a_failure_leaves_the_failed_repository_that_left(client: TestClient) -> None:
+    project = three_repo_project(client)
+    api, web, docs = ids(project)
+    with runner_online(client, project) as runner:
+        epic, idea = refined(client, project, runner, [decision("Sessões", [API], "# ADR"), decision("Tela", [WEB])])
+        assert approve(client, epic).status_code == 200
+        [prepare_api] = epic_dispatches(runner)
+        [prepare_web] = finish(runner, prepare_api, pr_url="https://github.com/acme/api/pull/1")
+        assert finish(runner, prepare_web, status="failed", error="git push recusado") == []
+        assert client.get(epic_url(epic)).json()["status"] == "prepare_failed"
+
+        # The failed preparation goes back to review: D2 moves from web to docs.
+        assert review(client, epic, [{"key": "D2", "comment": "É da docs"}]).status_code == 202
+        sync_runner(runner)
+        close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [{**decision("Tela", [DOCS]), "key": "D2"}]})
+        assert approve(client, epic, revision=2).status_code == 200
+        # web left the set: it is not prepared, even failed; api updates its ADRs and docs gets the branch.
+        [update_api] = epic_dispatches(runner)
+        assert (update_api["action"], update_api["repository_id"]) == ("update_adrs", api)
+        [prepare_docs] = finish(runner, update_api)
+        assert (prepare_docs["action"], prepare_docs["repository_id"]) == ("prepare", docs)
+        [generate] = finish(runner, prepare_docs, pr_url="https://github.com/acme/docs/pull/9")
+        assert (generate["action"], generate["context"]["scope"]) == ("generate_cards", "all")
+
+    rows = {r["repository_id"]: r for r in client.get(epic_url(epic)).json()["repositories"]}
+    assert (rows[web]["status"], rows[web]["attempts"], rows[web]["has_branch"]) == ("failed", 1, False)
+    assert (rows[api]["status"], rows[docs]["status"]) == ("done", "done")
+
+
 def test_each_repository_waits_only_for_its_own_clone(client: TestClient) -> None:
     project = three_repo_project(client)
     api, web, _ = ids(project)

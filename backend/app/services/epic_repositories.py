@@ -132,6 +132,14 @@ async def affected_links(session: AsyncSession, epic: Epic) -> list[ProjectRepos
     return [link for link in await repository_service.active_repositories(session, epic.project_id) if link.id in cited]
 
 
+async def affected_rows(session: AsyncSession, epic: Epic) -> list[EpicRepository]:
+    """The rows of the repositories the current approval prepares, in preparation order (D11, D12). A row left
+    by a repository outside the set (one that failed or was pending before a review moved its decisions) is
+    not part of it: its branch, ADRs and PR stay untouched."""
+    affected = {link.id for link in await affected_links(session, epic)}
+    return [row for row in await rows_of(session, epic.id) if row.repository_id in affected]
+
+
 async def apply_approval(session: AsyncSession, epic: Epic, links: list[ProjectRepository]) -> None:
     """Marks the affected repositories pending (D11, D13): a new one creates the feature branch, one that has it
     updates its ADRs. Repositories outside the set keep their row, branch and PR untouched. Does not commit."""

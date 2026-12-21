@@ -308,8 +308,11 @@ async def queue(
 
 
 async def _next_repository(session: AsyncSession, epic: Epic) -> EpicRepository | None:
-    """The first repository not done: the failed ones first, then the pending ones, in their order (D12)."""
-    rows = [row for row in await epic_repositories.rows_of(session, epic.id) if row.prepare_status != PrepareStatus.DONE]
+    """The first repository of the current approval not done: the failed ones first, then the pending ones, in
+    their order (D12). Rows of repositories that left the affected set are never prepared (D11)."""
+    rows = [
+        row for row in await epic_repositories.affected_rows(session, epic) if row.prepare_status != PrepareStatus.DONE
+    ]
     failed = [row for row in rows if row.prepare_status == PrepareStatus.FAILED]
     return next(iter(failed or rows), None)
 
