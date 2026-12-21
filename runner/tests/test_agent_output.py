@@ -527,3 +527,36 @@ def test_nested_error_objects_are_flattened_with_depth_limit() -> None:
     )
     assert deep.error_details
     assert "503" in deep.error_details[0]
+
+
+def test_explicit_secrets_redacted_in_stream_json_error_metadata() -> None:
+    custom_secret = "my-custom-anthropic-auth-token-xyz"
+    parser = AgentOutputParser(REPO)
+    parser.set_secrets([custom_secret])
+    feed(
+        parser,
+        {"type": "assistant", "error": f"rate_limit ({custom_secret})", "message": {"id": "m1", "content": []}},
+        {
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": True,
+            "result": f"failed with {custom_secret}",
+            "errors": [{"type": "rate_limit_error", "message": f"429 token={custom_secret}"}],
+        },
+    )
+    assert parser.error_text is not None
+    assert custom_secret not in parser.error_text
+    assert "***" in parser.error_text
+    assert parser.error_subtype is not None
+    assert custom_secret not in parser.error_subtype
+    assert all(custom_secret not in item for item in parser.error_details)
+
+    feed_secret = "my-second-custom-token-abc"
+    parser2 = AgentOutputParser(REPO)
+    parser2.feed(
+        json.dumps({"type": "error", "error": {"type": "overloaded_error", "message": f"bad {feed_secret}"}}),
+        secrets=[feed_secret],
+    )
+    assert parser2.error_text is not None
+    assert feed_secret not in parser2.error_text
+    assert all(feed_secret not in item for item in parser2.error_details)

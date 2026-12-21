@@ -85,6 +85,7 @@ class AgyOutputParser:
         self.has_result = False
         self.error_subtype: str | None = None
         self.error_details: list[str] = []
+        self._secrets: list[str] = []
         self._stderr = StderrBuffer()
         self._raw: list[str] = []
         self._texts: list[str] = []
@@ -122,19 +123,37 @@ class AgyOutputParser:
     @property
     def error_text(self) -> str | None:
         """Redacted final result text when the run ended in error."""
-        return redact_text(self._result) if self.is_error and self._result is not None else None
+        return redact_text(self._result, self._secrets) if self.is_error and self._result is not None else None
 
     @property
     def stderr_text(self) -> str:
         """Buffered redacted stderr lines captured during the run."""
         return self._stderr.text
 
+    def set_secrets(self, secrets: Sequence[str]) -> None:
+        """Register explicit secret values to redact from captured error metadata and stderr."""
+        added = False
+        for secret in secrets:
+            if secret and secret not in self._secrets:
+                self._secrets.append(secret)
+                added = True
+        if added:
+            self._stderr.set_secrets(self._secrets)
+            if self.error_subtype is not None:
+                self.error_subtype = redact_text(self.error_subtype, self._secrets)
+            if self.error_details:
+                self.error_details = [redact_text(item, self._secrets) for item in self.error_details]
+
     def feed_stderr(self, line: str, secrets: Sequence[str] = ()) -> None:
         """Redact and record a stderr line emitted by the CLI process."""
-        self._stderr.feed(line, secrets)
+        if secrets:
+            self.set_secrets(secrets)
+        self._stderr.feed(line, self._secrets)
 
-    def feed(self, line: str) -> str | None:
+    def feed(self, line: str, secrets: Sequence[str] = ()) -> str | None:
         """Consume one stdout line and return text to emit to the live log, if any."""
+        if secrets:
+            self.set_secrets(secrets)
         if self.mode is None:
             if not line.strip():
                 return line
@@ -185,14 +204,14 @@ class AgyOutputParser:
             for key in ("error_code", "code", "error_type", "type", "subtype", "status"):
                 raw = source.get(key)
                 if isinstance(raw, str) and raw.strip():
-                    self.error_subtype = raw.strip()
+                    self.error_subtype = redact_text(raw.strip(), self._secrets)
                     break
             if err is not None:
-                record_error_details(self.error_details, err)
+                record_error_details(self.error_details, err, self._secrets)
             if event.get("errors") is not None:
-                record_error_details(self.error_details, event.get("errors"))
+                record_error_details(self.error_details, event.get("errors"), self._secrets)
             if message := event.get("message"):
-                record_error_details(self.error_details, message)
+                record_error_details(self.error_details, message, self._secrets)
             if self._result is None and self.error_details:
                 self._result = self.error_details[0]
             return None
@@ -217,24 +236,24 @@ class AgyOutputParser:
                 for key in ("error_code", "error_type", "subtype"):
                     raw_sub = res.get(key)
                     if isinstance(raw_sub, str) and raw_sub.strip():
-                        self.error_subtype = raw_sub.strip()
+                        self.error_subtype = redact_text(raw_sub.strip(), self._secrets)
                         break
                 if self.error_subtype is None and isinstance(raw_error, Mapping):
                     for key in ("code", "type", "status"):
                         raw_sub = raw_error.get(key)
                         if isinstance(raw_sub, str) and raw_sub.strip():
-                            self.error_subtype = raw_sub.strip()
+                            self.error_subtype = redact_text(raw_sub.strip(), self._secrets)
                             break
                 if self.error_subtype is None and status:
-                    self.error_subtype = status
+                    self.error_subtype = redact_text(status, self._secrets)
                 if raw_error is not None:
-                    record_error_details(self.error_details, raw_error)
+                    record_error_details(self.error_details, raw_error, self._secrets)
                 if res.get("errors") is not None:
-                    record_error_details(self.error_details, res.get("errors"))
+                    record_error_details(self.error_details, res.get("errors"), self._secrets)
                 if res.get("message") is not None:
-                    record_error_details(self.error_details, res.get("message"))
+                    record_error_details(self.error_details, res.get("message"), self._secrets)
                 if self._result:
-                    record_error_details(self.error_details, self._result)
+                    record_error_details(self.error_details, self._result, self._secrets)
             else:
                 self.error_subtype = None
             if isinstance(res.get("usage"), dict):
@@ -260,12 +279,12 @@ class AgyOutputParser:
                 for key in ("code", "type", "status"):
                     raw_sub = raw_err.get(key)
                     if isinstance(raw_sub, str) and raw_sub.strip():
-                        self.error_subtype = raw_sub.strip()
+                        self.error_subtype = redact_text(raw_sub.strip(), self._secrets)
                         break
             if raw_err is not None:
-                record_error_details(self.error_details, raw_err)
+                record_error_details(self.error_details, raw_err, self._secrets)
             if update.get("errors") is not None:
-                record_error_details(self.error_details, update.get("errors"))
+                record_error_details(self.error_details, update.get("errors"), self._secrets)
         step_type = update.get("step_type")
         step_index = update.get("step_index")
         if step_type == "agent_response":

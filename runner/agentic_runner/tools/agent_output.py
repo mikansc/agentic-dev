@@ -76,6 +76,7 @@ class AgentOutputParser:
         self.has_result = False
         self.error_subtype: str | None = None
         self.error_details: list[str] = []
+        self._secrets: list[str] = []
         self._stderr = StderrBuffer()
         self._raw: list[str] = []
         self._texts: list[str] = []
@@ -116,19 +117,37 @@ class AgentOutputParser:
     @property
     def error_text(self) -> str | None:
         """The redacted `result` text of a run that reported an error (e.g. "No conversation found ...")."""
-        return redact_text(self._result) if self.is_error and self._result is not None else None
+        return redact_text(self._result, self._secrets) if self.is_error and self._result is not None else None
 
     @property
     def stderr_text(self) -> str:
         """Buffered redacted stderr lines captured during the run."""
         return self._stderr.text
 
+    def set_secrets(self, secrets: Sequence[str]) -> None:
+        """Register explicit secret values to redact from captured error metadata and stderr."""
+        added = False
+        for secret in secrets:
+            if secret and secret not in self._secrets:
+                self._secrets.append(secret)
+                added = True
+        if added:
+            self._stderr.set_secrets(self._secrets)
+            if self.error_subtype is not None:
+                self.error_subtype = redact_text(self.error_subtype, self._secrets)
+            if self.error_details:
+                self.error_details = [redact_text(item, self._secrets) for item in self.error_details]
+
     def feed_stderr(self, line: str, secrets: Sequence[str] = ()) -> None:
         """Redact and record a stderr line emitted by the CLI process."""
-        self._stderr.feed(line, secrets)
+        if secrets:
+            self.set_secrets(secrets)
+        self._stderr.feed(line, self._secrets)
 
-    def feed(self, line: str) -> str | None:
+    def feed(self, line: str, secrets: Sequence[str] = ()) -> str | None:
         """Consumes one stdout line; returns the text to show in the live log (None to hide it)."""
+        if secrets:
+            self.set_secrets(secrets)
         if self.mode is None:
             if not line.strip():
                 return line
@@ -150,12 +169,12 @@ class AgentOutputParser:
         if kind == "assistant":
             if err := event.get("error"):
                 if isinstance(err, str) and err.strip() and self.error_subtype is None:
-                    self.error_subtype = err.strip()
+                    self.error_subtype = redact_text(err.strip(), self._secrets)
                 elif isinstance(err, Mapping):
                     err_type = err.get("type") or err.get("code")
                     if isinstance(err_type, str) and err_type.strip() and self.error_subtype is None:
-                        self.error_subtype = err_type.strip()
-                record_error_details(self.error_details, err)
+                        self.error_subtype = redact_text(err_type.strip(), self._secrets)
+                record_error_details(self.error_details, err, self._secrets)
             message = event.get("message") or {}
             if isinstance(message.get("usage"), dict):
                 key = str(message.get("id") or f"anonymous-{len(self._message_usage)}")
@@ -185,12 +204,12 @@ class AgentOutputParser:
             if isinstance(err, Mapping):
                 err_type = err.get("type") or err.get("code") or err.get("subtype")
                 if isinstance(err_type, str) and err_type.strip():
-                    self.error_subtype = err_type.strip()
-                record_error_details(self.error_details, err)
+                    self.error_subtype = redact_text(err_type.strip(), self._secrets)
+                record_error_details(self.error_details, err, self._secrets)
             elif err is not None:
-                record_error_details(self.error_details, err)
+                record_error_details(self.error_details, err, self._secrets)
             if message := event.get("message"):
-                record_error_details(self.error_details, message)
+                record_error_details(self.error_details, message, self._secrets)
             if self._result is None and self.error_details:
                 self._result = self.error_details[0]
             return None
@@ -202,13 +221,13 @@ class AgentOutputParser:
             self.is_error = bool(event.get("is_error")) or (subtype or "success") != "success"
             if self.is_error:
                 if subtype and subtype != "success":
-                    self.error_subtype = subtype
+                    self.error_subtype = redact_text(subtype, self._secrets)
                 if event.get("error") is not None:
-                    record_error_details(self.error_details, event.get("error"))
+                    record_error_details(self.error_details, event.get("error"), self._secrets)
                 if event.get("errors") is not None:
-                    record_error_details(self.error_details, event.get("errors"))
+                    record_error_details(self.error_details, event.get("errors"), self._secrets)
                 if self._result:
-                    record_error_details(self.error_details, self._result)
+                    record_error_details(self.error_details, self._result, self._secrets)
             else:
                 self.error_subtype = None
             self.permission_denials = [d for d in event.get("permission_denials") or [] if isinstance(d, dict)]

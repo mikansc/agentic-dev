@@ -450,3 +450,34 @@ def test_agy_nested_error_objects_are_flattened() -> None:
         "FAILED | code=503 | Overloaded",
         "code=429 | Too many",
     ]
+
+
+def test_agy_explicit_secrets_redacted_in_stream_json_error_metadata() -> None:
+    custom_secret = "my-custom-agy-auth-token-xyz"
+    parser = AgyOutputParser(REPO)
+    parser.set_secrets([custom_secret])
+    feed(
+        parser,
+        {
+            "event": "step_update",
+            "step_update": {"error": {"code": "UNAVAILABLE", "message": f"failed {custom_secret}"}},
+        },
+        {
+            "event": "result",
+            "result": {"status": "ERROR", "error": f"denied for {custom_secret}"},
+        },
+    )
+    assert parser.error_text is not None
+    assert custom_secret not in parser.error_text
+    assert "***" in parser.error_text
+    assert all(custom_secret not in item for item in parser.error_details)
+
+    feed_secret = "my-agy-feed-secret-999"
+    parser2 = AgyOutputParser(REPO)
+    parser2.feed(
+        json.dumps({"event": "error", "error": {"code": "UNAVAILABLE", "message": f"boom {feed_secret}"}}),
+        secrets=[feed_secret],
+    )
+    assert parser2.error_text is not None
+    assert feed_secret not in parser2.error_text
+    assert all(feed_secret not in item for item in parser2.error_details)
