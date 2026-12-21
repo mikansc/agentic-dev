@@ -21,7 +21,14 @@ from app.core.harnesses import cli_harnesses
 from app.models import Project, ProjectRepository, Runner, RunnerRepoStat, TokenScope
 from app.models.enums import ModelHarness
 from app.models.mixins import utcnow
-from app.schemas.runner import RunnerProject, RunnerRead, RunnerRemovedProject
+from app.schemas.runner import (
+    RunnerClone,
+    RunnerCloneProject,
+    RunnerProject,
+    RunnerRead,
+    RunnerRemovedClone,
+    RunnerRemovedProject,
+)
 from app.schemas.ws_messages import RunnerRegister
 from app.services import personal_tokens
 from app.services.connection_manager import CLONE_DELETE_PROTOCOL_VERSION, RunnerConnection
@@ -378,9 +385,85 @@ async def read_runners(
                 )
             )
         removed_projects.sort(key=lambda p: (p.name.lower(), p.id))
-        total_size_bytes = sum(
-            stats[(runner.id, pid)].size_bytes or 0 for pid in cloned_ids if (runner.id, pid) in stats
-        )
+        clones_by_slug: dict[str, RunnerClone] = {}
+        removed_by_slug: dict[str, RunnerRemovedClone] = {}
+        seen_slug_sizes: dict[str, int] = {}
+        for repo_id in sorted(served[runner.id]):
+            link = repos_by_id.get(repo_id)
+            if link is None:
+                continue
+            project = projects_by_id.get(link.project_id)
+            if project is None:
+                continue
+            stat = stats_by_repo.get((runner.id, repo_id))
+            if stat is not None and stat.removed_externally_at is not None:
+                continue
+            slug = link.repo_slug
+            item_project = RunnerCloneProject(
+                id=project.id,
+                name=project.name,
+                repository_id=link.id,
+                label=link.label,
+                unlinked=link.unlinked_at is not None,
+                off_default_branch=off_default_branch(stat, project, link),
+            )
+            if slug not in clones_by_slug:
+                clones_by_slug[slug] = RunnerClone(
+                    repo_name=_repo_name(link.repo_url) or slug,
+                    path=known_clone_path(runner, project, stat, link),
+                    size_bytes=stat.size_bytes if stat is not None else None,
+                    worktrees_size_bytes=stat.worktrees_size_bytes if stat is not None else None,
+                    measured_at=stat.measured_at if stat is not None else None,
+                    last_activity_at=_last_activity(stat, project),
+                    dirty=stat.dirty if stat is not None else None,
+                    branch=stat.branch if stat is not None else None,
+                    off_default_branch=item_project.off_default_branch,
+                    can_delete=(
+                        online
+                        and protocol_version is not None
+                        and protocol_version >= CLONE_DELETE_PROTOCOL_VERSION
+                    ),
+                    projects=[item_project],
+                )
+            else:
+                existing_clone = clones_by_slug[slug]
+                existing_clone.projects.append(item_project)
+                if item_project.off_default_branch:
+                    existing_clone.off_default_branch = True
+                if existing_clone.size_bytes is None and stat is not None and stat.size_bytes is not None:
+                    existing_clone.size_bytes = stat.size_bytes
+            if stat is not None and stat.size_bytes is not None:
+                seen_slug_sizes.setdefault(slug, stat.size_bytes)
+
+        for (rid, repo_id), stat in stats_by_repo.items():
+            if rid != runner.id or stat.removed_externally_at is None:
+                continue
+            link = repos_by_id.get(repo_id)
+            project = projects_by_id.get(link.project_id) if link is not None else None
+            if link is None or project is None:
+                continue
+            slug = link.repo_slug
+            item_project = RunnerCloneProject(
+                id=project.id,
+                name=project.name,
+                repository_id=link.id,
+                label=link.label,
+                unlinked=link.unlinked_at is not None,
+            )
+            if slug not in removed_by_slug:
+                removed_by_slug[slug] = RunnerRemovedClone(
+                    repo_name=_repo_name(link.repo_url) or slug,
+                    path=known_clone_path(runner, project, stat, link),
+                    removed_externally_at=stat.removed_externally_at,
+                    removal_reason=stat.removal_reason,
+                    projects=[item_project],
+                )
+            else:
+                removed_by_slug[slug].projects.append(item_project)
+
+        total_size_bytes = sum(seen_slug_sizes.values())
+        clones = sorted(clones_by_slug.values(), key=lambda c: c.repo_name.lower())
+        removed_clones = sorted(removed_by_slug.values(), key=lambda c: c.repo_name.lower())
         result.append(
             RunnerRead(
                 id=runner.id,
@@ -389,12 +472,14 @@ async def read_runners(
                 version=runner.version,
                 last_seen_at=utcnow() - timedelta(seconds=silent) if silent is not None else runner.last_seen_at,
                 projects=projects,
+                clones=clones,
                 max_parallel=conn.max_parallel if conn is not None else runner.max_parallel,
                 active_jobs=conn.slot_jobs if conn is not None else 0,
                 harnesses=sorted(conn.harnesses) if conn is not None else stored_harnesses(runner),
                 total_size_bytes=total_size_bytes,
                 protocol_version=protocol_version,
                 removed_projects=removed_projects,
+                removed_clones=removed_clones,
             )
         )
     return result

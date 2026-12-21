@@ -61,6 +61,7 @@ def test_clonar_sends_one_request_without_credentials_and_no_card(client: TestCl
         "type": "CLONE_REQUEST",
         "request_id": row["clone"]["id"],
         "project_id": project["id"],
+        "repository_id": project["repositories"][0]["id"],
         "repo_url": project["repo_url"],
         "attempt": 1,
     }
@@ -77,7 +78,7 @@ def test_progress_result_and_size_reach_the_row(client: TestClient) -> None:
             request_id = _clone(client, project, runner_id).json()["clone"]["id"]
             _next_of(browser, "CLONE_STATE")
             [_] = sync_runner(runner)
-            base = {"request_id": request_id, "project_id": project["id"]}
+            base = {"request_id": request_id, "repository_id": project["repositories"][0]["id"]}
 
             runner.send_json({"type": "CLONE_PROGRESS", **base, "phase": "Receiving objects", "percent": 40})
             cloning = _next_of(browser, "CLONE_STATE")["machine"]
@@ -92,7 +93,7 @@ def test_progress_result_and_size_reach_the_row(client: TestClient) -> None:
             runner.send_json(
                 {
                     "type": "REPO_STATS",
-                    "project_id": project["id"],
+                    "repository_id": project["repositories"][0]["id"],
                     "size_bytes": 5000,
                     "worktrees_size_bytes": 700,
                     "measured_at": "2026-11-17T12:00:00Z",
@@ -141,7 +142,7 @@ def _stats(runner: Any, project: dict[str, Any], **checkout: Any) -> None:
     runner.send_json(
         {
             "type": "REPO_STATS",
-            "project_id": project["id"],
+            "repository_id": project["repositories"][0]["id"],
             "size_bytes": 5000,
             "measured_at": "2026-11-17T12:00:00Z",
             **checkout,
@@ -204,3 +205,63 @@ def test_worktrees_size_is_exposed_and_optional(client: TestClient) -> None:
         _stats(runner, project)
         [older] = _clones(client, project)
         assert older["worktrees_size_bytes"] is None
+
+
+def test_repository_scoped_clone_routes_and_unlinked_guard(client: TestClient) -> None:
+    project = make_project(
+        client,
+        repositories=[
+            {"alias": "backend", "repo_url": "https://github.com/acme/backend.git"},
+            {"alias": "frontend", "repo_url": "https://github.com/acme/frontend.git"},
+        ],
+    )
+    backend_repo = next(r for r in project["repositories"] if r["alias"] == "backend")
+    frontend_repo = next(r for r in project["repositories"] if r["alias"] == "frontend")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        runner_id = register_runner(runner, project["runner_token"], "laptop", sync=False)["runner_id"]
+        runner.send_json({"type": "RUNNER_REPOS", "repos": ["acme/backend"]})
+        sync_runner(runner)
+
+        listing = client.get(f"/api/v1/projects/{project['id']}/clones")
+        assert listing.status_code == 200, listing.text
+        groups = listing.json()["repositories"]
+        assert [g["label"] for g in groups] == ["backend", "frontend"]
+        assert groups[0]["machines"][0]["cloned"] is True
+        assert groups[1]["machines"][0]["cloned"] is False
+
+        # Clone specific missing repository
+        resp = client.post(f"/api/v1/projects/{project['id']}/repositories/{frontend_repo['id']}/clones/{runner_id}")
+        assert resp.status_code == 202, resp.text
+        assert resp.json()["clone"]["status"] == "pending"
+        [req] = sync_runner(runner)
+        assert req["type"] == "CLONE_REQUEST" and req["repository_id"] == frontend_repo["id"]
+
+        # Rescan specific repository
+        rescan = client.post(
+            f"/api/v1/projects/{project['id']}/repositories/{backend_repo['id']}/clones/{runner_id}/rescan"
+        )
+        assert rescan.status_code == 202, rescan.text
+        [scan_msg] = sync_runner(runner)
+        assert scan_msg == {
+            "type": "RUNNER_RESCAN",
+            "projects": [],
+            "repositories": [
+                {
+                    "project_id": project["id"],
+                    "repository_id": backend_repo["id"],
+                    "repo_url": backend_repo["repo_url"],
+                }
+            ],
+        }
+
+        # Unlink frontend repo -> 409 repository_unlinked
+        unlink = client.delete(f"/api/v1/projects/{project['id']}/repositories/{frontend_repo['id']}")
+        assert unlink.status_code == 204, unlink.text
+        for method, path in [
+            ("post", f"/api/v1/projects/{project['id']}/repositories/{frontend_repo['id']}/clones/{runner_id}"),
+            ("post", f"/api/v1/projects/{project['id']}/repositories/{frontend_repo['id']}/clones/{runner_id}/rescan"),
+            ("delete", f"/api/v1/projects/{project['id']}/repositories/{frontend_repo['id']}/clones/{runner_id}"),
+        ]:
+            blocked = getattr(client, method)(path)
+            assert blocked.status_code == 409 and blocked.json()["code"] == "repository_unlinked"

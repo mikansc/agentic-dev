@@ -5,9 +5,12 @@ import uuid
 
 from fastapi import APIRouter, status
 
+from sqlalchemy import select
+
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
-from app.models import CloneRequest, CloneStatus
+from app.models import CloneRequest, CloneStatus, ProjectRepository
+from app.models.enums import ACTIVE_CLONE_STATUSES
 from app.schemas.clone import (
     CloneConfirmBody,
     CloneDeleteBody,
@@ -17,6 +20,7 @@ from app.schemas.clone import (
     ProjectClonesRead,
 )
 from app.services import clones as clone_service
+from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.orchestrator import orchestrator
 
@@ -25,9 +29,79 @@ router = APIRouter(prefix="/projects", tags=["clones"])
 
 @router.get("/{project_id}/clones", response_model=ProjectClonesRead)
 async def project_clones(project_id: uuid.UUID, user: CurrentUserDep, session: SessionDep) -> ProjectClonesRead:
-    """The project's clone on each of the user's machines: path, status, progress and size (RF-30)."""
+    """The project's clones grouped by repository and across the user's machines (RF-30, D5)."""
     project = await project_service.get_project(session, project_id)
-    return ProjectClonesRead(machines=await clone_service.project_clones(session, user.id, project))
+    return ProjectClonesRead(
+        machines=await clone_service.project_clones(session, user.id, project),
+        repositories=await clone_service.project_clones_by_repository(session, user.id, project),
+    )
+
+
+@router.post(
+    "/{project_id}/repositories/{repository_id}/clones/{runner_id}",
+    response_model=MachineCloneRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def clone_repository(
+    project_id: uuid.UUID,
+    repository_id: uuid.UUID,
+    runner_id: uuid.UUID,
+    user: CurrentUserDep,
+    session: SessionDep,
+) -> MachineCloneRead:
+    """Clones a specific project repository on the user's machine (D13)."""
+    project = await project_service.get_project(session, project_id)
+    repository = await repository_service.get_repository(session, project_id, repository_id)
+    previous = await clone_service.owner_request(session, user.id, project.id, repository_id=repository.id)
+    request = await clone_service.request_clone(session, user.id, project, runner_id, repository=repository)
+    await _notify(user.id, project.id, request, previous.runner_id if previous is not None else None)
+    runner = await clone_service.owned_runner(session, user.id, runner_id)
+    return await clone_service.machine_state(session, project, runner, repository=repository)
+
+
+@router.post(
+    "/{project_id}/repositories/{repository_id}/clones/{runner_id}/rescan",
+    response_model=MachineCloneRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def rescan_repository_machine(
+    project_id: uuid.UUID,
+    repository_id: uuid.UUID,
+    runner_id: uuid.UUID,
+    user: CurrentUserDep,
+    session: SessionDep,
+) -> MachineCloneRead:
+    """Verifies and measures a specific repository clone on the user's machine (D13)."""
+    project = await project_service.get_project(session, project_id)
+    repository = await repository_service.get_repository(session, project_id, repository_id)
+    runner = await clone_service.rescan(session, user.id, runner_id, project, repository=repository)
+    return await clone_service.machine_state(session, project, runner, repository=repository)
+
+
+@router.delete(
+    "/{project_id}/repositories/{repository_id}/clones/{runner_id}",
+    response_model=MachineCloneRead,
+)
+async def delete_repository_clone(
+    project_id: uuid.UUID,
+    repository_id: uuid.UUID,
+    runner_id: uuid.UUID,
+    user: CurrentUserDep,
+    session: SessionDep,
+    body: CloneDeleteBody | None = None,
+) -> MachineCloneRead:
+    """Deletes a specific repository's clone on the user's machine (D5, D13)."""
+    project = await project_service.get_project(session, project_id)
+    repository = await repository_service.get_repository(session, project_id, repository_id)
+    return await clone_service.delete_clone(
+        session,
+        user.id,
+        project,
+        runner_id,
+        repository=repository,
+        force=body.force if body is not None else False,
+        confirm_name=body.confirm_name if body is not None else None,
+    )
 
 
 @router.post("/{project_id}/clones/{runner_id}", response_model=MachineCloneRead, status_code=status.HTTP_202_ACCEPTED)
@@ -105,12 +179,23 @@ async def confirm_clone(
     previous_runner = previous.runner_id if previous is not None else None
     request = await clone_service.confirm(session, user.id, project, request_id, body.runner_id if body else None)
     await _notify(user.id, project.id, request, previous_runner)
-    if request.status == CloneStatus.SUCCEEDED:
-        # The machine already had the clone: the items go on right away (RF-16).
+    batch_still_waiting = False
+    if request.status == CloneStatus.SUCCEEDED and request.batch_id is not None:
+        pending = await session.scalar(
+            select(CloneRequest.id).where(
+                CloneRequest.batch_id == request.batch_id,
+                CloneRequest.status.in_(ACTIVE_CLONE_STATUSES),
+            )
+        )
+        batch_still_waiting = pending is not None
+    if request.status == CloneStatus.SUCCEEDED and not batch_still_waiting:
+        # All required clones are ready: waiting items go on right away (RF-16).
         await orchestrator.resume_waiting_clone(user.id, project.id)
     elif request.status == CloneStatus.FAILED:
-        # The machine disconnected on the send: nothing will report on this request (RF-20).
-        await orchestrator.fail_waiting_clone(user.id, project.id, clone_service.failure_error(request))
+        link = await session.get(ProjectRepository, request.repository_id)
+        await orchestrator.fail_waiting_clone(
+            user.id, project.id, clone_service.failure_error(request, link.label if link else None)
+        )
     return request
 
 
@@ -130,9 +215,8 @@ async def refuse_clone(
 async def _notify(
     user_id: uuid.UUID, project_id: uuid.UUID, request: CloneRequest, previous_runner: uuid.UUID | None = None
 ) -> None:
-    """CLONE_REQUEST_STATE to the user's tabs, and CLONE_STATE for the machine's row (and the one the request was
-    pre-selected on, when the confirmation picked another)."""
+    """CLONE_REQUEST_STATE to the user's tabs, and CLONE_STATE for the machine's row."""
     await clone_service.notify_request(user_id, request.id)
-    await clone_service.notify_state(user_id, project_id, request.runner_id)
+    await clone_service.notify_state(user_id, project_id, request.runner_id, repository_id=request.repository_id)
     if previous_runner is not None and previous_runner != request.runner_id:
-        await clone_service.notify_state(user_id, project_id, previous_runner)
+        await clone_service.notify_state(user_id, project_id, previous_runner, repository_id=request.repository_id)
