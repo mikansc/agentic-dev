@@ -103,7 +103,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const boardDefaultRepoId = targetBoard?.default_repository_id ?? null;
   const derivedDefaultRepoId =
     activeRepositories.find((repo) => repo.id === boardDefaultRepoId)?.id ??
-    (activeRepositories.length === 1 ? activeRepositories[0].id : '');
+    (activeRepositories.length === 1 ? (activeRepositories[0]?.id ?? '') : '');
   const effectiveRepositoryId = repositoryId || card?.repository_id || derivedDefaultRepoId;
   const repositoryLocked = Boolean(card && card.column !== 'backlog');
   const isEpicType = type === 'epic';
