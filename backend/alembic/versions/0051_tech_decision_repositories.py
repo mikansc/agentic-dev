@@ -8,7 +8,6 @@ Revises: 0050
 Create Date: 2026-12-21
 """
 
-import json
 import uuid
 from collections.abc import Sequence
 
@@ -47,18 +46,16 @@ def upgrade() -> None:
         legacy_by_project.setdefault(row["project_id"], _canonical_uuid(row["id"]))
 
     for project_id, repo_id in legacy_by_project.items():
-        bind.execute(
-            sa.text(
-                "UPDATE tech_decision_versions "
-                "SET repository_ids = :repo_ids "
-                "WHERE decision_id IN ("
-                "  SELECT td.id FROM tech_decisions td "
-                "  JOIN epics e ON e.id = td.epic_id "
-                "  WHERE e.project_id = :project_id"
-                ")"
-            ),
-            {"repo_ids": json.dumps([repo_id]), "project_id": project_id},
-        )
+        stmt = sa.text(
+            "UPDATE tech_decision_versions "
+            "SET repository_ids = :repo_ids "
+            "WHERE decision_id IN ("
+            "  SELECT td.id FROM tech_decisions td "
+            "  JOIN epics e ON e.id = td.epic_id "
+            "  WHERE e.project_id = :project_id"
+            ")"
+        ).bindparams(sa.bindparam("repo_ids", type_=_JSON_TYPE))
+        bind.execute(stmt, {"repo_ids": [repo_id], "project_id": project_id})
 
 
 def downgrade() -> None:
