@@ -150,8 +150,10 @@ repositório**, **Editar** e **Desvincular**:
 Os leitores legados que ainda não operam por repositório (quadros, cards, épicos, clones, consumo, importação
 de issues, labels e provisionamento) resolvem os dados do projeto pelo **primeiro vínculo ativo**; um projeto
 com um único vínculo mantém exatamente o comportamento anterior. A execução de jobs, clones e épicos por
-repositório (por exemplo, uma worktree por vínculo) ainda não existe, e `POST /projects/{id}/repositories/from-template`
-está fora do escopo atual.
+repositório (por exemplo, uma worktree por vínculo) ainda não existe. Já a instanciação de templates suporta
+tanto projeto novo (`POST /api/v1/projects/from-template`) quanto vínculo direto em projeto existente
+(`POST /api/v1/projects/{project_id}/repositories/from-template`), com escolha de destino em `/templates`,
+compensação atômica pré-commit e broadcast `PROJECT_UPDATED`.
 
 Pelo MCP, `create_project` recebe `repositories`, `update_project` altera apenas nome e descrição, e os vínculos
 são geridos por `list_project_repositories`, `add_project_repository`, `update_project_repository` e
@@ -781,7 +783,7 @@ como UUID ou chave legível (`SPEC-7`, com `project_id`). Notas: `list_notes` (a
 `archive_note` e `reopen_note`. Configuração: `create_project` (nome, `repositories` com ao menos um item —
 `repo_url`, `alias`, `default_branch`, `worktree_setup_command` e `adr_dir` — e descrição opcional),
 `create_project_from_template` (repositório privado a partir de um template de `list_repo_templates`; omitido,
-o template embutido `em branco`), `update_project` (somente `name` e `description`),
+o template embutido `em branco`; aceita `project_id` e `alias` opcionais para vincular a um projeto existente), `update_project` (somente `name` e `description`),
 `list_project_repositories` (em Leitura), `add_project_repository` (inclui ou reativa o mesmo slug),
 `update_project_repository` (rótulo, branch base, setup e diretório de ADRs; URL imutável; string vazia limpa
 campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolve `conflito` com `last_repository`,

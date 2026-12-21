@@ -39,7 +39,7 @@
 
 ### CA05 - Criar repositório e projeto a partir de template
 - **Dado** um usuário com PAT configurado (conta pessoal) ou organização com o App instalado e permissão de criação,
-- **Quando** abre **Criar a partir de um template** no `ProjectForm` (rascunho preservado) ou a entrada **Templates**, escolhe o template e o dono no `OwnerSelector` (`GET /api/v1/github/owners`) e envia `POST /api/v1/projects/from-template`,
+- **Quando** abre **Criar a partir de um template** no `ProjectForm` (rascunho preservado) ou a entrada **Templates**, escolhe o destino (**Novo projeto** ou **Projeto existente**), o template e o dono no `OwnerSelector` (`GET /api/v1/github/owners`) e envia `POST /api/v1/projects/from-template` (ou `POST /api/v1/projects/{project_id}/repositories/from-template` no destino existente, conforme US041),
 - **Então** o repositório privado é criado, os arquivos do template são aplicados em um commit atômico e o projeto é criado com um vínculo ativo (herdando branch, `worktree_setup_command` e `adr_dir` do template), quadro Kanban e 3 agentes padrão; falhas parciais voltam como `warnings` e são exibidas antes do redirect (UC039).
 
 ### CA06 - Conflito com repositório já existente

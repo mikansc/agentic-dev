@@ -1,10 +1,18 @@
 import { useState } from 'react';
+import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
-import type { QueryClient } from '@tanstack/react-query';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { api } from '../../services/api';
 import type { RepoTemplate } from '../../types/api';
-import { makeGitHubOwnerList, makeRepoOptions, makeRepoTemplate } from '../../test/factories';
+import {
+  makeGitHubOwnerList,
+  makeGitHubRepository,
+  makeProject,
+  makeProjectRepository,
+  makeRepoOptions,
+  makeRepoTemplate,
+} from '../../test/factories';
+import { LocationProbe } from '../../test/location';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { TemplateCreateForm } from './TemplateCreateForm';
 
@@ -248,5 +256,193 @@ describe('TemplateCreateForm residual 409', () => {
     expect(screen.queryByText('Já existe um repositório com esse nome')).not.toBeInTheDocument();
     expect(screen.queryByText('Repositório fora do alcance do GitHub App')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('loads projects on demand with retry: false even under production-like QueryClient', async () => {
+    const user = setupUser();
+    const listProjects = vi
+      .spyOn(api, 'listProjects')
+      .mockRejectedValue(apiError(500, { detail: 'Falha ao listar projetos' }));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 0, refetchOnWindowFocus: false } },
+    });
+
+    renderWithProviders(
+      <TemplateCreateForm templates={[TEMPLATE]} owners={makeGitHubOwnerList()} />,
+      { client, route: '/templates', path: '/templates' },
+    );
+    expect(listProjects).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('radio', { name: 'Projeto existente' }));
+    expect(await screen.findByText('Falha ao listar projetos')).toBeInTheDocument();
+    expect(listProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves filled fields when toggling destination and validates target project', async () => {
+    const user = setupUser();
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p-1', name: 'Core' })]);
+    renderFormOnly();
+
+    const repoInput = await screen.findByLabelText(/nome do repositório/i);
+    await user.type(repoInput, 'billing');
+    await user.click(screen.getByRole('radio', { name: 'Projeto existente' }));
+
+    expect(screen.getByLabelText(/nome do repositório/i)).toHaveValue('billing');
+    await user.click(screen.getByRole('button', { name: 'Criar e vincular repositório' }));
+    expect(await screen.findByText('Selecione um projeto existente.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: 'Novo projeto' }));
+    expect(screen.getByLabelText(/nome do repositório/i)).toHaveValue('billing');
+  });
+
+  it('creates repository in existing project, invalidates caches, and navigates to settings', async () => {
+    const user = setupUser();
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p-1', name: 'Core' })]);
+    const createInProject = vi.spyOn(api, 'createProjectRepositoryFromTemplate').mockResolvedValue({
+      repository: makeProjectRepository({ id: 'r-2', repo_slug: 'admin/billing', alias: 'billing' }),
+      github: makeGitHubRepository({ full_name: 'admin/billing' }),
+      warnings: [],
+    });
+
+    const { client } = renderWithProviders(
+      <>
+        <TemplateCreateForm templates={[TEMPLATE]} owners={makeGitHubOwnerList()} />
+        <LocationProbe />
+      </>,
+      { route: '/templates', path: '/templates' },
+    );
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await user.click(screen.getByRole('radio', { name: 'Projeto existente' }));
+    await user.selectOptions(await screen.findByLabelText(/projeto existente/i), 'p-1');
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'billing');
+    await user.type(screen.getByLabelText('Rótulo'), 'billing');
+    await user.click(screen.getByRole('button', { name: 'Criar e vincular repositório' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p-1/settings'),
+    );
+    expect(createInProject).toHaveBeenCalledWith('p-1', {
+      template_id: TEMPLATE.id,
+      repo_name: 'billing',
+      alias: 'billing',
+      parameters: { service: 'api' },
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['projects'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['project', 'p-1'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['repositoryAccess', 'p-1'] });
+  });
+
+  it('shows nonfatal warnings in existing project mode before opening settings', async () => {
+    const user = setupUser();
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p-1', name: 'Core' })]);
+    vi.spyOn(api, 'createProjectRepositoryFromTemplate').mockResolvedValue({
+      repository: makeProjectRepository({ id: 'r-2', repo_slug: 'admin/billing' }),
+      github: makeGitHubRepository({ full_name: 'admin/billing' }),
+      warnings: [
+        {
+          code: 'github_app_access_missing',
+          detail: 'O GitHub App ainda não enxerga o repositório.',
+          install_url: 'https://github.com/apps/agentic-dev/installations/new',
+        },
+      ],
+    });
+
+    renderWithProviders(
+      <>
+        <TemplateCreateForm templates={[TEMPLATE]} owners={makeGitHubOwnerList()} />
+        <LocationProbe />
+      </>,
+      { route: '/templates', path: '/templates' },
+    );
+
+    await user.click(screen.getByRole('radio', { name: 'Projeto existente' }));
+    await user.selectOptions(await screen.findByLabelText(/projeto existente/i), 'p-1');
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'billing');
+    await user.click(screen.getByRole('button', { name: 'Criar e vincular repositório' }));
+
+    expect(await screen.findByText('Repositório criado e vinculado com avisos')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /revisar acesso do app/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Abrir projeto' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p-1/settings'),
+    );
+  });
+
+  it('links existing repo on 409 in existing project mode and resets residual errors on edit', async () => {
+    const user = setupUser();
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p-1', name: 'Core' })]);
+    vi.spyOn(api, 'createProjectRepositoryFromTemplate').mockRejectedValue(conflict());
+    const addRepo = vi
+      .spyOn(api, 'addProjectRepository')
+      .mockRejectedValueOnce(
+        apiError(409, {
+          code: 'duplicate_alias',
+          detail: "Já existe um vínculo ativo com o rótulo 'core'. Escolha outro rótulo.",
+        }),
+      )
+      .mockResolvedValueOnce(makeProjectRepository({ id: 'r-2', alias: 'billing' }));
+
+    const { client } = renderWithProviders(
+      <>
+        <TemplateCreateForm templates={[TEMPLATE]} owners={makeGitHubOwnerList()} />
+        <LocationProbe />
+      </>,
+      { route: '/templates', path: '/templates' },
+    );
+
+    await user.click(screen.getByRole('radio', { name: 'Projeto existente' }));
+    await user.selectOptions(await screen.findByLabelText(/projeto existente/i), 'p-1');
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'billing');
+    await user.type(screen.getByLabelText('Rótulo'), 'core');
+    await user.click(screen.getByRole('button', { name: 'Criar e vincular repositório' }));
+    expect(await screen.findByText('Já existe um repositório com esse nome')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Vincular repositório existente' }));
+    expect(await screen.findByText('Rótulo já em uso')).toBeInTheDocument();
+
+    const resets = trackMutationResets(client);
+    await user.clear(screen.getByLabelText('Rótulo'));
+    await user.type(screen.getByLabelText('Rótulo'), 'billing');
+    await waitFor(() => expect(resets.resetMutationIds).toHaveLength(2));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Retry conflict -> link succeeds via addProjectRepository
+    await user.click(screen.getByRole('button', { name: 'Criar e vincular repositório' }));
+    await user.click(await screen.findByRole('button', { name: 'Vincular repositório existente' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p-1/settings'),
+    );
+    expect(addRepo).toHaveBeenLastCalledWith('p-1', {
+      repo_url: EXISTING_REPO.html_url,
+      alias: 'billing',
+      default_branch: EXISTING_REPO.default_branch,
+    });
+  });
+
+  it('shows D21 and repository_leftover errors in existing project mode', async () => {
+    const user = setupUser();
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p-1', name: 'Core' })]);
+    vi.spyOn(api, 'createProjectRepositoryFromTemplate').mockRejectedValue(
+      apiError(500, {
+        code: 'provisioning_failed',
+        detail: 'O registro não pôde ser concluído.',
+        repository_leftover: {
+          code: 'repository_leftover',
+          detail: 'O repositório admin/billing ficou no GitHub e precisa ser removido manualmente.',
+        },
+      }),
+    );
+    renderFormOnly();
+
+    await user.click(screen.getByRole('radio', { name: 'Projeto existente' }));
+    await user.selectOptions(await screen.findByLabelText(/projeto existente/i), 'p-1');
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'billing');
+    await user.click(screen.getByRole('button', { name: 'Criar e vincular repositório' }));
+
+    expect(await screen.findByText('Não foi possível criar e vincular o repositório')).toBeInTheDocument();
+    expect(screen.getByText(/admin\/billing ficou no github/i)).toBeInTheDocument();
   });
 });
