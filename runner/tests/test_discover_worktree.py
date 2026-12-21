@@ -245,3 +245,25 @@ async def test_a_turn_claims_its_clones_until_it_ends(tmp_path: Path, origin: Pa
     assert ws.worktrees_of(other_clone) == [ws.path / "web"]
     ws.forget_repository(OTHER_REPOSITORY_ID)
     assert ws.worktrees_of(other_clone) == []
+
+
+async def test_busy_mount_does_not_overwrite_member_when_folder_belongs_to_another_clone(
+    tmp_path: Path, origin: Path, clone: Path
+) -> None:
+    """R3: when a busy workspace refuses to replace a folder owned by another clone, `members` must keep the
+    clone that is actually checked out on disk."""
+    _, other_clone = second_clone(tmp_path, origin, "web", "web\n")
+    ws = workspace(tmp_path)
+    first = member(clone, "app")
+    second = member(other_clone, "app", OTHER_REPOSITORY_ID)
+    await mount(ws, [first])
+
+    logs = Logs()
+    async with ws.turn([first]):
+        await mount(ws, [second], logs)
+
+    assert "pertence a outro clone" in logs.text()
+    assert (ws.path / "app" / "README.md").read_text() == "v1\n"
+    assert ws.members["app"] == first
+    assert ws.worktrees_of(clone) == [ws.path / "app"]
+    assert ws.worktrees_of(other_clone) == []

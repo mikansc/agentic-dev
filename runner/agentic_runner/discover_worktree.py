@@ -154,16 +154,16 @@ class PlanningWorkspace:
             else:
                 await log("system", "Workspace em uso por outro turno; lendo a versão atual\n")
             for repo in repositories:
-                await self._mount(repo, free, log)
-                self.members[repo.folder] = repo
+                if await self._mount(repo, free, log):
+                    self.members[repo.folder] = repo
 
-    async def _mount(self, repo: WorkspaceRepository, free: bool, log: Log) -> None:
+    async def _mount(self, repo: WorkspaceRepository, free: bool, log: Log) -> bool:
         path = self.path / repo.folder
         exists = (path / ".git").exists()
         if exists and not same_path(await git.worktree_origin(path), repo.origin):
             if not free:
                 await log("system", f"⚠ {path} pertence a outro clone; {repo.label} será lido como está\n")
-                return
+                return False
             await self._remove(path, log)
             exists = False
         if not exists:
@@ -174,6 +174,7 @@ class PlanningWorkspace:
             await self._create(repo, path, log)
         elif free and await self._fetch(repo, log):
             await self._checkout(repo, path, log)
+        return True
 
     async def _fetch(self, repo: WorkspaceRepository, log: Log) -> bool:
         code, out = await run_capture(["git", "fetch", "--quiet", "origin", repo.ref], repo.origin)
