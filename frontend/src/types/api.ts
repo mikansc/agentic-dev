@@ -918,6 +918,46 @@ export interface EpicReport {
   cards: CardReport[];
 }
 
+export type FallbackStatus =
+  | 'success'
+  | 'failed'
+  | 'cancelled'
+  | 'unavailable_harness'
+  | 'profile_unavailable'
+  | 'outdated_runner';
+
+export type FallbackReasonCode =
+  | 'quota_or_rate_limit'
+  | 'provider_or_model_unavailable'
+  | 'model_unavailable_or_no_access'
+  | 'auth_invalid_or_expired';
+
+/** Fallback metadata persisted on an agent run when the primary attempt triggered fallback (epic f80aaa16, D5/D10). */
+export interface AgentRunFallback {
+  status: FallbackStatus;
+  reason_code?: FallbackReasonCode | null;
+  reason_summary?: string | null;
+  model?: string | null;
+  title?: string | null;
+  harness?: string | null;
+  effort?: string | null;
+  error?: string | null;
+  primary_model?: string | null;
+  primary_harness?: string | null;
+  primary_effort?: string | null;
+  primary_error?: string | null;
+  primary_usage_record_id?: string | null;
+  primary_logs_available?: boolean;
+  primary_logs_truncated?: boolean;
+  primary_usage?: RunUsage | null;
+}
+
+/** On-demand redacted tail logs of the failed primary attempt (epic f80aaa16, D5). */
+export interface FallbackLogs {
+  logs: string;
+  truncated: boolean;
+}
+
 export interface AgentRun {
   id: string;
   job_id: string;
@@ -958,6 +998,8 @@ export interface AgentRun {
   usage_record_id?: string | null;
   /** The handoff version the run's first agent received (feature 027). */
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
+  /** Fallback triggered for this step (epic f80aaa16, D5); never carries the primary's logs. */
+  fallback?: AgentRunFallback | null;
 }
 
 // ---------- column handoff (feature 027) ----------

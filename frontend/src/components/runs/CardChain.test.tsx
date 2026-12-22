@@ -307,4 +307,28 @@ describe('CardChain', () => {
     expect(await screen.findByText('v2')).toBeInTheDocument();
     expect(screen.getByText('última execução: v1')).toHaveAttribute('title', 'O próximo reinício usará a versão atual');
   });
+
+  it('does not render any fallback badge or notice in the chain view (D8)', async () => {
+    const run = makeRun({
+      step_index: 0,
+      status: 'success',
+      fallback: {
+        status: 'success',
+        reason_code: 'quota_or_rate_limit',
+        reason_summary: 'Cota esgotada',
+        model: 'gpt-5',
+        title: 'GPT-5',
+        primary_model: 'claude-sonnet-4',
+      },
+    });
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain([step({ step_index: 0, status: 'success', latest_run: run, can_restart: true })]),
+    );
+    renderWithProviders(<CardChain cardId="card-1" />);
+
+    const item = await screen.findByTestId('chain-step-0');
+    expect(within(item).queryByTestId('fallback-notice')).not.toBeInTheDocument();
+    expect(within(item).queryByText(/fallback/i)).not.toBeInTheDocument();
+    expect(within(item).queryByText(/tentativa principal/i)).not.toBeInTheDocument();
+  });
 });

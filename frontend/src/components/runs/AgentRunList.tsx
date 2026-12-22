@@ -5,7 +5,16 @@ import { Link } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { usageCallPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { columnLabel, type AgentRun, type AgentRunStatus, type ChainStepStatus, type RunUsage } from '../../types/api';
+import {
+  columnLabel,
+  type AgentRun,
+  type AgentRunFallback,
+  type AgentRunStatus,
+  type ChainStepStatus,
+  type FallbackReasonCode,
+  type FallbackStatus,
+  type RunUsage,
+} from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge, HarnessBadge } from '../agents/AgentCatalog';
 import {
@@ -107,9 +116,74 @@ function RunUsageLine({ usage }: { usage: RunUsage }) {
   );
 }
 
-/** Sum of every run of the card, earlier jobs and restarts included. */
+const FALLBACK_REASON_LABELS: Record<FallbackReasonCode, string> = {
+  quota_or_rate_limit: 'Limite de uso ou cota esgotada no provedor',
+  model_unavailable_or_no_access: 'Modelo indisponível ou sem acesso autorizado',
+  auth_invalid_or_expired: 'Credencial ou login inválido ou expirado no provedor',
+  provider_or_model_unavailable: 'Provedor ou modelo temporariamente indisponível ou com timeout',
+};
+
+const FALLBACK_WITHOUT_SECOND_ATTEMPT = new Set<FallbackStatus>([
+  'unavailable_harness',
+  'profile_unavailable',
+  'outdated_runner',
+]);
+
+function normalizeFallbackReason(fallback: AgentRunFallback): string {
+  const candidates = [
+    fallback.reason_summary,
+    fallback.reason_code ? FALLBACK_REASON_LABELS[fallback.reason_code] : null,
+    fallback.primary_error,
+  ];
+  for (const candidate of candidates) {
+    const normalized = candidate?.trim().replace(/\.+$/, '').trim();
+    if (normalized) return normalized;
+  }
+  return 'motivo não informado';
+}
+
+function fallbackMessage(fallback: AgentRunFallback): string {
+  const primary = fallback.primary_model || 'modelo padrão da ferramenta';
+  const reason = normalizeFallbackReason(fallback);
+  const fallbackModel = fallback.title || fallback.model || fallback.harness || 'modelo de fallback';
+
+  switch (fallback.status) {
+    case 'success':
+      return `Modelo principal (${primary}) falhou (${reason}). Executado com fallback para ${fallbackModel}.`;
+    case 'failed':
+      return `Modelo principal (${primary}) falhou (${reason}). O fallback para ${fallbackModel} também falhou${fallback.error ? `: ${fallback.error}` : '.'}`;
+    case 'cancelled':
+      return `Modelo principal (${primary}) falhou (${reason}). A tentativa de fallback para ${fallbackModel} foi cancelada.`;
+    case 'unavailable_harness':
+      return `Modelo principal (${primary}) falhou (${reason}). Fallback para ${fallbackModel} indisponível neste runner (ferramenta não instalada).`;
+    case 'profile_unavailable':
+      return `Modelo principal (${primary}) falhou (${reason}). Fallback para ${fallbackModel} indisponível (perfil do provedor inacessível).`;
+    case 'outdated_runner':
+      return `Modelo principal (${primary}) falhou (${reason}). Fallback para ${fallbackModel} não executado porque o runner está desatualizado.`;
+  }
+}
+
+function shouldIncludePrimaryUsage(run: AgentRun): boolean {
+  const fallback = run.fallback;
+  if (!fallback?.primary_usage || fallback.primary_usage.state === 'none') return false;
+  if (FALLBACK_WITHOUT_SECOND_ATTEMPT.has(fallback.status)) return false;
+  if (
+    run.usage_record_id &&
+    fallback.primary_usage_record_id &&
+    run.usage_record_id === fallback.primary_usage_record_id
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Sum of every run of the card (including failed primary fallback attempts without double counting). */
 function CardUsageTotal({ runs }: { runs: AgentRun[] }) {
-  const usages = runs.map((r) => r.usage).filter((u): u is RunUsage => !!u && u.state !== 'none');
+  const usages: RunUsage[] = [];
+  for (const run of runs) {
+    if (run.usage && run.usage.state !== 'none') usages.push(run.usage);
+    if (shouldIncludePrimaryUsage(run)) usages.push(run.fallback!.primary_usage!);
+  }
   if (!usages.length) return null;
   const costs = usages.filter((u) => u.cost_usd !== null);
   const cost = costs.reduce((sum, u) => sum + (u.cost_usd ?? 0), 0);
@@ -120,6 +194,66 @@ function CardUsageTotal({ runs }: { runs: AgentRun[] }) {
       {formatTokens(tokens)} tokens
       {usages.some((u) => u.state === 'partial') && ' (inclui consumo parcial)'}
     </Text>
+  );
+}
+
+function PrimaryAttemptLogs({ cardId, runId }: { cardId: string; runId: string }) {
+  const logs = useQuery({
+    queryKey: queryKeys.cardRunFallbackLogs(cardId, runId),
+    queryFn: () => api.getCardRunFallbackLogs(cardId, runId),
+    staleTime: Infinity,
+  });
+  if (logs.isLoading) return <Muted>Carregando logs da tentativa principal…</Muted>;
+  if (logs.isError) {
+    return (
+      <Notice
+        $tone="danger"
+        action={
+          <Button type="button" $size="sm" onClick={() => void logs.refetch()} disabled={logs.isFetching}>
+            Tentar novamente
+          </Button>
+        }
+      >
+        {errorMessage(logs.error)}
+      </Notice>
+    );
+  }
+  if (!logs.data) return null;
+  return (
+    <Stack $gap={1}>
+      <CodeBlock data-testid="fallback-primary-logs" $maxHeight={360} $wrap>
+        {logs.data.logs || '(sem logs)'}
+      </CodeBlock>
+      {logs.data.truncated && <Muted>Logs truncados nos últimos 256 KB.</Muted>}
+    </Stack>
+  );
+}
+
+/** Mounted only when the collapsible section is open, so fallback logs load lazily on demand (D13). */
+function PrimaryAttemptDetails({
+  run,
+  fallback,
+  showUsage,
+  projectId,
+}: {
+  run: AgentRun;
+  fallback: AgentRunFallback;
+  showUsage: boolean;
+  projectId?: string;
+}) {
+  return (
+    <Stack $gap={2} data-testid="fallback-primary-details">
+      {showUsage && fallback.primary_usage && <RunUsageLine usage={fallback.primary_usage} />}
+      {showUsage && projectId && fallback.primary_usage_record_id && (
+        <Link to={usageCallPath(projectId, fallback.primary_usage_record_id)}>Ver chamada em Consumo</Link>
+      )}
+      {fallback.primary_error && <ErrorText>{fallback.primary_error}</ErrorText>}
+      {run.card_id && fallback.primary_logs_available ? (
+        <PrimaryAttemptLogs cardId={run.card_id} runId={run.id} />
+      ) : (
+        <Muted>Logs da tentativa principal não estão disponíveis.</Muted>
+      )}
+    </Stack>
   );
 }
 
@@ -150,6 +284,16 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
           {RUN_STATUS_LABELS[run.status]}
         </Status>
       </Row>
+      {run.fallback && (
+        <Notice
+          data-testid="fallback-notice"
+          data-fallback-status={run.fallback.status}
+          $tone={run.fallback.status === 'success' ? 'warning' : 'danger'}
+          icon={<AlertTriangle size={13} />}
+        >
+          {fallbackMessage(run.fallback)}
+        </Notice>
+      )}
       {run.warnings.map((w, i) => (
         <Notice key={i} $tone="warning" role="status" icon={<AlertTriangle size={13} />}>
           {WARNING_TEXT[w.code] ?? w.code} {w.detail && <Muted>({w.detail})</Muted>}
@@ -166,6 +310,11 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
       )}
       {run.error && <ErrorText>{run.error}</ErrorText>}
       {run.skills_called.length > 0 && <Muted>Skills chamadas: {run.skills_called.join(', ')}</Muted>}
+      {run.fallback && (
+        <Collapsible label="Tentativa principal (falhou)">
+          <PrimaryAttemptDetails run={run} fallback={run.fallback} showUsage={showUsage} projectId={projectId} />
+        </Collapsible>
+      )}
       {run.chained_input !== null && (
         <Collapsible label="Entrada recebida do passo anterior">
           <CodeBlock $maxHeight={360} $wrap>
