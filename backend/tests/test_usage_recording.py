@@ -15,7 +15,9 @@ from app.models import (
     AgentRun,
     AgentRunStatus,
     DiscoverIdea,
+    DiscoverTurn,
     DiscoverTurnKind,
+    DiscoverTurnStatus,
     BoardColumn,
     IdeaKind,
     KanbanBoard,
@@ -600,6 +602,24 @@ def million_usage(model: str = "glm-5", state: str = "complete", **model_extra: 
     line = {"model": model, "input_tokens": 2_000_000, "output_tokens": 1_000_000, "cache_read_tokens": 0,
             "cache_write_tokens": 0, "cost_usd": 0.5, **model_extra}
     return {**COMPLETE, "state": state, "cost_usd": 0.5 if state == "complete" else None, "models": [line]}
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (DiscoverTurnStatus.SUCCEEDED, "success"),
+        (DiscoverTurnStatus.FAILED, "failed"),
+        (DiscoverTurnStatus.CANCELLED, "cancelled"),
+    ],
+)
+def test_turn_run_status_uses_the_run_vocabulary(status: DiscoverTurnStatus, expected: str) -> None:
+    assert usage_service.turn_run_status(DiscoverTurn(status=status)) == expected
+
+
+@pytest.mark.parametrize("status", [DiscoverTurnStatus.RUNNING, DiscoverTurnStatus.WAITING_CLONE])
+def test_turn_run_status_rejects_a_turn_that_is_not_finished(status: DiscoverTurnStatus) -> None:
+    with pytest.raises(AssertionError):
+        usage_service.turn_run_status(DiscoverTurn(status=status))
 
 
 def test_calculate_cost_ignores_cache_tokens() -> None:

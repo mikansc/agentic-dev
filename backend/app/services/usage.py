@@ -21,6 +21,7 @@ from app.models import (
     BoardColumn,
     DiscoverIdea,
     DiscoverTurn,
+    DiscoverTurnStatus,
     IdeaKind,
     ModelCatalogEntry,
     ModelHarness,
@@ -159,6 +160,21 @@ async def _repository_of(session: AsyncSession, run: AgentRun | None) -> uuid.UU
     if run is None or run.card_id is None:
         return None
     return await session.scalar(select(TaskCard.repository_id).where(TaskCard.id == run.card_id))
+
+
+_TURN_RUN_STATUS: Final = {
+    DiscoverTurnStatus.SUCCEEDED: "success",
+    DiscoverTurnStatus.FAILED: "failed",
+    DiscoverTurnStatus.CANCELLED: "cancelled",
+}
+
+
+def turn_run_status(turn: DiscoverTurn) -> str:
+    """`run_status` of a finished turn's call: its persisted final status, in the vocabulary of runs.
+
+    Not what the runner reported: `finish_turn` may fail a turn the runner called a success (issue #467)."""
+    assert turn.status in _TURN_RUN_STATUS, f"turn {turn.id} is not finished: {turn.status}"
+    return _TURN_RUN_STATUS[turn.status]
 
 
 async def record_usage(
