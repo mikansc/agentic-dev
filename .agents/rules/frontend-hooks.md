@@ -1,6 +1,6 @@
 ---
 trigger: always_on
-description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset), para chaves de cache derivadas de entidades (matriz de invalidação do WebSocket), para erro de próxima página em useInfiniteQuery e para filtros sincronizados na URL (gate hooks/no-router-setter-in-timer-effect).
+description: Diretrizes obrigatórias para efeitos que resetam estado em frontend/ (chave estável, teste de nova referência, exceção explícita e gate hooks/no-identity-dep-reset), para chaves de cache derivadas de entidades (matriz de invalidação do WebSocket) e a proibição de `queryKey` literal (gate `no-restricted-syntax`), para erro de próxima página em useInfiniteQuery e para filtros sincronizados na URL (gate hooks/no-router-setter-in-timer-effect).
 ---
 
 # Hooks, efeitos de reset e queries paginadas (`frontend/`)
@@ -51,6 +51,15 @@ Toda factory de `queryKeys` (`frontend/src/hooks/useWebSocket.ts`) cujo dado vem
 - Ao criar uma factory ou um evento novo, atualize a matriz no mesmo commit. O teste de contrato `frontend/src/hooks/useWebSocket.contract.test.ts` popula o cache com cada chave, aplica cada evento via `applyServerEvent` e falha quando: uma factory não tem entrada; uma chave sem evento não tem `reason`; um par declarado não produz o efeito; ou um evento não declarado altera a chave.
 - Efeitos condicionais (ex.: `CARD_UPDATED` só invalida `archivedCards` quando o card foi arquivado) usam no contrato o evento de exemplo que exercita o branch e **DEVEM** ter teste de comportamento próprio em `frontend/src/hooks/useWebSocket.test.ts`, com verificação negativa conforme [frontend-tests.md](./frontend-tests.md).
 - A matriz não descobre sozinha um evento esquecido na declaração: na revisão, confira as entidades-fonte da chave contra os eventos de todas elas.
+
+### `queryKey` literal é proibida
+
+Fora de `useWebSocket.ts`, nenhuma chamada do TanStack Query (`useQuery`, `invalidateQueries`, `getQueriesData`, `setQueriesData`, `removeQueries`...) **DEVE** receber `queryKey: [...]` literal: uma chave escrita à mão não passa pela matriz e deixa de ser invalidada quando o evento do WebSocket muda a entidade.
+
+- Chave completa: use a factory de `queryKeys` (ex.: `queryKeys.repositoryAccess(projectId)`); chave nova entra em `queryKeys` e em `queryKeyInvalidationMatrix` no mesmo commit.
+- Invalidação ou leitura parcial (todas as variantes de uma chave): use `queryKeyPrefixes` (`board`, `cardByKey`, `agentCallGroups`, `auditEvents`), mantido em `useWebSocket.ts` junto das factories. Prefixos ficam fora de `queryKeys` porque o contrato popula toda chave de `queryKeys` e a aplica a cada evento; o contrato só confere que cada prefixo continua o início da chave da factory.
+- O gate `no-restricted-syntax` de `frontend/eslint.config.js` falha o `npm run lint` para `queryKey: [...]`, também com `as const`/`satisfies`. Ficam isentos `useWebSocket.ts` (o registro) e os testes (`*.test.*`), que semeiam o cache à mão. O teste do gate é `frontend/eslint/query-key-literal-gate.test.js`.
+- Limitação: o gate só vê a propriedade `queryKey`. Chave montada em variável (`const key = ['x']; useQuery({ queryKey: key })`) e APIs de chave posicional (`setQueryData([...], ...)`, `getQueryData([...])`) não são pegas; confira-as na revisão e use `queryKeys`/`queryKeyPrefixes` também nelas.
 
 ## Erro de próxima página em `useInfiniteQuery`
 
