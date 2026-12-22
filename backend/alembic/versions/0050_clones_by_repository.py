@@ -91,7 +91,7 @@ def upgrade() -> None:
             name=op.f("fk_runner_repo_stats_repository_id_project_repositories"),
             ondelete="CASCADE",
         ),
-        sa.PrimaryKeyConstraint("runner_id", "repository_id", name=op.f("pk_runner_repo_stats")),
+        sa.PrimaryKeyConstraint("runner_id", "repository_id", name="pk_runner_repo_stats_new"),
     )
     old_stats = bind.execute(sa.text("SELECT * FROM runner_repo_stats")).mappings().all()
     for stat in old_stats:
@@ -122,6 +122,11 @@ def upgrade() -> None:
         )
     op.drop_table("runner_repo_stats")
     op.rename_table("runner_repo_stats_new", "runner_repo_stats")
+    # PostgreSQL scopes PK index names to the schema, so the temp table must use a distinct name until drop/rename.
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            "ALTER TABLE runner_repo_stats RENAME CONSTRAINT pk_runner_repo_stats_new TO pk_runner_repo_stats"
+        )
 
 
 def downgrade() -> None:
@@ -149,7 +154,7 @@ def downgrade() -> None:
         sa.ForeignKeyConstraint(
             ["project_id"], ["projects.id"], name=op.f("fk_runner_repo_stats_project_id_projects"), ondelete="CASCADE"
         ),
-        sa.PrimaryKeyConstraint("runner_id", "project_id", name=op.f("pk_runner_repo_stats")),
+        sa.PrimaryKeyConstraint("runner_id", "project_id", name="pk_runner_repo_stats_old"),
     )
     stats = bind.execute(sa.text("SELECT * FROM runner_repo_stats")).mappings().all()
     seen: set[tuple[object, object]] = set()
@@ -182,6 +187,10 @@ def downgrade() -> None:
         )
     op.drop_table("runner_repo_stats")
     op.rename_table("runner_repo_stats_old", "runner_repo_stats")
+    if bind.dialect.name == "postgresql":
+        op.execute(
+            "ALTER TABLE runner_repo_stats RENAME CONSTRAINT pk_runner_repo_stats_old TO pk_runner_repo_stats"
+        )
 
     # Deduplicate active clone_requests per (project_id, runner_id) before restoring old partial unique index.
     active_rows = bind.execute(

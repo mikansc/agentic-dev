@@ -1,14 +1,18 @@
 """0050 keys clone_requests and runner_repo_stats by repository_id and adds batch_id (D12)."""
 
+import importlib.util
 import sqlite3
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
+import sqlalchemy as sa
 from alembic import command
 
 from tests.test_migration_0002_data import alembic_config
 
 NOW = "2026-12-20 00:00:00"
+MIGRATION_PATH = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0050_clones_by_repository.py"
 
 
 def _id() -> str:
@@ -67,3 +71,73 @@ def test_upgrade_and_downgrade_0050(tmp_path: Path) -> None:
     with sqlite3.connect(db) as conn:
         stat = conn.execute("SELECT project_id, size_bytes FROM runner_repo_stats WHERE runner_id = ?", (runner_id,)).fetchone()
         assert stat == (project_id, 12345)
+
+
+def test_0050_temp_tables_avoid_pk_collision_on_postgresql() -> None:
+    """PostgreSQL scopes PK index names to the schema, so temp tables must not reuse pk_runner_repo_stats."""
+    spec = importlib.util.spec_from_file_location("migration_0050", MIGRATION_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    events: list[tuple[str, object]] = []
+
+    class _Batch:
+        def __enter__(self) -> "_Batch":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def __getattr__(self, _name: str):
+            return lambda *args, **kwargs: None
+
+    class _Bind:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def execute(self, *_args: object, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: []))
+
+    fake_op = SimpleNamespace(
+        get_bind=lambda: _Bind(),
+        batch_alter_table=lambda _table: _Batch(),
+        f=lambda name: name,
+        drop_index=lambda *args, **kwargs: None,
+        create_index=lambda *args, **kwargs: None,
+        create_table=lambda table_name, *items: events.append(
+            (
+                "create_table",
+                (
+                    table_name,
+                    [item.name for item in items if isinstance(item, sa.PrimaryKeyConstraint)],
+                ),
+            )
+        ),
+        drop_table=lambda table_name: events.append(("drop_table", table_name)),
+        rename_table=lambda old, new: events.append(("rename_table", (old, new))),
+        execute=lambda sql: events.append(("execute", str(sql))),
+    )
+    module.op = fake_op
+
+    module.upgrade()
+    assert events == [
+        ("create_table", ("runner_repo_stats_new", ["pk_runner_repo_stats_new"])),
+        ("drop_table", "runner_repo_stats"),
+        ("rename_table", ("runner_repo_stats_new", "runner_repo_stats")),
+        (
+            "execute",
+            "ALTER TABLE runner_repo_stats RENAME CONSTRAINT pk_runner_repo_stats_new TO pk_runner_repo_stats",
+        ),
+    ]
+
+    events.clear()
+    module.downgrade()
+    assert events == [
+        ("create_table", ("runner_repo_stats_old", ["pk_runner_repo_stats_old"])),
+        ("drop_table", "runner_repo_stats"),
+        ("rename_table", ("runner_repo_stats_old", "runner_repo_stats")),
+        (
+            "execute",
+            "ALTER TABLE runner_repo_stats RENAME CONSTRAINT pk_runner_repo_stats_old TO pk_runner_repo_stats",
+        ),
+    ]
