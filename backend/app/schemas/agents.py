@@ -285,6 +285,13 @@ class AgentRunFallbackRead(FallbackInfo):
     primary_usage: RunUsageRead | None = None
 
 
+class FallbackLogsRead(BaseModel):
+    """On-demand logs of a run's failed primary attempt (epic f80aaa16, D5)."""
+
+    logs: str
+    truncated: bool = False
+
+
 class AgentRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

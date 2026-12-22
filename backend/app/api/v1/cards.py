@@ -4,11 +4,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 from sqlalchemy import select
+from sqlalchemy.orm import undefer
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.models import FINAL_KEY, AgentRun, AgentRunLog, Epic, KanbanBoard, TaskCard
-from app.schemas.agents import AgentRunRead
+from app.schemas.agents import AgentRunRead, FallbackLogsRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
 from app.schemas.task_card import (
@@ -31,7 +32,7 @@ from app.services import epics as epic_service
 from app.services import handoffs as handoff_service
 from app.services import projects as project_service
 from app.services import repo_access
-from app.services.errors import CardNotFoundError, ConflictError, ValidationFailed
+from app.services.errors import CardNotFoundError, ConflictError, NotFoundError, ValidationFailed
 from app.services.orchestrator import active_card_filter, get_card, orchestrator
 
 router = APIRouter(tags=["cards"])
@@ -221,6 +222,26 @@ async def read_card_runs(card_id: uuid.UUID, session: SessionDep) -> list[AgentR
     """Response, skills and warnings of every agent step run for this card."""
     await get_card(session, card_id)
     return await agent_service.list_runs(session, AgentRun.card_id == card_id)
+
+
+@router.get("/cards/{card_id}/runs/{run_id}/fallback-logs", response_model=FallbackLogsRead)
+async def read_card_run_fallback_logs(
+    card_id: uuid.UUID, run_id: uuid.UUID, session: SessionDep
+) -> FallbackLogsRead:
+    """Redacted tail logs (up to 256 KB) of the failed primary attempt for a run that triggered fallback (D5)."""
+    await get_card(session, card_id)
+    run = await session.scalar(
+        select(AgentRun)
+        .options(undefer(AgentRun.fallback_primary_logs))
+        .where(AgentRun.id == run_id, AgentRun.card_id == card_id)
+    )
+    if run is None or run.fallback_primary_logs is None:
+        raise NotFoundError("Fallback logs not found")
+    info = run.fallback_info if isinstance(run.fallback_info, dict) else {}
+    return FallbackLogsRead(
+        logs=run.fallback_primary_logs,
+        truncated=bool(info.get("primary_logs_truncated", False)),
+    )
 
 
 @router.get("/cards/{card_id}/chain", response_model=CardChainRead)

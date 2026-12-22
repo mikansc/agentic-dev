@@ -194,6 +194,37 @@ def redact_secrets(text: str, secrets: Sequence[str]) -> str:
     return text
 
 
+# Primary attempt's redacted tail kept in memory when a step has a fallback (epic f80aaa16, D5).
+MAX_FALLBACK_PRIMARY_LOG_BYTES = 256 * 1024
+
+
+class _PrimaryLogBuffer:
+    """Bounded in-memory tail of the primary attempt's redacted logs (epic f80aaa16, D5).
+
+    Only allocated when the step has a fallback and only sent in `primary_attempt` when the fallback runs."""
+
+    def __init__(self, secrets: Sequence[str] = (), limit: int = MAX_FALLBACK_PRIMARY_LOG_BYTES) -> None:
+        self._secrets = secrets
+        self._limit = limit
+        self._buf = bytearray()
+        self.truncated = False
+
+    def append(self, text: str) -> None:
+        if not text:
+            return
+        safe = redact_secrets(text, self._secrets)
+        self._buf.extend(safe.encode("utf-8", errors="replace"))
+        if len(self._buf) > self._limit:
+            del self._buf[: len(self._buf) - self._limit]
+            self.truncated = True
+
+    def snapshot(self) -> tuple[str | None, bool]:
+        if not self._buf:
+            return None, False
+        text = redact_secrets(self._buf.decode("utf-8", errors="ignore"), self._secrets)
+        return text, self.truncated
+
+
 # LOG_STREAM coalescing (issue #203): one frame per parser chunk flooded the cloud's single receive loop
 # (agy emits one ~10-25 char `text_delta` per step update), pushing HEARTBEAT and the final events behind
 # hundreds of log frames. Chunks of a job are grouped for at most this long or this many characters.
@@ -1078,9 +1109,18 @@ class Executor:
             )
             parsers.append(parser)
             attempt_step = step
+            primary_logs: _PrimaryLogBuffer | None = None
+            primary_log_fn: Log = log
+            if fallback_step is not None:
+                primary_logs = _PrimaryLogBuffer(secrets)
+
+                async def primary_log_fn(stream: str, text: str, _buf: _PrimaryLogBuffer = primary_logs) -> None:
+                    _buf.append(text)
+                    await log(stream, text)
+
             try:
                 await self._attempt(
-                    step, build_prompt(step, chained, warnings), log, warnings, cwd=cwd, parser=parser,
+                    step, build_prompt(step, chained, warnings), primary_log_fn, warnings, cwd=cwd, parser=parser,
                     extra_secrets=fallback_secrets,
                 )
             except AgentFailed as exc:
@@ -1091,7 +1131,7 @@ class Executor:
                 attempt_step = fallback_step
                 parser = await self._run_fallback(
                     step, fallback_step, exc, trigger, chained, build_prompt, log, warnings, parsers, result,
-                    cwd=cwd, secrets=secrets,
+                    cwd=cwd, secrets=secrets, primary_logs=primary_logs,
                 )
             if denials := parser.permission_denials:
                 restricted = None if step.get("can_write") else requires_write
@@ -1209,6 +1249,7 @@ class Executor:
         *,
         cwd: Path,
         secrets: Sequence[str],
+        primary_logs: _PrimaryLogBuffer | None = None,
     ) -> OutputParser:
         """The step's single fallback attempt after an eligible primary failure (epic f80aaa16, D2/D4).
 
@@ -1227,6 +1268,11 @@ class Executor:
         }
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
             primary["usage"] = usage
+        if primary_logs is not None:
+            logs_text, logs_truncated = primary_logs.snapshot()
+            if logs_text is not None:
+                primary["logs"] = logs_text
+                primary["logs_truncated"] = logs_truncated
         # From here on the step's `usage` is the fallback's; the primary's travels in `primary_attempt` (D2).
         parsers.clear()
         report: dict[str, Any] = {
