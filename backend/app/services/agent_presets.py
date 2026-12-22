@@ -29,7 +29,13 @@ PR_WRITER = AgentCreate(
 1. Leia a seção "Handoff da coluna …" acima: resumo, decisões, pendências e riscos da etapa anterior.
 2. Monte o corpo do PR em Markdown com as seções "## Resumo", "## Decisões", "## Pendências" e "## Riscos",
    nessa ordem, a partir do handoff (escreva "Nenhum." numa seção vazia). Termine com uma linha com o título do card.
-3. Rode `gh pr edit <branch> --body-file -` no branch do card, passando o corpo pela entrada padrão.
+3. Se algum critério de aceite do card exigir evidência (EXPLAIN, benchmark, medições, contagens ou saídas
+   solicitadas), publique a saída relevante no corpo ou em comentário do PR, com o comando e o ambiente usados;
+   nunca cite um caminho em `.agentic-tmp/` como local da evidência — esse diretório é temporário e não é
+   entregável.
+4. Atualize no corpo os metadados citados (hashes, contagens e números de teste) para refletirem o estado final
+   do branch, sem manter valores antigos do handoff.
+5. Rode `gh pr edit <branch> --body-file -` no branch do card, passando o corpo pela entrada padrão.
 
 Não altere arquivos, não faça commits nem push. Responda só com a URL do PR atualizado.""",
     can_write=True,

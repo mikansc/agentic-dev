@@ -2,7 +2,7 @@
 
 Creates `epic_repositories` (unique per epic and repository link) and `epics.job_repository_id`. The feature PR
 (`epics.feature_pr_url`, `feature_pr_state`) moves to the row of the project's legacy link, the first link by the
-order 0049–0051 use (the active one first), and leaves `epics`. Epics with a feature branch, a feature PR, or a
+order 0050–0052 use (the active one first), and leaves `epics`. Epics with a feature branch, a feature PR, or a
 preparation queued, running or failed get that row, with the state their preparation had:
 
 - branch and no pending ADR update: `done/prepare`, `prepared_revision` = the approved revision;
@@ -12,8 +12,8 @@ preparation queued, running or failed get that row, with the state their prepara
 A queued or running `prepare`/`update_adrs` job points `job_repository_id` at that link. The downgrade puts the
 first feature PR (by position) back on `epics` and drops the table.
 
-Revision ID: 0052
-Revises: 0051
+Revision ID: 0053
+Revises: 0052
 Create Date: 2026-12-21
 """
 
@@ -24,8 +24,8 @@ from datetime import UTC, datetime
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0052"
-down_revision: str | None = "0051"
+revision: str = "0053"
+down_revision: str | None = "0052"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

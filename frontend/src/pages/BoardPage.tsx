@@ -49,8 +49,6 @@ export function BoardPage() {
 
   const requested = params.get('board');
   const epicId = params.get('epic') ?? undefined;
-  // Deep link with the card on the destination board (D5): ?board=PREFIX&card=<id> opens its drawer.
-  const openCardId = params.get('card') ?? undefined;
   const epic = useQuery({
     queryKey: queryKeys.epic(project.id, epicId ?? ''),
     queryFn: () => api.getEpic(project.id, epicId!),
@@ -78,8 +76,15 @@ export function BoardPage() {
   useEffect(() => {
     if (!unknown) return;
     setNotFound(true);
-    setParams(epicId ? { epic: epicId } : {}, { replace: true });
-  }, [unknown, setParams, epicId]);
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('board');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [unknown, setParams]);
 
   if (boards.isLoading) return <LoadingState label="Carregando quadros…" />;
   if (boards.error) return <ErrorText>{errorMessage(boards.error)}</ErrorText>;
@@ -143,7 +148,6 @@ export function BoardPage() {
         projectId={project.id}
         boardId={board.id}
         epicId={epicId}
-        openCardId={openCardId}
         onOpenCard={openCard}
       />
       {creating && <CardFormDialog projectId={project.id} boardId={board.id} onClose={() => setCreating(false)} />}

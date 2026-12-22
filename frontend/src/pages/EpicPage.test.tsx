@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeCard, makeEpic } from '../test/factories';
+import { makeAppSettings, makeBoard, makeCard, makeEpic, makeMe } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { EpicUsage } from '../types/api';
 import { EpicPage } from './EpicPage';
@@ -10,6 +10,9 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+  vi.spyOn(api, 'getEpicUsage').mockReturnValue(new Promise(() => {}));
 });
 
 const render = (route: string) =>

@@ -17,7 +17,7 @@
 
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Logs ao vivo concatenados ao histórico sem duplicação
-- **Dado** um usuário abrindo `LogViewer` (inclusive via deep link `?board=PREFIX&card=<id>`) na aba **Logs**,
+- **Dado** um usuário abrindo `LogViewer` (inclusive via deep link `?card=<chave>` ou `?board=PREFIX&card=<chave>` resolvido por `CardDrawer` em `frontend/src/components/layout/CardDrawer.tsx:30-80` e `ProjectLayout` em `frontend/src/components/layout/ProjectLayout.tsx:43-64`) na aba **Logs**,
 - **Quando** o componente busca até 2000 últimas linhas persistidas (`GET /cards/{id}/logs`, ordenadas por `(created_at, seq)`) e recebe chunks `LOG_STREAM` via `/ws/clients`,
 - **Então** o estado em memória é sincronizado evitando linhas duplicadas entre histórico e stream ao vivo.
 
@@ -41,11 +41,11 @@
 - **RN02:** A fila `slot-queue` segue ordem FIFO (`queued_at`) unificada por usuário/projeto entre todos os quadros e jobs de preparação de épicos (`prepare`, `update_adrs`, `generate_cards`).
 
 ## 6. Cenários de Borda e Segurança
-- **CB01 - Exclusão concorrente do card (`CARD_DELETED`):** Se outro usuário excluir o card com `LogViewer` aberto, o modal fecha automaticamente.
+- **CB01 - Exclusão concorrente do card (`CARD_DELETED`) ou chave inexistente (`404`):** Se outro usuário excluir o card com `LogViewer` aberto, o modal fecha automaticamente e limpa `card` da URL (`frontend/src/components/layout/ProjectLayout.tsx:50-55`). Se `?card=<chave>` apontar para chave inexistente ou de outro projeto, `CardDrawer` (`frontend/src/components/layout/CardDrawer.tsx:63-71`, `retry: false`) exibe o toast `"Card não encontrado"` e remove apenas `card` com `replace`; outros erros exibem o toast e mantêm `card` (`frontend/src/components/layout/CardDrawer.test.tsx`).
 - **CB02 - Queda temporária de `/ws/clients`:** `OperationsStrip` indica `Reconectando…` e ressincroniza ao reconectar.
 - **CB03 - Passo com `effort` despachado a runner `< v12`:** A plataforma grava `RunWarning` `effort_ignored` já no `AgentRun` pendente (preservado após `AGENT_RUN_FINISHED`) e persiste uma linha `LogStream.SYSTEM` em `AgentRunLog` (`"O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."`), além do evento `CARD_LOG`.
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Merge sem duplicatas de logs persistidos + `LOG_STREAM`, cards de runs com warnings/snapshot (incluindo `effort` e `effort_ignored`)/uso, fila FIFO com `SLOT_QUEUE` e tools MCP equivalentes.
-- **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/api/v1/projects.py`, `backend/app/api/websocket.py`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/components/runs/AgentRunList.tsx`, `frontend/src/hooks/logStore.ts`, `frontend/src/hooks/useSlotQueue.ts`.
+- **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/api/v1/projects.py`, `backend/app/api/websocket.py`, `frontend/src/components/layout/ProjectLayout.tsx`, `frontend/src/components/layout/CardDrawer.tsx`, `frontend/src/components/terminal/LogViewer.tsx`, `frontend/src/components/runs/AgentRunList.tsx`, `frontend/src/hooks/logStore.ts`, `frontend/src/hooks/useSlotQueue.ts`, `frontend/src/services/api.ts`, `frontend/src/components/layout/CardDrawer.test.tsx`, `frontend/src/components/terminal/LogViewer.test.tsx`.
 - **Specs e ADRs Associados:** `specs/001-core-platform/spec.md`, `specs/028-runner-worktree-jobs/spec.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.

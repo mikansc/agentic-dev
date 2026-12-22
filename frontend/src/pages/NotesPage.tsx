@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { NoteCaptureForm } from '../components/notes/NoteCaptureForm';
 import { NoteFilters, toNoteListParams, type NoteProjectFilter } from '../components/notes/NoteFilters';
 import { NotesList } from '../components/notes/NotesList';
@@ -22,14 +22,26 @@ export function NotesPage() {
   const projects = projectsQuery.data ?? [];
 
   const filterParams = useMemo(() => toNoteListParams(status, projectFilter), [status, projectFilter]);
+  const notesQueryKey = useMemo(() => queryKeys.notesList(filterParams), [filterParams]);
+  const previousNotesKey = useRef<readonly unknown[] | null>(null);
 
   const notesQuery = useInfiniteQuery({
-    queryKey: queryKeys.notesList(filterParams),
+    queryKey: notesQueryKey,
     initialPageParam: 0,
     queryFn: ({ pageParam }) => api.listNotes({ ...filterParams, offset: pageParam }),
     getNextPageParam: (lastPage) => lastPage.next_offset ?? undefined,
     refetchOnMount: 'always',
   });
+
+  // Cada mudança de filtro começa em offset 0: a variante anterior perde as páginas acumuladas,
+  // então voltar a ela não restaura páginas antigas nem refaz cada uma delas.
+  useEffect(() => {
+    const previous = previousNotesKey.current;
+    previousNotesKey.current = notesQueryKey;
+    if (previous && JSON.stringify(previous) !== JSON.stringify(notesQueryKey)) {
+      queryClient.removeQueries({ queryKey: previous, exact: true });
+    }
+  }, [notesQueryKey, queryClient]);
 
   const notes = useMemo(() => notesQuery.data?.pages.flatMap((page) => page.items) ?? [], [notesQuery.data]);
 
@@ -101,12 +113,14 @@ export function NotesPage() {
         status={status}
         isLoading={notesQuery.isLoading}
         isError={notesQuery.isError}
+        hasData={notesQuery.data !== undefined}
         errorMessage={notesQuery.isError ? getApiErrorMessage(notesQuery.error) : null}
         hasNextPage={Boolean(notesQuery.hasNextPage)}
         isFetchingNextPage={notesQuery.isFetchingNextPage}
         busyNoteId={busyNoteId}
         onLoadMore={() => void notesQuery.fetchNextPage()}
-        onRetry={() => void notesQuery.refetch()}
+        isRetrying={notesQuery.isFetching}
+        onRetry={() => void (notesQuery.isFetchNextPageError ? notesQuery.fetchNextPage() : notesQuery.refetch())}
         onUpdate={(noteId, body) => runNoteAction(noteId, () => updateMutation.mutateAsync({ noteId, body }))}
         onArchive={(noteId) => runNoteAction(noteId, () => archiveMutation.mutateAsync(noteId))}
         onReopen={(noteId) => runNoteAction(noteId, () => reopenMutation.mutateAsync(noteId))}

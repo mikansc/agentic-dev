@@ -2,11 +2,11 @@
 
 Adds `usage_records.repository_id` (FK SET NULL) and the index `(project_id, repository_id)`. Card executions
 (`source = 'card'`) get their card's repository when the run and the card still exist, else the project's legacy
-link: the first link by the order 0049–0052 use (the active one first). Discover, technical, card generation,
+link: the first link by the order 0050–0053 use (the active one first). Discover, technical, card generation,
 epic and backend records stay NULL: the project level (planning).
 
-Revision ID: 0053
-Revises: 0052
+Revision ID: 0054
+Revises: 0053
 Create Date: 2026-12-21
 """
 
@@ -15,8 +15,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0053"
-down_revision: str | None = "0052"
+revision: str = "0054"
+down_revision: str | None = "0053"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

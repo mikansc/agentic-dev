@@ -75,7 +75,7 @@ def _v15_machine(client: TestClient, name: str, repos: list[str]) -> Iterator[An
 
 
 def _legacy_first_link(project: dict[str, Any]) -> None:
-    """Migration 0048: the link of a project made before multi-repository keeps the project's own id."""
+    """Migration 0049: the link of a project made before multi-repository keeps the project's own id."""
 
     async def work(session: AsyncSession) -> None:
         await session.execute(

@@ -5,6 +5,7 @@ A card belongs to a project and optionally to one active epic of it, on any of i
 """
 
 import logging
+import re
 import uuid
 
 from sqlalchemy import delete, select
@@ -30,6 +31,17 @@ from app.services.errors import (
 from app.services.orchestrator import orchestrator
 
 logger = logging.getLogger(__name__)
+
+# Readable card key, e.g. SPEC-7. Shared by the by-key route, the MCP server and archived search (D3).
+CARD_KEY = re.compile(r"^([A-Za-z]{2,10})-([1-9][0-9]*)$")
+
+
+def parse_card_key(key: str) -> tuple[str, int] | None:
+    """`(uppercase prefix, number)` when `key` has the readable card key shape; None otherwise."""
+    match = CARD_KEY.match(key.strip())
+    if match is None:
+        return None
+    return match.group(1).upper(), int(match.group(2))
 
 
 async def ensure_card_active(session: AsyncSession, card: TaskCard) -> None:

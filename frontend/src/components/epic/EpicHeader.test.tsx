@@ -1,13 +1,14 @@
 import { screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeEpic, makeEpicRepository, makeProject } from '../../test/factories';
+import { makeEpic, makeEpicRepository, makeMe, makeProject } from '../../test/factories';
 import { renderWithProviders, withProject } from '../../test/utils';
 import type { Epic, FeaturePr, FeaturePrState } from '../../types/api';
 import { EpicHeader } from './EpicHeader';
 
 beforeEach(() => {
   vi.spyOn(api, 'getEpicUsage').mockReturnValue(new Promise(() => {}));
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
 });
 afterEach(() => vi.restoreAllMocks());
 

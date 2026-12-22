@@ -2,10 +2,10 @@
 
 Adds `task_cards.repository_id` (FK without cascade) and `kanban_boards.default_repository_id`. Every existing
 card but the epic's controller (`type = 'epic'`) gets the project's legacy link: the first link by the order
-0049 uses, the active one first. A CHECK then refuses a card without a repository unless it is the controller.
+0050 uses, the active one first. A CHECK then refuses a card without a repository unless it is the controller.
 
-Revision ID: 0050
-Revises: 0049
+Revision ID: 0051
+Revises: 0050
 Create Date: 2026-12-21
 """
 
@@ -14,8 +14,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0050"
-down_revision: str | None = "0049"
+revision: str = "0051"
+down_revision: str | None = "0050"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -46,7 +46,7 @@ def upgrade() -> None:
             ),
             {"repo_id": repo_id, "project_id": project_id},
         )
-    # Every project got a link in 0048; a card still without one has no project link to point to (D19) and
+    # Every project got a link in 0049; a card still without one has no project link to point to (D19) and
     # would break the CHECK. It becomes visible in the logs instead of failing the whole upgrade silently.
     orphans = bind.execute(
         sa.text("SELECT count(*) FROM task_cards WHERE repository_id IS NULL AND type <> 'epic'")

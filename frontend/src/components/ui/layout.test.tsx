@@ -388,6 +388,7 @@ describe('layout primitives', () => {
   it('InsetCard inherits the surrounding ink and removes the link underline', () => {
     const css = cssOf(<InsetCard>cartão</InsetCard>);
     expect(css).toContain('color:inherit');
+    expect(css).toContain('text-align:inherit');
     expect(css).toContain('text-decoration:none');
   });
 
@@ -422,6 +423,7 @@ describe('layout primitives', () => {
 
   it('InsetCard $interactive adds hover and :focus-visible outlines', () => {
     const css = cssOf(<InsetCard $interactive>cartão</InsetCard>);
+    expect(css).toContain('cursor:pointer');
     expect(css).toContain('border-color:#6c8cff');
     expect(css).toContain('outline:2px solid #6c8cff');
     expect(css).toContain('outline-offset:-2px');

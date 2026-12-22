@@ -17,7 +17,7 @@ type StepAction = { kind: 'run' | 'restart' | 'stop'; step: ChainStep };
  * restart the chain from a succeeded/failed agent (feature 016, epic 76be5000). Which action each agent allows
  * comes from the server; restart is only shown for success/failed steps even when the API accepts cancelled ones
  * (D12). Play and restart never appear together. */
-export function CardChain({ cardId }: { cardId: string }) {
+export function CardChain({ cardId, readOnly = false }: { cardId: string; readOnly?: boolean }) {
   const queryClient = useQueryClient();
   const chain = useQuery({ queryKey: queryKeys.cardChain(cardId), queryFn: () => api.getCardChain(cardId) });
   const action = useMutation({
@@ -72,40 +72,41 @@ export function CardChain({ cardId }: { cardId: string }) {
                     {CHAIN_STATUS_LABELS[step.status]}
                   </Status>
                 </Row>
-                {step.can_stop ? (
-                  <Button
-                    $variant="danger"
-                    $size="sm"
-                    aria-label="Parar agente"
-                    title="Parar agente"
-                    disabled={action.isPending}
-                    onClick={() => action.mutate({ kind: 'stop', step })}
-                  >
-                    <Square size={13} />
-                  </Button>
-                ) : step.can_run ? (
-                  <Button
-                    $variant="ghost"
-                    $size="sm"
-                    aria-label="Executar agente"
-                    title="Executar agente"
-                    disabled={action.isPending}
-                    onClick={() => action.mutate({ kind: 'run', step })}
-                  >
-                    <Play size={13} />
-                  </Button>
-                ) : (step.status === 'success' || step.status === 'failed') && step.can_restart ? (
-                  <Button
-                    $variant="ghost"
-                    $size="sm"
-                    aria-label="Reiniciar agente"
-                    title="Reiniciar agente"
-                    disabled={action.isPending}
-                    onClick={() => action.mutate({ kind: 'restart', step })}
-                  >
-                    <RotateCcw size={13} />
-                  </Button>
-                ) : null}
+                {!readOnly &&
+                  (step.can_stop ? (
+                    <Button
+                      $variant="danger"
+                      $size="sm"
+                      aria-label="Parar agente"
+                      title="Parar agente"
+                      disabled={action.isPending}
+                      onClick={() => action.mutate({ kind: 'stop', step })}
+                    >
+                      <Square size={13} />
+                    </Button>
+                  ) : step.can_run ? (
+                    <Button
+                      $variant="ghost"
+                      $size="sm"
+                      aria-label="Executar agente"
+                      title="Executar agente"
+                      disabled={action.isPending}
+                      onClick={() => action.mutate({ kind: 'run', step })}
+                    >
+                      <Play size={13} />
+                    </Button>
+                  ) : (step.status === 'success' || step.status === 'failed') && step.can_restart ? (
+                    <Button
+                      $variant="ghost"
+                      $size="sm"
+                      aria-label="Reiniciar agente"
+                      title="Reiniciar agente"
+                      disabled={action.isPending}
+                      onClick={() => action.mutate({ kind: 'restart', step })}
+                    >
+                      <RotateCcw size={13} />
+                    </Button>
+                  ) : null)}
               </Row>
             </InsetCard>
           );

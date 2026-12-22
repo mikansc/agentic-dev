@@ -47,6 +47,15 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
         ),
         # Every card targets one repository of the project; only the epic's controller card has none (D7, D8).
         CheckConstraint("type = 'epic' OR repository_id IS NOT NULL", name="repository_unless_epic"),
+        # Finalized cards listing: (project_id, archived_at, id) WHERE is_archived (D6, RNF-03).
+        Index(
+            "ix_task_cards_project_archived",
+            "project_id",
+            "archived_at",
+            "id",
+            sqlite_where=text("is_archived"),
+            postgresql_where=text("is_archived"),
+        ),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)

@@ -7,6 +7,7 @@ import {
   KeyRound,
   Layers,
   Lightbulb,
+  PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -40,6 +41,7 @@ const PROJECT_ITEMS: { section: Section; icon: LucideIcon }[] = [
   { section: 'board', icon: KanbanSquare },
   { section: 'discover', icon: Lightbulb },
   { section: 'epics', icon: Layers },
+  { section: 'finished', icon: PackageCheck },
   { section: 'settings', icon: Settings },
 ];
 

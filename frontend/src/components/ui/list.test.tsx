@@ -3,7 +3,7 @@ import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render } from '@testing-library/react';
 import { theme } from '../../styles/theme';
-import { BulletList, PlainList } from './list';
+import { BulletList, CardGrid, PlainList } from './list';
 
 /** Renderiza no servidor e devolve as tags `<style data-styled>` emitidas. */
 function cssOf(ui: ReactElement) {
@@ -107,6 +107,57 @@ describe('PlainList primitive', () => {
     expect(list).not.toHaveAttribute('$inline');
     expect(list).not.toHaveAttribute('$bullets');
     expect(list).not.toHaveAttribute('$maxHeight');
+  });
+});
+
+describe('CardGrid primitive', () => {
+  it('keeps the ul semantics and accepts as="ol"', () => {
+    const { container: unordered } = renderWithTheme(
+      <CardGrid>
+        <li>item</li>
+      </CardGrid>,
+    );
+    expect(unordered.firstElementChild?.tagName).toBe('UL');
+
+    const { container: ordered } = renderWithTheme(
+      <CardGrid as="ol">
+        <li>item</li>
+      </CardGrid>,
+    );
+    expect(ordered.firstElementChild?.tagName).toBe('OL');
+  });
+
+  it('lays out three columns on desktop, two at xl and one at md', () => {
+    const css = cssOf(
+      <CardGrid>
+        <li>item</li>
+      </CardGrid>,
+    );
+    expect(css).toContain('display:grid');
+    expect(css).toContain('grid-template-columns:repeat(3, minmax(0, 1fr))');
+    expect(css).toContain('@media (max-width: 1100px)');
+    expect(css).toContain('grid-template-columns:repeat(2, minmax(0, 1fr))');
+    expect(css).toContain('@media (max-width: 720px)');
+    expect(css).toContain('grid-template-columns:minmax(0, 1fr)');
+    expect(css).toContain('gap:12px');
+  });
+
+  it('translates $gap into theme.space steps', () => {
+    expect(cssOf(<CardGrid $gap={2}><li>item</li></CardGrid>)).toContain('gap:8px');
+    expect(cssOf(<CardGrid $gap={0}><li>item</li></CardGrid>)).toContain('gap:0px');
+  });
+
+  it('does not leak the $ props to the DOM', () => {
+    const { container } = renderWithTheme(
+      <CardGrid $gap={2} $divided $bordered>
+        <li>item</li>
+      </CardGrid>,
+    );
+    const list = container.firstElementChild as HTMLElement;
+    expect(list.tagName).toBe('UL');
+    expect(list).not.toHaveAttribute('$gap');
+    expect(list).not.toHaveAttribute('$divided');
+    expect(list).not.toHaveAttribute('$bordered');
   });
 });
 

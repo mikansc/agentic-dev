@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeBoardColumns, makeCard } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeMe } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from './Board';
@@ -15,6 +15,8 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+  vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
 });
 
 // The drag itself needs layout APIs jsdom does not implement: capture the DndContext callback instead, so the
@@ -252,26 +254,6 @@ describe('Board', () => {
     expect(screen.queryByText('Elsewhere')).not.toBeInTheDocument();
     expect(getBoard.mock.calls.length).toBe(callsBefore);
     expect(client.getQueryState(queryKeys.board('p1', 'b1'))?.isInvalidated).toBe(false);
-  });
-
-  it('opens the card of openCardId once, even after a refetch (D9)', async () => {
-    const onOpenCard = vi.fn();
-    const getBoard = vi.spyOn(api, 'getBoard').mockResolvedValue([makeCard({ id: 'a', title: 'Deep link' })]);
-    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
-    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
-    const { client } = renderWithProviders(
-      <Board projectId="p1" boardId="b2" openCardId="a" onOpenCard={onOpenCard} />,
-    );
-
-    await waitFor(() => expect(onOpenCard).toHaveBeenCalledTimes(1));
-    expect(onOpenCard).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
-
-    await act(async () => {
-      await client.invalidateQueries({ queryKey: queryKeys.board('p1', 'b2') });
-    });
-
-    await waitFor(() => expect(getBoard).toHaveBeenCalledTimes(2));
-    expect(onOpenCard).toHaveBeenCalledTimes(1);
   });
 
   it('asks in a dialog before interrupting a running card and forces the move only after the confirmation (RF-02, D4)', async () => {

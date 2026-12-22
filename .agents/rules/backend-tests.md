@@ -44,6 +44,10 @@ outros testes do mesmo worker, de forma intermitente.
 - **Verificação negativa:** todo teste adicionado ou alterado para travar uma correção de bug DEVE ser validado
   removendo-se localmente a correção e confirmando que o teste falha; registre a verificação no PR.
 
+## Datas locais e fusos
+- Toda rota/parser com `from`/`to`/`tz` DEVE usar a conversão de dias locais de `backend/app/services/local_days.py` e ter teste de datas extremas devolvendo 422 (nunca 500).
+- **(gate)** Rotas com query `from`/`to` DEVEM constar em `COVERED_ROUTES` de `backend/tests/test_extreme_dates.py`; uma rota nova fora da lista quebra `test_routes_with_period_query_have_extreme_date_coverage` em `backend/tests/test_conventions.py`.
+
 ## Budget
 - Referência (Apple M2, 4 workers): suíte completa em ~70 s; por teste, setup ~12 ms e corpo ~110 ms em média.
 - Nenhum teste deve passar de ~1 s sem justificativa. Hoje passam disso só os de migração (alembic upgrade/downgrade)
