@@ -41,6 +41,7 @@
 - **RN02:** Operações administrativas fora da v1 (excluir projeto/épico, gerenciar usuários, emitir/revogar tokens, operar clones/runners) permanecem restritas fora do MCP.
 - **RN03:** `POST /mcp` é stateless (`GET /mcp` não mantém streams SSE abertos); quando `AGENTIC_MCP_HTTP_ENABLED=false`, responde `404`.
 - **RN04:** As tools de templates (`list_repo_templates` e `create_project_from_template`) delegam a `GET /api/v1/repo-templates` e `POST /api/v1/projects/from-template`; o PAT pessoal do GitHub nunca é lido nem exposto, e o CRUD de templates e a gestão de PAT permanecem fora do MCP (D7).
+- **RN05:** O modelo de fallback e o esforço dele têm paridade com a interface web: `create_agent`/`update_agent` configuram `fallback_model_id` e `fallback_effort` (`clear_fallback_model`/`clear_fallback_effort` limpam, recusados com `validacao` quando combinados com o próprio campo), `list_models` expõe `available_efforts` e `list_card_runs`/`get_card_chain` trazem o resumo compacto `fallback` sem logs do principal (`mcp-server/tests/contract/test_tools.py`, `mcp-server/tests/integration/test_flows.py`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - `agentic-mcp` sem `AGENTIC_MCP_URL`/`AGENTIC_MCP_TOKEN`:** Sobe normalmente para não derrubar o cliente, devolvendo `nao_autenticado` em todas as tools com instrução de configuração.

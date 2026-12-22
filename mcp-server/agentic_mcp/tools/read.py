@@ -30,7 +30,25 @@ PROJECT_FIELDS = (
     "default_branch",
     "worktree_setup_command",
 )
-MODEL_FIELDS = ("id", "title", "identifier", "harness", "instructor_mode")
+MODEL_FIELDS = ("id", "title", "identifier", "harness", "instructor_mode", "available_efforts")
+# Scalar fields of a run's fallback (backend FallbackInfo, epic f80aaa16 D5/D10): no usage and no primary logs,
+# which stay in the UI (GET /cards/{card_id}/runs/{run_id}/fallback-logs).
+FALLBACK_FIELDS = (
+    "status",
+    "reason_code",
+    "reason_summary",
+    "model",
+    "title",
+    "harness",
+    "effort",
+    "error",
+    "primary_model",
+    "primary_harness",
+    "primary_effort",
+    "primary_error",
+    "primary_logs_available",
+    "primary_logs_truncated",
+)
 # The API returns at most this many log lines (the most recent ones).
 LOG_FETCH = 2000
 UI_HINT = "o texto completo está na interface web do Agentic Dev."
@@ -59,6 +77,10 @@ def _chronological(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [run for job in reversed(list(jobs.values())) for run in job]
 
 
+def _fallback_view(fallback: dict[str, Any] | None) -> dict[str, Any] | None:
+    return None if fallback is None else {k: fallback.get(k) for k in FALLBACK_FIELDS}
+
+
 def _run_view(run: dict[str, Any]) -> dict[str, Any]:
     snapshot = run.get("agent_snapshot") or {}
     return {
@@ -75,6 +97,7 @@ def _run_view(run: dict[str, Any]) -> dict[str, Any]:
         "outcome_reason": run.get("outcome_reason"),
         "warnings": run.get("warnings", []),
         "skills_called": run.get("skills_called", []),
+        "fallback": _fallback_view(run.get("fallback")),
         "started_at": run.get("started_at"),
         "finished_at": run.get("finished_at"),
     }
@@ -262,7 +285,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Histórico de execuções dos agentes em um card, em ordem cronológica: agente, status, resposta, "
             "avisos, outcome/outcome_reason e job_id. Um run com `outcome=\"error\"` parou a cadeia (o agente "
-            "declarou erro ou a execução falhou). Use o job_id em get_card_logs para ver os logs de uma execução."
+            "declarou erro ou a execução falhou). fallback, nulo quando o modelo de fallback não foi acionado, resume "
+            "a tentativa de fallback (status, reason_code, modelo, esforço e erro do principal e do fallback) sem os "
+            "logs do principal, visíveis só na interface. Use o job_id em get_card_logs para ver os logs de uma execução."
         ),
     )
     async def list_card_runs(card_id: CardId, limit: Limit = None, offset: Offset = 0, project_id: CardProjectId = None) -> dict[str, Any]:
@@ -277,7 +302,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Agentes da coluna atual do card, na ordem da cadeia, com o status da execução mais recente de cada um "
-            "(incluindo `outcome`/`outcome_reason`) e se podem ser executados isoladamente (can_run, com o motivo "
+            "(incluindo `outcome`/`outcome_reason` e o resumo `fallback`, como em list_card_runs) e se podem ser executados isoladamente (can_run, com o motivo "
             "em run_blocked_reason), reiniciados (can_restart) ou parados (can_stop); isolated_step_index indica o "
             "Play pendente ou em execução. Use antes de run_card_agent (Play de um agente), restart_card_agent "
             "(reiniciar do passo até o fim) ou stop_card_agent."
@@ -323,7 +348,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Lista o catálogo de agentes disponíveis para o projeto (locais do projeto e agentes globais com is_global=true e project_id nulo; project_id continua obrigatório na chamada): "
-            "nome, descrição, modelo (model_id e o objeto model, nulos no modelo padrão), skills, se pode escrever, is_global, project_id e quantos usos tem no projeto."
+            "nome, descrição, modelo (model_id e o objeto model, nulos no modelo padrão), modelo de fallback e esforço dele "
+            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), skills, se pode escrever, is_global, project_id e quantos usos tem no projeto."
         ),
     )
     async def list_agents(project_id: ProjectId, limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
@@ -334,7 +360,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Detalhes de um agente (local ou global, com is_global e project_id nulo quando global; project_id continua obrigatório na chamada), "
-            "com o prompt completo, o modelo (model_id e o objeto model, nulos no modelo padrão) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
+            "com o prompt completo, o modelo (model_id e o objeto model, nulos no modelo padrão), o modelo de fallback e o esforço dele "
+            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
         ),
     )
     async def get_agent(project_id: ProjectId, agent_id: AgentId) -> dict[str, Any]:
@@ -345,9 +372,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista o catálogo de modelos da instância: ID, título, identificador, harness e instructor_mode. "
-            'Apenas modelos com harness="claude" podem ser informados como model_id em create_agent e update_agent '
-            '(modelos com harness="litellm" são exclusivos da API de saídas estruturadas da plataforma).'
+            "Lista o catálogo de modelos da instância: ID, título, identificador, harness, instructor_mode e os níveis "
+            "de esforço aceitos (available_efforts, vazio quando o modelo não aceita esforço). "
+            'Apenas modelos com harness de CLI (harness="claude" ou harness="agy") podem ser informados como model_id ou '
+            "fallback_model_id em create_agent e update_agent, e fallback_effort deve ser um dos available_efforts do "
+            'modelo de fallback (modelos com harness="litellm" são exclusivos da API de saídas estruturadas da plataforma).'
         ),
     )
     async def list_models(limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:

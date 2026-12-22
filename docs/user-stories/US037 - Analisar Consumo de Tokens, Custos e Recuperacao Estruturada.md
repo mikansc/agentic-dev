@@ -36,6 +36,7 @@
 - **RN01:** Valores financeiros exibem claramente o rótulo de **custo estimado** (via CLI ou `calculate_cost` pelos preços do catálogo de modelos, sem cobrar tokens de cache).
 - **RN02:** Execuções interrompidas gravam `state = "partial"` (tokens observados, custo nulo); comandos customizados gravam `state = "none"` (sinalizadas como `"sem dados de uso"`).
 - **RN03:** Sondas diagnósticas de extração estruturada (`US010`) nunca gravam consumo em `usage_records`.
+- **RN04:** Passos com fallback acionado registram o consumo de cada tentativa em `UsageRecord` separado (`attempt_index` 1 principal, 2 fallback), cada um com o preço do próprio harness, e a aba **Respostas** soma as duas tentativas no total do card sem contar duas vezes (`backend/tests/test_card_fallback.py`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Parâmetros inválidos (`422 validation_error`):** Datas invertidas (`from > to`) ou timezone `tz` inválida são rejeitadas claramente.
@@ -43,5 +44,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Painel completo com filtros em URL, gráfico top-5 + tabelas por versão e modelo, soma no cabeçalho do épico, registros `UsageSource.BACKEND` e sobrevivência pós-exclusão.
-- **Referências no Código:** `backend/app/api/v1/usage.py`, `backend/app/services/usage.py`, `backend/app/models/usage.py`, `frontend/src/components/usage/ProjectUsagePanel.tsx`, `frontend/src/components/usage/UsageChart.tsx`, `frontend/src/pages/LegacyUsageRedirect.tsx`.
+- **Referências no Código:** `backend/app/api/v1/usage.py`, `backend/app/services/usage.py`, `backend/app/models/usage.py`, `frontend/src/components/usage/ProjectUsagePanel.tsx`, `frontend/src/components/usage/UsageChart.tsx`, `frontend/src/pages/LegacyUsageRedirect.tsx`, `backend/tests/test_card_fallback.py`, `frontend/src/components/runs/AgentRunList.tsx`.
 - **Specs e ADRs Associados:** `specs/020-claude-usage-dashboard/adr-0013-usage-records.md`, `specs/022-project-usage-in-settings/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/293c413e-D2-registro-de-consumo-sobrevive-a-exclusao.md`, `docs/adr/4afdc702-D7-custo-calculado-pelo-backend-no-registro.md`.

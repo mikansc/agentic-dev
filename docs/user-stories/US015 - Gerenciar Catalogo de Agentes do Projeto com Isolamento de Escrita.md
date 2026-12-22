@@ -36,6 +36,8 @@
 - **RN02:** Exclusão de agente não referenciado preserva registros históricos de `agent_runs` e `usage_records`.
 - **RN03:** Via MCP `update_agent`, omitir `model_id` mantém o modelo atual; enviar `clear_model = true` limpa `model_id` voltando ao modelo padrão (e limpando eventual `effort` associado).
 - **RN04:** `effort` só é válido com `model_id` definido e pertencente a `model.available_efforts` (`422` caso contrário); `effort = null` delega ao padrão da CLI.
+- **RN05:** O modelo de fallback (`fallback_model_id`, harness CLI, diferente do principal) e o esforço dele (`fallback_effort`, entre os `available_efforts` do modelo de fallback) são opcionais, incompatíveis com comando customizado e validados pela API (`422 validation_error`); suas mudanças incrementam `version` (`backend/tests/test_agents.py`).
+- **RN06:** Via MCP, `create_agent` aceita `fallback_model_id` e `fallback_effort`, e `update_agent` aceita também `clear_fallback_model = true` e `clear_fallback_effort = true` (enviando `null`); cada flag combinada com o próprio campo é recusada com `validacao` sem chamar a API (`mcp-server/tests/contract/test_tools.py`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Colisão de nome no projeto:** Criar ou renomear agente para nome já usado no projeto retorna `409 conflict`.
@@ -45,5 +47,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** CRUD completo + duplicação + busca, seleção e validação de `effort`, bump automático de `version` em `EXECUTION_FIELDS`, bloqueio de `litellm`, `409` em exclusão em uso e preset `PR writer`.
-- **Referências no Código:** `backend/app/api/v1/agents.py`, `backend/app/services/agents.py`, `backend/app/services/agent_presets.py`, `backend/app/schemas/agents.py`, `frontend/src/pages/AgentsPage.tsx`, `frontend/src/components/agents/AgentCatalog.tsx`, `frontend/src/components/agents/AgentForm.tsx`, `frontend/src/components/agents/agentDuplicate.ts`.
+- **Referências no Código:** `backend/app/api/v1/agents.py`, `backend/app/services/agents.py`, `backend/app/services/agent_presets.py`, `backend/app/schemas/agents.py`, `frontend/src/pages/AgentsPage.tsx`, `frontend/src/components/agents/AgentCatalog.tsx`, `frontend/src/components/agents/AgentForm.tsx`, `frontend/src/components/agents/agentDuplicate.ts`, `mcp-server/agentic_mcp/tools/config.py`, `backend/tests/test_agents.py`, `mcp-server/tests/integration/test_flows.py`.
 - **Specs e ADRs Associados:** `specs/002-agent-catalog/spec.md`, `specs/002-agent-catalog/adr-0001-agent-catalog-readonly-runs.md`, `specs/003-write-agent-permissions/spec.md`, `specs/018-agent-search-field/spec.md`, `docs/adr/f3dacad3-D2-agente-referencia-o-catalogo-por-fk-e-o.md`, `docs/adr/f075e931-D2-colunas-de-esforco-no-modelo-e-no-agente.md`, `docs/adr/f075e931-D6-esforco-do-agente-validado-contra-o-mode.md`.

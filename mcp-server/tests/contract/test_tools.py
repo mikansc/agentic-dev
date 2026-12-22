@@ -548,6 +548,21 @@ CONFIG_CALLS = [
     ),
     Call(
         "create_agent",
+        {"project_id": P, "name": "Dev", "prompt": "Implemente.", "model_id": M, "fallback_model_id": "f1", "fallback_effort": "high"},
+        "POST",
+        f"/projects/{P}/agents",
+        body={
+            "name": "Dev",
+            "prompt": "Implemente.",
+            "model_id": M,
+            "fallback_model_id": "f1",
+            "fallback_effort": "high",
+            "can_write": False,
+            "is_global": False,
+        },
+    ),
+    Call(
+        "create_agent",
         {"project_id": P, "name": "Dev Global", "prompt": "Implemente.", "is_global": True},
         "POST",
         f"/projects/{P}/agents",
@@ -587,6 +602,34 @@ CONFIG_CALLS = [
         "PATCH",
         f"/projects/{P}/agents/{A}",
         body={"model_id": None},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "fallback_model_id": "f1", "fallback_effort": "low"},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"fallback_model_id": "f1", "fallback_effort": "low"},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "clear_fallback_model": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"fallback_model_id": None},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "clear_fallback_effort": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"fallback_effort": None},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "fallback_model_id": "f2", "clear_fallback_effort": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"fallback_model_id": "f2", "fallback_effort": None},
     ),
     Call("delete_agent", {"project_id": P, "agent_id": A, "confirm": True}, "DELETE", f"/projects/{P}/agents/{A}"),
     Call(
@@ -867,6 +910,7 @@ async def test_list_models_returns_a_page_of_summaries(mcp: Client, mock_api: Mo
             "identifier": f"id-{i}",
             "harness": "claude" if i % 2 == 0 else "litellm",
             "instructor_mode": "auto" if i % 2 == 0 else "json",
+            "available_efforts": ["low", "high"] if i % 2 == 0 else [],
             "usage_count": i,
         }
         for i in range(3)
@@ -875,9 +919,24 @@ async def test_list_models_returns_a_page_of_summaries(mcp: Client, mock_api: Mo
     is_error, text = await call(mcp, "list_models", {"limit": 2, "offset": 1})
     assert not is_error, text
     page = json.loads(text)
+    # Epic f80aaa16 (D9): available_efforts lets an assistant pick a valid fallback_effort.
     assert page["items"] == [
-        {"id": "m1", "title": "Modelo 1", "identifier": "id-1", "harness": "litellm", "instructor_mode": "json"},
-        {"id": "m2", "title": "Modelo 2", "identifier": "id-2", "harness": "claude", "instructor_mode": "auto"},
+        {
+            "id": "m1",
+            "title": "Modelo 1",
+            "identifier": "id-1",
+            "harness": "litellm",
+            "instructor_mode": "json",
+            "available_efforts": [],
+        },
+        {
+            "id": "m2",
+            "title": "Modelo 2",
+            "identifier": "id-2",
+            "harness": "claude",
+            "instructor_mode": "auto",
+            "available_efforts": ["low", "high"],
+        },
     ]
     assert page["next_offset"] is None
 
@@ -887,6 +946,7 @@ async def test_structured_output_and_agent_model_descriptions(mcp: Client) -> No
 
     list_models_desc = catalog["list_models"].description or ""
     assert "instructor_mode" in list_models_desc
+    assert "available_efforts" in list_models_desc and 'harness="agy"' in list_models_desc
     assert 'harness="claude"' in list_models_desc
     assert 'harness="litellm"' in list_models_desc
 
@@ -896,9 +956,15 @@ async def test_structured_output_and_agent_model_descriptions(mcp: Client) -> No
 
     for name in ("create_agent", "update_agent"):
         tool_def = catalog[name]
-        assert 'harness="claude"' in (tool_def.description or ""), name
-        model_prop = tool_def.input_schema["properties"]["model_id"]
-        assert 'harness="claude"' in model_prop["description"], name
+        description = tool_def.description or ""
+        # Epic f80aaa16 (D9): any CLI harness is accepted, not only claude.
+        assert 'harness="claude"' in description and 'harness="agy"' in description, name
+        assert 'apenas modelos com harness="claude"' not in description, name
+        properties = tool_def.input_schema["properties"]
+        assert 'harness="claude"' in properties["model_id"]["description"], name
+        assert 'harness="agy"' in properties["model_id"]["description"], name
+        assert 'harness="agy"' in properties["fallback_model_id"]["description"], name
+        assert "available_efforts" in properties["fallback_effort"]["description"], name
 
 
 async def test_kanban_board_filters_by_column_and_sorts(mcp: Client, mock_api: MockApi) -> None:
@@ -1208,6 +1274,71 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
     assert (steps[0]["can_run"], steps[0]["run_blocked_reason"]) == (False, "step_not_runnable")
     assert (steps[1]["can_run"], steps[1]["run_blocked_reason"]) == (True, None)
     assert steps[1]["latest_run"] is None
+
+
+# Raw `fallback` of a run as the API returns it (AgentRunFallbackRead), with the fields MCP leaves out.
+RAW_FALLBACK = {
+    "status": "success",
+    "reason_code": "quota_or_rate_limit",
+    "reason_summary": "Limite de uso do modelo principal",
+    "model": "claude-haiku-5-5",
+    "title": "Haiku",
+    "harness": "claude",
+    "effort": "low",
+    "error": None,
+    "primary_model": "claude-opus-5-5",
+    "primary_harness": "claude",
+    "primary_effort": "high",
+    "primary_error": "429 rate limit",
+    "primary_usage_record_id": "u1",
+    "primary_logs_available": True,
+    "primary_logs_truncated": False,
+    "primary_usage": {"input_tokens": 10, "output_tokens": 2},
+}
+COMPACT_FALLBACK = {
+    "status": "success",
+    "reason_code": "quota_or_rate_limit",
+    "reason_summary": "Limite de uso do modelo principal",
+    "model": "claude-haiku-5-5",
+    "title": "Haiku",
+    "harness": "claude",
+    "effort": "low",
+    "error": None,
+    "primary_model": "claude-opus-5-5",
+    "primary_harness": "claude",
+    "primary_effort": "high",
+    "primary_error": "429 rate limit",
+    "primary_logs_available": True,
+    "primary_logs_truncated": False,
+}
+
+
+async def test_card_runs_and_chain_carry_a_compact_fallback(mcp: Client, mock_api: MockApi) -> None:
+    """Epic f80aaa16 (D9/D10): the run's fallback without the primary's usage; null when it did not trigger."""
+    runs = [
+        {"job_id": "j", "step_index": 0, "agent_snapshot": {"name": "Dev"}, "fallback": RAW_FALLBACK},
+        {"job_id": "j", "step_index": 1, "agent_snapshot": {"name": "QA"}, "fallback": None},
+    ]
+    mock_api.respond(f"GET /cards/{C}/runs", runs)
+    _, text = await call(mcp, "list_card_runs", {"card_id": C})
+    items = json.loads(text)["items"]
+    assert items[0]["fallback"] == COMPACT_FALLBACK
+    assert items[1]["fallback"] is None
+
+    chain = {"card_id": C, "steps": [{"step_index": 0, "agent_id": A, "latest_run": runs[0]}]}
+    mock_api.respond(f"GET /cards/{C}/chain", chain)
+    _, text = await call(mcp, "get_card_chain", {"card_id": C})
+    assert json.loads(text)["steps"][0]["latest_run"]["fallback"] == COMPACT_FALLBACK
+
+
+async def test_read_descriptions_cover_the_fallback(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    for name in ("list_agents", "get_agent"):
+        description = catalog[name].description or ""
+        for term in ("fallback_model_id", "fallback_model", "fallback_effort"):
+            assert term in description, (name, term)
+    for name in ("list_card_runs", "get_card_chain"):
+        assert "fallback" in (catalog[name].description or ""), name
 
 
 async def test_instructions_explain_waiting_slot_and_queued() -> None:
@@ -1584,6 +1715,28 @@ async def test_update_agent_refuses_model_id_with_clear_model(mcp: Client, mock_
     assert mock_api.requests == []
 
 
+@pytest.mark.parametrize(
+    ("value", "flag"),
+    [({"fallback_model_id": "f1"}, "clear_fallback_model"), ({"fallback_effort": "high"}, "clear_fallback_effort")],
+)
+async def test_update_agent_refuses_fallback_value_with_its_clear_flag(
+    mcp: Client, mock_api: MockApi, value: dict[str, str], flag: str
+) -> None:
+    """Epic f80aaa16 (D9): each clear_* flag conflicts only with its own field; nothing reaches the API."""
+    is_error, text = await call(mcp, "update_agent", {"project_id": P, "agent_id": A, **value, flag: True})
+    assert is_error and text.startswith("validacao: ")
+    assert f'"campo": "{flag}"' in text
+    assert mock_api.requests == []
+
+
+async def test_create_agent_defaults_send_no_fallback(mcp: Client) -> None:
+    properties = (await tools(mcp))["create_agent"].input_schema["properties"]
+    assert properties["fallback_model_id"]["default"] is None
+    assert properties["fallback_effort"]["default"] is None
+    update = (await tools(mcp))["update_agent"].input_schema["properties"]
+    assert (update["clear_fallback_model"]["default"], update["clear_fallback_effort"]["default"]) == (False, False)
+
+
 async def test_set_card_agentic_execution_requires_the_flag_and_reports_conflicts(
     mcp: Client, mock_api: MockApi
 ) -> None:
@@ -1892,3 +2045,12 @@ async def test_instructions_document_notes_scope_and_discover_import() -> None:
     for term in ("list_notes", "get_note", "create_note", "update_note", "archive_note", "reopen_note", "create_idea"):
         assert term in INSTRUCTIONS, term
     assert "read" in INSTRUCTIONS and "write" in INSTRUCTIONS
+
+
+def test_cli_harnesses_description_matches_backend_registry() -> None:
+    """The hand-written harness list in model_id/fallback_model_id descriptions mirrors the backend registry."""
+    from app.core.harnesses import cli_harnesses
+
+    from agentic_mcp.tools.config import CLI_HARNESSES
+
+    assert set(re.findall(r'harness="([^"]+)"', CLI_HARNESSES)) == set(cli_harnesses())
