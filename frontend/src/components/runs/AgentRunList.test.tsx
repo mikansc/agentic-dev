@@ -4,7 +4,7 @@ import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeRun } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import type { RunUsage } from '../../types/api';
+import type { AgentRunFallback, FallbackStatus, RunUsage } from '../../types/api';
 import { AgentRunList, CardRuns } from './AgentRunList';
 
 let user: ReturnType<typeof setupUser>;
@@ -270,5 +270,210 @@ describe('AgentRunList', () => {
       expect(screen.queryByTestId('run-usage')).not.toBeInTheDocument();
       expect(screen.queryByTestId('card-usage-total')).not.toBeInTheDocument();
     });
+  });
+
+  describe('fallback (epic f80aaa16, D8/D10/D11/D12/D13)', () => {
+    const sampleUsage = (costUsd: number, inputTokens: number): RunUsage => ({
+      state: 'complete',
+      input_tokens: inputTokens,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      cost_usd: costUsd,
+      duration_ms: 1000,
+      num_turns: 1,
+      models: [],
+    });
+
+    const baseFallback = (overrides: Partial<AgentRunFallback> = {}): AgentRunFallback => ({
+      status: 'success',
+      reason_code: 'quota_or_rate_limit',
+      reason_summary: 'Cota diária atingida',
+      model: 'gpt-5',
+      title: 'GPT-5',
+      harness: 'codex',
+      primary_model: 'claude-sonnet-4',
+      primary_harness: 'claude',
+      primary_error: 'rate limit exceeded',
+      primary_logs_available: true,
+      primary_logs_truncated: false,
+      ...overrides,
+    });
+
+    it.each<{ status: FallbackStatus; role: 'status' | 'alert'; text: RegExp }>([
+      {
+        status: 'success',
+        role: 'status',
+        text: /claude-sonnet-4.*Cota diária atingida.*Executado com fallback para GPT-5/,
+      },
+      {
+        status: 'failed',
+        role: 'alert',
+        text: /claude-sonnet-4.*Cota diária atingida.*fallback para GPT-5 também falhou/,
+      },
+      {
+        status: 'cancelled',
+        role: 'alert',
+        text: /claude-sonnet-4.*Cota diária atingida.*fallback para GPT-5 foi cancelada/,
+      },
+      {
+        status: 'unavailable_harness',
+        role: 'alert',
+        text: /claude-sonnet-4.*Cota diária atingida.*ferramenta não instalada/,
+      },
+      {
+        status: 'profile_unavailable',
+        role: 'alert',
+        text: /claude-sonnet-4.*Cota diária atingida.*perfil do provedor inacessível/,
+      },
+      {
+        status: 'outdated_runner',
+        role: 'alert',
+        text: /claude-sonnet-4.*Cota diária atingida.*runner está desatualizado/,
+      },
+    ])('renders the PT-BR notice with correct role for status $status', ({ status, role, text }) => {
+      renderWithProviders(
+        <AgentRunList
+          runs={[makeRun({ status: status === 'success' ? 'success' : 'failed', fallback: baseFallback({ status }) })]}
+        />,
+      );
+      const notice = screen.getByTestId('fallback-notice');
+      expect(notice).toHaveAttribute('data-fallback-status', status);
+      expect(screen.getByRole(role)).toBe(notice);
+      expect(notice).toHaveTextContent(text);
+    });
+
+    it('falls back to "modelo padrão da ferramenta" when primary_model is null', () => {
+      renderWithProviders(
+        <AgentRunList
+          runs={[
+            makeRun({
+              status: 'success',
+              fallback: baseFallback({ primary_model: null, reason_summary: null }),
+            }),
+          ]}
+        />,
+      );
+      const notice = screen.getByTestId('fallback-notice');
+      expect(notice).toHaveTextContent('modelo padrão da ferramenta');
+      expect(notice).toHaveTextContent('Limite de uso ou cota esgotada no provedor');
+    });
+
+    it('loads primary logs lazily only when "Tentativa principal (falhou)" is expanded', async () => {
+      const spy = vi
+        .spyOn(api, 'getCardRunFallbackLogs')
+        .mockResolvedValue({ logs: 'STDERR: 429 Too Many Requests', truncated: true });
+
+      const run = makeRun({
+        id: 'run-fb',
+        card_id: 'card-fb',
+        status: 'success',
+        usage: sampleUsage(0.3, 1000),
+        usage_record_id: 'call-fb',
+        fallback: baseFallback({
+          primary_usage: sampleUsage(0.2, 2000),
+          primary_usage_record_id: 'call-primary',
+          primary_logs_available: true,
+        }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} showUsage projectId="p1" />, { route: '/projects/p1/board' });
+
+      expect(spy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('fallback-primary-details')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith('card-fb', 'run-fb');
+      expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('STDERR: 429 Too Many Requests');
+      expect(screen.getByText('Logs truncados nos últimos 256 KB.')).toBeInTheDocument();
+
+      const details = screen.getByTestId('fallback-primary-details');
+      expect(within(details).getByTestId('run-usage')).toHaveTextContent('US$ 0,20 · 2 mil tokens');
+      expect(within(details).getByRole('link', { name: 'Ver chamada em Consumo' })).toHaveAttribute(
+        'href',
+        '/projects/p1/settings/usage/calls/call-primary',
+      );
+    });
+
+    it('does not fetch logs when primary_logs_available is false', async () => {
+      const spy = vi.spyOn(api, 'getCardRunFallbackLogs');
+      const run = makeRun({
+        id: 'run-no-logs',
+        card_id: 'card-1',
+        status: 'success',
+        fallback: baseFallback({ primary_logs_available: false }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} />);
+
+      await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
+      expect(spy).not.toHaveBeenCalled();
+      expect(screen.getByText('Logs da tentativa principal não estão disponíveis.')).toBeInTheDocument();
+    });
+
+    it('shows an error message when loading fallback logs fails', async () => {
+      vi.spyOn(api, 'getCardRunFallbackLogs').mockRejectedValue(new Error('Falha ao ler logs'));
+      const run = makeRun({
+        id: 'run-err',
+        card_id: 'card-1',
+        status: 'success',
+        fallback: baseFallback({ primary_logs_available: true }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} />);
+
+      await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
+      expect(await screen.findByText('Falha ao ler logs')).toBeInTheDocument();
+    });
+
+    it('sums both attempts in CardUsageTotal when fallback ran its own distinct call', () => {
+      const run = makeRun({
+        id: 'run-both',
+        status: 'success',
+        usage: sampleUsage(0.3, 1000),
+        usage_record_id: 'call-2',
+        fallback: baseFallback({
+          status: 'success',
+          primary_usage: sampleUsage(0.2, 2000),
+          primary_usage_record_id: 'call-1',
+        }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} showUsage />);
+      expect(screen.getByTestId('card-usage-total')).toHaveTextContent('Total do card: US$ 0,50 · 3 mil tokens');
+    });
+
+    it('deduplicates primary_usage when usage_record_id matches primary_usage_record_id', () => {
+      const run = makeRun({
+        id: 'run-dup',
+        status: 'failed',
+        usage: sampleUsage(0.25, 1500),
+        usage_record_id: 'same-call',
+        fallback: baseFallback({
+          status: 'failed',
+          primary_usage: sampleUsage(0.25, 1500),
+          primary_usage_record_id: 'same-call',
+        }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} showUsage />);
+      expect(screen.getByTestId('card-usage-total')).toHaveTextContent('Total do card: US$ 0,25 · 1,5 mil tokens');
+    });
+
+    it.each<FallbackStatus>(['unavailable_harness', 'profile_unavailable', 'outdated_runner'])(
+      'deduplicates primary_usage when status is %s (no second attempt ran)',
+      (status) => {
+        const run = makeRun({
+          id: `run-${status}`,
+          status: 'failed',
+          usage: sampleUsage(0.25, 1500),
+          usage_record_id: 'call-1',
+          fallback: baseFallback({
+            status,
+            primary_usage: sampleUsage(0.25, 1500),
+            primary_usage_record_id: 'call-other',
+          }),
+        });
+        renderWithProviders(<AgentRunList runs={[run]} showUsage />);
+        expect(screen.getByTestId('card-usage-total')).toHaveTextContent('Total do card: US$ 0,25 · 1,5 mil tokens');
+      },
+    );
   });
 });
