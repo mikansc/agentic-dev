@@ -840,3 +840,140 @@ def test_primary_log_buffer_redacts_pattern_secrets_across_tail_boundary() -> No
     assert url_pass not in url_text
     assert "***@host END" in url_text
 
+
+@pytest.mark.parametrize(
+    ("prefix", "chunk1", "chunk2", "leaked_tail", "expected"),
+    [
+        ("key=", "sk-ant-api03-ABCDEFGHIJK", "LMNOPQRSTUVWXYZ999\n", "LMNOPQRSTUVWXYZ999", "key=***\n"),
+        ("tok=", "ghp_12345678901234567890", "SECRETTAIL9876\n", "SECRETTAIL9876", "tok=***\n"),
+        ("", "AIza" + "A" * 35, "SECRET_GOOGLE_TAIL\n", "SECRET_GOOGLE_TAIL", "***\n"),
+        ("", "github_pat_" + "A" * 22, "PAT_TAIL_1234\n", "PAT_TAIL_1234", "***\n"),
+        ("", "glpat-" + "A" * 18, "GLPAT_TAIL_5678\n", "GLPAT_TAIL_5678", "***\n"),
+        ("", "xoxb-123456789012", "-SLACKTAIL\n", "SLACKTAIL", "***\n"),
+        ("", "agd_pat_12345678", "AGDTAIL999\n", "AGDTAIL999", "***\n"),
+        (
+            "",
+            "Authorization: Bearer eyJhbGciOiJIUzI1",
+            "NiJ9.payload.sig\n",
+            "NiJ9.payload.sig",
+            "Authorization: Bearer ***\n",
+        ),
+    ],
+)
+def test_primary_log_buffer_redacts_split_variable_length_secrets_below_limit(
+    prefix: str, chunk1: str, chunk2: str, leaked_tail: str, expected: str
+) -> None:
+    """R2: variable-length secrets split across appends below limit must not leak their suffix."""
+    from agentic_runner.executor import _PrimaryLogBuffer
+
+    buf = _PrimaryLogBuffer()
+    buf.append(prefix + chunk1)
+    buf.append(chunk2)
+    text, truncated = buf.snapshot()
+    assert truncated is False
+    assert text == expected
+    assert leaked_tail not in (text or "")
+
+
+@pytest.mark.parametrize(
+    ("chunk1_tail", "chunk2", "leaked_tail", "expected_suffix"),
+    [
+        ("sk-ant-api03-ABCDEF", "GHIJKLMNOPQRSTUVWXYZ\n", "GHIJKLMNOPQRSTUVWXYZ", "***\n"),
+        ("ghp_12345678901234567890", "SECRETTAIL9876\n", "SECRETTAIL9876", "***\n"),
+        ("AIza" + "A" * 35, "SECRET_GOOGLE_TAIL\n", "SECRET_GOOGLE_TAIL", "***\n"),
+        (
+            "Authorization: Bearer eyJhbGciOi",
+            "JIUzI1NiJ9.payload.sig\n",
+            "JIUzI1NiJ9.payload.sig",
+            "Authorization: Bearer ***\n",
+        ),
+        (
+            "https://user:pass_part1",
+            "SECRET_PASS_PART2@host/path\n",
+            "SECRET_PASS_PART2",
+            "https://***@host/path\n",
+        ),
+    ],
+)
+def test_primary_log_buffer_redacts_split_secrets_across_compact_trigger(
+    chunk1_tail: str, chunk2: str, leaked_tail: str, expected_suffix: str
+) -> None:
+    """R2: variable-length secrets split across `_compact()` must stay intact until complete."""
+    from agentic_runner.executor import _PrimaryLogBuffer
+
+    buf = _PrimaryLogBuffer(limit=100)
+    # Exceed limit + slack (200 bytes) with a single line ending in the partial secret.
+    buf.append("X" * 184 + " " + chunk1_tail)
+    buf.append(chunk2)
+    text, truncated = buf.snapshot()
+    assert truncated is True
+    assert text is not None
+    assert leaked_tail not in text
+    assert text.endswith(expected_suffix)
+    assert len(text.encode("utf-8")) <= 100
+
+
+def test_primary_log_buffer_redacts_split_secret_after_newline_across_compact() -> None:
+    """R2: complete lines are redacted on compaction while the trailing incomplete line stays raw."""
+    from agentic_runner.executor import _PrimaryLogBuffer
+
+    buf = _PrimaryLogBuffer(limit=100)
+    buf.append(
+        "X" * 100
+        + "sk-ant-api03-FIRSTSECRET12345\n"
+        + "Y" * 55
+        + "ghp_12345678901234567890"
+    )
+    buf.append("SECONDTAIL9876\n")
+    text, truncated = buf.snapshot()
+    assert truncated is True
+    assert text is not None
+    assert "FIRSTSECRET12345" not in text
+    assert "SECONDTAIL9876" not in text
+    assert "***\n" in text
+    assert text.endswith("***\n")
+
+
+def test_primary_log_buffer_drops_continuation_of_overlong_secret_exceeding_limit() -> None:
+    """R2: a single secret longer than `limit` is redacted immediately and its continuation dropped."""
+    from agentic_runner.executor import _PrimaryLogBuffer
+
+    buf = _PrimaryLogBuffer(limit=100)
+    buf.append("X" * 50 + "sk-ant-api03-" + "A" * 200)
+    buf.append("OVERLONG_SECRET_TAIL")
+    buf.append(" AFTER_SPACE\n")
+    text, truncated = buf.snapshot()
+    assert truncated is True
+    assert text is not None
+    assert "A" * 20 not in text
+    assert "OVERLONG_SECRET_TAIL" not in text
+    assert text.endswith("*** AFTER_SPACE\n")
+    assert len(text.encode("utf-8")) <= 100
+
+
+def test_primary_log_buffer_drops_continuation_of_overlong_bearer_and_url_cred() -> None:
+    """R2: overlong Authorization headers and unclosed URL credentials drop continuation chars safely."""
+    from agentic_runner.executor import _PrimaryLogBuffer
+
+    buf_auth = _PrimaryLogBuffer(limit=100)
+    buf_auth.append("X" * 49 + " Authorization: Bearer " + "B" * 200)
+    buf_auth.append("MORE_BEARER_TAIL")
+    buf_auth.append(" DONE\n")
+    auth_text, auth_truncated = buf_auth.snapshot()
+    assert auth_truncated is True
+    assert auth_text is not None
+    assert "B" * 20 not in auth_text
+    assert "MORE_BEARER_TAIL" not in auth_text
+    assert auth_text.endswith("Authorization: Bearer *** DONE\n")
+
+    buf_url = _PrimaryLogBuffer(limit=100)
+    buf_url.append("X" * 49 + " https://user:" + "C" * 200)
+    buf_url.append("MORE_PASS_TAIL")
+    buf_url.append("@example.com/api\n")
+    url_text, url_truncated = buf_url.snapshot()
+    assert url_truncated is True
+    assert url_text is not None
+    assert "C" * 20 not in url_text
+    assert "MORE_PASS_TAIL" not in url_text
+    assert url_text.endswith("https://***@example.com/api\n")
+
