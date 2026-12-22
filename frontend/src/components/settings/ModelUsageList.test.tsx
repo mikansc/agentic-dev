@@ -41,6 +41,31 @@ describe('ModelUsageList', () => {
     ]);
   });
 
+  it('marks the agents that use the model as fallback, locals and Globais alike', () => {
+    renderWithProviders(
+      <ModelUsageList
+        usages={[
+          makeModelUsage({
+            project_id: null,
+            project_name: null,
+            agent_id: 'g1',
+            agent_name: 'GlobalBackup',
+            role: 'fallback',
+          }),
+          makeModelUsage({ project_id: null, project_name: null, agent_id: 'g2', agent_name: 'GlobalDev' }),
+          makeModelUsage({ project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev' }),
+          makeModelUsage({ project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev', role: 'fallback' }),
+        ]}
+      />,
+    );
+
+    const list = screen.getByRole('list', { name: 'Agentes afetados' });
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Globais: GlobalBackup (fallback), GlobalDev',
+      'Alpha: Dev, Dev (fallback)',
+    ]);
+  });
+
   it('renders nothing inside the list without usages', () => {
     renderWithProviders(<ModelUsageList usages={[]} />);
 

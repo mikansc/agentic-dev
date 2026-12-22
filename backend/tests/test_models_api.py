@@ -250,7 +250,7 @@ def test_usage_lists_the_agents(client: TestClient) -> None:
     assert client.get(f"{MODELS}/{model['id']}/usage").json() == []
     agent = linked_agent(client, project["id"], model)
     assert client.get(f"{MODELS}/{model['id']}/usage").json() == [
-        {"project_id": project["id"], "project_name": "Alpha", "agent_id": agent["id"], "agent_name": "Dev"}
+        {"project_id": project["id"], "project_name": "Alpha", "agent_id": agent["id"], "agent_name": "Dev", "role": "primary"}
     ]
 
 
@@ -271,7 +271,7 @@ def test_deleting_a_model_in_use_requires_the_title(client: TestClient) -> None:
     needs = client.delete(url)
     assert needs.status_code == 409 and needs.json()["code"] == "model_in_use"
     assert needs.json()["usages"] == [
-        {"project_id": project["id"], "project_name": "Alpha", "agent_id": agent["id"], "agent_name": "Dev"}
+        {"project_id": project["id"], "project_name": "Alpha", "agent_id": agent["id"], "agent_name": "Dev", "role": "primary"}
     ]
 
     wrong = client.delete(url, params={"confirm_title": "Opus"})
@@ -709,8 +709,8 @@ def test_usage_lists_global_agents_first_and_includes_them_in_delete_conflict(cl
     local_agent = linked_agent(client, proj_b["id"], model, name="LocalDev")
 
     expected = [
-        {"project_id": None, "project_name": None, "agent_id": global_agent["id"], "agent_name": "GlobalDev"},
-        {"project_id": proj_b["id"], "project_name": "Beta", "agent_id": local_agent["id"], "agent_name": "LocalDev"},
+        {"project_id": None, "project_name": None, "agent_id": global_agent["id"], "agent_name": "GlobalDev", "role": "primary"},
+        {"project_id": proj_b["id"], "project_name": "Beta", "agent_id": local_agent["id"], "agent_name": "LocalDev", "role": "primary"},
     ]
     assert client.get(f"{MODELS}/{model['id']}/usage").json() == expected
 
@@ -745,3 +745,174 @@ def test_updating_and_deleting_model_used_by_global_agent_broadcasts_to_all_proj
 
     detail = client.get(agent_url(proj_a["id"], global_agent["id"])).json()
     assert (detail["model_id"], detail["model"], detail["version"]) == (None, None, 3)
+
+
+# ---------- fallback links (epic f80aaa16, D6) ----------
+
+
+def fallback_agent(
+    client: TestClient, project_id: str, fallback: dict[str, Any], name: str = "Backup", **extra: Any
+) -> dict[str, Any]:
+    return make_agent(client, project_id, name=name, fallback_model_id=fallback["id"], **extra)
+
+
+def agent_row(agent: dict[str, Any]) -> Agent:
+    async def work(session: AsyncSession) -> Agent:
+        row = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert row is not None
+        session.expunge(row)
+        return row
+
+    return run_db(work)
+
+
+def test_usage_and_list_report_fallback_links_with_their_role(client: TestClient) -> None:
+    alpha = make_project(client, name="Alpha")
+    model = make_model(client)
+    other = make_model(client, "Opus", "claude-opus-4")
+    global_backup = fallback_agent(client, alpha["id"], model, "GlobalBackup", is_global=True)
+    primary = linked_agent(client, alpha["id"], model, "Main")
+    backup = fallback_agent(client, alpha["id"], model, "Backup", model_id=other["id"])
+
+    assert client.get(f"{MODELS}/{model['id']}/usage").json() == [
+        {
+            "project_id": None,
+            "project_name": None,
+            "agent_id": global_backup["id"],
+            "agent_name": "GlobalBackup",
+            "role": "fallback",
+        },
+        {
+            "project_id": alpha["id"],
+            "project_name": "Alpha",
+            "agent_id": backup["id"],
+            "agent_name": "Backup",
+            "role": "fallback",
+        },
+        {
+            "project_id": alpha["id"],
+            "project_name": "Alpha",
+            "agent_id": primary["id"],
+            "agent_name": "Main",
+            "role": "primary",
+        },
+    ]
+    counts = {m["title"]: m["usage_count"] for m in client.get(MODELS).json()}
+    assert counts == {"Sonnet": 3, "Opus": 1}
+
+
+def test_an_agent_linked_in_both_roles_lists_two_rows_but_counts_and_bumps_once(client: TestClient) -> None:
+    """The agent API refuses it, but a row may hold the same model in both roles: count it once, bump it once."""
+    project = make_project(client, name="Alpha")
+    model = make_model(client, available_efforts=["low", "high"])
+    agent = linked_agent(client, project["id"], model, "Both")
+
+    async def link_both(session: AsyncSession) -> None:
+        row = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert row is not None
+        row.effort, row.fallback_model_id, row.fallback_effort = "high", uuid.UUID(model["id"]), "high"
+
+    run_db(link_both)
+
+    assert [u["role"] for u in client.get(f"{MODELS}/{model['id']}/usage").json()] == ["primary", "fallback"]
+    assert client.get(MODELS).json()[0]["usage_count"] == 1
+    adjusted = client.patch(
+        f"{MODELS}/{model['id']}", json={"identifier": "claude-sonnet-5", "available_efforts": ["low"]}
+    ).json()
+    assert (adjusted["usage_count"], adjusted["adjusted_agents"]) == (1, 1)
+    row = agent_row(agent)
+    assert (row.effort, row.fallback_effort, row.version) == (None, None, 2)
+
+
+def test_deleting_a_model_used_as_fallback_requires_the_title_and_clears_only_the_fallback(
+    client: TestClient,
+) -> None:
+    alpha, beta = make_project(client, name="Alpha"), make_project(client, name="Beta")
+    model = make_model(client, available_efforts=["high"])
+    primary_model = make_model(client, "Opus", "claude-opus-4", available_efforts=["low"])
+    global_backup = fallback_agent(client, alpha["id"], model, "GlobalBackup", is_global=True, fallback_effort="high")
+    backup = fallback_agent(
+        client, beta["id"], model, "Backup", model_id=primary_model["id"], effort="low", fallback_effort="high"
+    )
+    url = f"{MODELS}/{model['id']}"
+
+    needs = client.delete(url)
+    assert needs.status_code == 409 and needs.json()["code"] == "model_in_use"
+    assert [(u["project_name"], u["agent_name"], u["role"]) for u in needs.json()["usages"]] == [
+        (None, "GlobalBackup", "fallback"),
+        ("Beta", "Backup", "fallback"),
+    ]
+    assert client.delete(url, params={"confirm_title": "Opus"}).status_code == 422
+    assert agent_row(backup).fallback_model_id == uuid.UUID(model["id"])
+
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={alpha['id']}") as ws_a,
+        client.websocket_connect(f"/ws/clients?project_id={beta['id']}") as ws_b,
+    ):
+        ws_a.receive_json()  # RUNNER_STATUS
+        ws_b.receive_json()  # RUNNER_STATUS
+        assert client.delete(url, params={"confirm_title": "Sonnet"}).status_code == 204
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": alpha["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": beta["id"]}
+
+    for agent in (global_backup, backup):
+        detail = client.get(agent_url(alpha["id"] if agent is global_backup else beta["id"], agent["id"])).json()
+        assert (detail["fallback_model_id"], detail["fallback_model"], detail["fallback_effort"]) == (None, None, None)
+        assert detail["version"] == 2
+    # The primary link of the fallback agent is untouched.
+    kept = client.get(agent_url(beta["id"], backup["id"])).json()
+    assert (kept["model_id"], kept["effort"]) == (primary_model["id"], "low")
+    assert [m["title"] for m in client.get(MODELS).json()] == ["Opus"]
+
+
+def test_changing_identifier_or_profile_bumps_fallback_agents_and_broadcasts(client: TestClient) -> None:
+    alpha, beta = make_project(client, name="Alpha"), make_project(client, name="Beta")
+    profile = make_profile(client)
+    model = make_model(client, "Haiku", "claude-haiku-4", provider_profile_id=profile["id"])
+    other_profile = make_profile(client, "Other")
+    local = make_model(client)
+    global_backup = fallback_agent(client, alpha["id"], model, "GlobalBackup", is_global=True)
+    backup = fallback_agent(client, beta["id"], model, "Backup", model_id=local["id"])
+    untouched = linked_agent(client, beta["id"], local, "Untouched")
+
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={alpha['id']}") as ws_a,
+        client.websocket_connect(f"/ws/clients?project_id={beta['id']}") as ws_b,
+    ):
+        ws_a.receive_json()  # RUNNER_STATUS
+        ws_b.receive_json()  # RUNNER_STATUS
+        renamed = client.patch(f"{MODELS}/{model['id']}", json={"identifier": "claude-haiku-5"})
+        assert renamed.status_code == 200 and renamed.json()["usage_count"] == 2
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": alpha["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": beta["id"]}
+        moved = client.patch(f"{MODELS}/{model['id']}", json={"provider_profile_id": other_profile["id"]})
+        assert moved.status_code == 200
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": alpha["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": beta["id"]}
+
+    assert (agent_row(global_backup).version, agent_row(backup).version) == (3, 3)
+    assert agent_row(untouched).version == 1
+    # A title change still leaves them alone.
+    client.patch(f"{MODELS}/{model['id']}", json={"title": "Haiku 5"})
+    assert agent_row(backup).version == 3
+
+
+def test_removing_a_level_clears_incompatible_fallback_efforts_without_bumping_versions(client: TestClient) -> None:
+    project = make_project(client)
+    model = make_model(client, available_efforts=["low", "high", "max"])
+    primary_model = make_model(client, "Opus", "claude-opus-4", available_efforts=["high"])
+    high_backup = fallback_agent(
+        client, project["id"], model, "HighBackup", model_id=primary_model["id"], effort="high", fallback_effort="high"
+    )
+    low_backup = fallback_agent(client, project["id"], model, "LowBackup", fallback_effort="low")
+    primary = linked_agent(client, project["id"], model, "Main")
+    set_agent_effort(primary, "high")
+
+    response = client.patch(f"{MODELS}/{model['id']}", json={"available_efforts": ["low", "max"]})
+    assert response.status_code == 200
+    assert response.json()["adjusted_agents"] == 2
+    high_row, low_row, primary_row = agent_row(high_backup), agent_row(low_backup), agent_row(primary)
+    assert (high_row.fallback_effort, low_row.fallback_effort, primary_row.effort) == (None, "low", None)
+    # Only the effort of the link to this model is cleared: the primary effort on another model stays.
+    assert high_row.effort == "high"
+    assert (high_row.version, low_row.version, primary_row.version) == (1, 1, 1)

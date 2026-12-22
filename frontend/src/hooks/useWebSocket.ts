@@ -70,6 +70,7 @@ export const queryKeys = {
   agents: (projectId: string) => ['agents', projectId] as const,
   agent: (projectId: string, agentId: string) => ['agents', projectId, agentId] as const,
   cardRuns: (cardId: string) => ['cardRuns', cardId] as const,
+  cardRunFallbackLogs: (cardId: string, runId: string) => ['cardRunFallbackLogs', cardId, runId] as const,
   cardChain: (cardId: string) => ['cardChain', cardId] as const,
   cardHandoffs: (cardId: string) => ['cardHandoffs', cardId] as const,
   ideas: (projectId: string) => ['ideas', projectId] as const,
@@ -180,6 +181,7 @@ export const queryKeyInvalidationMatrix = {
   agents: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
   agent: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
   cardRuns: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'set' } },
+  cardRunFallbackLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
   cardChain: {
     sources: ['card', 'agentRun', 'agent'],
     events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'invalidate', AGENTS_CHANGED: 'invalidate' },
@@ -380,6 +382,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
+      client.removeQueries({ queryKey: ['cardRunFallbackLogs', event.card_id] });
       client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardHandoffs(event.card_id) });
       for (const [key, cached] of client.getQueriesData<TaskCard>({ queryKey: ['cardByKey', projectId] })) {

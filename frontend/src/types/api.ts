@@ -142,7 +142,7 @@ export interface CatalogModel extends ModelRef {
   output_price_per_mtok: string | null;
   usage_count: number;
   used_in_settings?: boolean;
-  /** Agents whose effort was cleared by the edit that returned this entry (D4). */
+  /** Agents whose effort or fallback effort was cleared by the edit that returned this entry (D4). */
   adjusted_agents?: number;
   created_at: string;
   updated_at: string;
@@ -189,12 +189,16 @@ export interface ProviderProfileModelRef {
   identifier: string;
 }
 
-/** One agent linked to a catalog model. */
+/** How an agent uses a catalog model: as its main model or as its fallback (epic f80aaa16, D6). */
+export type CatalogModelUsageRole = 'primary' | 'fallback';
+
+/** One link of an agent to a model; an agent with the model in both roles comes as two entries. */
 export interface CatalogModelUsage {
   project_id: string | null;
   project_name: string | null;
   agent_id: string;
   agent_name: string;
+  role: CatalogModelUsageRole;
 }
 
 export interface AgentInput {
@@ -207,6 +211,10 @@ export interface AgentInput {
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
   effort: EffortLevel | null;
+  /** Optional single fallback model (any CLI harness) used on eligible failures (epic f80aaa16, D1). */
+  fallback_model_id: string | null;
+  /** One of the fallback model's `available_efforts`; `null` runs with the CLI default (epic f80aaa16, D1). */
+  fallback_effort: EffortLevel | null;
   is_global?: boolean;
 }
 
@@ -215,6 +223,7 @@ export interface Agent extends AgentInput {
   project_id: string | null;
   is_global: boolean;
   model: ModelRef | null;
+  fallback_model: ModelRef | null;
   version: number;
   usage_count: number;
   created_at: string;
@@ -1090,6 +1099,46 @@ export interface EpicReport {
   project_level_usage?: ReportUsage | null;
 }
 
+export type FallbackStatus =
+  | 'success'
+  | 'failed'
+  | 'cancelled'
+  | 'unavailable_harness'
+  | 'profile_unavailable'
+  | 'outdated_runner';
+
+export type FallbackReasonCode =
+  | 'quota_or_rate_limit'
+  | 'provider_or_model_unavailable'
+  | 'model_unavailable_or_no_access'
+  | 'auth_invalid_or_expired';
+
+/** Fallback metadata persisted on an agent run when the primary attempt triggered fallback (epic f80aaa16, D5/D10). */
+export interface AgentRunFallback {
+  status: FallbackStatus;
+  reason_code?: FallbackReasonCode | null;
+  reason_summary?: string | null;
+  model?: string | null;
+  title?: string | null;
+  harness?: string | null;
+  effort?: string | null;
+  error?: string | null;
+  primary_model?: string | null;
+  primary_harness?: string | null;
+  primary_effort?: string | null;
+  primary_error?: string | null;
+  primary_usage_record_id?: string | null;
+  primary_logs_available?: boolean;
+  primary_logs_truncated?: boolean;
+  primary_usage?: RunUsage | null;
+}
+
+/** On-demand redacted tail logs of the failed primary attempt (epic f80aaa16, D5). */
+export interface FallbackLogs {
+  logs: string;
+  truncated: boolean;
+}
+
 export interface AgentRun {
   id: string;
   job_id: string;
@@ -1130,6 +1179,8 @@ export interface AgentRun {
   usage_record_id?: string | null;
   /** The handoff version the run's first agent received (feature 027). */
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
+  /** Fallback triggered for this step (epic f80aaa16, D5); never carries the primary's logs. */
+  fallback?: AgentRunFallback | null;
 }
 
 // ---------- column handoff (feature 027) ----------

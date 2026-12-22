@@ -26,3 +26,21 @@ export function duplicateEffort(
   if (effort === null) return null;
   return availableEfforts?.includes(effort) ? effort : null;
 }
+
+/**
+ * Fallback configuration of the copy: keeps `fallback_model_id` and preserves `fallback_effort` only while
+ * the copied fallback model still lists it (epic f80aaa16, D7).
+ */
+export function duplicateFallback(
+  fallbackModelId: string | null,
+  fallbackEffort: EffortLevel | null,
+  fallbackAvailableEfforts: readonly EffortLevel[] | undefined,
+): { fallback_model_id: string | null; fallback_effort: EffortLevel | null } {
+  if (fallbackModelId === null) {
+    return { fallback_model_id: null, fallback_effort: null };
+  }
+  return {
+    fallback_model_id: fallbackModelId,
+    fallback_effort: duplicateEffort(fallbackEffort, fallbackAvailableEfforts),
+  };
+}

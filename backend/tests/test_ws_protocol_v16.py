@@ -37,7 +37,7 @@ def _conn(protocol_version: int) -> RunnerConnection:
 
 
 def test_protocol_version_constants() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 16
+    assert RUNNER_PROTOCOL_VERSION == 17
     assert MIN_RUNNER_PROTOCOL_VERSION == 14
 
 

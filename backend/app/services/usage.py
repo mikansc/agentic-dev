@@ -170,14 +170,20 @@ async def record_usage(
     turn: DiscoverTurn | None = None,
     project_id: uuid.UUID | None = None,
     idea_kind: IdeaKind | None = None,
+    attempt_index: int = 1,
+    harness_override: str | None = None,
 ) -> UsageRecord | None:
     """Adds the call of a finished run or turn (once): its stage, totals and steps. Returns None if it already had one.
 
     A run with nothing reported is still recorded (`none`), so the dashboard can count it. `idea_kind`
-    is the kind of the conversation of a turn."""
+    is the kind of the conversation of a turn. A run whose fallback was triggered has one call per attempt
+    (epic f80aaa16, D5): `attempt_index` 1 is the primary, 2 the fallback, each priced on its own harness
+    (`harness_override`, else the snapshot's)."""
     assert (run is None) != (turn is None)
     if run is not None:
-        existing = select(UsageRecord.id).where(UsageRecord.agent_run_id == run.id)
+        existing = select(UsageRecord.id).where(
+            UsageRecord.agent_run_id == run.id, UsageRecord.attempt_index == attempt_index
+        )
         source = UsageSource.CARD if run.card_id is not None else UsageSource.EPIC
         owner_project, agent_id, snapshot = run.project_id, run.agent_id, run.agent_snapshot
         started: datetime | None = run.started_at or run.finished_at
@@ -204,6 +210,7 @@ async def record_usage(
     record = UsageRecord(
         id=uuid.uuid4(),
         agent_run_id=run.id if run is not None else None,
+        attempt_index=attempt_index,
         retry_of_run_id=retry_of,
         discover_turn_id=turn.id if turn is not None else None,
         project_id=owner_project,
@@ -236,7 +243,7 @@ async def record_usage(
         prices = await _catalog_prices(
             session,
             {model.model for model in usage.models},
-            harness=_snapshot_harness(snapshot),
+            harness=harness_override or _snapshot_harness(snapshot),
         )
         seen: set[str] = set()
         for model in usage.models:
@@ -338,13 +345,14 @@ async def _catalog_prices(
     return prices
 
 
-async def record_usage_safely(session: AsyncSession, **kwargs: object) -> None:
+async def record_usage_safely(session: AsyncSession, **kwargs: object) -> UsageRecord | None:
     """`record_usage` in a savepoint: a usage problem is logged and never fails the run (FR-005)."""
     try:
         async with session.begin_nested():
-            await record_usage(session, **kwargs)  # type: ignore[arg-type]
+            return await record_usage(session, **kwargs)  # type: ignore[arg-type]
     except Exception:
         logger.exception("Could not record usage")
+        return None
 
 
 async def record_backend_usage(

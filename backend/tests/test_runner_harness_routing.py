@@ -1,7 +1,7 @@
 """Multi-CLI harness capability registration, routing, fail-fast, and clone selection (feature 035, T036/T047)."""
 
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -554,3 +554,171 @@ def test_play_fails_fast_and_clears_the_mark_when_its_harness_is_missing(client:
     assert stored["status"] == "failed" and stored["last_error"] == missing_harness_error(["agy"])
     chain = client.get(f"/api/v1/cards/{card['id']}/chain").json()
     assert chain["isolated_step_index"] is None
+
+
+# ---------- epic f80aaa16, D2: fallback harness and pre-v17 runners ----------
+
+ELIGIBLE_ERROR = "Agent 'Dev' reported an error: API Error: 529 overloaded_error"
+
+
+def _agent_with_agy_fallback(client: TestClient, project: dict[str, Any]) -> dict[str, Any]:
+    agent = make_agent(client, project["id"], name="Dev", fallback_model_id=_make_agy_model(client))
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    return agent
+
+
+def _fail_step(ws: Any, card: dict[str, Any], dispatch: dict[str, Any], error: str, **extra: Any) -> None:
+    ws.send_json(
+        {
+            "type": "AGENT_RUN_FINISHED",
+            "job_id": dispatch["job_id"],
+            "step_index": 0,
+            "status": "failed",
+            "error": error,
+            **extra,
+        }
+    )
+    ws.send_json(
+        {"type": "JOB_FINISHED", "task_id": card["id"], "job_id": dispatch["job_id"], "status": "failed", "error": error}
+    )
+    sync_runner(ws)
+
+
+def test_fallback_harness_is_not_required_to_start_the_card(client: TestClient) -> None:
+    """RF-09: a claude-only machine runs a card whose agent falls back to agy; the fallback still travels."""
+    project = make_project(client)
+    _agent_with_agy_fallback(client, project)
+    token = issue_token(client, name="claude-only")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"])
+        card = _card(client, project["id"])
+        assert _move(client, card)["status"] == "running"
+        [dispatch] = _dispatches(sync_runner(ws))
+
+    [step] = dispatch["steps"]
+    assert step["harness"] == "claude"
+    assert step["fallback"] == {
+        "model": "gemini-4-neon",
+        "title": "Gemini 4 Neon",
+        "harness": "agy",
+        "effort": None,
+        "profile_unavailable": False,
+    }
+
+
+@pytest.mark.parametrize("protocol_version", [14, 15])
+def test_pre_v17_runner_starts_the_card_and_reports_outdated_only_on_eligible_failure(
+    client: TestClient, protocol_version: int
+) -> None:
+    project = make_project(client)
+    _agent_with_agy_fallback(client, project)
+    token = issue_token(client, name="old")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=protocol_version)
+        card = _card(client, project["id"])
+        assert _move(client, card)["status"] == "running"
+        [dispatch] = _dispatches(sync_runner(ws))
+        _fail_step(ws, card, dispatch, ELIGIBLE_ERROR)
+
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["status"] == "failed"
+    assert stored["last_error"].startswith(f"Modelo principal: {ELIGIBLE_ERROR}\nModelo de fallback (Gemini 4 Neon): ")
+    assert "Runner desta máquina está desatualizado" in stored["last_error"]
+    [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert run["error"] == stored["last_error"]
+    assert run["outcome_reason"] == stored["last_error"]
+    assert run["agent_snapshot"]["fallback"]["model"] == "gemini-4-neon"
+
+    async def info(session: AsyncSession) -> Any:
+        from app.models import AgentRun
+
+        return (await session.scalars(select(AgentRun.fallback_info))).one()
+
+    fallback_info = run_db(info)
+    assert fallback_info["status"] == "outdated_runner"
+    assert fallback_info["reason_code"] == "provider_or_model_unavailable"
+    assert fallback_info["harness"] == "agy"
+
+
+@pytest.mark.parametrize(
+    ("error", "extra"),
+    [
+        ("Agent 'Dev' exited with code 1", {}),
+        ("blocked by failing tests: HTTP 429", {"outcome": "error", "outcome_reason": "blocked by failing tests: HTTP 429"}),
+        (
+            "Agent 'Dev' was denied 1 action(s); rate limit",
+            {"warnings": [{"code": "permission_denied", "detail": "Write a.py"}]},
+        ),
+    ],
+)
+def test_pre_v17_runner_non_eligible_failure_keeps_the_primary_error(
+    client: TestClient, error: str, extra: dict[str, Any]
+) -> None:
+    project = make_project(client)
+    _agent_with_agy_fallback(client, project)
+    token = issue_token(client, name="old")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=15)
+        card = _card(client, project["id"])
+        _move(client, card)
+        [dispatch] = _dispatches(sync_runner(ws))
+        _fail_step(ws, card, dispatch, error, **extra)
+
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["status"], stored["last_error"]) == ("failed", error)
+    [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert run["error"] == error
+
+
+def test_v16_runner_failure_is_never_marked_outdated_and_its_fallback_report_is_kept(client: TestClient) -> None:
+    project = make_project(client)
+    _agent_with_agy_fallback(client, project)
+    token = issue_token(client, name="new")["token"]
+    double = "Modelo principal: rate limit\nModelo de fallback (Gemini 4 Neon): Agent 'Dev' exited with code 1"
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        card = _card(client, project["id"])
+        _move(client, card)
+        [dispatch] = _dispatches(sync_runner(ws))
+        _fail_step(
+            ws,
+            card,
+            dispatch,
+            double,
+            fallback={"status": "failed", "model": "gemini-4-neon", "harness": "agy", "error": "exit 1"},
+            primary_attempt={"model": None, "harness": "claude", "error": "rate limit", "reason_code": "quota_or_rate_limit"},
+        )
+
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (stored["status"], stored["last_error"]) == ("failed", double)
+
+    async def info(session: AsyncSession) -> Any:
+        from app.models import AgentRun
+
+        return (await session.scalars(select(AgentRun.fallback_info))).one()
+
+    fallback_info = run_db(info)
+    assert fallback_info["status"] == "failed"
+    assert fallback_info["reason_code"] == "quota_or_rate_limit"
+    assert fallback_info["primary_error"] == "rate limit"
+    # A retry starts again from the primary model: the fallback is only a spec in the new dispatch (RF-15).
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        assert client.post(f"/api/v1/cards/{card['id']}/retry").status_code == 200
+        [retry] = _dispatches(sync_runner(ws))
+    assert retry["steps"][0]["harness"] == "claude" and retry["steps"][0]["fallback"]["harness"] == "agy"
+
+
+@pytest.mark.parametrize(("protocol_version", "expected"), [(14, False), (15, False), (16, False), (17, True)])
+def test_supports_fallback_starts_at_protocol_17(protocol_version: int, expected: bool) -> None:
+    from app.services.connection_manager import RunnerConnection
+
+    conn = RunnerConnection(
+        socket=cast(Any, object()),  # never used by the property
+        runner_id=uuid.uuid4(),
+        owner_id=uuid.uuid4(),
+        token_id=uuid.uuid4(),
+        name="m",
+        protocol_version=protocol_version,
+    )
+    assert conn.supports_fallback is expected

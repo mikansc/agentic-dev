@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
@@ -66,6 +66,8 @@ describe('AgentForm', () => {
         command: null,
         can_write: true,
         effort: null,
+        fallback_model_id: null,
+        fallback_effort: null,
         is_global: false,
       });
       expect(onClose).toHaveBeenCalled();
@@ -157,7 +159,7 @@ describe('AgentForm', () => {
       const onClose = vi.fn();
       renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />);
 
-      await screen.findByRole('option', { name: 'Claude Sonnet · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Claude Sonnet · claude' });
       const select = screen.getByLabelText('Modelo') as HTMLSelectElement;
       expect(Array.from(select.options).map((o) => o.text)).toEqual([
         'modelo padrão',
@@ -197,7 +199,7 @@ describe('AgentForm', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       await renderNew();
 
-      await screen.findByRole('option', { name: 'Opus Principal · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Opus Principal · claude' });
       expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
       await user.selectOptions(screen.getByLabelText('Modelo'), 'opus');
 
@@ -220,7 +222,7 @@ describe('AgentForm', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       await renderNew();
 
-      await screen.findByRole('option', { name: 'Sem níveis · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Sem níveis · claude' });
       expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
       await user.selectOptions(screen.getByLabelText('Modelo'), 'plain');
       expect(screen.queryByLabelText('Esforço')).not.toBeInTheDocument();
@@ -234,7 +236,7 @@ describe('AgentForm', () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, restricted]);
       await renderNew();
 
-      await screen.findByRole('option', { name: 'Restrito · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Restrito · claude' });
       const model = screen.getByLabelText('Modelo');
       await user.selectOptions(model, 'opus');
       await user.selectOptions(screen.getByLabelText('Esforço'), 'high');
@@ -277,7 +279,7 @@ describe('AgentForm', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={vi.fn()} />);
 
-      await screen.findByRole('option', { name: 'Restrito · claude' });
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Restrito · claude' });
       expect(screen.getByLabelText('Esforço')).toHaveValue('high');
       await user.selectOptions(screen.getByLabelText('Modelo'), 'restricted');
       expect(screen.getByLabelText('Esforço')).toHaveValue('');
@@ -499,6 +501,182 @@ describe('AgentForm', () => {
       );
       expect(screen.getByRole('dialog')).toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('modelo de fallback (epic f80aaa16, D7)', () => {
+    const opus = makeModel({ id: 'opus', title: 'Opus Principal', available_efforts: ['low', 'high'] });
+    const neon = makeModel({
+      id: 'neon',
+      title: 'Gemini 4 Neon',
+      identifier: 'gemini-4-neon',
+      harness: 'agy',
+      available_efforts: ['low', 'high', 'max'],
+    });
+    const plain = makeModel({ id: 'plain', title: 'Sem níveis', available_efforts: [] });
+    const litellm = makeModel({
+      id: 'gpt-mini',
+      title: 'GPT-4o Mini',
+      identifier: 'gpt-4o-mini',
+      harness: 'litellm',
+      provider_profile_id: 'pp1',
+    });
+    const withFallback = (overrides: Parameters<typeof makeAgent>[0] = {}) =>
+      makeAgent({ id: 'a', name: 'Dev', model: opus, fallback_model: neon, fallback_effort: 'max', ...overrides });
+
+    function mockSaves() {
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      return { create, update };
+    }
+
+    const fallbackSelect = () => screen.getByLabelText('Modelo de fallback') as HTMLSelectElement;
+
+    it('lists only CLI harness models, including another harness, and disables the explicit main model', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon, litellm]);
+      const { create } = mockSaves();
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+
+      await within(fallbackSelect()).findByRole('option', { name: 'Gemini 4 Neon · agy' });
+      expect(Array.from(fallbackSelect().options).map((o) => o.text)).toEqual([
+        'Nenhum',
+        'Opus Principal · claude',
+        'Gemini 4 Neon · agy',
+      ]);
+      expect(within(fallbackSelect()).getByRole('option', { name: 'Opus Principal · claude' })).toBeEnabled();
+
+      await user.selectOptions(screen.getByLabelText('Modelo'), 'opus');
+      expect(within(fallbackSelect()).getByRole('option', { name: 'Opus Principal · claude' })).toBeDisabled();
+
+      await user.type(screen.getByLabelText('Nome'), 'Dev');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Implemente');
+      await user.selectOptions(fallbackSelect(), 'neon');
+      await user.selectOptions(screen.getByLabelText('Esforço do fallback'), 'max');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'opus', fallback_model_id: 'neon', fallback_effort: 'max' });
+    });
+
+    it('describes that the step content may be sent to another provider', () => {
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+
+      expect(fallbackSelect()).toHaveAccessibleDescription(
+        /em caso de falha elegível do modelo principal, o conteúdo da etapa será enviado ao modelo de fallback configurado, que pode pertencer a outro provedor/i,
+      );
+    });
+
+    it('shows the fallback effort only for a model that declares efforts and clears an incompatible one', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon, plain]);
+      const { update } = mockSaves();
+      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />);
+
+      await within(fallbackSelect()).findByRole('option', { name: 'Opus Principal · claude' });
+      expect(screen.getByLabelText('Esforço do fallback')).toHaveValue('max');
+
+      await user.selectOptions(fallbackSelect(), 'plain');
+      expect(screen.queryByLabelText('Esforço do fallback')).not.toBeInTheDocument();
+
+      await user.selectOptions(fallbackSelect(), 'neon');
+      expect(screen.getByLabelText('Esforço do fallback')).toHaveValue('');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update.mock.calls[0]![2]).toMatchObject({ fallback_model_id: 'neon', fallback_effort: null });
+    });
+
+    it('clears the fallback model and effort of a global agent', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon]);
+      const { update } = mockSaves();
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={withFallback({ is_global: true, project_id: null })} onClose={vi.fn()} />,
+      );
+
+      await within(fallbackSelect()).findByRole('option', { name: 'Opus Principal · claude' });
+      await user.selectOptions(fallbackSelect(), '');
+      expect(screen.queryByLabelText('Esforço do fallback')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update.mock.calls[0]![2]).toMatchObject({ fallback_model_id: null, fallback_effort: null });
+    });
+
+    it('shows an error and blocks saving when the main model is set to the fallback, without clearing it', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon]);
+      const { update } = mockSaves();
+      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />);
+
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Gemini 4 Neon · agy' });
+      expect(screen.queryByText(/deve ser diferente do modelo principal/i)).not.toBeInTheDocument();
+
+      await user.selectOptions(screen.getByLabelText('Modelo'), 'neon');
+
+      expect(screen.getByText(/o modelo de fallback deve ser diferente do modelo principal/i)).toBeInTheDocument();
+      expect(fallbackSelect()).toHaveValue('neon');
+      expect(fallbackSelect()).toHaveAttribute('aria-invalid', 'true');
+      const save = screen.getByRole('button', { name: /salvar agente/i });
+      expect(save).toBeDisabled();
+      await user.click(save);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('hides the fallback and saves it empty once a custom command is filled', async () => {
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon]);
+      const { update } = mockSaves();
+      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />);
+
+      await within(fallbackSelect()).findByRole('option', { name: 'Opus Principal · claude' });
+      await user.click(screen.getByRole('button', { name: /avançado/i }));
+      await user.type(screen.getByLabelText(/comando/i), 'make test');
+
+      expect(screen.queryByLabelText('Modelo de fallback')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Esforço do fallback')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update.mock.calls[0]![2]).toMatchObject({
+        command: 'make test',
+        fallback_model_id: null,
+        fallback_effort: null,
+      });
+    });
+
+    it('keeps the saved fallback and its orphan effort when the catalog fails', async () => {
+      const models = vi.spyOn(api, 'listModels').mockRejectedValue(new Error('offline'));
+      const { update } = mockSaves();
+      const stale = { id: 'neon', title: 'Gemini 4 Neon', identifier: 'gemini-4-neon', harness: 'agy' as const };
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={withFallback({ model: null, fallback_model: stale })} onClose={vi.fn()} />,
+      );
+
+      await vi.waitFor(() => expect(models).toHaveBeenCalled());
+      expect(fallbackSelect()).toHaveValue('neon');
+      expect(screen.getByLabelText('Esforço do fallback')).toHaveValue('max');
+
+      await user.type(screen.getByLabelText('Descrição'), ' atualizado');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update.mock.calls[0]![2]).toMatchObject({ fallback_model_id: 'neon', fallback_effort: 'max' });
+    });
+
+    it('copies the fallback on duplicate and keeps its effort only while the model still offers it', async () => {
+      const { create } = mockSaves();
+      const neonNoMax = { ...neon, available_efforts: ['low' as const, 'high' as const] };
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={withFallback({ fallback_model: neonNoMax })} duplicate onClose={vi.fn()} />,
+      );
+
+      expect(fallbackSelect()).toHaveValue('neon');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ fallback_model_id: 'neon', fallback_effort: null });
+    });
+
+    it('copies the fallback effort on duplicate when the model still offers it', async () => {
+      const { create } = mockSaves();
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={withFallback({ fallback_effort: 'high' })} duplicate onClose={vi.fn()} />,
+      );
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({ fallback_model_id: 'neon', fallback_effort: 'high' });
     });
   });
 });

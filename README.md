@@ -79,8 +79,8 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 15 (uma conexão por máquina, com os repositórios da raiz e os jobs ativos
-na reconexão) e runners abaixo do protocolo 14 são recusados.
+juntos: o runner fala o protocolo 17 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
+na reconexão e o modelo de fallback dos passos de card) e runners abaixo do protocolo 14 são recusados.
 
 ### Seed para testes locais
 
@@ -781,12 +781,18 @@ Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e to
 `epics.py` (10), `kanban.py` (14), `config.py` (11), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
-`list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness` e `instructor_mode` do catálogo de modelos),
+`list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness`, `instructor_mode` e os níveis de esforço aceitos em
+`available_efforts` do catálogo de modelos),
 `get_pipeline`, `get_global_settings`, `list_boards`, `list_repo_templates` (templates de repositório com
 `parameters`, `project_defaults` e os caminhos dos arquivos, sem o conteúdo). As execuções devolvidas por `list_card_runs` e
 `get_card_chain` (cada passo em `latest_run`) expõem `outcome` (`success`, `error` ou `null`) e
 `outcome_reason` (o motivo do veredito de erro; `null` quando não há); execuções puladas e as anteriores à
-migração `0039` têm `outcome = null`. Discover: `list_ideas`,
+migração `0039` têm `outcome = null`. Elas também trazem `fallback`: resumo compacto da tentativa de fallback
+(`status`, `reason_code`, `reason_summary`, `model`, `title`, `harness`, `effort`, `error`, `primary_model`,
+`primary_harness`, `primary_effort`, `primary_error`, `primary_logs_available` e `primary_logs_truncated`), sem
+`primary_usage`, `primary_usage_record_id` nem os logs do principal, e `null` quando o fallback não foi acionado;
+os logs da tentativa principal ficam só na interface. `list_agents` e `get_agent` devolvem `fallback_model_id`, `fallback_model` e
+`fallback_effort` de cada agente. Discover: `list_ideas`,
 `get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
 `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
@@ -809,8 +815,12 @@ o template embutido `em branco`; aceita `project_id` e `alias` opcionais para vi
 `update_project_repository` (rótulo, branch base, setup e diretório de ADRs; URL imutável; string vazia limpa
 campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolve `conflito` com `last_repository`,
 `repository_unlink_blocked` e os bloqueios, ou `repository_unlinked`),
-`create_agent` e `update_agent` (modelo compatível com `harness="claude"` por `model_id`, de `list_models`; em `update_agent`, omitir mantém o atual
-e `clear_model=true` volta ao padrão), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
+`create_agent` e `update_agent` (modelo de harness de CLI, `harness="claude"` ou `harness="agy"`, por `model_id`, de
+`list_models`; em `update_agent`, omitir mantém o atual e `clear_model=true` volta ao padrão; modelo de fallback por
+`fallback_model_id` e esforço dele por `fallback_effort`, um dos `available_efforts` do modelo de fallback; em
+`update_agent`, `clear_fallback_model=true` e `clear_fallback_effort=true` os removem e combinar cada flag com o
+próprio campo é recusado com `validacao` antes de chamar a API; as demais regras do fallback vêm da API, como na
+interface web), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
 `produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
 primeiro passo). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
@@ -879,7 +889,8 @@ avisa disso, então siga esta ordem:
 1. **Implante o backend.** A migração roda sozinha no deploy; em ambiente local, rode `alembic upgrade head`.
 2. **Revise a página Modelos** (`/settings/models`, menu do avatar → **Configurações**) logo depois de implantar. Cada
    entrada importada tem o identificador também como título. Corrija os identificadores errados; a alteração vale
-   para todos os agentes vinculados. Excluir uma entrada em uso devolve esses agentes ao modelo padrão. Editar e
+   para todos os agentes vinculados. Excluir uma entrada em uso devolve esses agentes ao modelo padrão (quem a usa
+   como fallback fica sem fallback). Editar e
    excluir exigem `settings.manage`.
 3. **Atualize o runner** e reinicie-o. O protocolo continua na versão 7, então o runner antigo não é recusado: ele
    segue rodando sem `--model`, sem nenhum aviso, e o modelo dos agentes continua sem efeito.

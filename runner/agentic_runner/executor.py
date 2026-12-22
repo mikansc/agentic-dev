@@ -49,8 +49,14 @@ from agentic_runner.discover_worktree import (
     valid_folder,
     workspaces_root,
 )
+from agentic_runner.fallback import FallbackTrigger, classify_failure, compose_failure, fallback_label
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
-from agentic_runner.verdict import VERDICT_INSTRUCTION, VerdictError, extract_verdict
+from agentic_runner.verdict import (
+    VERDICT_INSTRUCTION,
+    VerdictError,
+    extract_verdict,
+    find_trailing_secret,
+)
 from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env
 from agentic_runner.harnesses.claude import (
     AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
@@ -89,7 +95,7 @@ from agentic_runner.repos import (
 from agentic_runner.sleep_inhibitor import SleepInhibitor, create_sleep_inhibitor
 from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
-from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
+from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage, redact_text
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy, requires_write
 from agentic_runner.tools.process import run_streaming
 
@@ -99,9 +105,10 @@ Emit = Callable[[dict[str, Any]], Awaitable[None]]
 Log = Callable[[str, str], Awaitable[None]]
 # (step, chained input, the step's warnings) -> prompt; a builder may add warnings (e.g. truncation).
 PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], str]
-# (step, 1st parser, step's warnings, all parsers of the step) -> extra fields of AGENT_RUN_FINISHED.
+# (step, 1st parser, step's warnings, all parsers of the step, secrets of the whole step) -> extra fields of
+# AGENT_RUN_FINISHED. The secrets cover both attempts of a step with a fallback (epic f80aaa16, D4).
 StepFinisher = Callable[
-    [dict[str, Any], OutputParser, list[dict[str, str]], list[OutputParser]],
+    [dict[str, Any], OutputParser, list[dict[str, str]], list[OutputParser], Sequence[str]],
     Awaitable[dict[str, Any]],
 ]
 
@@ -123,6 +130,14 @@ Nobody approves permission prompts in this run: whatever falls outside these rul
 - Do not read or write files outside the worktree, such as `~/.claude`.
 - Do not use `Monitor` and do not wait on background commands: run long commands (e.g. the test suite) in the
   foreground and wait for them to finish."""
+# Appended to the fallback's prompt of a write agent (epic f80aaa16, D4, RF-13): the primary's partial work stays.
+FALLBACK_CONTINUATION_INSTRUCTION = """## Continuing after a failed attempt
+A previous attempt at this step, with another model, was interrupted by a technical failure of the provider or
+model. It may have left partial changes in the worktree (edited files, commits, a pushed branch or an open PR).
+Before going on, inspect `git status`, `git diff` and `git log` to see what was already done, keep what is
+correct and finish the task."""
+# Why a fallback did not run when its provider profile could not be decrypted at dispatch (D2).
+FALLBACK_PROFILE_UNAVAILABLE = "não executado: o perfil de provedor do modelo de fallback não pôde ser lido."
 # Longest wait for the report of a cancelled step or job: a send stuck on a half-open WebSocket must not keep
 # the cancelled job, and its slot, alive (AD-160). The report is dropped with a warning past it.
 CANCEL_EMIT_TIMEOUT = 10.0
@@ -201,6 +216,105 @@ def redact_secrets(text: str, secrets: Sequence[str]) -> str:
     for secret in secrets:
         text = redact(text, secret)
     return text
+
+
+# Primary attempt's redacted tail kept in memory when a step has a fallback (epic f80aaa16, D5).
+MAX_FALLBACK_PRIMARY_LOG_BYTES = 256 * 1024
+
+
+def _slice_tail_utf8(data: bytes, limit: int) -> bytes:
+    """Keep at most the last `limit` bytes of UTF-8 `data` without splitting a leading codepoint."""
+    if len(data) <= limit:
+        return data
+    tail = data[-limit:]
+    offset = 0
+    while offset < len(tail) and (tail[offset] & 0xC0) == 0x80:
+        offset += 1
+    return tail[offset:]
+
+
+class _PrimaryLogBuffer:
+    """Bounded in-memory tail of the primary attempt's redacted logs (epic f80aaa16, D5).
+
+    Only allocated when the step has a fallback and only sent in `primary_attempt` when the fallback runs.
+    `append()` only scrubs literal `agent_env` secrets so variable-length pattern secrets split across
+    chunks are never partially redacted (which would leak their suffix). On compaction, completed lines
+    are redacted while the trailing incomplete line stays raw unless it alone exceeds `limit`; in that
+    case any trailing secret match is deferred intact if it fits, or redacted with its continuation
+    dropped across subsequent appends. `snapshot()` redacts the full remaining buffer before tail truncation."""
+
+    def __init__(self, secrets: Sequence[str] = (), limit: int = MAX_FALLBACK_PRIMARY_LOG_BYTES) -> None:
+        self._secrets = secrets
+        self._limit = limit
+        self._slack = min(limit, 64 * 1024)
+        self._buf = bytearray()
+        self._drop_continuation: re.Pattern[str] | None = None
+        self.truncated = False
+
+    def append(self, text: str) -> None:
+        if not text:
+            return
+        if self._drop_continuation is not None:
+            match = self._drop_continuation.match(text)
+            if match is not None:
+                text = text[match.end() :]
+            if text:
+                self._drop_continuation = None
+            else:
+                return
+        safe = redact_secrets(text, self._secrets)
+        self._buf.extend(safe.encode("utf-8", errors="replace"))
+        if len(self._buf) > self._limit + self._slack:
+            self._compact(final=False)
+
+    def _compact(self, *, final: bool = False) -> None:
+        raw = self._buf.decode("utf-8", errors="ignore")
+        if final:
+            encoded = redact_text(raw, self._secrets).encode("utf-8", errors="replace")
+            if len(encoded) > self._limit:
+                encoded = _slice_tail_utf8(encoded, self._limit)
+                self.truncated = True
+            self._buf = bytearray(encoded)
+            return
+
+        nl = raw.rfind("\n")
+        if nl != -1:
+            safe_complete_bytes = redact_text(raw[: nl + 1], self._secrets).encode("utf-8", errors="replace")
+            pending = raw[nl + 1 :]
+        else:
+            safe_complete_bytes = b""
+            pending = raw
+
+        pending_bytes = pending.encode("utf-8", errors="replace")
+        if len(pending_bytes) <= self._limit:
+            encoded = safe_complete_bytes + pending_bytes
+        else:
+            trailing = find_trailing_secret(pending)
+            if trailing is None:
+                pending_result_bytes = redact_text(pending, self._secrets).encode("utf-8", errors="replace")
+            else:
+                start, replacement, cont_re = trailing
+                safe_head_bytes = redact_text(pending[:start], self._secrets).encode("utf-8", errors="replace")
+                deferred_bytes = pending[start:].encode("utf-8", errors="replace")
+                if len(deferred_bytes) <= self._limit:
+                    pending_result_bytes = safe_head_bytes + deferred_bytes
+                else:
+                    pending_result_bytes = safe_head_bytes + replacement.encode("utf-8", errors="replace")
+                    self._drop_continuation = cont_re
+                    self.truncated = True
+            encoded = safe_complete_bytes + pending_result_bytes
+
+        if len(encoded) > self._limit:
+            encoded = _slice_tail_utf8(encoded, self._limit)
+            self.truncated = True
+        self._buf = bytearray(encoded)
+
+    def snapshot(self) -> tuple[str | None, bool]:
+        if not self._buf:
+            return None, False
+        self._compact(final=True)
+        text = self._buf.decode("utf-8", errors="ignore")
+        return text or None, self.truncated
 
 
 # LOG_STREAM coalescing (issue #203): one frame per parser chunk flooded the cloud's single receive loop
@@ -299,6 +413,29 @@ def _resolve_step_adapter(step: Mapping[str, Any]) -> HarnessAdapter | None:
     if step.get("command"):
         return None
     return get_adapter(str(step.get("harness") or "claude"))
+
+
+def build_fallback_step(step: Mapping[str, Any], fallback: Mapping[str, Any]) -> dict[str, Any]:
+    """The step as its fallback model runs it (D2): the same agent (prompt, skills, write access) with the
+    fallback's model, harness, effort and credentials; never the primary's `agent_env` nor a custom command."""
+    fallback_step = {k: v for k, v in step.items() if k not in ("agent_env", "command", "fallback")}
+    fallback_step.update(
+        model=fallback.get("model"),
+        harness=str(fallback.get("harness") or "claude"),
+        effort=fallback.get("effort"),
+    )
+    if isinstance(fallback.get("agent_env"), Mapping):
+        fallback_step["agent_env"] = dict(fallback["agent_env"])
+    return fallback_step
+
+
+def _fallback_secrets(fallback_step: Mapping[str, Any]) -> list[str]:
+    """Secrets of the fallback's credentials, redacted from the primary attempt too (D4)."""
+    try:
+        adapter = _resolve_step_adapter(fallback_step)
+    except ValueError:
+        adapter = None
+    return _step_secrets(fallback_step, adapter)
 
 
 def _now() -> str:
@@ -1149,6 +1286,7 @@ class Executor:
         command: str | None = None,
         stderr: list[str] | None = None,
         parser: OutputParser | None = None,
+        extra_secrets: Sequence[str] = (),
         force_read_only: bool = False,
     ) -> OutputParser:
         adapter = _resolve_step_adapter(step)
@@ -1170,8 +1308,9 @@ class Executor:
                 if adapter is None
                 else adapter.create_parser(cwd, model=step.get("model"))
             )
-        # Secrets never reach a log or a failure message (D6).
-        secrets = _step_secrets(step, adapter)
+        # Secrets never reach a log or a failure message (D6). `extra_secrets` carries the other attempt's of a
+        # step with a fallback, so neither model's token leaks through the other's logs (epic f80aaa16, D4).
+        secrets = [*_step_secrets(step, adapter), *extra_secrets]
         # The coalescer re-applies redaction to the joined text, covering a secret split across chunks (D12).
         if isinstance(emit_log, LogCoalescer):
             emit_log.set_secrets(secrets)
@@ -1180,8 +1319,11 @@ class Executor:
             await emit_log(stream, redact_secrets(chunk, secrets))
 
         async def on_output(stream: str, chunk: str) -> None:
-            if stream == "stderr" and stderr is not None:
-                stderr.append(chunk)
+            if stream == "stderr":
+                # The fallback classifier reads the CLI's stderr through the parser (D3).
+                parser.feed_stderr(chunk, secrets)
+                if stderr is not None:
+                    stderr.append(chunk)
             if stream != "stdout":
                 await log(stream, chunk)
             elif (shown := parser.feed(chunk)) is not None:
@@ -1249,16 +1391,18 @@ class Executor:
         }
         await flush_log(log)
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
-        snap: workspace_guard.Snapshot | None = None
-        ws_snap: workspace_guard.WorkspaceSnapshot | None = None
         parsers: list[OutputParser] = []
-        secrets = _step_secrets(step, None)
+        fallback = step.get("fallback") if isinstance(step.get("fallback"), Mapping) else None
+        fallback_step = build_fallback_step(step, fallback) if fallback is not None else None
+        # Both attempts' secrets are redacted during the whole step (D4): an error of one may quote the other's.
+        fallback_secrets = _fallback_secrets(fallback_step) if fallback_step is not None else []
+        secrets = [*_step_secrets(step, None), *fallback_secrets]
         try:
             try:
                 adapter = _resolve_step_adapter(step)
             except ValueError as exc:
                 raise AgentFailed(str(exc)) from exc
-            secrets = _step_secrets(step, adapter)
+            secrets = [*_step_secrets(step, adapter), *fallback_secrets]
             parser: OutputParser = (
                 AgentOutputParser(cwd)
                 if adapter is None
@@ -1266,34 +1410,36 @@ class Executor:
             )
             parsers.append(parser)
             read_only = force_read_only or not step.get("can_write")
-            if read_only:
-                try:
-                    if workspace is not None:
-                        ws_snap = await workspace_guard.snapshot_workspace(cwd, workspace.folders())
-                    else:
-                        snap = await workspace_guard.snapshot(cwd)
-                except workspace_guard.NotAGitRepository as exc:
-                    raise AgentFailed("Read-only agent requires a git repository") from exc
+            attempt_step = step
+            primary_logs: _PrimaryLogBuffer | None = None
+            primary_log_fn: Log = log
+            if fallback_step is not None:
+                # `primary_log_fn` hides `LogCoalescer` from `_run_agent`, so set secrets here for cross-chunk
+                # redaction during the primary attempt (D12).
+                if isinstance(log, LogCoalescer):
+                    log.set_secrets(secrets)
+                primary_logs = _PrimaryLogBuffer(secrets)
+
+                async def primary_log_fn(stream: str, text: str, _buf: _PrimaryLogBuffer = primary_logs) -> None:
+                    _buf.append(text)
+                    await log(stream, text)
+
             try:
-                await self._run_agent(
-                    step,
-                    build_prompt(step, chained, warnings),
-                    log,
-                    cwd=cwd,
-                    parser=parser,
+                await self._attempt(
+                    step, build_prompt(step, chained, warnings), primary_log_fn, warnings, cwd=cwd, parser=parser,
+                    extra_secrets=fallback_secrets, workspace=workspace, force_read_only=force_read_only,
+                )
+            except AgentFailed as exc:
+                if fallback_step is None or (trigger := self._fallback_trigger(exc, secrets)) is None:
+                    raise
+                # Read-only agents already had the primary's changes reverted by `_attempt`; write agents keep
+                # the worktree as is and get the continuation section in the prompt (D4, RF-13).
+                attempt_step = fallback_step
+                parser = await self._run_fallback(
+                    step, fallback_step, exc, trigger, chained, build_prompt, log, warnings, parsers, result,
+                    cwd=cwd, secrets=secrets, primary_logs=primary_logs, workspace=workspace,
                     force_read_only=force_read_only,
                 )
-            finally:
-                if ws_snap is not None and workspace is not None:
-                    reverted = await workspace_guard.restore_workspace(cwd, ws_snap, keep=workspace.folders())
-                    if reverted:
-                        warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
-                        await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
-                elif snap is not None:
-                    reverted = await workspace_guard.restore(cwd, snap)
-                    if reverted:
-                        warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
-                        await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
             if denials := parser.permission_denials:
                 restricted = requires_write if read_only else None
                 warnings.append({"code": "permission_denied", "detail": format_denials(denials, cwd, restricted)})
@@ -1319,7 +1465,8 @@ class Executor:
                         result["outcome_reason"] = verdict.reason
                     if verdict.status == "error":
                         raise AgentFailed(verdict.reason or "Agent declared error", parser)
-            extra = await finish(step, parser, warnings, parsers) if finish is not None else {}
+            # After a fallback, the handoff retry resumes the fallback's own session and harness (D4).
+            extra = await finish(attempt_step, parser, warnings, parsers, secrets) if finish is not None else {}
             if "output" in extra:
                 output = str(extra.pop("output"))
             result.update(
@@ -1331,6 +1478,11 @@ class Executor:
             return output
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
+            report = result.get("fallback")
+            if isinstance(report, dict) and report["status"] == "failed" and "error" not in report:
+                # Cancelled between the primary's failure and the fallback's outcome (e.g. while announcing it):
+                # the fallback never failed, so it is reported cancelled too (D4 §3).
+                report["status"] = "cancelled"
             raise
         except Exception as exc:
             if isinstance(exc, AgentFailed) and exc.parser is not None:
@@ -1338,7 +1490,16 @@ class Executor:
                     output=redact_secrets(exc.parser.output, secrets),
                     skills_called=exc.parser.skills_called,
                 )
-            result.update(status="failed", error=redact_secrets(str(exc), secrets))
+            error = redact_secrets(str(exc), secrets)
+            report = result.get("fallback")
+            if isinstance(report, dict) and report["status"] == "success":
+                # The fallback ran but the step still failed after it (denial, error verdict): both reasons (RF-15).
+                report.update(status="failed", error=error)
+                primary_error = result["primary_attempt"]["error"]
+                error = compose_failure(primary_error, fallback_label(report), error)
+                result.update(status="failed", error=error)
+                raise AgentFailed(error, exc.parser if isinstance(exc, AgentFailed) else None) from exc
+            result.update(status="failed", error=error)
             raise
         finally:
             result["finished_at"] = _now()
@@ -1348,6 +1509,138 @@ class Executor:
             await flush_log(log)
             await self._report(result)
 
+    async def _attempt(
+        self,
+        step: dict[str, Any],
+        prompt: str,
+        log: Log,
+        warnings: list[dict[str, str]],
+        *,
+        cwd: Path,
+        parser: OutputParser,
+        extra_secrets: Sequence[str] = (),
+        workspace: PlanningWorkspace | None = None,
+        force_read_only: bool = False,
+    ) -> None:
+        """One run of the step's agent; whatever a read-only agent changed is reverted when it ends, success or not.
+
+        In a planning workspace (v16, D4) the snapshot covers every repository folder of it."""
+        snap: workspace_guard.Snapshot | None = None
+        ws_snap: workspace_guard.WorkspaceSnapshot | None = None
+        if force_read_only or not step.get("can_write"):
+            try:
+                if workspace is not None:
+                    ws_snap = await workspace_guard.snapshot_workspace(cwd, workspace.folders())
+                else:
+                    snap = await workspace_guard.snapshot(cwd)
+            except workspace_guard.NotAGitRepository as exc:
+                raise AgentFailed("Read-only agent requires a git repository") from exc
+        try:
+            await self._run_agent(
+                step, prompt, log, cwd=cwd, parser=parser, extra_secrets=extra_secrets, force_read_only=force_read_only
+            )
+        finally:
+            reverted: list[str] = []
+            if ws_snap is not None and workspace is not None:
+                reverted = await workspace_guard.restore_workspace(cwd, ws_snap, keep=workspace.folders())
+            elif snap is not None:
+                reverted = await workspace_guard.restore(cwd, snap)
+            if reverted:
+                warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
+                await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
+
+    @staticmethod
+    def _fallback_trigger(exc: AgentFailed, secrets: Sequence[str]) -> FallbackTrigger | None:
+        """Why the primary's failure lets the fallback run, or None (conservative classifier, D3)."""
+        return classify_failure(parser=exc.parser, error_message=str(exc), exc=exc.__cause__, secrets=secrets)
+
+    async def _run_fallback(
+        self,
+        step: dict[str, Any],
+        fallback_step: dict[str, Any],
+        primary_exc: AgentFailed,
+        trigger: FallbackTrigger,
+        chained: str | None,
+        build_prompt: PromptBuilder,
+        log: Log,
+        warnings: list[dict[str, str]],
+        parsers: list[OutputParser],
+        result: dict[str, Any],
+        *,
+        cwd: Path,
+        secrets: Sequence[str],
+        primary_logs: _PrimaryLogBuffer | None = None,
+        workspace: PlanningWorkspace | None = None,
+        force_read_only: bool = False,
+    ) -> OutputParser:
+        """The step's single fallback attempt after an eligible primary failure (epic f80aaa16, D2/D4).
+
+        It runs in the caller's slot, worktree lock and job, with no timeout of its own. Returns its parser on
+        success; otherwise raises `AgentFailed` with both reasons. `result` gets `primary_attempt` and `fallback`.
+        """
+        fallback: Mapping[str, Any] = step["fallback"]
+        label = fallback_label(fallback)
+        primary_error = redact_secrets(str(primary_exc), secrets)
+        primary: dict[str, Any] = {
+            "model": step.get("model"),
+            "harness": step.get("harness") or "claude",
+            "error": primary_error,
+            "reason_code": trigger.reason_code,
+            "reason_summary": trigger.summary_pt_br,
+        }
+        if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
+            primary["usage"] = usage
+        if primary_logs is not None:
+            logs_text, logs_truncated = primary_logs.snapshot()
+            if logs_text is not None:
+                primary["logs"] = logs_text
+                primary["logs_truncated"] = logs_truncated
+        # From here on the step's `usage` is the fallback's; the primary's travels in `primary_attempt` (D2).
+        parsers.clear()
+        report: dict[str, Any] = {
+            "status": "failed",
+            "model": fallback.get("model"),
+            "title": fallback.get("title"),
+            "harness": fallback_step["harness"],
+            "effort": fallback.get("effort"),
+        }
+        result.update(primary_attempt=primary, fallback=report)
+
+        def unavailable(status: str, detail: str) -> AgentFailed:
+            report.update(status=status, error=detail)
+            return AgentFailed(compose_failure(primary_error, label, detail), primary_exc.parser)
+
+        await log("system", f"↻ Primary model failed ({trigger.summary_pt_br}); trying fallback model {label} once\n")
+        if fallback.get("profile_unavailable"):
+            raise unavailable("profile_unavailable", FALLBACK_PROFILE_UNAVAILABLE)
+        # The fallback's CLI is only required now, after the primary failed (RF-09, RF-14).
+        try:
+            adapter = get_adapter(fallback_step["harness"])
+            self._ensure_adapter_available(adapter)
+        except (ValueError, AgentFailed) as exc:
+            raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
+        # Same logical input as the primary; its warnings (e.g. truncation) were already recorded.
+        prompt = build_prompt(fallback_step, chained, [])
+        if step.get("can_write") and not force_read_only:
+            prompt = f"{prompt}\n\n{FALLBACK_CONTINUATION_INSTRUCTION}"
+        parser = adapter.create_parser(cwd, model=fallback_step.get("model"))
+        parsers.append(parser)
+        try:
+            await self._attempt(
+                fallback_step, prompt, log, warnings, cwd=cwd, parser=parser, extra_secrets=secrets,
+                workspace=workspace, force_read_only=force_read_only,
+            )
+        except asyncio.CancelledError:
+            # Cancelled by hand during the fallback: the step ends as cancelled, never with another attempt.
+            report["status"] = "cancelled"
+            raise
+        except Exception as exc:
+            detail = redact_secrets(str(exc), secrets)
+            report.update(status="failed", error=detail)
+            raise AgentFailed(compose_failure(primary_error, label, detail), parser) from exc
+        report["status"] = "success"
+        return parser
+
     async def _retry_handoff(
         self,
         step: dict[str, Any],
@@ -1356,10 +1649,13 @@ class Executor:
         cwd: Path,
         log: Log,
         parsers: list[OutputParser],
+        extra_secrets: Sequence[str] = (),
     ) -> OutputParser:
-        """One read-only `--resume` turn to repair an invalid `<handoff>` block without modifying the worktree."""
+        """One read-only `--resume` turn to repair an invalid `<handoff>` block without modifying the worktree.
+
+        `extra_secrets` are the step's other secrets (the other attempt's, D4), redacted from the retry too."""
         adapter = get_adapter(str(step.get("harness") or "claude"))
-        secrets = _step_secrets(step, adapter)
+        secrets = [*_step_secrets(step, adapter), *extra_secrets]
         prompt = build_handoff_retry_prompt(reason)
         try:
             command = adapter.build_command(
@@ -1390,6 +1686,7 @@ class Executor:
                 command=command,
                 stderr=stderr,
                 parser=retry_parser,
+                extra_secrets=extra_secrets,
             )
         except AgentFailed as exc:
             if adapter.is_session_not_found("".join(stderr), exc.parser, session_id):
@@ -1416,6 +1713,7 @@ class Executor:
             parser: OutputParser,
             warnings: list[dict[str, str]],
             parsers: list[OutputParser],
+            step_secrets: Sequence[str],
         ) -> dict[str, Any]:
             if not is_last_step(job, step):
                 return {}
@@ -1427,7 +1725,8 @@ class Executor:
 
             session_id = parser.session_id
             adapter = _resolve_step_adapter(step)
-            secrets = _step_secrets(step, adapter)
+            # Both attempts' secrets, not only this step's: the coalescer keeps the last list it was given (D4).
+            secrets = [*_step_secrets(step, adapter), *step_secrets]
             can_resume = (
                 bool(session_id)
                 and adapter is not None
@@ -1440,7 +1739,9 @@ class Executor:
                     f"↻ Invalid handoff ({redact_secrets(first_reason, secrets)}); retrying once with --resume (read-only)\n",
                 )
                 try:
-                    retry_parser = await self._retry_handoff(step, session_id, first_reason, cwd, log, parsers)
+                    retry_parser = await self._retry_handoff(
+                        step, session_id, first_reason, cwd, log, parsers, extra_secrets=step_secrets
+                    )
                 except SessionNotFound:
                     await log("system", f"Session {session_id} not found; skipping handoff retry\n")
                 except AgentFailed as exc:

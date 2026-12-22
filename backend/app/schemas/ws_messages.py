@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, model_validator
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, CloneStatus, DiscoverTurnStatus, LogStream
-from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+from app.schemas.agents import AgentRunRead, FallbackStatus, RunWarning, StepSpec
 from app.schemas.clone import CloneConfirmationRead, MachineCloneRead
 from app.schemas.handoff import DispatchHandoff
 from app.schemas.slot_queue import SlotQueueItem
@@ -41,8 +41,13 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # v16 adds `repository_id` to repository-scoped messages (JOB_DISPATCH, EPIC_DISPATCH, DISCOVER_DISPATCH,
 # CLONE_*, REPO_STATS, RUNNER_RESCAN, WORKTREE_SYNC, WORKTREE_RELEASE), keeping v14/v15 compatibility via
 # `project_id` <-> `repository_id` translation for single-repository jobs; multi-repo planning/generation requires v16.
+# v17 adds the optional `fallback` of a card StepSpec and the optional `fallback`/`primary_attempt` of
+# AGENT_RUN_FINISHED (epic f80aaa16, D2): a v17 runner retries an eligible failure once with the fallback
+# model, in the same slot and job. v14-v16 runners ignore the key and keep running cards normally; when
+# their primary fails for an eligible reason, the cloud reports the fallback as `outdated_runner`. The
+# minimum stays 14 (RF-14).
 MIN_RUNNER_PROTOCOL_VERSION = 14
-RUNNER_PROTOCOL_VERSION = 16
+RUNNER_PROTOCOL_VERSION = 17
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
@@ -279,6 +284,45 @@ class AgentRunFinished(_Msg):
     # declared verdict stopped the chain; `status`/`error` carry the same failure. Absent when no block.
     outcome: Literal["success", "error"] | None = None
     outcome_reason: str | None = None
+    # v17 (epic f80aaa16, D2/D4): only when the primary failed for an eligible reason and the step had a
+    # fallback. `fallback` tells what happened to the single fallback attempt; `primary_attempt` describes the
+    # failed primary. `usage` above is then the fallback attempt's, `primary_attempt.usage` the primary's.
+    fallback: "FallbackReport | None" = None
+    primary_attempt: "PrimaryAttemptReport | None" = None
+
+
+class FallbackReport(BaseModel):
+    """The fallback attempt of a step (v17, D2): `success`/`failed`/`cancelled` once it ran; `unavailable_harness`
+    or `profile_unavailable` when it could not start; `outdated_runner` is set by the cloud for runners below v17."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    status: FallbackStatus
+    model: str | None = None
+    title: str | None = None
+    harness: str | None = None
+    effort: str | None = None
+    error: str | None = None
+
+
+class PrimaryAttemptReport(BaseModel):
+    """The primary attempt that failed for an eligible reason (v17, D2/D3)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    model: str | None = None
+    harness: str | None = None
+    error: str | None = None
+    reason_code: str | None = None
+    reason_summary: str | None = None
+    usage: RunUsage | None = None
+    # The primary attempt's redacted logs (the tail of at most 256 KB), sent only when the fallback was
+    # triggered (D5); the cloud redacts and cuts them again before keeping them for on-demand reading.
+    logs: str | None = None
+    logs_truncated: bool = False
+
+
+AgentRunFinished.model_rebuild()
 
 
 CloneOutcome = Literal["success", "failed"]

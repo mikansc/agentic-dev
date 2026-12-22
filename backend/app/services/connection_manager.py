@@ -43,6 +43,8 @@ EFFORT_PROTOCOL_VERSION = 12
 JOB_CLAIM_PROTOCOL_VERSION = 15
 # First protocol version that keys clones/worktrees by repository_id and supports multi-repo planning (v16, D3).
 MULTI_REPO_PROTOCOL_VERSION = 16
+# First protocol version that runs a card step's fallback model on an eligible failure (epic f80aaa16, D2).
+FALLBACK_PROTOCOL_VERSION = 17
 # How long a CLONE_DELETE may wait before the caller gives up (ADR D2): a later result arrives orphaned.
 CLONE_DELETE_TIMEOUT_SECONDS = 60.0
 
@@ -121,6 +123,11 @@ class RunnerConnection:
     def supports_multi_repo(self) -> bool:
         """Whether the machine speaks protocol v16+ for multi-repository planning/generation (D3)."""
         return self.protocol_version >= MULTI_REPO_PROTOCOL_VERSION
+
+    @property
+    def supports_fallback(self) -> bool:
+        """Whether the machine runs a step's `fallback` (v17, D2): older ones run the card without it."""
+        return self.protocol_version >= FALLBACK_PROTOCOL_VERSION
 
     def serves(self, project_id: uuid.UUID) -> bool:
         """Whether the machine has at least one active repository clone of the project (D3, D17)."""

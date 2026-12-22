@@ -508,7 +508,7 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
     if envelope is None:
         last_run = await session.scalar(
             select(AgentRun)
-            .options(selectinload(AgentRun.usage))
+            .options(selectinload(AgentRun.usages))
             .where(AgentRun.job_id == msg.job_id)
             .order_by(AgentRun.step_index.desc())
             .limit(1)

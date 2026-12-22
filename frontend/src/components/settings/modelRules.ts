@@ -301,15 +301,68 @@ function priceFields(form: ModelForm): Pick<ModelInput, 'input_price_per_mtok' |
   };
 }
 
-/** "3 agentes em 2 projetos", "1 agente global", "2 agentes em 1 projeto e globais". */
+/**
+ * "3 agentes em 2 projetos", "1 agente global", "2 agentes em 1 projeto e globais". Counts agents, not links:
+ * an agent with the model as primary and as fallback counts once.
+ */
 export function usageSummary(usages: CatalogModelUsage[]): string {
+  const agents = new Set(usages.map((usage) => usage.agent_id)).size;
   const hasGlobal = usages.some((usage) => usage.project_id === null);
   const projects = new Set(usages.map((usage) => usage.project_id).filter((id): id is string => id !== null)).size;
   if (projects === 0 && hasGlobal) {
-    return `${usages.length} ${usages.length === 1 ? 'agente global' : 'agentes globais'}`;
+    return `${agents} ${agents === 1 ? 'agente global' : 'agentes globais'}`;
   }
-  const base = `${usages.length} ${usages.length === 1 ? 'agente' : 'agentes'} em ${projects} ${projects === 1 ? 'projeto' : 'projetos'}`;
+  const base = `${agents} ${agents === 1 ? 'agente' : 'agentes'} em ${projects} ${projects === 1 ? 'projeto' : 'projetos'}`;
   return hasGlobal ? `${base} e globais` : base;
+}
+
+/** Which roles the model plays among `usages` (epic f80aaa16, D6). */
+function usageRoles(usages: CatalogModelUsage[]): { primary: boolean; fallback: boolean } {
+  return {
+    primary: usages.some((usage) => usage.role === 'primary'),
+    fallback: usages.some((usage) => usage.role === 'fallback'),
+  };
+}
+
+/** What a confirmed deletion does: primary links go back to the default model, fallback links are cleared. */
+export function deleteImpact(usages: CatalogModelUsage[]): string {
+  const { primary, fallback } = usageRoles(usages);
+  if (primary && fallback) {
+    return (
+      'quem o usa como modelo principal volta ao modelo padrão, quem o usa como fallback fica sem modelo de ' +
+      'fallback, e todos têm a versão incrementada'
+    );
+  }
+  if (fallback) return 'eles ficam sem modelo de fallback e têm a versão incrementada';
+  return 'eles voltam ao modelo padrão e têm a versão incrementada';
+}
+
+/**
+ * What a new identifier (or provider profile, when `identifier` is null) does to the agents: primary links use it in
+ * the next runs, fallback links only when the fallback is triggered.
+ */
+export function changeImpact(usages: CatalogModelUsage[], identifier: string | null): string {
+  const { primary, fallback } = usageRoles(usages);
+  const effect = (verb: string) =>
+    identifier === null
+      ? `${verb} a executar com o novo perfil de provedor`
+      : `${verb} a usar o identificador ${identifier}`;
+  if (primary && fallback) {
+    return (
+      `Quem usa este modelo como modelo principal ${effect('passa')} nas próximas execuções, ` +
+      `quem o usa como fallback ${effect('passa')} quando o fallback for acionado, e todos têm a versão incrementada.`
+    );
+  }
+  if (fallback) {
+    return (
+      `Os agentes que usam este modelo como modelo de fallback ${effect('passam')} quando o fallback for acionado ` +
+      'e têm a versão incrementada.'
+    );
+  }
+  return (
+    `Os agentes que usam este modelo como modelo principal ${effect('passam')} nas próximas execuções ` +
+    'e têm a versão incrementada.'
+  );
 }
 
 export function formatStructuredOutputProbe(result: StructuredOutputTestResult): string {

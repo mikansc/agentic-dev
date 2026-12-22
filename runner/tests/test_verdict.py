@@ -78,3 +78,29 @@ def test_redact_secret_like_covers_common_tokens() -> None:
     assert "AKIAABCDEFGHIJKLMNOP" not in redacted
     assert "agd_pat_abcdef123" not in redacted
     assert redacted.count("***") == 3
+
+
+def test_redact_secret_like_covers_google_keys_headers_query_and_url_creds() -> None:
+    google_key = "AIzaSyD1234567890abcdefghijklmnopqrstuv"
+    bearer = "eyJhbGciOiJIUzI1NiJ9.payload.sig"
+    basic = "dXNlcjpwYXNz"
+    text = (
+        f"key={google_key} "
+        f"Authorization: Bearer {bearer} "
+        f"Authorization: Basic {basic} "
+        "https://user:s3cr3tpass@example.com/v1/models?key=qkey1&api_key=qkey2&access_token=qtok1&token=qtok2"
+    )
+    redacted = redact_secret_like(text)
+    for leaked in (google_key, bearer, basic, "user:s3cr3tpass", "s3cr3tpass", "qkey1", "qkey2", "qtok1", "qtok2"):
+        assert leaked not in redacted
+    assert "Authorization: Bearer ***" in redacted
+    assert "Authorization: Basic ***" in redacted
+    assert "https://***@example.com/v1/models?key=***&api_key=***&access_token=***&token=***" in redacted
+
+
+def test_url_cred_regex_matches_bounded_scheme_and_avoids_quadratic_backtracking() -> None:
+    """R2: keep `_URL_CRED_RE` aligned with backend's bounded scheme regex."""
+    from agentic_runner.verdict import _URL_CRED_RE
+
+    assert _URL_CRED_RE.pattern == r"\b([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)([^/\s:@]+:[^/\s@]+)@"
+    assert redact_secret_like("a" * 5000 + "://user:pass@example.com") == "a" * 5000 + "://user:pass@example.com"

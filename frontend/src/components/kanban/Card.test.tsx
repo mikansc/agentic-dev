@@ -285,6 +285,13 @@ describe('Card action', () => {
     expect(onToggle).not.toHaveBeenCalled();
   });
 
+  it('does not render any fallback badge on the kanban card (D8)', () => {
+    renderWithProviders(<CardContent card={makeCard({ status: 'failed', epic_id: null })} />, client());
+    expect(screen.queryByTestId('fallback-notice')).not.toBeInTheDocument();
+    expect(screen.queryByText(/fallback/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/tentativa principal/i)).not.toBeInTheDocument();
+  });
+
   it('shows the repository label on regular cards and hides it on epic controllers', () => {
     const { unmount } = renderWithProviders(
       <CardContent

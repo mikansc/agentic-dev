@@ -1,6 +1,6 @@
 import { ConfirmDialog, Muted } from '../ui';
 import type { CatalogModelUsage } from '../../types/api';
-import { usageSummary } from './modelRules';
+import { changeImpact, usageSummary } from './modelRules';
 import { ModelUsageList } from './ModelUsageList';
 
 interface Props {
@@ -25,11 +25,7 @@ export function ModelImpactDialog({ title, identifier, usages, pending, onConfir
       onCancel={onCancel}
     >
       <ModelUsageList usages={usages} />
-      <Muted>
-        {identifier === null
-          ? 'Os agentes passam a executar com o novo perfil de provedor nas próximas execuções e têm a versão incrementada.'
-          : `Os agentes passam a usar o identificador ${identifier} nas próximas execuções e têm a versão incrementada.`}
-      </Muted>
+      <Muted>{changeImpact(usages, identifier)}</Muted>
     </ConfirmDialog>
   );
 }

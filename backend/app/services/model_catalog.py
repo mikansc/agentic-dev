@@ -1,13 +1,14 @@
 """The instance's model catalog: reads, writes and the atomic edit / delete of models agents use (D5).
 
-Editing an identifier and deleting a model in use change every linked agent in the same transaction
-as the catalog row, under a row lock on that entry, so a link created meanwhile waits for the commit.
+Editing an identifier and deleting a model in use change every linked agent (as primary or fallback model,
+epic f80aaa16 D6) in the same transaction as the catalog row, under a row lock on that entry, so a link created
+meanwhile waits for the commit.
 The write functions return the projects whose agents changed: the router tells their clients after commit.
 """
 
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, or_, select, union
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -113,14 +114,19 @@ async def _validate_profile_for_harness(
         )
 
 
+def _linked_to(model_id: uuid.UUID) -> ColumnElement[bool]:
+    """Agents that use the model as their primary or their fallback model."""
+    return or_(Agent.model_id == model_id, Agent.fallback_model_id == model_id)
+
+
 async def list_models(session: AsyncSession) -> list[ModelRead]:
-    counts = dict(
-        (
-            await session.execute(
-                select(Agent.model_id, func.count()).where(Agent.model_id.is_not(None)).group_by(Agent.model_id)
-            )
-        ).all()
-    )
+    # UNION drops repeated (agent, model) pairs: an agent counts once per model whatever its roles.
+    links = union(
+        select(Agent.id.label("agent_id"), Agent.model_id.label("model_id")).where(Agent.model_id.is_not(None)),
+        select(Agent.id, Agent.fallback_model_id).where(Agent.fallback_model_id.is_not(None)),
+    ).subquery()
+    rows = await session.execute(select(links.c.model_id, func.count()).group_by(links.c.model_id))
+    counts: dict[uuid.UUID, int] = {model_id: count for model_id, count in rows.all()}
     entries = (await session.scalars(select(ModelCatalogEntry).order_by(ModelCatalogEntry.title))).all()
     names = await _profile_names(session)
     settings_model_id = await _settings_model_id(session)
@@ -141,16 +147,21 @@ async def get_model(session: AsyncSession, model_id: uuid.UUID, *, lock: bool = 
 
 
 async def usages_of(session: AsyncSession, model_id: uuid.UUID) -> list[ModelUsage]:
+    """One row per link, globals first: an agent with the model in both roles lists the primary row first."""
     rows = await session.execute(
-        select(Agent.project_id, Project.name, Agent.id, Agent.name)
+        select(Agent.project_id, Project.name, Agent.id, Agent.name, Agent.model_id, Agent.fallback_model_id)
         .outerjoin(Project, Project.id == Agent.project_id)
-        .where(Agent.model_id == model_id)
+        .where(_linked_to(model_id))
         .order_by(Project.name.asc().nulls_first(), Agent.name.asc())
     )
-    return [
-        ModelUsage(project_id=project_id, project_name=project_name, agent_id=agent_id, agent_name=agent_name)
-        for project_id, project_name, agent_id, agent_name in rows.all()
-    ]
+    usages: list[ModelUsage] = []
+    for project_id, project_name, agent_id, agent_name, primary_id, fallback_id in rows.all():
+        base = {"project_id": project_id, "project_name": project_name, "agent_id": agent_id, "agent_name": agent_name}
+        if primary_id == model_id:
+            usages.append(ModelUsage(**base, role="primary"))
+        if fallback_id == model_id:
+            usages.append(ModelUsage(**base, role="fallback"))
+    return usages
 
 
 async def get_usages(session: AsyncSession, model_id: uuid.UUID) -> list[ModelUsage]:
@@ -213,8 +224,8 @@ async def create_model(session: AsyncSession, data: ModelCreate) -> ModelRead:
 async def update_model(
     session: AsyncSession, model_id: uuid.UUID, data: ModelUpdate
 ) -> tuple[ModelRead, set[uuid.UUID | None]]:
-    """Applies the fields sent. A new identifier or profile bumps the version of every linked agent (it changes
-    what they run); a title, mode or price never does. Profile and prices accept null to clear them; the other
+    """Applies the fields sent. A new identifier or profile bumps the version of every linked agent, primary or
+    fallback (it changes what they run); a title, mode or price never does. Profile and prices accept null to clear them; the other
     fields ignore it. Returns the model and the projects whose agents show it."""
     entry = await get_model(session, model_id, lock=True)
     settings_model_id = await _settings_model_id(session)
@@ -242,15 +253,26 @@ async def update_model(
         identifier=changes["identifier"] if changes.get("identifier", entry.identifier) != entry.identifier else None,
         exclude=entry.id,
     )
-    agents = (await session.scalars(select(Agent).where(Agent.model_id == entry.id))).all()
-    # Removing a level invalidates the effort of the agents using it: clear it in the same transaction (D4).
-    # This is a derived-field adjustment, so it does not bump `Agent.version` by itself.
+    agents = (await session.scalars(select(Agent).where(_linked_to(entry.id)))).all()
+    # Removing a level invalidates the effort (primary link) or fallback effort (fallback link) of the agents using
+    # it: clear it in the same transaction (D4, f80aaa16 D6). This is a derived-field adjustment, so it does not
+    # bump `Agent.version` by itself; an agent counts once even if both of its efforts were cleared.
     adjusted_agents = 0
     if "available_efforts" in changes:
         available = set(changes["available_efforts"])
         for agent in agents:
-            if agent.effort is not None and agent.effort not in available:
+            adjusted = False
+            if agent.model_id == entry.id and agent.effort is not None and agent.effort not in available:
                 agent.effort = None
+                adjusted = True
+            if (
+                agent.fallback_model_id == entry.id
+                and agent.fallback_effort is not None
+                and agent.fallback_effort not in available
+            ):
+                agent.fallback_effort = None
+                adjusted = True
+            if adjusted:
                 adjusted_agents += 1
     runs_differently = ("identifier" in changes and changes["identifier"] != entry.identifier) or (
         "provider_profile_id" in changes and changes["provider_profile_id"] != entry.provider_profile_id
@@ -277,13 +299,14 @@ async def delete_model(
     session: AsyncSession, model_id: uuid.UUID, confirm_title: str | None
 ) -> set[uuid.UUID | None]:
     """Deletes a model. Unused: no confirmation. In use (by agents or instance settings): `confirm_title` must
-    repeat the title, and then linked agents go back to the default model (version + 1) and `AppSettings` is
-    cleared before the entry is removed. Returns the affected projects."""
+    repeat the title, and then agents using it as primary go back to the default model, agents using it as
+    fallback lose their fallback (version + 1 once per agent), and `AppSettings` is cleared before the entry is
+    removed. Returns the affected projects."""
     entry = await get_model(session, model_id, lock=True)
     settings_row = await _settings_row(session, lock=True)
     used_in_settings = settings_row is not None and settings_row.structured_output_model_id == entry.id
     # Counted after the lock: a link made while the confirmation modal was open is seen here.
-    agents = (await session.scalars(select(Agent).where(Agent.model_id == entry.id))).all()
+    agents = (await session.scalars(select(Agent).where(_linked_to(entry.id)))).all()
     if agents or used_in_settings:
         if confirm_title is None:
             raise ModelInUseError(
@@ -297,10 +320,16 @@ async def delete_model(
                 errors=[{"loc": ["query", "confirm_title"], "msg": "must match the model title"}],
             )
         for agent in agents:
-            agent.model = None
-            agent.model_id = None
-            # The effort belonged to the deleted model; the default model starts without one (D5).
-            agent.effort = None
+            if agent.model_id == entry.id:
+                agent.model = None
+                agent.model_id = None
+                # The effort belonged to the deleted model; the default model starts without one (D5).
+                agent.effort = None
+            if agent.fallback_model_id == entry.id:
+                # No fallback replaces it: the agent simply runs without one (f80aaa16 D6).
+                agent.fallback_model = None
+                agent.fallback_model_id = None
+                agent.fallback_effort = None
             agent.version += 1
         if used_in_settings and settings_row is not None:
             settings_row.structured_output_model_id = None
