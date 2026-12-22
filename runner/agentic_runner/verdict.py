@@ -43,7 +43,7 @@ _AUTH_HEADER_RE = re.compile(
 _QUERY_SECRET_RE = re.compile(
     r"(?i)([?&](?:api_?key|access_token|token|key)=)[^&\s\"'#)]+"
 )
-_URL_CRED_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+:[^/\s@]+)@")
+_URL_CRED_RE = re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)([^/\s:@]+:[^/\s@]+)@")
 
 
 @dataclass(frozen=True)

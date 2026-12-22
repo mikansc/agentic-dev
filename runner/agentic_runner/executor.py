@@ -75,7 +75,7 @@ from agentic_runner.repos import (
 from agentic_runner.sleep_inhibitor import SleepInhibitor, create_sleep_inhibitor
 from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
-from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
+from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage, redact_text
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy, requires_write
 from agentic_runner.tools.process import run_streaming
 
@@ -201,28 +201,39 @@ MAX_FALLBACK_PRIMARY_LOG_BYTES = 256 * 1024
 class _PrimaryLogBuffer:
     """Bounded in-memory tail of the primary attempt's redacted logs (epic f80aaa16, D5).
 
-    Only allocated when the step has a fallback and only sent in `primary_attempt` when the fallback runs."""
+    Only allocated when the step has a fallback and only sent in `primary_attempt` when the fallback runs.
+    Compacts lazily with a slack window so pattern-based redaction runs on the joined buffer before any tail
+    truncation without paying O(N^2) regex cost per chunk."""
 
     def __init__(self, secrets: Sequence[str] = (), limit: int = MAX_FALLBACK_PRIMARY_LOG_BYTES) -> None:
         self._secrets = secrets
         self._limit = limit
+        self._slack = min(limit, 64 * 1024)
         self._buf = bytearray()
         self.truncated = False
 
     def append(self, text: str) -> None:
         if not text:
             return
-        safe = redact_secrets(text, self._secrets)
+        safe = redact_text(text, self._secrets)
         self._buf.extend(safe.encode("utf-8", errors="replace"))
-        if len(self._buf) > self._limit:
-            del self._buf[: len(self._buf) - self._limit]
+        if len(self._buf) > self._limit + self._slack:
+            self._compact()
+
+    def _compact(self) -> None:
+        text = redact_text(self._buf.decode("utf-8", errors="ignore"), self._secrets)
+        encoded = text.encode("utf-8", errors="replace")
+        if len(encoded) > self._limit:
+            encoded = encoded[-self._limit :]
             self.truncated = True
+        self._buf = bytearray(encoded)
 
     def snapshot(self) -> tuple[str | None, bool]:
         if not self._buf:
             return None, False
-        text = redact_secrets(self._buf.decode("utf-8", errors="ignore"), self._secrets)
-        return text, self.truncated
+        self._compact()
+        text = self._buf.decode("utf-8", errors="ignore")
+        return text or None, self.truncated
 
 
 # LOG_STREAM coalescing (issue #203): one frame per parser chunk flooded the cloud's single receive loop

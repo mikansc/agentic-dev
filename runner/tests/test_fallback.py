@@ -803,3 +803,40 @@ async def test_primary_attempt_with_fallback_redacts_split_secret_in_log_stream(
     assert secret not in chunks
     assert "fallback" not in rec.of("AGENT_RUN_FINISHED")[0]
 
+
+def test_primary_log_buffer_redacts_pattern_secrets_across_tail_boundary() -> None:
+    """R2: pattern-based secrets cut at the buffer tail boundary must be redacted before truncation."""
+    from agentic_runner.executor import _PrimaryLogBuffer
+
+    # Token suffix is shorter than limit so it would survive raw truncation if prefix were dropped first.
+    suffix = "SECRETVALUE1234567890"
+    api_key = f"sk-ant-api03-{suffix}"
+    buf = _PrimaryLogBuffer(limit=len(suffix) + 10)
+    buf.append(("X" * 100) + f" {api_key} END")
+    text, truncated = buf.snapshot()
+    assert truncated is True
+    assert text is not None
+    assert suffix not in text
+    assert "*** END" in text
+
+    # Also covers pattern secrets split across consecutive appends before truncation.
+    bearer_suffix = "eyJhbGciOiJIUzI1NiJ9.payload.sig"
+    buf_split = _PrimaryLogBuffer(limit=len(bearer_suffix) + 8)
+    buf_split.append(("Y" * 100) + " Authorization: Be")
+    buf_split.append(f"arer {bearer_suffix} END")
+    split_text, split_truncated = buf_split.snapshot()
+    assert split_truncated is True
+    assert split_text is not None
+    assert bearer_suffix not in split_text
+    assert "*** END" in split_text
+
+    # URL credentials crossing the tail boundary.
+    url_pass = "s3cr3tpass123"
+    buf_url = _PrimaryLogBuffer(limit=len(url_pass) + 12)
+    buf_url.append(("Z" * 100) + f" https://user:{url_pass}@host END")
+    url_text, url_truncated = buf_url.snapshot()
+    assert url_truncated is True
+    assert url_text is not None
+    assert url_pass not in url_text
+    assert "***@host END" in url_text
+

@@ -96,3 +96,11 @@ def test_redact_secret_like_covers_google_keys_headers_query_and_url_creds() -> 
     assert "Authorization: Bearer ***" in redacted
     assert "Authorization: Basic ***" in redacted
     assert "https://***@example.com/v1/models?key=***&api_key=***&access_token=***&token=***" in redacted
+
+
+def test_url_cred_regex_matches_bounded_scheme_and_avoids_quadratic_backtracking() -> None:
+    """R2: keep `_URL_CRED_RE` aligned with backend's bounded scheme regex."""
+    from agentic_runner.verdict import _URL_CRED_RE
+
+    assert _URL_CRED_RE.pattern == r"\b([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)([^/\s:@]+:[^/\s@]+)@"
+    assert redact_secret_like("a" * 5000 + "://user:pass@example.com") == "a" * 5000 + "://user:pass@example.com"
