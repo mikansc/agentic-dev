@@ -102,6 +102,29 @@ export function writeAgentCatalogView(username: string, view: AgentCatalogView):
   writePanelSetting(username, 'agentCatalogView', view);
 }
 
+/** Last board viewed in the Kanban of a project, per user, stored by board id (feature 446bafea, D10). */
+export function lastBoardKey(username: string, projectId: string): string {
+  return key(username, `last-board:${projectId}`);
+}
+
+export function readLastBoardId(username: string, projectId: string): string | null {
+  const raw = read(lastBoardKey(username, projectId));
+  return raw ? raw : null;
+}
+
+export function writeLastBoardId(username: string, projectId: string, boardId: string | null): void {
+  const k = lastBoardKey(username, projectId);
+  if (!boardId) {
+    try {
+      localStorage.removeItem(k);
+    } catch {
+      /* storage unavailable: nothing to clear */
+    }
+    return;
+  }
+  write(k, boardId);
+}
+
 /** In-progress form drafts, scoped per form (feature 037, FR-021). Local work, not tied to the user key. */
 export function draftKey(scope: string): string {
   return `agentic:v1:draft:${scope}`;
