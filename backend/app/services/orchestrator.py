@@ -322,18 +322,31 @@ def _fallback_info(run: AgentRun, msg: AgentRunFinished, *, logs_available: bool
     return info.model_dump(mode="json")
 
 
+_FALLBACK_LOG_REDACTION_MARGIN_BYTES = 16 * 1024
+
+
 def _primary_logs(msg: AgentRunFinished) -> tuple[str | None, bool]:
-    """The primary attempt's logs to keep (D5) and whether they were cut: redacted again here (the runner
-    already redacted its own secrets) and limited to the last `MAX_FALLBACK_PRIMARY_LOG_BYTES`."""
+    """The primary attempt's logs to keep (D5) and whether they were cut: bounded before redaction so an
+    oversized payload cannot stall the event loop, then redacted again here and limited to the last
+    `MAX_FALLBACK_PRIMARY_LOG_BYTES`."""
     primary = msg.primary_attempt
     if primary is None or not primary.logs:
         return None, False
-    text = fallback_errors.redact_text(primary.logs)
-    encoded = text.encode()
+    raw_text = primary.logs
     truncated = primary.logs_truncated
+    pre_limit = MAX_FALLBACK_PRIMARY_LOG_BYTES + _FALLBACK_LOG_REDACTION_MARGIN_BYTES
+    if len(raw_text) > pre_limit:
+        raw_text = raw_text[-pre_limit:]
+        truncated = True
+    raw_bytes = raw_text.encode("utf-8", errors="ignore")
+    if len(raw_bytes) > pre_limit:
+        raw_text = raw_bytes[-pre_limit:].decode("utf-8", errors="ignore")
+        truncated = True
+    text = fallback_errors.redact_text(raw_text)
+    encoded = text.encode("utf-8")
     if len(encoded) > MAX_FALLBACK_PRIMARY_LOG_BYTES:
         # Cut on the byte limit, dropping a character split at the cut.
-        text = encoded[-MAX_FALLBACK_PRIMARY_LOG_BYTES:].decode(errors="ignore")
+        text = encoded[-MAX_FALLBACK_PRIMARY_LOG_BYTES:].decode("utf-8", errors="ignore")
         truncated = True
     return text, truncated
 

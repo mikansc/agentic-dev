@@ -661,3 +661,45 @@ def test_failed_fallback_records_both_attempts_as_failed_waste(client: TestClien
     [group] = groups.json()["items"]
     waste = next(s for s in group["signals"] if s["key"] == "waste")
     assert waste["value"] == 1.0
+
+
+def test_primary_logs_caps_input_before_running_redaction_regexes(monkeypatch: Any) -> None:
+    """R6: `_primary_logs` bounds oversized runner input before running redaction regexes."""
+    from app.schemas.ws_messages import AgentRunFinished, FallbackReport, PrimaryAttemptReport
+    from app.services import fallback_errors
+    from app.services.orchestrator import _primary_logs
+
+    seen_lengths: list[int] = []
+    real_redact = fallback_errors.redact_text
+
+    def spy_redact(text: str, *args: Any, **kwargs: Any) -> str:
+        seen_lengths.append(len(text.encode("utf-8")))
+        return real_redact(text, *args, **kwargs)
+
+    monkeypatch.setattr(fallback_errors, "redact_text", spy_redact)
+    huge_logs = ("A" * (MAX_FALLBACK_PRIMARY_LOG_BYTES * 4)) + "\nsk-ant-api03-tailsecret1234567890\nEND_MARK\n"
+    msg = AgentRunFinished(
+        type="AGENT_RUN_FINISHED",
+        job_id=uuid.uuid4(),
+        step_index=0,
+        status="success",
+        output="ok",
+        fallback=FallbackReport(status="success", model="fallback-m", harness="agy"),
+        primary_attempt=PrimaryAttemptReport(
+            model="primary-m",
+            harness="claude",
+            error="rate limit",
+            reason_code="quota_or_rate_limit",
+            logs=huge_logs,
+            logs_truncated=False,
+        ),
+    )
+
+    logs, truncated = _primary_logs(msg)
+    assert truncated is True
+    assert logs is not None
+    assert len(logs.encode("utf-8")) <= MAX_FALLBACK_PRIMARY_LOG_BYTES
+    assert "END_MARK" in logs
+    assert "sk-ant-api03-tailsecret1234567890" not in logs
+    assert len(seen_lengths) == 1
+    assert seen_lengths[0] <= MAX_FALLBACK_PRIMARY_LOG_BYTES + 16 * 1024
