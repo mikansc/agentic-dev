@@ -7,7 +7,7 @@ import { useProjectStatusSync } from '../../hooks/useProjectStatusSync';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { parseProjectPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import { ErrorText, LoadingState, Notice, Text, ToastProvider } from '../ui';
+import { ErrorText, LoadingState, Notice, Text } from '../ui';
 import type { TaskCard } from '../../types/api';
 import { CloneConfirmationModal } from '../projects/CloneConfirmationModal';
 import { ProjectNotFound } from '../projects/ProjectNotFound';
@@ -82,39 +82,37 @@ export function ProjectLayout() {
     <ProjectContext.Provider
       value={{ project: loaded, connected, openCard, reviewClone: () => setCloneDismissed(null) }}
     >
-      <ToastProvider>
-        <header>
-          <LocationBar project={loaded} section={parseProjectPath(pathname)?.section ?? 'board'} />
-          {loaded.description?.trim() && (
-            <Text
-              as="p"
-              $size="base"
-              $tone="muted"
-              $whiteSpace="pre-line"
-              $overflowWrap="anywhere"
-              data-testid="project-description"
-            >
-              {loaded.description}
-            </Text>
-          )}
-        </header>
-        {repoAccess.data?.access === 'denied' && (
-          <Notice $tone="warning" role="status">
-            {deniedLabels.length > 0
-              ? `Você não tem acesso no GitHub a: ${deniedLabels.join(', ')}. Peça acesso a esses repositórios para disparar agentes neste projeto.`
-              : 'Você não tem acesso no GitHub a um ou mais repositórios deste projeto. Peça acesso para disparar agentes neste projeto.'}
-          </Notice>
+      <header>
+        <LocationBar project={loaded} section={parseProjectPath(pathname)?.section ?? 'board'} />
+        {loaded.description?.trim() && (
+          <Text
+            as="p"
+            $size="base"
+            $tone="muted"
+            $whiteSpace="pre-line"
+            $overflowWrap="anywhere"
+            data-testid="project-description"
+          >
+            {loaded.description}
+          </Text>
         )}
-        <Outlet />
-        <CardDrawer
-          projectId={projectId}
-          seed={seed}
-          onClearSeed={() => setSeed(null)}
-          onClose={closeCard}
-          onKeyChange={handleKeyChange}
-        />
-        <CloneConfirmationModal projectId={projectId} dismissed={cloneDismissed} onDismiss={setCloneDismissed} />
-      </ToastProvider>
+      </header>
+      {repoAccess.data?.access === 'denied' && (
+        <Notice $tone="warning" role="status">
+          {deniedLabels.length > 0
+            ? `Você não tem acesso no GitHub a: ${deniedLabels.join(', ')}. Peça acesso a esses repositórios para disparar agentes neste projeto.`
+            : 'Você não tem acesso no GitHub a um ou mais repositórios deste projeto. Peça acesso para disparar agentes neste projeto.'}
+        </Notice>
+      )}
+      <Outlet />
+      <CardDrawer
+        projectId={projectId}
+        seed={seed}
+        onClearSeed={() => setSeed(null)}
+        onClose={closeCard}
+        onKeyChange={handleKeyChange}
+      />
+      <CloneConfirmationModal projectId={projectId} dismissed={cloneDismissed} onDismiss={setCloneDismissed} />
     </ProjectContext.Provider>
   );
 }

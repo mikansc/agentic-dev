@@ -63,7 +63,7 @@ export function Toast({ toast, onClose }: { toast: ToastContent; onClose: () => 
   );
 }
 
-/** Hosts the toast for every page of the project (D6). */
+/** Hosts the toast for every page of the authenticated app: it lives in the AppShell (#473). */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<ToastContent | null>(null);
   const showToast = useCallback((next: ToastContent) => setToast(next), []);

@@ -20,7 +20,7 @@ import {
 import { AllProjectsModal } from '../projects/AllProjectsModal';
 import { ProjectForm } from '../projects/ProjectForm';
 import { OperationsStrip } from '../operations/OperationsStrip';
-import { IconLink, PageContainer, Row } from '../ui';
+import { IconLink, PageContainer, Row, ToastProvider } from '../ui';
 import { CommandPalette } from './CommandPalette';
 import { Navbar } from './Navbar';
 import { ShellContext, type CommandAction, type ProjectStatus } from './ShellContext';
@@ -103,55 +103,57 @@ export function AppShell() {
 
   return (
     <ShellContext.Provider value={shell}>
-      <Shell>
-        <Navbar onCreateProject={() => setCreating(true)} onViewAll={() => setViewingAll(true)} />
-        <OpsBar $justify="space-between">
-          <OperationsStrip connected={status?.connected} />
-          <IconLink to={TEMPLATES_PATH} $tone="muted" $size="md">
-            <LayoutTemplate size={14} aria-hidden /> {TEMPLATES_LABEL}
-          </IconLink>
-        </OpsBar>
-        <Body>
-          {currentId && current?.section === 'settings' ? (
-            <ProjectSettingsSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
-          ) : currentId ? (
-            <ProjectSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
-          ) : recentProjectId ? (
-            <ProjectSidebar projectId={recentProjectId} collapsed={collapsed} onToggle={toggleSidebar} />
-          ) : isSettingsPath(pathname) ? (
-            <SettingsSidebar collapsed={collapsed} onToggle={toggleSidebar} />
-          ) : (
-            <div />
+      <ToastProvider>
+        <Shell>
+          <Navbar onCreateProject={() => setCreating(true)} onViewAll={() => setViewingAll(true)} />
+          <OpsBar $justify="space-between">
+            <OperationsStrip connected={status?.connected} />
+            <IconLink to={TEMPLATES_PATH} $tone="muted" $size="md">
+              <LayoutTemplate size={14} aria-hidden /> {TEMPLATES_LABEL}
+            </IconLink>
+          </OpsBar>
+          <Body>
+            {currentId && current?.section === 'settings' ? (
+              <ProjectSettingsSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
+            ) : currentId ? (
+              <ProjectSidebar projectId={currentId} collapsed={collapsed} onToggle={toggleSidebar} />
+            ) : recentProjectId ? (
+              <ProjectSidebar projectId={recentProjectId} collapsed={collapsed} onToggle={toggleSidebar} />
+            ) : isSettingsPath(pathname) ? (
+              <SettingsSidebar collapsed={collapsed} onToggle={toggleSidebar} />
+            ) : (
+              <div />
+            )}
+            <Main>
+              <PageContainer>
+                <Outlet />
+              </PageContainer>
+            </Main>
+          </Body>
+          {viewingAll && (
+            <AllProjectsModal
+              onClose={() => setViewingAll(false)}
+              onCreateProject={() => {
+                setViewingAll(false);
+                setCreating(true);
+              }}
+            />
           )}
-          <Main>
-            <PageContainer>
-              <Outlet />
-            </PageContainer>
-          </Main>
-        </Body>
-        {viewingAll && (
-          <AllProjectsModal
-            onClose={() => setViewingAll(false)}
-            onCreateProject={() => {
-              setViewingAll(false);
-              setCreating(true);
-            }}
-          />
-        )}
-        {creating && (
-          <ProjectForm
-            onClose={() => setCreating(false)}
-            onCreated={(p) => {
-              setCreating(false);
-              void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
-              touch(p.id);
-              // The runner page shows whether one of the user's machines already serves the new project.
-              void navigate(RUNNER_PATH);
-            }}
-          />
-        )}
-        <CommandPalette open={palette.open} onClose={() => palette.setOpen(false)} />
-      </Shell>
+          {creating && (
+            <ProjectForm
+              onClose={() => setCreating(false)}
+              onCreated={(p) => {
+                setCreating(false);
+                void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
+                touch(p.id);
+                // The runner page shows whether one of the user's machines already serves the new project.
+                void navigate(RUNNER_PATH);
+              }}
+            />
+          )}
+          <CommandPalette open={palette.open} onClose={() => palette.setOpen(false)} />
+        </Shell>
+      </ToastProvider>
     </ShellContext.Provider>
   );
 }

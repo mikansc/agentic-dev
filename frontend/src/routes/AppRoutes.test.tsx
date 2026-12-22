@@ -582,6 +582,27 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(document.title).toBe('Templates · Agentic Dev'));
   });
 
+  // Regression (#473): the app tree has no ToastProvider outside project routes, and the manage tab
+  // calls useToast. renderApp mounts the real tree without the helper's provider.
+  it('opens the manage templates tab on the global templates page', async () => {
+    await renderApp('/templates');
+    await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
+    expect(await screen.findByRole('tab', { name: 'Gerenciar templates', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('list', { name: 'Templates cadastrados' })).toBeInTheDocument();
+  });
+
+  it('shows the deleted-template toast on the global templates page', async () => {
+    const custom = makeRepoTemplate({ id: 't-service', name: 'serviço HTTP', is_builtin: false });
+    vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate(), custom]);
+    vi.spyOn(api, 'deleteRepoTemplate').mockResolvedValue(undefined);
+    await renderApp('/templates');
+    await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir serviço HTTP' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Excluir template' });
+    await user.click(within(dialog).getByRole('button', { name: 'Excluir' }));
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Template excluído.');
+  });
+
   it('reaches the templates page from the shell navigation', async () => {
     await renderApp('/');
     await user.click(await screen.findByRole('link', { name: 'Templates' }));
