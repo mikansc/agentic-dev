@@ -9,6 +9,7 @@ import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject , makeProjec
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardType } from '../../types/api';
 import { Card, CardContent } from './Card';
+import { shouldActivateTouchDrag } from './dragSensors';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -283,6 +284,51 @@ describe('Card action', () => {
     await user.keyboard(' ');
     expect(onOpen).not.toHaveBeenCalled();
     expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  describe('touch drag (long press)', () => {
+    /** A one-finger touchstart on `target`, as the touch sensor's activator reads it. */
+    const oneFinger = (target: Element) => ({ touches: { length: 1 } as TouchList, target });
+
+    it('lets a press on the card body start the drag', () => {
+      renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={vi.fn()} />);
+
+      expect(shouldActivateTouchDrag(oneFinger(screen.getByRole('heading', { name: 'Setup auth' })))).toBe(true);
+    });
+
+    it('keeps "Mover para outro quadro" from starting the drag', () => {
+      renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={vi.fn()} />);
+      const move = screen.getByRole('button', { name: 'Mover para outro quadro' });
+
+      expect(shouldActivateTouchDrag(oneFinger(move))).toBe(false);
+      expect(shouldActivateTouchDrag(oneFinger(move.querySelector('svg') as Element))).toBe(false);
+    });
+
+    it('keeps the selection checkbox from starting the drag', () => {
+      renderWithProviders(
+        <Card card={makeCard({ epic_id: null })} onOpen={vi.fn()} selection={{ selected: false, onToggle: vi.fn() }} />,
+      );
+
+      expect(shouldActivateTouchDrag(oneFinger(screen.getByRole('checkbox', { name: 'Selecionar Setup auth' })))).toBe(
+        false,
+      );
+    });
+
+    it('keeps the Closes #XXX link from starting the drag', () => {
+      renderWithProviders(
+        <ProjectContext.Provider
+          value={{
+            project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }),
+            connected: true,
+            openCard: () => {},
+          }}
+        >
+          <Card card={makeCard({ epic_id: null, github_issue_number: 77 })} onOpen={vi.fn()} />
+        </ProjectContext.Provider>,
+      );
+
+      expect(shouldActivateTouchDrag(oneFinger(screen.getByRole('link', { name: 'Closes #77' })))).toBe(false);
+    });
   });
 
   it('does not render any fallback badge on the kanban card (D8)', () => {
