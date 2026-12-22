@@ -7,7 +7,7 @@ import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
-import { Button, CheckboxField, ErrorText, InlineCode, Label, Markdown, Modal, Muted, Notice, Row, Select, Tabs } from '../ui';
+import { Button, CheckboxField, ErrorText, InlineCode, Label, Markdown, Modal, Muted, Notice, Row, Select, Tabs, useToast } from '../ui';
 import {
   CARD_TYPE_LABELS,
   columnLabel,
@@ -15,6 +15,7 @@ import {
   INITIAL_COLUMN_KEY,
   type CardStatus,
   type CardType,
+  type ColumnKey,
   type PipelineStep,
   type TaskCard,
 } from '../../types/api';
@@ -23,8 +24,11 @@ import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
 import { CardIssueRef } from '../kanban/CardIssueRef';
 import { CardRefs } from '../kanban/CardRefs';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
+import { InterruptMoveDialog } from '../kanban/InterruptMoveDialog';
+import { moveResultMessage } from '../kanban/moveResultMessage';
 import { MoveCardDialog } from '../kanban/MoveCardDialog';
 import { StatusBadge } from '../kanban/StatusBadge';
+import { useCardMove } from '../kanban/useCardMove';
 import { CardRuns } from '../runs/AgentRunList';
 import { CardChain } from '../runs/CardChain';
 import { CardHandoff } from '../runs/CardHandoff';
@@ -66,6 +70,7 @@ export function LogViewer({
   onKeyChange?: (key: string, card: TaskCard) => void;
 }) {
   const queryClient = useQueryClient();
+  const { showToast } = useToast();
   const [card, setCard] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>('answers');
@@ -116,6 +121,21 @@ export function LogViewer({
   const pipeline = useBoardPipeline(card.board_id);
   const { positionOfCard } = useSlotQueue(card.project_id);
   const columnName = columns.data?.columns.find((c) => c.key === card.column)?.name ?? columnLabel(card.column);
+  // The select shows the column being asked for while the move (or its interruption prompt) is in flight, and goes
+  // back to the card's own column when the move ends: the card only changes when the server accepted it.
+  const [moveTarget, setMoveTarget] = useState<ColumnKey>(card.column);
+  const cardMove = useCardMove({
+    onMoved: (moved) => {
+      const name = columns.data?.columns.find((c) => c.key === moved.column)?.name ?? columnLabel(moved.column);
+      showToast(moveResultMessage(moved, name));
+      onClose();
+    },
+    onError: setError,
+  });
+  const moving = cardMove.isPending || cardMove.pendingInterrupt !== null;
+  const selectedColumn = cardMove.pendingInterrupt?.column ?? (cardMove.isPending ? moveTarget : card.column);
+  // Only a loaded list that holds the card's column can show it as selected; otherwise the plain text stands in.
+  const canPickColumn = !card.is_archived && columns.data?.columns.some((c) => c.key === card.column);
   const columnSteps = pipeline.data?.columns[card.column] ?? [];
   const history = useQuery({ queryKey: queryKeys.cardLogs(card.id), queryFn: () => api.getCardLogs(card.id), staleTime: Infinity });
   const live = useLiveLogs(key);
@@ -173,7 +193,30 @@ export function LogViewer({
     <Modal title={`${card.key} · ${card.title}`} onClose={onClose}>
       <Row $gap={3}>
         <StatusBadge status={card.status} queuePosition={positionOfCard(card.id)} />
-        <Muted>Coluna: {columnName}</Muted>
+        {canPickColumn ? (
+          <Label>
+            Coluna
+            <Select
+              $size="sm"
+              $touchTarget
+              value={selectedColumn}
+              disabled={moving}
+              onChange={(e) => {
+                setError(null);
+                setMoveTarget(e.target.value);
+                cardMove.move(card, e.target.value);
+              }}
+            >
+              {columns.data?.columns.map((column) => (
+                <option key={column.key} value={column.key}>
+                  {column.name}
+                </option>
+              ))}
+            </Select>
+          </Label>
+        ) : (
+          <Muted>Coluna: {columnName}</Muted>
+        )}
         {card.epic_id && <Muted>Épico: {card.epic_title ?? '…'}</Muted>}
         {card.type !== 'epic' && card.repository && (
           <Muted>
@@ -321,6 +364,7 @@ export function LogViewer({
       {dialog === 'edit' && <CardFormDialog projectId={card.project_id} card={card} onClose={() => setDialog(null)} />}
       {dialog === 'delete' && <DeleteCardDialog card={card} onClose={() => setDialog(null)} onDeleted={onClose} />}
       {dialog === 'move' && <MoveCardDialog card={card} onClose={() => setDialog(null)} />}
+      <InterruptMoveDialog cardMove={cardMove} />
     </Modal>
   );
 }
