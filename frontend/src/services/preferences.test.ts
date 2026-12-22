@@ -1,12 +1,15 @@
 import {
+  lastBoardKey,
   panelSettingsKey,
   readAgentCatalogView,
+  readLastBoardId,
   readPanelSettings,
   readRecent,
   readSidebarCollapsed,
   removeRecent,
   touchRecent,
   writeAgentCatalogView,
+  writeLastBoardId,
   writePanelSetting,
   writeSidebarCollapsed,
 } from './preferences';
@@ -99,5 +102,44 @@ describe('preferences', () => {
     localStorage.setItem(panelSettingsKey('alice'), JSON.stringify({ agentCatalogView: 'table' }));
     expect(readPanelSettings('alice')).toEqual({ agentCatalogView: 'table' });
     expect(readAgentCatalogView('alice')).toBeNull();
+  });
+
+  it('stores the last board id per project and clears it with null', () => {
+    expect(lastBoardKey('p1')).toBe('agentic:v1:last-board:p1');
+    expect(readLastBoardId('p1')).toBeNull();
+
+    writeLastBoardId('p1', 'b2');
+    writeLastBoardId('p2', 'b9');
+    expect(localStorage.getItem('agentic:v1:last-board:p1')).toBe('b2');
+    expect(readLastBoardId('p1')).toBe('b2');
+    expect(readLastBoardId('p2')).toBe('b9');
+
+    writeLastBoardId('p1', 'b3');
+    expect(readLastBoardId('p1')).toBe('b3');
+
+    writeLastBoardId('p1', null);
+    expect(localStorage.getItem('agentic:v1:last-board:p1')).toBeNull();
+    expect(readLastBoardId('p1')).toBeNull();
+    expect(readLastBoardId('p2')).toBe('b9');
+  });
+
+  it('reads an empty last board value as absent', () => {
+    localStorage.setItem(lastBoardKey('p1'), '');
+    expect(readLastBoardId('p1')).toBeNull();
+  });
+
+  it('tolerates storage failures for the last board', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    expect(readLastBoardId('p1')).toBeNull();
+    expect(() => writeLastBoardId('p1', 'b2')).not.toThrow();
+    expect(() => writeLastBoardId('p1', null)).not.toThrow();
   });
 });
