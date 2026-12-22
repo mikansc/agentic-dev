@@ -122,6 +122,7 @@ async def test_us1_lists_the_model_catalog(env: Env) -> None:
         "identifier": "claude-sonnet-5-5",
         "harness": "claude",
         "instructor_mode": created.get("instructor_mode"),
+        "available_efforts": [],
     }
 
 

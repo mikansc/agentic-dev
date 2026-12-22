@@ -910,6 +910,7 @@ async def test_list_models_returns_a_page_of_summaries(mcp: Client, mock_api: Mo
             "identifier": f"id-{i}",
             "harness": "claude" if i % 2 == 0 else "litellm",
             "instructor_mode": "auto" if i % 2 == 0 else "json",
+            "available_efforts": ["low", "high"] if i % 2 == 0 else [],
             "usage_count": i,
         }
         for i in range(3)
@@ -918,9 +919,24 @@ async def test_list_models_returns_a_page_of_summaries(mcp: Client, mock_api: Mo
     is_error, text = await call(mcp, "list_models", {"limit": 2, "offset": 1})
     assert not is_error, text
     page = json.loads(text)
+    # Epic f80aaa16 (D9): available_efforts lets an assistant pick a valid fallback_effort.
     assert page["items"] == [
-        {"id": "m1", "title": "Modelo 1", "identifier": "id-1", "harness": "litellm", "instructor_mode": "json"},
-        {"id": "m2", "title": "Modelo 2", "identifier": "id-2", "harness": "claude", "instructor_mode": "auto"},
+        {
+            "id": "m1",
+            "title": "Modelo 1",
+            "identifier": "id-1",
+            "harness": "litellm",
+            "instructor_mode": "json",
+            "available_efforts": [],
+        },
+        {
+            "id": "m2",
+            "title": "Modelo 2",
+            "identifier": "id-2",
+            "harness": "claude",
+            "instructor_mode": "auto",
+            "available_efforts": ["low", "high"],
+        },
     ]
     assert page["next_offset"] is None
 
@@ -930,6 +946,7 @@ async def test_structured_output_and_agent_model_descriptions(mcp: Client) -> No
 
     list_models_desc = catalog["list_models"].description or ""
     assert "instructor_mode" in list_models_desc
+    assert "available_efforts" in list_models_desc and 'harness="agy"' in list_models_desc
     assert 'harness="claude"' in list_models_desc
     assert 'harness="litellm"' in list_models_desc
 
@@ -1257,6 +1274,71 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
     assert (steps[0]["can_run"], steps[0]["run_blocked_reason"]) == (False, "step_not_runnable")
     assert (steps[1]["can_run"], steps[1]["run_blocked_reason"]) == (True, None)
     assert steps[1]["latest_run"] is None
+
+
+# Raw `fallback` of a run as the API returns it (AgentRunFallbackRead), with the fields MCP leaves out.
+RAW_FALLBACK = {
+    "status": "succeeded",
+    "reason_code": "rate_limit",
+    "reason_summary": "Limite de uso do modelo principal",
+    "model": "claude-haiku-5-5",
+    "title": "Haiku",
+    "harness": "claude",
+    "effort": "low",
+    "error": None,
+    "primary_model": "claude-opus-5-5",
+    "primary_harness": "claude",
+    "primary_effort": "high",
+    "primary_error": "429 rate limit",
+    "primary_usage_record_id": "u1",
+    "primary_logs_available": True,
+    "primary_logs_truncated": False,
+    "primary_usage": {"input_tokens": 10, "output_tokens": 2},
+}
+COMPACT_FALLBACK = {
+    "status": "succeeded",
+    "reason_code": "rate_limit",
+    "reason_summary": "Limite de uso do modelo principal",
+    "model": "claude-haiku-5-5",
+    "title": "Haiku",
+    "harness": "claude",
+    "effort": "low",
+    "error": None,
+    "primary_model": "claude-opus-5-5",
+    "primary_harness": "claude",
+    "primary_effort": "high",
+    "primary_error": "429 rate limit",
+    "primary_logs_available": True,
+    "primary_logs_truncated": False,
+}
+
+
+async def test_card_runs_and_chain_carry_a_compact_fallback(mcp: Client, mock_api: MockApi) -> None:
+    """Epic f80aaa16 (D9/D10): the run's fallback without the primary's usage; null when it did not trigger."""
+    runs = [
+        {"job_id": "j", "step_index": 0, "agent_snapshot": {"name": "Dev"}, "fallback": RAW_FALLBACK},
+        {"job_id": "j", "step_index": 1, "agent_snapshot": {"name": "QA"}, "fallback": None},
+    ]
+    mock_api.respond(f"GET /cards/{C}/runs", runs)
+    _, text = await call(mcp, "list_card_runs", {"card_id": C})
+    items = json.loads(text)["items"]
+    assert items[0]["fallback"] == COMPACT_FALLBACK
+    assert items[1]["fallback"] is None
+
+    chain = {"card_id": C, "steps": [{"step_index": 0, "agent_id": A, "latest_run": runs[0]}]}
+    mock_api.respond(f"GET /cards/{C}/chain", chain)
+    _, text = await call(mcp, "get_card_chain", {"card_id": C})
+    assert json.loads(text)["steps"][0]["latest_run"]["fallback"] == COMPACT_FALLBACK
+
+
+async def test_read_descriptions_cover_the_fallback(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    for name in ("list_agents", "get_agent"):
+        description = catalog[name].description or ""
+        for term in ("fallback_model_id", "fallback_model", "fallback_effort"):
+            assert term in description, (name, term)
+    for name in ("list_card_runs", "get_card_chain"):
+        assert "fallback" in (catalog[name].description or ""), name
 
 
 async def test_instructions_explain_waiting_slot_and_queued() -> None:
