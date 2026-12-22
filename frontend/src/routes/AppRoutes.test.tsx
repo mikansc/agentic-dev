@@ -42,7 +42,13 @@ vi.mock('@dnd-kit/core', () => {
     DndContext: ({ children }: { children?: ReactNode }) => <>{children}</>,
     DragOverlay: () => null,
     KeyboardSensor: class {},
-    PointerSensor: class {},
+    // The drag sensors subclass these and wrap their static `activators` when the Board module loads.
+    PointerSensor: class {
+      static activators = [];
+    },
+    TouchSensor: class {
+      static activators = [];
+    },
     useSensor: () => ({}),
     useSensors: () => [],
     closestCenter: () => [],
