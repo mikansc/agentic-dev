@@ -20,7 +20,7 @@ export function TemplatesPage() {
     <>
       <PageHeader
         title={TEMPLATES_LABEL}
-        description="Crie um repositório e o projeto correspondente a partir de um template do catálogo."
+        description="Crie um repositório a partir de um template em um projeto novo ou existente."
       />
       <Tabs
         label="Templates"

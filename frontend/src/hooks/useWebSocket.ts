@@ -9,6 +9,7 @@ import type {
   Epic,
   MachineClone,
   NoteListParams,
+  ProjectClones,
   ServerEvent,
   SlotQueue,
   TaskCard,
@@ -40,6 +41,8 @@ export const queryKeys = {
   auditEvents: (offset: number) => ['auditEvents', offset] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
+  projectRepositories: (projectId: string) => ['projectRepositories', projectId] as const,
+  projectAllRepositories: (projectId: string) => ['projectRepositories', projectId, 'all'] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
   /** Cards of one board of the project, optionally of one epic only (features 026 and 029). */
   board: (projectId: string, boardId: string, epicId?: string) => ['board', projectId, boardId, epicId ?? 'all'] as const,
@@ -73,8 +76,9 @@ export const queryKeys = {
   idea: (ideaId: string) => ['idea', ideaId] as const,
   notes: ['notes'] as const,
   notesList: (filters: Omit<NoteListParams, 'offset'> = {}) => ['notes', filters] as const,
-  githubIssues: (projectId: string, filters: object) => ['githubIssues', projectId, filters] as const,
-  githubLabels: (projectId: string) => ['githubLabels', projectId] as const,
+  githubIssues: (projectId: string, repositoryId: string, filters: object) =>
+    ['githubIssues', projectId, repositoryId, filters] as const,
+  githubLabels: (projectId: string, repositoryId: string) => ['githubLabels', projectId, repositoryId] as const,
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
   agentCalls: (projectId: string, query: object) => ['usage', 'calls', projectId, query] as const,
   agentCall: (projectId: string, callId: string) => ['usage', 'call', projectId, callId] as const,
@@ -83,9 +87,123 @@ export const queryKeys = {
   slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
   /** The project's clone on each of the user's machines (epic 3a00a718, D12). */
   projectClones: (projectId: string) => ['projectClones', projectId] as const,
+  projectClonesGrouped: (projectId: string) => ['projectClones', projectId, 'grouped'] as const,
   /** The clone a card asked for, waiting for the current user's confirmation (D9, D12). */
   pendingClone: (projectId: string) => ['pendingClone', projectId] as const,
 };
+
+/** What `applyServerEvent` does to a cached key on an event. */
+export type CacheEffect = 'invalidate' | 'remove' | 'set';
+
+export interface QueryKeyInvalidation {
+  /** Backend entities the key's data derives from. */
+  sources: readonly string[];
+  /** Every event that changes the key, and its effect; reconnection (`onOpen`) is out of the matrix. */
+  events: Partial<Record<ServerEvent['type'], CacheEffect>>;
+  /** Why no event changes the key; required when `events` is empty. */
+  reason?: string;
+}
+
+const OWN_MUTATIONS = 'changes only through mutations of the current user, which update the cache themselves';
+
+/**
+ * Entities and WebSocket events behind each `queryKeys` factory (issue #431, `.agents/rules/frontend-hooks.md`).
+ * `useWebSocket.contract.test.ts` checks it against `applyServerEvent` in both directions.
+ */
+export const queryKeyInvalidationMatrix = {
+  me: { sources: ['user'], events: {}, reason: OWN_MUTATIONS },
+  appSettings: { sources: ['settings'], events: {}, reason: OWN_MUTATIONS },
+  harnesses: { sources: ['harness'], events: {}, reason: 'instance catalog, no WebSocket event' },
+  models: { sources: ['model'], events: {}, reason: OWN_MUTATIONS },
+  providerProfiles: { sources: ['providerProfile'], events: {}, reason: OWN_MUTATIONS },
+  modelUsage: { sources: ['model', 'agent'], events: {}, reason: 'read on demand before a model change' },
+  tokens: { sources: ['apiToken'], events: {}, reason: OWN_MUTATIONS },
+  githubPat: { sources: ['githubPat'], events: {}, reason: OWN_MUTATIONS },
+  myRunners: { sources: ['runner', 'clone'], events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'invalidate' } },
+  repoTemplates: { sources: ['repoTemplate'], events: {}, reason: OWN_MUTATIONS },
+  githubOwners: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  githubRepoOptions: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  operationsSummary: {
+    sources: ['card', 'epic', 'agentCall'],
+    events: {},
+    reason: 'polled with refetchInterval (useOperationsSummary)',
+  },
+  users: { sources: ['user'], events: {}, reason: OWN_MUTATIONS },
+  auditEvents: { sources: ['auditEvent'], events: {}, reason: 'append-only log read on demand' },
+  projects: { sources: ['project'], events: { PROJECT_UPDATED: 'invalidate' } },
+  project: { sources: ['project'], events: { PROJECT_UPDATED: 'invalidate' } },
+  projectRepositories: { sources: ['project', 'projectRepository'], events: { PROJECT_UPDATED: 'invalidate' } },
+  projectAllRepositories: { sources: ['project', 'projectRepository'], events: { PROJECT_UPDATED: 'invalidate' } },
+  pipeline: { sources: ['project', 'agent'], events: { AGENTS_CHANGED: 'invalidate' } },
+  board: {
+    sources: ['card', 'epic'],
+    events: { CARD_UPDATED: 'set', CARD_DELETED: 'set', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' },
+  },
+  archivedCards: {
+    sources: ['card', 'epic'],
+    // CARD_UPDATED only when the card got archived.
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_DELETED: 'invalidate' },
+  },
+  archivedCardFilters: {
+    sources: ['card', 'epic', 'user'],
+    // CARD_UPDATED only when the card got archived.
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' },
+  },
+  cardByKey: { sources: ['card'], events: { CARD_UPDATED: 'set', CARD_DELETED: 'remove' } },
+  boards: { sources: ['board'], events: { BOARDS_UPDATED: 'invalidate' } },
+  boardColumns: { sources: ['board'], events: { BOARDS_UPDATED: 'invalidate' } },
+  boardPipeline: { sources: ['board', 'agent'], events: { BOARDS_UPDATED: 'invalidate', AGENTS_CHANGED: 'invalidate' } },
+  epics: {
+    sources: ['epic', 'card'],
+    // Card events refresh it through the card's epic, and the cached epic a relinked card left.
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' },
+  },
+  archivedEpics: { sources: ['epic'], events: { EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' } },
+  epic: {
+    sources: ['epic', 'card'],
+    events: { CARD_UPDATED: 'set', CARD_DELETED: 'set', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
+  },
+  epicProgress: {
+    sources: ['epic', 'card'],
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
+  },
+  decisionVersions: { sources: ['epicDecision'], events: {}, reason: OWN_MUTATIONS },
+  epicUsage: {
+    sources: ['epic', 'card', 'agentCall'],
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
+  },
+  epicReport: {
+    sources: ['epic', 'card'],
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
+  },
+  cardLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
+  agents: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
+  agent: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
+  cardRuns: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'set' } },
+  cardChain: {
+    sources: ['card', 'agentRun', 'agent'],
+    events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'invalidate', AGENTS_CHANGED: 'invalidate' },
+  },
+  cardHandoffs: { sources: ['card', 'handoff'], events: { CARD_DELETED: 'remove', CARD_HANDOFF: 'invalidate' } },
+  ideas: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  idea: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  notes: { sources: ['note'], events: {}, reason: OWN_MUTATIONS },
+  notesList: { sources: ['note'], events: {}, reason: OWN_MUTATIONS },
+  githubIssues: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  githubLabels: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  usageSummary: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
+  agentCalls: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
+  agentCall: { sources: ['agentCall'], events: {}, reason: 'immutable call record' },
+  agentCallGroups: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
+  usageAgents: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
+  slotQueue: { sources: ['slotQueue'], events: { SLOT_QUEUE: 'set' } },
+  projectClones: { sources: ['runner', 'clone'], events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'set' } },
+  projectClonesGrouped: {
+    sources: ['runner', 'clone', 'projectRepository'],
+    events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'set' },
+  },
+  pendingClone: { sources: ['cloneRequest', 'runner'], events: { RUNNER_STATUS: 'invalidate', CLONE_REQUEST_STATE: 'set' } },
+} satisfies Record<keyof typeof queryKeys, QueryKeyInvalidation>;
 
 /** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching epic, not archived. */
 export function boardShowsCard(key: readonly unknown[], card: TaskCard): boolean {
@@ -123,14 +241,53 @@ function invalidateEpicDerived(client: QueryClient, projectId: string, epicId: s
 }
 
 /** Replaces the machine's row of the project's clones (D11); refetches when the row is not cached. */
-export function applyCloneState(client: QueryClient, projectId: string, machine: MachineClone): void {
+export function applyCloneState(
+  client: QueryClient,
+  projectId: string,
+  machine: MachineClone,
+  repositoryId?: string | null,
+): void {
   const key = queryKeys.projectClones(projectId);
   const rows = client.getQueryData<MachineClone[]>(key);
-  if (!rows?.some((m) => m.runner_id === machine.runner_id)) {
-    void client.invalidateQueries({ queryKey: key });
-    return;
+  if (rows !== undefined) {
+    if (!rows.some((m) => m.runner_id === machine.runner_id)) {
+      void client.invalidateQueries({ queryKey: key });
+    } else {
+      client.setQueryData<MachineClone[]>(key, rows.map((m) => (m.runner_id === machine.runner_id ? machine : m)));
+    }
   }
-  client.setQueryData<MachineClone[]>(key, rows.map((m) => (m.runner_id === machine.runner_id ? machine : m)));
+
+  const groupedKey = queryKeys.projectClonesGrouped(projectId);
+  const grouped = client.getQueryData<ProjectClones>(groupedKey);
+  if (grouped !== undefined) {
+    // Without the repository, a row cannot be told apart among several repositories: refetch instead of
+    // overwriting every repository's row of the machine (R8).
+    if (!repositoryId && (grouped.repositories?.length ?? 0) > 1) {
+      void client.invalidateQueries({ queryKey: groupedKey });
+      return;
+    }
+    const repoMatches = (grouped.repositories ?? []).filter((r) => !repositoryId || r.repository_id === repositoryId);
+    const hasMachine =
+      grouped.machines.some((m) => m.runner_id === machine.runner_id) ||
+      repoMatches.some((r) => r.machines.some((m) => m.runner_id === machine.runner_id));
+    if (!hasMachine) {
+      void client.invalidateQueries({ queryKey: groupedKey });
+      return;
+    }
+    client.setQueryData<ProjectClones>(groupedKey, {
+      machines: grouped.machines.map((m) => (m.runner_id === machine.runner_id ? machine : m)),
+      repositories: grouped.repositories?.map((repo) =>
+        !repositoryId || repo.repository_id === repositoryId
+          ? {
+              ...repo,
+              machines: repo.machines.map((m) => (m.runner_id === machine.runner_id ? machine : m)),
+            }
+          : repo,
+      ),
+    });
+  } else if (rows === undefined) {
+    void client.invalidateQueries({ queryKey: key });
+  }
 }
 
 /**
@@ -155,7 +312,13 @@ export function applyCloneRequestState(client: QueryClient, event: CloneRequestS
     return;
   }
   const cached = client.getQueryData<CloneConfirmation | null>(key);
-  if (cached?.request_id === event.request_id) client.setQueryData<CloneConfirmation | null>(key, null);
+  if (
+    cached &&
+    (cached.request_id === event.request_id ||
+      (event.batch_id && (cached.batch_id === event.batch_id || cached.request_id === event.batch_id)))
+  ) {
+    client.setQueryData<CloneConfirmation | null>(key, null);
+  }
 }
 
 /** Applies one server event to the React Query cache (and the live log store). */
@@ -195,6 +358,10 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       }
       // The chain view's statuses and allowed actions follow the card (feature 016).
       void client.invalidateQueries({ queryKey: queryKeys.cardChain(card.id) });
+      // The drawer opened by key (`?card=<key>`) shows the card as it is now.
+      for (const [key, cached] of client.getQueriesData<TaskCard>({ queryKey: ['cardByKey', projectId] })) {
+        if (cached?.id === card.id) client.setQueryData<TaskCard>(key, card);
+      }
       // A card that just got archived leaves the boards and enters the finalized list (UC041).
       if (card.is_archived) {
         void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
@@ -207,6 +374,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
         client.setQueryData<TaskCard[]>(key, (old) => old?.filter((c) => c.id !== event.card_id));
       }
       dropFromEpics(client, projectId, event.card_id, null);
+      // The epic's counts and progress change even when the epic itself is not cached.
+      if (event.epic_id) invalidateEpicDerived(client, projectId, event.epic_id);
       void client.invalidateQueries({ queryKey: queryKeys.archivedCards(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
@@ -243,6 +412,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       client.removeQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
       client.removeQueries({ queryKey: queryKeys.epicProgress(projectId, event.epic_id) });
       client.removeQueries({ queryKey: queryKeys.epicReport(projectId, event.epic_id) });
+      client.removeQueries({ queryKey: queryKeys.epicUsage(projectId, event.epic_id) });
       void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
@@ -287,12 +457,20 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: ['pendingClone'] });
       break;
     case 'CLONE_STATE':
-      applyCloneState(client, event.project_id, event.machine);
+      // The row belongs to one repository: the event's, else the machine row's own (R8).
+      applyCloneState(client, event.project_id, event.machine, event.repository_id ?? event.machine.repository_id);
       // The machine's total size, activity and project list follow the clone (D5, D6).
       applyRunnerEvent(client, event);
       break;
     case 'CLONE_REQUEST_STATE':
       applyCloneRequestState(client, event);
+      break;
+    case 'PROJECT_UPDATED':
+      // The project or one of its repository links changed (epic 1e9a218d, D2).
+      void client.invalidateQueries({ queryKey: queryKeys.project(event.project_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.projects });
+      void client.invalidateQueries({ queryKey: queryKeys.projectRepositories(event.project_id) });
+      void client.invalidateQueries({ queryKey: ['repositoryAccess', event.project_id] });
       break;
     case 'PONG':
       break;

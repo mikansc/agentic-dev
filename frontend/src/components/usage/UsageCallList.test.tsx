@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
+import { makeProjectRepository } from '../../test/factories';
 import { makeAgentCall, makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
@@ -7,6 +8,7 @@ import { ProjectUsagePanel } from './ProjectUsagePanel';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
 });
 
@@ -19,6 +21,8 @@ const lastQuery = () => vi.mocked(api.getAgentCalls).mock.lastCall?.[1];
 describe('UsageCallList', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
       items: [

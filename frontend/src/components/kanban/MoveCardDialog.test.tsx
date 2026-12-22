@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { boardByPrefix, defaultBoard, useBoards } from '../../hooks/useBoards';
 import { api } from '../../services/api';
 import { apiError } from '../../test/errors';
-import { makeBoard, makeBoardColumns, makeCard, makeProject } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Board, BoardColumn, BoardColumns, TaskCard } from '../../types/api';
 import { ProjectLayout } from '../layout/ProjectLayout';
@@ -286,8 +286,10 @@ describe('MoveCardDialog + ProjectLayout / CardDrawer integration (D11, D13)', (
   const docsB = makeBoard({ id: 'b3', prefix: 'DOC', name: 'Docs', is_default: false });
 
   function spyDrawerApis() {
+    vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
-    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
+    vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
     vi.spyOn(api, 'listBoards').mockResolvedValue([defaultB, docsB]);
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });

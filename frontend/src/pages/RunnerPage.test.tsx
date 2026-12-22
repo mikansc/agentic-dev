@@ -3,7 +3,7 @@ import { DELETE_CLONE_LABEL, DELETE_CLONE_TITLE } from '../components/projects/D
 import { isRunnerOnline, RUNNER_OFFLINE_AFTER_MS } from '../hooks/useMyRunners';
 import { applyServerEvent } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeRunner, makeRunnerProject } from '../test/factories';
+import { makeAppSettings, makeRunner, makeRunnerProject } from '../test/factories';
 import { renderWithProviders, setupUser } from '../test/utils';
 import type { MachineClone } from '../types/api';
 import { RunnerPage } from './RunnerPage';
@@ -12,6 +12,7 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
 });
 
 vi.mock('../hooks/useWebSocket', async (importOriginal) => {
@@ -279,6 +280,55 @@ describe('RunnerPage', () => {
     renderPage();
     expect(await screen.findByText('Atualize o runner desta máquina para excluir clones.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: DELETE_CLONE_LABEL })).not.toBeInTheDocument();
+  });
+
+  it('renders consolidated physical clones with linked projects and removed clones (D15)', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({
+        projects: [],
+        clones: [
+          {
+            repo_name: 'acme/shared',
+            path: '/code/shared',
+            size_bytes: 4096,
+            worktrees_size_bytes: 512,
+            measured_at: '2026-12-01T10:00:00Z',
+            last_activity_at: '2026-12-01T10:00:00Z',
+            dirty: false,
+            branch: 'main',
+            off_default_branch: false,
+            can_delete: true,
+            projects: [
+              { id: 'p1', name: 'Alpha', repository_id: 'repo-1', label: 'backend', unlinked: false, off_default_branch: false },
+              { id: 'p2', name: 'Beta', repository_id: 'repo-2', label: 'api', unlinked: true, off_default_branch: false },
+            ],
+          },
+        ],
+        removed_clones: [
+          {
+            repo_name: 'acme/gone',
+            path: '/code/gone',
+            removed_externally_at: '2026-12-02T12:00:00Z',
+            removal_reason: 'missing',
+            projects: [
+              { id: 'p3', name: 'Gamma', repository_id: 'repo-3', label: 'web', unlinked: false, off_default_branch: false },
+            ],
+          },
+        ],
+      }),
+    ]);
+    const removeRepo = vi.spyOn(api, 'deleteRepositoryClone').mockResolvedValue(machine());
+    renderPage();
+
+    expect(await screen.findByText('acme/shared')).toBeInTheDocument();
+    expect(screen.getByText('Alpha · backend')).toBeInTheDocument();
+    expect(screen.getByText('Beta · api (desvinculado)')).toBeInTheDocument();
+    expect(screen.getByText('acme/gone')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: DELETE_CLONE_LABEL }));
+    const dialog = await screen.findByRole('dialog', { name: DELETE_CLONE_TITLE });
+    await user.click(within(dialog).getByRole('button', { name: DELETE_CLONE_LABEL }));
+    expect(removeRepo).toHaveBeenCalledWith('p1', 'repo-1', 'r1', false, undefined);
   });
 });
 

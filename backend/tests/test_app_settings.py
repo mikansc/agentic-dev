@@ -216,7 +216,7 @@ def test_concurrent_first_reads_create_the_row_once(client: TestClient) -> None:
     """With no settings row yet, parallel project creations must not race on inserting it."""
 
     def create(i: int) -> int:
-        response = client.post("/api/v1/projects", json={"name": f"P{i}", "repo_url": f"https://github.com/acme/p{i}"})
+        response = client.post("/api/v1/projects", json={"name": f"P{i}", "repositories": [{"repo_url": f"https://github.com/acme/p{i}"}]})
         status: int = response.status_code
         return status
 

@@ -3,13 +3,13 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, field_validator, model_validator
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, CardType, LogStream
 
 _GITHUB_ISSUE_PLAIN_RE = re.compile(r"^#?([1-9][0-9]*)$")
 _GITHUB_ISSUE_URL_RE = re.compile(
-    r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/([1-9][0-9]*)(?:/)?(?:[?#].*)?$"
+    r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)(?:/)?(?:[?#].*)?$"
 )
 
 
@@ -35,12 +35,38 @@ def _parse_github_issue_number(value: Any) -> int | None:
             return None
         match = _GITHUB_ISSUE_PLAIN_RE.match(text) or _GITHUB_ISSUE_URL_RE.match(text)
         if match is not None:
-            return int(match.group(1))
+            return int(match.group(match.lastindex or 1))
         raise ValueError("github_issue_number must be a positive integer, '#123', or a GitHub issue URL")
     raise ValueError("github_issue_number must be a positive integer or GitHub issue URL")
 
 
-class TaskCardCreate(BaseModel):
+def _github_issue_repository(value: Any) -> str | None:
+    """Lower-case owner/repo of an issue given by URL; None for a number, `#N`, blank or null."""
+    if not isinstance(value, str):
+        return None
+    match = _GITHUB_ISSUE_URL_RE.match(value.strip())
+    return match.group(1).lower() if match is not None else None
+
+
+class _IssueRepository(BaseModel):
+    """Keeps the repository of an issue given by URL, checked against the card's repository (D7)."""
+
+    _github_issue_repository: str | None = PrivateAttr(default=None)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _issue_repository(cls, data: Any, handler: ModelWrapValidatorHandler[Any]) -> Any:
+        model = handler(data)
+        if isinstance(data, dict):
+            model._github_issue_repository = _github_issue_repository(data.get("github_issue_number"))
+        return model
+
+    @property
+    def github_issue_repository(self) -> str | None:
+        return self._github_issue_repository
+
+
+class TaskCardCreate(_IssueRepository):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=300)
@@ -53,6 +79,9 @@ class TaskCardCreate(BaseModel):
     board_id: uuid.UUID | None = None
     # Automatic dispatches run agents unless the card opts out; retry and restart always run (D10).
     agentic_execution: bool = True
+    # The repository link the card targets (D7); None = the board's default, else the project's only active
+    # link, else 422 `repository_required`. Ignored for the epic's controller (`type = epic`), which has none.
+    repository_id: uuid.UUID | None = None
     # Optional GitHub issue number (accepts positive int, '#N', or issue URL; blank/null -> None).
     github_issue_number: int | str | None = None
 
@@ -67,7 +96,7 @@ class TaskCardCreate(BaseModel):
         return _parse_github_issue_number(value)
 
 
-class TaskCardUpdate(BaseModel):
+class TaskCardUpdate(_IssueRepository):
     """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card unless the
     resulting `type` is `epic` (which requires a linked epic), and `github_issue_number: null`
     clears the linked GitHub issue.
@@ -81,6 +110,9 @@ class TaskCardUpdate(BaseModel):
     description: str | None = None
     type: CardType | None = None
     epic_id: uuid.UUID | None = None
+    # Another repository of the project, only while the card waits idle in the Backlog (D7). Changing it on a
+    # card with an issue requires `github_issue_number` in the same request.
+    repository_id: uuid.UUID | None = None
     github_issue_number: int | str | None = None
 
     @field_validator("title")
@@ -97,7 +129,7 @@ class TaskCardUpdate(BaseModel):
     def _not_empty(self) -> "TaskCardUpdate":
         if not self.model_fields_set:
             raise ValueError("at least one field is required")
-        for field in ("title", "description", "type"):
+        for field in ("title", "description", "type", "repository_id"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -124,6 +156,34 @@ class RequestedByRead(BaseModel):
         if isinstance(value, dict):
             return value
         return {"id": value.id, "name": value.name or value.github_login}
+
+
+class CardRepositoryRead(BaseModel):
+    """The repository a card targets, as the board and the detail show it (D20)."""
+
+    id: uuid.UUID
+    # Alias of the link, else owner/repo.
+    label: str
+    # Lower-case owner/repo.
+    slug: str
+    # The link was unlinked from the project after the card was archived: shown, never dispatched.
+    unlinked: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_link(cls, value: Any) -> Any:
+        if isinstance(value, dict):
+            return value
+        return {"id": value.id, "label": value.label, "slug": value.repo_slug, "unlinked": value.unlinked_at is not None}
+
+
+class CardIssueRef(BaseModel):
+    """GitHub issue linked to a card, resolved in the card's repository (D7)."""
+
+    number: int
+    repository_id: uuid.UUID
+    repository_slug: str
+    url: str
 
 
 class TaskCardRead(BaseModel):
@@ -154,10 +214,14 @@ class TaskCardRead(BaseModel):
     resume_step_index: int | None
     # Who triggered the card's last dispatch (AD-137); null on cards never dispatched (D13).
     requested_by: RequestedByRead | None = None
+    # The repository the card targets (D7); null only on the epic's controller card (D8).
+    repository_id: uuid.UUID | None = None
+    repository: CardRepositoryRead | None = None
     # Feature 029: traceability to the epic and the card's pull request.
     requirement_refs: list[str] = []
     decision_keys: list[str] = []
     github_issue_number: int | None = None
+    issue: CardIssueRef | None = None
     pr_url: str | None = None
     pr_merged_at: datetime | None = None
     merge_conflict_at: datetime | None = None

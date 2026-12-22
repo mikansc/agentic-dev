@@ -102,7 +102,7 @@ def test_documented_bearer_reaches_the_api(anonymous_client: TestClient) -> None
     # What "Authorize" sends: no session, no Origin.
     _, token = issue(scope="write")
     response = anonymous_client.post(
-        "/api/v1/projects", json={"name": "Via docs", "repo_url": "https://github.com/acme/x"}, headers=bearer(token)
+        "/api/v1/projects", json={"name": "Via docs", "repositories": [{"repo_url": "https://github.com/acme/x"}]}, headers=bearer(token)
     )
     assert response.status_code == 201
     assert "www-authenticate" not in response.headers

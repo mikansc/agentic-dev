@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeBoardColumns } from '../test/factories';
+import { makeAppSettings, makeBoard, makeBoardColumns, makeProjectRepository } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import { Route, Routes } from 'react-router';
 import { BoardEditPage } from './BoardEditPage';
@@ -11,7 +11,9 @@ import { BoardsSettingsPage } from './BoardsSettingsPage';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
 });
 
 const main = makeBoard();

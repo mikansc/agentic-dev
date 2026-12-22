@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeEpicSummary } from '../../test/factories';
+import { api } from '../../services/api';
+import { makeEpicSummary, makeMe } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { EpicReport, RunResult } from '../../types/api';
 import { COLLAPSE_LINES, ReportView } from './EpicReport';
@@ -9,7 +10,9 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
 });
+afterEach(() => vi.restoreAllMocks());
 
 function makeResult(overrides: Partial<RunResult> = {}): RunResult {
   return {
@@ -170,6 +173,78 @@ describe('ReportView', () => {
       renderWithProviders(<ReportView report={makeReport({ prd: '' })} />);
       expect(screen.queryByRole('button', { name: 'Copiar markdown do PRD' })).not.toBeInTheDocument();
       expect(screen.getByText('Sem PRD.')).toBeInTheDocument();
+    });
+  });
+
+  describe('repositories section (v3)', () => {
+    it('renders the repositories section, project-level planning row and card badge', () => {
+      const baseCard = makeReport().cards[0]!;
+      const report = makeReport({
+        repositories: [
+          {
+            repository_id: 'repo-1',
+            label: 'api',
+            repo_url: 'https://github.com/acme/api',
+            unlinked: false,
+            feature_pr_url: 'https://github.com/acme/api/pull/7',
+            feature_pr_state: 'open',
+            prepare_status: 'done',
+            cards_total: 2,
+            cards_done: 1,
+            usage: {
+              cost_usd: 2.5,
+              tokens: { input: 100, output: 100, cache_read: 0, cache_write: 0, total: 200 },
+              runs: 2,
+              no_data_runs: 0,
+            },
+          },
+        ],
+        project_level_usage: {
+          cost_usd: 0.5,
+          tokens: { input: 50, output: 50, cache_read: 0, cache_write: 0, total: 100 },
+          runs: 1,
+          no_data_runs: 0,
+        },
+        cards: [
+          {
+            ...baseCard,
+            repository: { id: 'repo-1', label: 'api', repo_url: 'https://github.com/acme/api' },
+          },
+        ],
+      });
+      renderWithProviders(<ReportView report={report} />);
+      const section = screen.getByRole('region', { name: 'Repositórios' });
+      expect(within(section).getByText('api')).toBeInTheDocument();
+      expect(within(section).getByText('Preparado')).toBeInTheDocument();
+      expect(within(section).getByText('Aberto')).toBeInTheDocument();
+      expect(within(section).getByText('1/2')).toBeInTheDocument();
+      expect(within(section).getByText('Nível do projeto (planejamento)')).toBeInTheDocument();
+      const tasks = screen.getByRole('region', { name: 'Tarefas' });
+      expect(within(tasks).getByText('api')).toBeInTheDocument();
+    });
+
+    it('renders the repositories section when only project_level_usage is present', () => {
+      renderWithProviders(
+        <ReportView
+          report={makeReport({
+            repositories: [],
+            project_level_usage: {
+              cost_usd: 0.5,
+              tokens: { input: 50, output: 50, cache_read: 0, cache_write: 0, total: 100 },
+              runs: 1,
+              no_data_runs: 0,
+            },
+          })}
+        />,
+      );
+      const section = screen.getByRole('region', { name: 'Repositórios' });
+      expect(within(section).getByText('Nível do projeto (planejamento)')).toBeInTheDocument();
+      expect(within(section).getByText('100')).toBeInTheDocument();
+    });
+
+    it('omits the repositories section for v1/v2 snapshots', () => {
+      renderWithProviders(<ReportView report={makeReport({ repositories: [], project_level_usage: null })} />);
+      expect(screen.queryByRole('region', { name: 'Repositórios' })).not.toBeInTheDocument();
     });
   });
 });

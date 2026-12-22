@@ -83,7 +83,7 @@ class Env:
     member_api: ApiClient
 
     async def project(self, **overrides: Any) -> dict[str, Any]:
-        payload = {"name": "Demo", "repo_url": "https://github.com/acme/demo", **overrides}
+        payload = {"name": "Demo", "repositories": [{"repo_url": "https://github.com/acme/demo"}], **overrides}
         response = await self.rest.post("/api/v1/projects", json=payload)
         assert response.status_code == 201, response.text
         body: dict[str, Any] = response.json()

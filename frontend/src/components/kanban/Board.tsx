@@ -16,6 +16,7 @@ import { useCardSelection } from '../../hooks/useCardSelection';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
+import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import type { ColumnKey, TaskCard } from '../../types/api';
 import { Button, ConfirmDialog, ErrorText, LoadingState, Notice, Row } from '../ui';
 import { useShell, type CommandAction } from '../layout/ShellContext';
@@ -99,7 +100,7 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
         if (!vars.force) setPendingInterrupt({ card: vars.card, column: vars.column });
         return;
       }
-      setError(errorMessage(err));
+      setError(dispatchErrorMessage(err));
     },
     onSuccess: (card) => {
       queryClient.setQueryData<TaskCard[]>(boardKey, (old) =>
@@ -136,7 +137,7 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
     try {
       await Promise.all(cards.map((card) => action(card.id)));
     } catch (err) {
-      setError(errorMessage(err));
+      setError(dispatchErrorMessage(err));
     } finally {
       setBatchPending(false);
       selection.stop();

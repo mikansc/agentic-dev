@@ -110,6 +110,7 @@ class EnvelopeDecision(BaseModel):
     title: Annotated[Filled, Field(max_length=200)]
     description: Filled
     requirement_refs: list[Annotated[str, AfterValidator(_requirement_ref)]] = Field(default_factory=list)
+    repositories: list[str] | None = None
     cross_cutting: bool = False
     tradeoffs: Filled
     impacts: Filled
@@ -120,6 +121,13 @@ class EnvelopeDecision(BaseModel):
     def _key(cls, value: str | None) -> str | None:
         value = (value or "").strip().upper()
         return value if DECISION_KEY.match(value) else None
+
+    @field_validator("repositories")
+    @classmethod
+    def _repositories(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return [item.strip() for item in value if item.strip()]
 
     @model_validator(mode="after")
     def _refs_or_cross_cutting(self) -> "EnvelopeDecision":
@@ -219,8 +227,17 @@ class EnvelopeCard(BaseModel):
 
     title: Annotated[Filled, Field(max_length=CARD_TITLE_MAX)]
     description: str = ""
+    repository: str | None = None
     requirement_refs: list[Annotated[str, AfterValidator(_requirement_ref)]] = Field(default_factory=list)
     decision_keys: list[str] = Field(default_factory=list)
+
+    @field_validator("repository")
+    @classmethod
+    def _repository(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
 
     @field_validator("decision_keys")
     @classmethod
@@ -269,10 +286,13 @@ _DECISIONS_CONTRACT_INSTRUCTIONS: Final[str] = (
     "- Extract 'summary' ONLY when an architectural summary is explicitly present in raw_output; "
     "keep summary=None when omitted (NEVER invent a summary).\n"
     "- Extract each decision ('key' as D<n> when present, 'title' <= 200 chars, 'description', "
-    "'requirement_refs' as RF-xx/RNF-xx/US-xx or short quote <= 200 chars, 'cross_cutting' true only when "
-    "explicitly transversal without requirement_refs, 'tradeoffs', 'impacts', and optional 'adr') and 'removed' "
-    "ONLY from content explicitly present in raw_output.\n"
-    "- NEVER invent technical decisions, descriptions, rationales/tradeoffs, impacts, or requirement references.\n"
+    "'requirement_refs' as RF-xx/RNF-xx/US-xx or short quote <= 200 chars, 'repositories' as the list of "
+    "repository aliases, owner/repo slugs, or workspace folders explicitly cited as altered by the decision "
+    "(empty list [] only for conceptual project-level decisions; keep None only when not mentioned in raw_output), "
+    "'cross_cutting' true only when explicitly transversal without requirement_refs, 'tradeoffs', 'impacts', "
+    "and optional 'adr') and 'removed' ONLY from content explicitly present in raw_output.\n"
+    "- NEVER invent technical decisions, descriptions, rationales/tradeoffs, impacts, repository references, "
+    "or requirement references.\n"
     "- If raw_output lacks explicit technical decisions (and has no explicit review removals or summary updates), "
     "return outcome='unrecoverable'."
 )
@@ -292,10 +312,12 @@ _CHAT_CONTRACT_INSTRUCTIONS: Final[str] = (
 _CARDS_CONTRACT_INSTRUCTIONS: Final[str] = (
     "Target contract: CardsEnvelope (type='cards', cards with at least 1 item).\n"
     "- Extract 'cards' in their exact order ('title' <= 300 chars, 'description' preserving acceptance criteria "
-    "and details from raw_output, 'requirement_refs', and 'decision_keys' such as D1, D2) ONLY when explicit "
-    "backlog card definitions with traceability (requirement_refs and/or decision_keys) exist in raw_output.\n"
-    "- NEVER fabricate or invent backlog cards, titles, descriptions, acceptance criteria, requirement references, "
-    "or decision keys.\n"
+    "and details from raw_output, optional 'repository' as the repository alias, owner/repo slug, or workspace "
+    "folder explicitly assigned to the card (keep None when omitted in raw_output), 'requirement_refs', and "
+    "'decision_keys' such as D1, D2) ONLY when explicit backlog card definitions with traceability "
+    "(requirement_refs and/or decision_keys) exist in raw_output.\n"
+    "- NEVER fabricate or invent backlog cards, titles, descriptions, acceptance criteria, repository references, "
+    "requirement references, or decision keys.\n"
     "- If raw_output is empty, an error/refusal, or lacks explicit traceable card definitions, "
     "return outcome='unrecoverable'."
 )

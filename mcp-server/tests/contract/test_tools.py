@@ -24,6 +24,7 @@ READ_TOOLS = {
     "get_current_user",
     "list_projects",
     "get_project",
+    "list_project_repositories",
     "list_epics",
     "get_epic",
     "get_epic_report",
@@ -73,12 +74,16 @@ CONFIG_TOOLS = {
     "create_project",
     "create_project_from_template",
     "update_project",
+    "add_project_repository",
+    "update_project_repository",
+    "unlink_project_repository",
     "create_agent",
     "update_agent",
     "delete_agent",
     "set_pipeline",
     "set_column_auto_advance",
     "set_column_handoff",
+    "set_board_default_repository",
 }
 DISCOVER_READ_TOOLS = {"list_ideas", "get_idea"}
 DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
@@ -139,6 +144,7 @@ READ_CALLS = [
     Call("get_current_user", {}, "GET", "/me"),
     Call("list_projects", {}, "GET", "/projects", response=[]),
     Call("get_project", {"project_id": P}, "GET", f"/projects/{P}"),
+    Call("list_project_repositories", {"project_id": P}, "GET", f"/projects/{P}/repositories", response=[]),
     Call("get_global_settings", {}, "GET", "/settings"),
     Call("list_epics", {"project_id": P}, "GET", f"/projects/{P}/epics", response=[]),
     Call("list_epics", {"project_id": P, "archived": True}, "GET", f"/projects/{P}/epics/archived", response=[]),
@@ -506,10 +512,50 @@ KANBAN_CALLS = [
 CONFIG_CALLS = [
     Call(
         "create_project",
-        {"name": "Demo", "repo_url": "https://github.com/acme/demo"},
+        {"name": "Demo", "repositories": [{"repo_url": "https://github.com/acme/demo"}]},
         "POST",
         "/projects",
-        body={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": "main"},
+        body={
+            "name": "Demo",
+            "repositories": [
+                {"repo_url": "https://github.com/acme/demo", "default_branch": "main", "adr_dir": "docs/adr"}
+            ],
+        },
+    ),
+    Call(
+        "create_project",
+        {
+            "name": "Demo",
+            "description": "Multi",
+            "repositories": [
+                {
+                    "repo_url": "https://github.com/acme/api",
+                    "alias": "api",
+                    "worktree_setup_command": "uv sync",
+                },
+                {"repo_url": "https://github.com/acme/web", "default_branch": "develop"},
+            ],
+        },
+        "POST",
+        "/projects",
+        body={
+            "name": "Demo",
+            "description": "Multi",
+            "repositories": [
+                {
+                    "repo_url": "https://github.com/acme/api",
+                    "alias": "api",
+                    "default_branch": "main",
+                    "worktree_setup_command": "uv sync",
+                    "adr_dir": "docs/adr",
+                },
+                {
+                    "repo_url": "https://github.com/acme/web",
+                    "default_branch": "develop",
+                    "adr_dir": "docs/adr",
+                },
+            ],
+        },
     ),
     Call(
         "update_project",
@@ -520,17 +566,43 @@ CONFIG_CALLS = [
     ),
     Call(
         "update_project",
-        {"project_id": P, "worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
+        {"project_id": P, "name": "Renomeado"},
         "PATCH",
         f"/projects/{P}",
-        body={"worktree_setup_command": "uv sync", "adr_dir": "docs/decisions"},
+        body={"name": "Renomeado"},
     ),
     Call(
-        "update_project",
-        {"project_id": P, "worktree_setup_command": ""},
+        "add_project_repository",
+        {"project_id": P, "repo_url": "https://github.com/acme/web", "alias": "web"},
+        "POST",
+        f"/projects/{P}/repositories",
+        body={
+            "repo_url": "https://github.com/acme/web",
+            "alias": "web",
+            "default_branch": "main",
+            "adr_dir": "docs/adr",
+        },
+    ),
+    Call(
+        "update_project_repository",
+        {"project_id": P, "repository_id": "r1", "alias": "backend", "default_branch": "trunk"},
         "PATCH",
-        f"/projects/{P}",
-        body={"worktree_setup_command": ""},
+        f"/projects/{P}/repositories/r1",
+        body={"alias": "backend", "default_branch": "trunk"},
+    ),
+    Call(
+        "update_project_repository",
+        {"project_id": P, "repository_id": "r1", "worktree_setup_command": "", "adr_dir": "docs/decisions"},
+        "PATCH",
+        f"/projects/{P}/repositories/r1",
+        body={"worktree_setup_command": "", "adr_dir": "docs/decisions"},
+    ),
+    Call(
+        "unlink_project_repository",
+        {"project_id": P, "repository_id": "r1"},
+        "DELETE",
+        f"/projects/{P}/repositories/r1",
+        response=None,
     ),
     Call(
         "create_agent",
@@ -679,6 +751,41 @@ TEMPLATE_CALLS = [
             "parameters": {"service": "demo", "with_docker": True},
         },
         response={"project": {}, "repository": {}, "warnings": []},
+    ),
+    Call(
+        "create_project_from_template",
+        {"project_id": P, "repo_name": "billing"},
+        "POST",
+        f"/projects/{P}/repositories/from-template",
+        body={"repo_name": "billing", "parameters": {}},
+        response={"repository": {}, "github": {}, "warnings": []},
+    ),
+    Call(
+        "create_project_from_template",
+        {
+            "project_id": P,
+            "template": TEMPLATE_ID,
+            "repo_name": "billing",
+            "owner": "acme",
+            "alias": "billing",
+            "description": "Serviço de cobrança",
+            "gitignore_template": "Python",
+            "license_template": "mit",
+            "parameters": {"port": "8080"},
+        },
+        "POST",
+        f"/projects/{P}/repositories/from-template",
+        body={
+            "template_id": TEMPLATE_ID,
+            "owner": "acme",
+            "repo_name": "billing",
+            "alias": "billing",
+            "description": "Serviço de cobrança",
+            "gitignore_template": "Python",
+            "license_template": "mit",
+            "parameters": {"port": "8080"},
+        },
+        response={"repository": {}, "github": {}, "warnings": []},
     ),
 ]
 DISCOVER_CALLS = [
@@ -838,9 +945,19 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
         "id": P,
         "name": "Demo",
         "description": None,
-        "repo_url": "https://github.com/acme/demo",
-        "default_branch": "main",
-        "worktree_setup_command": "uv sync && npm ci",
+        "repositories": [
+            {
+                "id": "r1",
+                "repo_url": "https://github.com/acme/demo",
+                "repo_slug": "acme/demo",
+                "alias": None,
+                "label": "acme/demo",
+                "default_branch": "main",
+                "worktree_setup_command": "uv sync && npm ci",
+                "adr_dir": "docs/adr",
+                "position": 0,
+            }
+        ],
         "created_at": "2026-10-25T00:00:00Z",
         "updated_at": "2026-10-25T00:00:00Z",
     }
@@ -848,14 +965,7 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
     _, text = await call(mcp, "list_projects", {"limit": 2})
     page = json.loads(text)
     assert (page["total"], page["limit"], page["next_offset"]) == (3, 2, 2)
-    fields = (
-        "id",
-        "name",
-        "description",
-        "repo_url",
-        "default_branch",
-        "worktree_setup_command",
-    )
+    fields = ("id", "name", "description", "repositories")
     assert page["items"][0] == {k: project[k] for k in fields}
 
 
@@ -1064,8 +1174,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_67_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 67
+async def test_catalog_has_72_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 72
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1286,7 +1396,7 @@ async def test_create_project_hides_the_runner_token(mcp: Client, mock_api: Mock
         "POST /projects",
         {"id": P, "name": "Demo", "runner_token": "proj_tok_SECRET", "runner_token_prefix": "proj_tok_SEC"},
     )
-    is_error, text = await call(mcp, "create_project", {"name": "Demo", "repo_url": "https://github.com/acme/demo"})
+    is_error, text = await call(mcp, "create_project", {"name": "Demo", "repositories": [{"repo_url": "https://github.com/acme/demo"}]})
     assert not is_error
     assert "proj_tok_SECRET" not in text and "runner_token" not in text
     assert "Tokens de acesso" in json.loads(text)["runner_setup"]
@@ -1363,14 +1473,60 @@ async def test_create_project_from_template_schema_defaults_and_descriptions(mcp
     assert set(schema["required"]) == {"repo_name"}
     assert schema["properties"]["template"]["default"] is None
     assert schema["properties"]["owner"]["default"] is None
+    assert schema["properties"]["project_id"]["default"] is None
+    assert schema["properties"]["alias"]["default"] is None
     description = catalog["create_project_from_template"].description or ""
-    for term in ("list_repo_templates", "em branco", "conta pessoal", "runner_setup"):
+    for term in ("list_repo_templates", "em branco", "conta pessoal", "runner_setup", "project_id"):
         assert term in description, term
 
 
-async def test_create_project_still_requires_repo_url(mcp: Client, mock_api: MockApi) -> None:
+async def test_create_project_from_template_existing_project_returns_allowlist(
+    mcp: Client, mock_api: MockApi
+) -> None:
+    mock_api.respond(
+        f"POST /projects/{P}/repositories/from-template",
+        {
+            "repository": {"id": "r1", "repo_slug": "acme/billing", "alias": "billing"},
+            "github": {"full_name": "acme/billing", "private": True},
+            "warnings": [{"code": "github_app_access_missing", "detail": "Sem acesso"}],
+            "runner_token": "proj_tok_SECRET",
+            "backend_only_field": "internal",
+        },
+    )
+    is_error, text = await call(
+        mcp,
+        "create_project_from_template",
+        {"project_id": P, "repo_name": "billing", "alias": "billing"},
+    )
+    assert not is_error, text
+    result = json.loads(text)
+    assert set(result) == {"repository", "github", "warnings"}
+    assert result["repository"]["alias"] == "billing"
+    assert result["github"]["full_name"] == "acme/billing"
+    assert result["warnings"] == [{"code": "github_app_access_missing", "detail": "Sem acesso"}]
+    assert "proj_tok_SECRET" not in text and "backend_only_field" not in text
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"project_id": "   ", "repo_name": "billing"},
+        {"project_id": P, "project_name": "Outro", "repo_name": "billing"},
+        {"alias": "billing", "repo_name": "billing"},
+    ],
+)
+async def test_create_project_from_template_rejects_invalid_destination_combinations(
+    mcp: Client, mock_api: MockApi, arguments: dict[str, Any]
+) -> None:
+    is_error, text = await call(mcp, "create_project_from_template", arguments)
+    assert is_error
+    assert text.startswith("validacao:")
+    assert mock_api.requests == []
+
+
+async def test_create_project_still_requires_repositories(mcp: Client, mock_api: MockApi) -> None:
     schema = (await tools(mcp))["create_project"].input_schema
-    assert set(schema["required"]) == {"name", "repo_url"}
+    assert set(schema["required"]) == {"name", "repositories"}
     is_error, _ = await call(mcp, "create_project", {"name": "Demo"})
     assert is_error
     assert mock_api.requests == []
@@ -1494,7 +1650,16 @@ async def test_update_card_type_null_alone_is_refused_as_omitted(mcp: Client, mo
     is_error, text = await call(mcp, "update_card", {"card_id": C, "type": None})
     assert is_error
     assert text.startswith(
-        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number ou clear_github_issue=true"
+        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id"
+    )
+    assert mock_api.requests == []
+
+
+async def test_update_card_empty_with_key_fails_before_lookup(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "update_card", {"card_id": "SPEC-7"})
+    assert is_error
+    assert text.startswith(
+        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id"
     )
     assert mock_api.requests == []
 
@@ -1540,6 +1705,37 @@ async def test_github_issue_number_is_documented_and_422_becomes_validacao(mcp: 
     is_error, text = await call(mcp, "update_card", {"card_id": C, "github_issue_number": "bad"})
     assert is_error and text.startswith("validacao: ")
     assert mock_api.last.body == {"github_issue_number": "bad"}
+
+
+async def test_card_repository_and_board_default_accept_id_or_label(mcp: Client, mock_api: MockApi) -> None:
+    repo_id = "00000000-0000-0000-0000-0000000000aa"
+    board_id = "00000000-0000-0000-0000-0000000000bb"
+    repos = [{"id": repo_id, "label": "API", "repo_slug": "acme/api", "alias": "API", "unlinked_at": None}]
+    mock_api.respond(f"GET /projects/{P}/repositories", repos)
+    mock_api.respond(f"POST /projects/{P}/cards", {"id": C, "project_id": P, "repository_id": repo_id}, status=201)
+    is_error, _ = await call(mcp, "create_card", {"project_id": P, "title": "Card", "repository_id": "API"})
+    assert not is_error
+    assert mock_api.last.path == f"/projects/{P}/cards"
+    assert mock_api.last.body["repository_id"] == repo_id
+
+    mock_api.respond(f"GET /cards/{C}", {"id": C, "project_id": P})
+    mock_api.respond(f"PATCH /cards/{C}", {"id": C, "project_id": P, "repository_id": repo_id})
+    is_error, _ = await call(mcp, "update_card", {"card_id": C, "repository_id": "acme/api"})
+    assert not is_error
+    assert mock_api.last.path == f"/cards/{C}"
+    assert mock_api.last.body == {"repository_id": repo_id}
+
+    mock_api.respond(f"GET /projects/{P}/boards", [{"id": board_id, "is_default": True}])
+    mock_api.respond(f"PATCH /boards/{board_id}", {"id": board_id, "default_repository_id": repo_id})
+    is_error, _ = await call(mcp, "set_board_default_repository", {"project_id": P, "repository_id": "API"})
+    assert not is_error
+    assert mock_api.last.path == f"/boards/{board_id}"
+    assert mock_api.last.body == {"default_repository_id": repo_id}
+
+    mock_api.respond(f"PATCH /boards/{board_id}", {"id": board_id, "default_repository_id": None})
+    is_error, _ = await call(mcp, "set_board_default_repository", {"project_id": P, "clear": True})
+    assert not is_error
+    assert mock_api.last.body == {"default_repository_id": None}
 
 
 @pytest.mark.parametrize("value", ["spike", ""])

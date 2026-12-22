@@ -22,18 +22,18 @@
 - **Então** o campo de texto livre (`ChatInput`) fica bloqueado (`409 questions_pending` na API) até o usuário responder a todas as perguntas e submeter via `POST /api/v1/ideas/{idea_id}/answers`.
 
 ### CA02 - Execução em tempo real com streaming de logs e cancelamento
-- **Dado** um turno ativo em andamento no Runner do usuário na worktree dedicada `<data-dir>/worktrees/<project_id>/discover`,
+- **Dado** um turno ativo em andamento no Runner do usuário no workspace `<data-dir>/workspaces/<project_id>/discover/` (pasta comum sem git com uma worktree destacada em `<folder>/` por repositório ativo, e seção `Repositórios do projeto` no prompt),
 - **Quando** o usuário acompanha o indicador `ThinkingIndicator` via `DISCOVER_LOG` (exibindo eventual badge de `effort` do snapshot do turno) e opcionalmente clica em **Interromper**,
 - **Então** o sistema envia `JOB_CANCEL` (ou encerra `waiting_clone` diretamente), marca o turno como `cancelled` e marca a mensagem disparadora como `interrupted` liberando nova tentativa.
 
 ### CA03 - Portabilidade de sessão entre máquinas e harnesses e normalização estruturada
-- **Dado** troca de máquina de Runner ou alteração do harness do agente entre turnos, ou saída JSON malformada com tentativa identificável de estrutura (`looks_like_json_attempt`),
+- **Dado** troca de máquina de Runner, alteração do harness do agente entre turnos, migração da worktree legada `<data-dir>/worktrees/<id>/discover` (removida na primeira montagem), ou saída JSON malformada com tentativa identificável de estrutura (`looks_like_json_attempt`),
 - **Quando** o próximo turno executa ou conclui,
-- **Então** o Runner utiliza `transcript` completo quando `--resume` local não existe (`session_reset = true`), mantém `--resume` intacto se apenas `agent.effort` mudou entre turnos, e o backend aciona `normalize_discover_envelope` via `Instructor` + `LiteLLM` sem perder respostas válidas.
+- **Então** o Runner utiliza `transcript` completo quando `--resume` local não existe (`session_reset = true`, uma vez por conversa), mantém `--resume` intacto se apenas `agent.effort` mudou entre turnos, e o backend aciona `normalize_discover_envelope` via `Instructor` + `LiteLLM` sem perder respostas válidas.
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Cada ideia executa no máximo um turno ativo por vez (`409 turn_in_progress`), sempre nas máquinas de Runner do usuário que disparou o turno.
-- **RN02:** A worktree `/discover` é estritamente somente leitura (`WorkspaceGuard`) e não disputa vagas de `max_parallel` com cards Kanban.
+- **RN02:** O workspace `/discover/` é estritamente somente leitura (`WorkspaceGuard` em modo workspace restaura cada worktree filha e remove arquivos criados na pasta comum) e não disputa vagas de `max_parallel` com cards Kanban. Projetos com um único repositório usam o mesmo layout com uma pasta filha.
 - **RN03:** Respostas naturais em texto livre nunca disparam o custo de `Instructor`/`LiteLLM`; a normalização só ocorre em falhas de parse com indício de tentativa JSON.
 
 ## 6. Cenários de Borda e Segurança

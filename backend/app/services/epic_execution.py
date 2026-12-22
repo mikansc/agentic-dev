@@ -1,13 +1,17 @@
 """An approved epic's way to main: feature branch, ADRs, draft PR and cards (feature 029, US4), then the cards
 merged into the feature branch (US5, R7–R11).
 
-An approval queues an epic job; the orchestrator dispatches it like a card job (it takes a slot and
-waits in the project's queue) and calls `on_epic_finished` with the outcome:
+An approval marks the affected repositories pending (`epic_repositories`, epic 1e9a218d, D11) and queues the
+first one's job; the orchestrator dispatches it like a card job (it takes a slot and waits in the project's
+queue) and calls `on_epic_finished` with the outcome. The repositories are prepared one at a time, in their
+order (D12): each success dispatches the next, inheriting the slot.
 
-    prepare (first approval) ─ok─▶ generate_cards (scope all) ─ok─▶ executing
-    update_adrs (re-approval, branch exists) ─ok─▶ executing
+    prepare (repository without the branch) | update_adrs (repository with it) ─ok─▶ next repository
+    last repository ─ok─▶ generate_cards (first approval: scope all; a new repository: scope changed) ─ok─▶ executing
+                     ─ok─▶ executing (re-approval without a new repository)
     generate_cards (scope changed, "Gerar cards para as mudanças") ─ok─▶ executing
-    any failure ─▶ prepare_failed (the failed action is kept for "Tentar de novo")
+    any failure ─▶ prepare_failed, the repository named; the following ones are not tried
+    "Tentar de novo" ─▶ the first repository not done (failed, then pending); all done ─▶ generate_cards
 
 The ADRs are written by the runner, not by an agent: their content comes from the approved versions.
 """
@@ -29,22 +33,27 @@ from app.models import (
     AgentRun,
     CardType,
     Epic,
+    EpicRepository,
     EpicStatus,
     FeaturePrState,
     KanbanBoard,
     PipelineScope,
     PipelineStep,
+    PrepareAction,
+    PrepareStatus,
     Project,
+    ProjectRepository,
     TaskCard,
     TechDecision,
     TechDecisionVersion,
     TechRound,
 )
 from app.models.mixins import utcnow
-from app.schemas.ws_messages import EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
+from app.schemas.ws_messages import DispatchRepository, EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
 from app.services import default_agents
 from app.services import boards as board_service
-from app.services import discover_envelope
+from app.services import discover_envelope, epic_repositories
+from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.discover_envelope import parse_cards_envelope
 from app.services.errors import (
@@ -61,6 +70,8 @@ UPDATE_ADRS = "update_adrs"
 GENERATE_CARDS = "generate_cards"
 # Actions that take a slot and wait in the project's queue.
 SLOT_ACTIONS = (PREPARE, UPDATE_ADRS, GENERATE_CARDS)
+# Actions that prepare one affected repository (D12).
+PREPARE_ACTIONS = (PREPARE, UPDATE_ADRS)
 INVALID_CARDS = "Resposta do gerador de cards inválida"
 CANCELLED = "Job cancelado"
 ENVELOPE_NORMALIZED_WARNING: dict[str, str] = {
@@ -86,44 +97,36 @@ def feature_branch_name(epic: Epic) -> str:
     return f"epic/{str(epic.id)[:8]}-{_slug(epic.title)}"
 
 
-async def _decisions(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecision]:
-    """The epic's active decisions that were not removed, in order, with their versions."""
-    return list(
-        (
-            await session.scalars(
-                select(TechDecision)
-                .options(selectinload(TechDecision.versions))
-                .where(
-                    TechDecision.epic_id == epic_id,
-                    TechDecision.removed_at.is_(None),
-                    TechDecision.archived_at.is_(None),
-                )
-                .order_by(TechDecision.position)
-            )
-        ).all()
-    )
+_decisions = epic_repositories.active_decisions
+_current = epic_repositories.current_version
 
 
-def _current(decision: TechDecision) -> Any:
-    return next(v for v in decision.versions if v.version == decision.current_version)
+def _split(decisions: list[TechDecision], repository_id: uuid.UUID) -> tuple[list[TechDecision], list[TechDecision]]:
+    """The decisions that cite the repository, and the project-level ones (no repository, D10)."""
+    own = [d for d in decisions if repository_id in epic_repositories.repository_ids_of(_current(d))]
+    project_level = [d for d in decisions if epic_repositories.is_project_level(d)]
+    return own, project_level
 
 
-async def adr_files(session: AsyncSession, epic: Epic, project: Project) -> list[EpicAdrFile]:
-    """One file per approved decision that has an ADR: `<adr_dir>/<id8>-<key>-<slug>.md` (FR-021, FR-022)."""
+async def adr_files(session: AsyncSession, epic: Epic, repository: ProjectRepository) -> list[EpicAdrFile]:
+    """One file per approved decision of the repository, or of the project (D10), that has an ADR, in the
+    repository's `adr_dir`: `<adr_dir>/<id8>-<key>-<slug>.md`, the same name in every repository (FR-021, D13)."""
+    own, project_level = _split(await _decisions(session, epic.id), repository.id)
     files = []
-    for decision in await _decisions(session, epic.id):
+    for decision in sorted([*own, *project_level], key=lambda d: d.position):
         version = _current(decision)
         if version.adr:
             name = f"{str(epic.id)[:8]}-{decision.key}-{_slug(version.title)}.md"
-            files.append(EpicAdrFile(path=f"{project.adr_dir.rstrip('/')}/{name}", content=version.adr))
+            files.append(EpicAdrFile(path=f"{repository.adr_dir.rstrip('/')}/{name}", content=version.adr))
     return files
 
 
-async def _epic_issue_numbers(session: AsyncSession, epic_id: uuid.UUID) -> list[int]:
-    """Distinct GitHub issue numbers linked to any card of this epic, sorted ascending."""
+async def _epic_issue_numbers(session: AsyncSession, epic_id: uuid.UUID, repository_id: uuid.UUID) -> list[int]:
+    """Distinct GitHub issue numbers linked to the epic's cards of the repository, sorted ascending (D13)."""
     rows = await session.scalars(
         select(TaskCard.github_issue_number).where(
             TaskCard.epic_id == epic_id,
+            TaskCard.repository_id == repository_id,
             TaskCard.github_issue_number.is_not(None),
         )
     )
@@ -131,21 +134,31 @@ async def _epic_issue_numbers(session: AsyncSession, epic_id: uuid.UUID) -> list
 
 
 def pull_request(
-    epic: Epic, decisions: list[TechDecision], issue_numbers: list[int] | None = None
+    epic: Epic,
+    decisions: list[TechDecision],
+    issue_numbers: list[int] | None = None,
+    project_decisions: list[TechDecision] | None = None,
 ) -> EpicPullRequest:
-    lines = [epic.objective.strip() or epic.title, "", "## Decisões técnicas", ""]
-    lines += [f"- **{d.key}** {_current(d).title}" for d in decisions]
+    """The feature PR of one repository: the objective, its decisions, the project-level ones and `Closes #N` of
+    its cards' issues (D13)."""
+    lines = [epic.objective.strip() or epic.title]
+    if decisions:
+        lines += ["", "## Decisões técnicas", ""]
+        lines += [f"- **{d.key}** {_current(d).title}" for d in decisions]
+    if project_decisions:
+        lines += ["", "## Decisões do projeto", ""]
+        lines += [f"- **{d.key}** {_current(d).title}" for d in project_decisions]
     lines += ["", "PR de feature do épico, gerado pelo Agentic Dev. Os cards do épico são mergeados nesta branch."]
     if issue_numbers:
         lines += ["", *(f"Closes #{number}" for number in issue_numbers)]
     return EpicPullRequest(title=epic.title, body="\n".join(lines))
 
 
-async def feature_pr_body(session: AsyncSession, epic: Epic) -> str:
-    """Builds the epic's feature PR body, including `Closes #<N>` for all linked card issues."""
-    decisions = await _decisions(session, epic.id)
-    issue_numbers = await _epic_issue_numbers(session, epic.id)
-    return pull_request(epic, decisions, issue_numbers).body
+async def feature_pr_body(session: AsyncSession, epic: Epic, repository: ProjectRepository) -> str:
+    """The repository's feature PR body, with `Closes #<N>` for the issues of its cards (D13)."""
+    own, project_level = _split(await _decisions(session, epic.id), repository.id)
+    issue_numbers = await _epic_issue_numbers(session, epic.id, repository.id)
+    return pull_request(epic, own, issue_numbers, project_level).body
 
 
 async def card_generation_step(session: AsyncSession, project_id: uuid.UUID) -> PipelineStep:
@@ -177,15 +190,32 @@ async def _changed_since(session: AsyncSession, epic: Epic, revision: int) -> se
 
 
 async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> dict[str, Any]:
-    """What the card generator reads: the PRD, the approved decisions (only the changed ones for
-    `scope=changed`) and, then, the existing cards so it does not repeat them (R11)."""
+    """What the card generator reads: the PRD, the affected repositories (label, slug, folder and feature
+    branch), the approved decisions with their repositories (only the changed ones for `scope=changed`) and,
+    then, the existing cards with their repository so it does not repeat them (R11, D14)."""
     decisions = await _decisions(session, epic.id)
     if scope == "changed":
         changed = await _changed_since(session, epic, epic.cards_generated_revision or 0)
         decisions = [d for d in decisions if d.id in changed]
+    links = await generation_repositories(session, epic)
+    folders = repository_service.workspace_folders(
+        await repository_service.active_repositories(session, epic.project_id)
+    )
+    feature_branch = epic.feature_branch or feature_branch_name(epic)
+    # Every link, unlinked ones too, in the project's order: a decision or a card may cite one that left.
+    labels = {link.id: link.label for link in await repository_service.all_repositories(session, epic.project_id)}
     context: dict[str, Any] = {
         "prd": epic.prd,
         "scope": scope,
+        "repositories": [
+            {
+                "label": link.label,
+                "slug": link.repo_slug,
+                "folder": folders[link.id],
+                "feature_branch": feature_branch,
+            }
+            for link in links
+        ],
         "decisions": [
             {
                 "key": d.key,
@@ -195,6 +225,10 @@ async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> d
                 "cross_cutting": v.cross_cutting,
                 "tradeoffs": v.tradeoffs,
                 "impacts": v.impacts,
+                # Empty for a project-level decision (D10).
+                "repositories": [
+                    label for repository_id, label in labels.items() if repository_id in epic_repositories.repository_ids_of(v)
+                ],
             }
             for d in decisions
         ],
@@ -207,38 +241,109 @@ async def generation_context(session: AsyncSession, epic: Epic, scope: str) -> d
             .order_by(TaskCard.created_at)
         )
         context["existing_cards"] = [
-            {"title": c.title, "requirement_refs": list(c.requirement_refs), "decision_keys": list(c.decision_keys)}
+            {
+                "title": c.title,
+                "requirement_refs": list(c.requirement_refs),
+                "decision_keys": list(c.decision_keys),
+                "repository": labels.get(c.repository_id) if c.repository_id is not None else None,
+            }
             for c in cards.all()
         ]
     return context
 
 
+async def generation_repositories(session: AsyncSession, epic: Epic) -> list[ProjectRepository]:
+    """The repositories the card generation sees and assigns cards to (D8, D14): the affected ones, in the
+    project's order; an epic without any (approved before the affected repositories existed) uses the
+    repository its job runs in."""
+    links = await epic_repositories.affected_links(session, epic)
+    return links or [await _fallback_job_repository(session, epic)]
+
+
+async def job_repository(session: AsyncSession, epic: Epic) -> ProjectRepository:
+    """The repository the epic's job runs in: the one being prepared (D12); for the card generation, the first
+    affected repository (D8), else the first repository with the feature branch, else the project's first
+    active link."""
+    if epic.job_action in PREPARE_ACTIONS and epic.job_repository_id is not None:
+        link = await session.get(ProjectRepository, epic.job_repository_id)
+        if link is not None:
+            return link
+    affected = await epic_repositories.affected_links(session, epic)
+    if affected:
+        return affected[0]
+    return await _fallback_job_repository(session, epic)
+
+
+async def _fallback_job_repository(session: AsyncSession, epic: Epic) -> ProjectRepository:
+    for row in await epic_repositories.rows_of(session, epic.id):
+        if row.has_branch and row.repository.unlinked_at is None:
+            return row.repository
+    return await repository_service.first_active(session, epic.project_id)
+
+
 async def build_dispatch(
     session: AsyncSession, epic: Epic, project: Project, job_id: uuid.UUID, steps: list[Any]
 ) -> EpicDispatch:
-    """The EPIC_DISPATCH of the epic's pending job (contracts/runner-protocol.md)."""
+    """The EPIC_DISPATCH of the epic's pending job (contracts/runner-protocol.md): a prepare/update_adrs job
+    carries its repository, base branch, `adr_dir`, setup command, ADRs and PR (D12, D13)."""
     action = epic.job_action or PREPARE
+    repository = await job_repository(session, epic)
     message = EpicDispatch(
         project_id=project.id,
-        repo_url=project.repo_url,
+        repository_id=repository.id,
+        repo_url=repository.repo_url,
         epic_id=epic.id,
         job_id=job_id,
         action=action,
-        base_branch=project.default_branch,
+        repository_label=repository.label,
+        base_branch=repository.default_branch,
         feature_branch=epic.feature_branch or feature_branch_name(epic),
-        setup_command=project.worktree_setup_command,
+        setup_command=repository.worktree_setup_command,
     )
-    if action in (PREPARE, UPDATE_ADRS):
-        message.adrs = await adr_files(session, epic, project)
+    if action in PREPARE_ACTIONS:
+        message.adr_dir = repository.adr_dir
+        message.adrs = await adr_files(session, epic, repository)
         message.commit_message = f"docs(adr): decisões técnicas de {epic.title}"
-        message.pr = EpicPullRequest(title=epic.title, body=await feature_pr_body(session, epic))
+        message.pr = EpicPullRequest(title=epic.title, body=await feature_pr_body(session, epic, repository))
+        message.repositories = await repository_service.dispatch_repositories(session, project.id)
     else:
         message.steps = steps
         message.context = await generation_context(session, epic, epic.job_scope or "all")
+        message.repositories = await generation_dispatch_repositories(session, epic, message.feature_branch)
     return message
 
 
+async def generation_dispatch_repositories(
+    session: AsyncSession, epic: Epic, feature_branch: str
+) -> list[DispatchRepository]:
+    """EPIC_DISPATCH `repositories` of a card generation (D14): only the affected repositories, each checked out
+    at `origin/<feature_branch>` (carried as `base_branch`) in its folder of the planning workspace."""
+    folders = repository_service.workspace_folders(
+        await repository_service.active_repositories(session, epic.project_id)
+    )
+    return [
+        DispatchRepository(
+            repository_id=link.id,
+            repo_url=link.repo_url,
+            base_branch=feature_branch,
+            label=link.label,
+            folder=folders[link.id],
+        )
+        for link in await generation_repositories(session, epic)
+    ]
+
+
 # ---------- transitions ----------
+
+
+def _set_job(epic: Epic, action: str, scope: str | None, repository_id: uuid.UUID | None) -> None:
+    epic.job_action = action
+    epic.job_scope = scope
+    epic.job_repository_id = repository_id if action in PREPARE_ACTIONS else None
+    epic.job_id = None
+    epic.job_queued_at = utcnow()
+    # A new dispatch decides again whether the job waits for the clone.
+    epic.waiting_clone_at = None
 
 
 async def queue(
@@ -248,46 +353,76 @@ async def queue(
     scope: str | None = None,
     *,
     requested_by: uuid.UUID | None = None,
+    repository_id: uuid.UUID | None = None,
 ) -> None:
-    """Queues `action` for the epic (status preparing) and lets the orchestrator dispatch it to the runners
-    of `requested_by` (D1); without one, the epic keeps the requester of its previous step."""
+    """Queues `action` for the epic (status preparing), on `repository_id` for a prepare/update_adrs job (D12),
+    and lets the orchestrator dispatch it to the runners of `requested_by` (D1); without one, the epic keeps
+    the requester of its previous step."""
     from app.services.orchestrator import orchestrator  # deferred: the orchestrator imports this module
 
     if requested_by is not None:
         epic.requested_by_id = requested_by
     epic.status = EpicStatus.PREPARING
     epic.prepare_error = None
-    epic.job_action = action
-    epic.job_scope = scope
-    epic.job_id = None
-    epic.job_queued_at = utcnow()
-    # A new dispatch decides again whether the job waits for the clone.
-    epic.waiting_clone_at = None
+    _set_job(epic, action, scope, repository_id)
     await session.commit()
     await orchestrator.dispatch_epic_job(session, epic)
 
 
+async def _next_repository(session: AsyncSession, epic: Epic) -> EpicRepository | None:
+    """The first repository of the current approval not done: the failed ones first, then the pending ones, in
+    their order (D12). Rows of repositories that left the affected set are never prepared (D11)."""
+    rows = [
+        row for row in await epic_repositories.affected_rows(session, epic) if row.prepare_status != PrepareStatus.DONE
+    ]
+    failed = [row for row in rows if row.prepare_status == PrepareStatus.FAILED]
+    return next(iter(failed or rows), None)
+
+
+async def _after_repositories(session: AsyncSession, epic: Epic) -> str | None:
+    """With every repository prepared: the card generation's scope, or None when the cards are up to date. The
+    first approval generates them all; a re-approval that prepared a new repository generates the changes."""
+    if epic.cards_generated_revision is None:
+        return "all"
+    prepared_now = any(
+        row.prepare_action == PrepareAction.PREPARE and row.prepared_revision == epic.approved_revision
+        for row in await epic_repositories.rows_of(session, epic.id)
+    )
+    if prepared_now and (epic.approved_revision or 0) > epic.cards_generated_revision:
+        return "changed"
+    return None
+
+
 async def start_preparation(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
-    """After an approval: the first one creates the feature branch (then the cards); a re-approval
-    only updates the ADRs on the existing branch, leaving the cards as they are (FR-022)."""
-    await queue(session, epic, UPDATE_ADRS if epic.feature_branch else PREPARE, requested_by=requested_by)
+    """After an approval: the first affected repository's job (a new branch, or the ADRs of an existing one);
+    the others follow one at a time (FR-022, D12)."""
+    row = await _next_repository(session, epic)
+    if row is not None:
+        await queue(session, epic, row.prepare_action, requested_by=requested_by, repository_id=row.repository_id)
+        return
+    scope = await _after_repositories(session, epic)
+    if scope is None:
+        _done(epic)
+        await session.commit()
+        return
+    await queue(session, epic, GENERATE_CARDS, scope, requested_by=requested_by)
 
 
 async def retry_preparation(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
-    """"Tentar de novo": the action that failed, or the next one the epic needs."""
+    """"Tentar de novo": the first repository not done (failed, then pending), without repeating the done ones;
+    with every repository done, the card generation again (D12)."""
     ensure_active(epic)
     if epic.status != EpicStatus.PREPARE_FAILED:
         raise EpicStateError("Só uma preparação que falhou pode ser repetida")
-    action = epic.job_action
-    if action is None:
-        action = PREPARE if not epic.feature_branch else GENERATE_CARDS if epic.cards_generated_revision is None else UPDATE_ADRS
-    await queue(
-        session,
-        epic,
-        action,
-        epic.job_scope or ("all" if action == GENERATE_CARDS else None),
-        requested_by=requested_by,
-    )
+    row = await _next_repository(session, epic)
+    if row is not None:
+        await queue(session, epic, row.prepare_action, requested_by=requested_by, repository_id=row.repository_id)
+        return
+    if epic.job_action == GENERATE_CARDS and epic.job_scope:
+        scope = epic.job_scope
+    else:
+        scope = await _after_repositories(session, epic) or "changed"
+    await queue(session, epic, GENERATE_CARDS, scope, requested_by=requested_by)
 
 
 async def generate_for_changes(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
@@ -328,20 +463,46 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
     The caller checked the message is the epic's running job, and commits.
     """
     action = epic.job_action
+    row = await _job_row(session, epic)
     epic.job_id = None
     epic.job_queued_at = None
     if msg.status != "success":
-        _fail(epic, msg.error or (CANCELLED if msg.status == "cancelled" else "O job do épico falhou"))
+        await _fail_job(session, epic, msg.error or (CANCELLED if msg.status == "cancelled" else "O job do épico falhou"))
         return []
-    if action == PREPARE:
-        epic.feature_branch = feature_branch_name(epic)
-        epic.feature_pr_url = msg.pr_url
-        epic.feature_pr_state = FeaturePrState.OPEN
-        # The cards come next, in a job of their own.
-        epic.job_action, epic.job_scope, epic.job_queued_at = GENERATE_CARDS, "all", utcnow()
-        return []
-    if action == UPDATE_ADRS:
-        _done(epic)
+    if action in PREPARE_ACTIONS:
+        if row is None:
+            # A job queued before the repositories had rows: it ran in the project's first active link.
+            link = await repository_service.first_active(session, epic.project_id)
+            row = await epic_repositories.row_of(session, epic.id, link.id)
+            if row is None:
+                row = epic_repositories.new_row(epic.id, link)
+                session.add(row)
+        row.prepare_status = PrepareStatus.DONE
+        row.prepare_error = None
+        row.prepared_revision = epic.approved_revision
+        row.finished_at = utcnow()
+        if row.failures > 0:
+            logger.info(
+                "epic_prepare_recovered epic_id=%s project_id=%s repository_id=%s label=%r failures=%d",
+                epic.id,
+                epic.project_id,
+                row.repository_id,
+                row.repository.label,
+                row.failures,
+                extra={
+                    "event": "epic_prepare_recovered",
+                    "epic_id": str(epic.id),
+                    "project_id": str(epic.project_id),
+                    "repository_id": str(row.repository_id),
+                    "failures": row.failures,
+                },
+            )
+        if action == PREPARE:
+            epic.feature_branch = feature_branch_name(epic)
+            row.feature_pr_url = msg.pr_url or row.feature_pr_url
+            row.feature_pr_state = FeaturePrState.OPEN
+        await session.flush()
+        await _advance(session, epic)
         return []
     envelope = parse_cards_envelope(msg.output or "")
     if envelope is None:
@@ -370,24 +531,103 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
             from app.services.orchestrator import orchestrator
 
             await orchestrator._broadcast_runs(epic.project_id, [last_run])
-    cards = await _create_cards(session, epic, envelope.cards)
+    links = await generation_repositories(session, epic)
+    folders = repository_service.workspace_folders(
+        await repository_service.active_repositories(session, epic.project_id)
+    )
+    repositories, error = resolve_card_repositories(envelope.cards, links, folders)
+    if error is not None:
+        _fail(epic, error)
+        return []
+    cards = await _create_cards(session, epic, envelope.cards, repositories)
     epic.cards_generated_revision = epic.approved_revision
     _done(epic)
     return cards
 
 
+async def _advance(session: AsyncSession, epic: Epic) -> None:
+    """After a repository was prepared: the next pending one, inheriting the slot; with all of them done, the
+    card generation, or the execution when the cards are up to date (D12)."""
+    row = await _next_repository(session, epic)
+    if row is not None and row.prepare_status == PrepareStatus.PENDING:
+        _set_job(epic, row.prepare_action, None, row.repository_id)
+        return
+    scope = await _after_repositories(session, epic)
+    if scope is not None:
+        # The cards come next, in a job of their own.
+        _set_job(epic, GENERATE_CARDS, scope, None)
+        return
+    _done(epic)
+
+
+async def _job_row(session: AsyncSession, epic: Epic) -> EpicRepository | None:
+    if epic.job_action not in PREPARE_ACTIONS:
+        return None
+    return await epic_repositories.row_of(session, epic.id, epic.job_repository_id)
+
+
+def preparation_error(label: str, error: str) -> str:
+    """The epic's error when a repository's preparation failed, naming it (D21)."""
+    return f"Falha ao preparar {label}: {error}"
+
+
+async def _fail_job(session: AsyncSession, epic: Epic, error: str) -> None:
+    """The epic's job failed: the repository being prepared is marked failed and named in the epic's error, and
+    the following ones are not tried. The action stays recorded, so "Tentar de novo" repeats it (D12)."""
+    row = await _job_row(session, epic)
+    if row is not None:
+        row.prepare_status = PrepareStatus.FAILED
+        row.prepare_error = error
+        row.failures += 1
+        row.finished_at = utcnow()
+        logger.warning(
+            "epic_prepare_partial_failure epic_id=%s project_id=%s repository_id=%s label=%r failures=%d",
+            epic.id,
+            epic.project_id,
+            row.repository_id,
+            row.repository.label,
+            row.failures,
+            extra={
+                "event": "epic_prepare_partial_failure",
+                "epic_id": str(epic.id),
+                "project_id": str(epic.project_id),
+                "repository_id": str(row.repository_id),
+                "failures": row.failures,
+            },
+        )
+        error = preparation_error(row.repository.label, error)
+    _fail(epic, error)
+
+
 def _fail(epic: Epic, error: str) -> None:
-    """The action stays recorded, so "Tentar de novo" repeats it."""
     epic.status = EpicStatus.PREPARE_FAILED
     epic.prepare_error = error
 
 
-def fail_queued_job(epic: Epic, error: str) -> None:
+async def fail_queued_job(session: AsyncSession, epic: Epic, error: str) -> None:
     """A queued job that cannot be dispatched (no compatible card generator, a refused clone): it leaves
     the queue and the preparation fails, so "Tentar de novo" queues it again once the pipeline is fixed."""
     epic.job_queued_at = None
     epic.waiting_clone_at = None
-    _fail(epic, error)
+    await _fail_job(session, epic, error)
+
+
+async def mark_dispatched(session: AsyncSession, epic: Epic) -> None:
+    """The epic's prepare/update_adrs job reached a runner: its repository is running (D11)."""
+    row = await _job_row(session, epic)
+    if row is not None:
+        row.prepare_status = PrepareStatus.RUNNING
+        row.prepare_error = None
+        row.attempts += 1
+        row.started_at = utcnow()
+        row.finished_at = None
+
+
+async def mark_requeued(session: AsyncSession, epic: Epic) -> None:
+    """The job went back to the queue before running (unreachable runner, clone gone): its repository waits again."""
+    row = await _job_row(session, epic)
+    if row is not None and row.prepare_status == PrepareStatus.RUNNING:
+        row.prepare_status = PrepareStatus.PENDING
 
 
 def job_state(epic: Epic) -> str | None:
@@ -403,12 +643,41 @@ def _done(epic: Epic) -> None:
     epic.prepare_error = None
     epic.job_action = None
     epic.job_scope = None
+    epic.job_repository_id = None
     epic.waiting_clone_at = None
 
 
-async def _create_cards(session: AsyncSession, epic: Epic, generated: list[Any]) -> list[TaskCard]:
-    """The generated cards at the end of the target board's Backlog, numbered by the board. Decision
-    keys that are not decisions of the epic are dropped (contracts/agent-envelope.md)."""
+def resolve_card_repositories(
+    generated: list[Any],
+    links: list[ProjectRepository],
+    folders: dict[uuid.UUID, str],
+) -> tuple[list[ProjectRepository], str | None]:
+    """Resolves each generated card's repository against the epic's affected links (D9, D10, D14).
+
+    With a single affected link, omitting `repository` selects it implicitly; with several, every card must
+    cite one. Any unknown reference or one outside the affected set fails naming the repository."""
+    resolved: list[ProjectRepository] = []
+    choices = ", ".join(link.label for link in links)
+    for data in generated:
+        ref = (getattr(data, "repository", None) or "").strip()
+        if not ref:
+            if len(links) == 1:
+                resolved.append(links[0])
+                continue
+            return [], f"Card sem repositório definido ({data.title.strip()}): informe repository entre {choices}"
+        link = repository_service.resolve_repository_ref(ref, links, folders)
+        if link is None:
+            return [], f"Card cita repositório fora do épico: {ref}"
+        resolved.append(link)
+    return resolved, None
+
+
+async def _create_cards(
+    session: AsyncSession, epic: Epic, generated: list[Any], repositories: list[ProjectRepository]
+) -> list[TaskCard]:
+    """The generated cards at the end of the target board's Backlog, numbered by the board, each with its
+    resolved repository. Decision keys that are not decisions of the epic are dropped
+    (contracts/agent-envelope.md)."""
     from app.services.orchestrator import orchestrator
 
     board = await session.get(KanbanBoard, epic.target_board_id) if epic.target_board_id else None
@@ -418,7 +687,7 @@ async def _create_cards(session: AsyncSession, epic: Epic, generated: list[Any])
     first = await board_service.allocate_card_numbers(session, board, len(generated))
     position = await orchestrator._next_position(session, board.id, INITIAL_KEY)
     cards = []
-    for i, data in enumerate(generated):
+    for i, (data, repository) in enumerate(zip(generated, repositories, strict=True)):
         unknown = [k for k in data.decision_keys if k not in known]
         if unknown:
             logger.warning("Epic %s: dropping unknown decision keys %s from a generated card", epic.id, unknown)
@@ -429,6 +698,8 @@ async def _create_cards(session: AsyncSession, epic: Epic, generated: list[Any])
             epic_id=epic.id,
             # Cards generated by the epic preparation and by the change generation are Tarefa (D5).
             type=CardType.TASK,
+            repository_id=repository.id,
+            repository_link=repository,
             title=data.title.strip(),
             description=data.description,
             column=INITIAL_KEY,
@@ -452,7 +723,7 @@ async def fail_running_job(session: AsyncSession, job_id: uuid.UUID, error: str)
         return None
     epic.job_id = None
     epic.job_queued_at = None
-    _fail(epic, error)
+    await _fail_job(session, epic, error)
     return epic
 
 
@@ -503,12 +774,14 @@ async def merge_conflict_column(session: AsyncSession, card: TaskCard) -> str | 
     return None
 
 
-def conflict_handoff(branch: str) -> Any:
+def conflict_handoff(branch: str, repository: str | None = None) -> Any:
+    """The pending item of a card whose PR conflicts with the feature branch of its repository (R9, D13)."""
     from app.schemas.handoff import HandoffContent
 
+    where = f"`{branch}` de {repository}" if repository else f"`{branch}`"
     return HandoffContent(
-        summary=f"O merge do PR deste card na feature branch `{branch}` teve conflito.",
+        summary=f"O merge do PR deste card na feature branch {where} teve conflito.",
         decisions=[],
-        pending=[f"resolver conflito com a feature branch `{branch}`: atualize o branch do card a partir dela"],
+        pending=[f"resolver conflito com a feature branch {where}: atualize o branch do card a partir dela"],
         risks=[],
     )

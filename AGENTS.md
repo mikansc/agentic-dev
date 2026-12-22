@@ -23,11 +23,14 @@
 - É proibido criar `styled-components` redundantes fora de `frontend/src/components/ui/` ou usar valores CSS brutos (cores, `px` literais, `@media` com largura hardcoded) fora de `frontend/src/styles/theme.ts`.
 - Consulte as diretrizes completas em [.agents/rules/frontend-design-system.md](./.agents/rules/frontend-design-system.md).
 
-## 4. Hooks e efeitos de reset (`frontend/`)
+## 4. Hooks, efeitos de reset e queries paginadas (`frontend/`)
 - Efeitos que resetam estado local DEVEM depender de uma chave estável (não da identidade de objeto/array) e ler o snapshot atual via `useEffectEvent`; siga [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md) e o gate `hooks/no-identity-dep-reset`.
+- Toda factory de `queryKeys` declara em `queryKeyInvalidationMatrix` (`frontend/src/hooks/useWebSocket.ts`) as entidades-fonte e os eventos WebSocket que a invalidam/removem/atualizam; chaves derivadas cobrem os eventos de todas as entidades-fonte. Siga a seção **Chaves de cache derivadas de entidades** de [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md), validada por `frontend/src/hooks/useWebSocket.contract.test.ts`.
+- Com `useInfiniteQuery`, erro de tela cheia só quando não há dados (`isError && data === undefined`); com dados, mantenha a lista e mostre o erro em `Notice` inline, com retry `isFetchNextPageError ? fetchNextPage() : refetch()` desabilitado durante `isFetching`; siga a seção "Erro de próxima página em `useInfiniteQuery`" de [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md).
+- Em filtros sincronizados na URL, efeitos com `setTimeout`/`setInterval` NÃO DEVEM depender de setters instáveis de `useSearchParams`/`useNavigate` (gate `hooks/no-router-setter-in-timer-effect`); e ao trocar a chave normalizada de `useInfiniteQuery` filtrado, descarte a variante anterior do cache (`removeQueries({ queryKey: previous, exact: true })`). Siga a seção "Filtros sincronizados na URL" de [.agents/rules/frontend-hooks.md](./.agents/rules/frontend-hooks.md).
 
 ## 5. Testes do Frontend (`frontend/`)
-- Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md).
+- Siga as convenções de testes (timers, user-event, imports, escopo, `waitFor` e regressão) em [.agents/rules/frontend-tests.md](./.agents/rules/frontend-tests.md), incluindo expectativa independente da implementação, asserção no estado que renderiza e verificação negativa para correções e guardas de UI; o gate `tests/no-tautological-expect` (`npm run lint`) bloqueia chamadas idênticas nos dois lados de `expect`/`expect.soft`.
 
 ## 6. Testes do Backend (`backend/`)
 - Siga as convenções de testes (banco compartilhado pelo worker, clientes extras, trabalho em segundo plano, paralelismo e regressão) em [.agents/rules/backend-tests.md](./.agents/rules/backend-tests.md); `backend/tests/test_conventions.py` trava as que quebram outros testes.

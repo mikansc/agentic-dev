@@ -64,11 +64,13 @@ export interface RowProps {
   $flex?: number | string;
   /** Faz a linha ocupar 100% da largura disponível. */
   $fullWidth?: boolean;
+  /** Usa `inline-flex` para compor chips e grupos inline dentro de blocos ou `<li>`. */
+  $inline?: boolean;
 }
 
 /** Linha flexível com gap, alinhamento e quebra de linha configuráveis. */
 export const Row = styled.div<RowProps>`
-  display: flex;
+  display: ${({ $inline }) => ($inline ? 'inline-flex' : 'flex')};
   align-items: ${({ $align = 'center' }) => $align};
   gap: ${({ $gap = 2, theme }) => theme.space($gap)};
   justify-content: ${({ $justify = 'flex-start' }) => $justify};

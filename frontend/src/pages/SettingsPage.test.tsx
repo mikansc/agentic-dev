@@ -1,8 +1,8 @@
 import { screen, waitFor } from '@testing-library/react';
 import { api } from '../services/api';
-import { makeAppSettings, makeProject } from '../test/factories';
+import { makeAppSettings, makeProject, makeProjectRepository } from '../test/factories';
 import { renderWithProviders, withProject } from '../test/utils';
-import { makeUsageSummary } from '../test/usage';
+import { makeAgentCallPage, makeUsageSummary } from '../test/usage';
 import { SettingsPage } from './SettingsPage';
 
 vi.mock('../components/usage/UsageChart', () => ({ default: () => <div data-testid="usage-chart" /> }));
@@ -11,9 +11,16 @@ const project = makeProject({ id: 'p1', name: 'Alpha' });
 
 describe('SettingsPage', () => {
   beforeEach(() => {
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
+    vi.spyOn(api, 'getProjectClonesGrouped').mockResolvedValue({ machines: [], repositories: [] });
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Agentic Dev' }));
     vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+    vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'getProjectClones').mockResolvedValue([]);
   });
   afterEach(() => vi.restoreAllMocks());
 

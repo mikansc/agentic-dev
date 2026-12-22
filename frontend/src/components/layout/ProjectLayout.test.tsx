@@ -12,6 +12,8 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
+  vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
 });
 
 vi.mock('../../hooks/useWebSocket', async (importOriginal) => {
@@ -63,7 +65,7 @@ describe('ProjectLayout header', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('shows the location bar with the project name once, not the repository URL (H1)', async () => {
-    const { header, nav } = await renderLayout(makeProject({ repo_url: 'https://github.com/acme/demo' }));
+    const { header, nav } = await renderLayout(makeProject());
     expect(within(nav).getByRole('link', { name: 'Demo' })).toHaveAttribute('href', '/projects/p1/board');
     expect(within(header).queryByText(/github\.com\/acme\/demo/)).not.toBeInTheDocument();
   });
@@ -121,17 +123,31 @@ describe('ProjectLayout header', () => {
 describe('ProjectLayout repository access', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('warns, without blocking, when the user cannot access the repository', async () => {
-    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('denied');
+  it('warns naming the denied repositories, without blocking, when the user has partial or no access', async () => {
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({
+      access: 'denied',
+      repositories: [
+        { repo_url: 'https://github.com/acme/demo', label: 'acme/demo', access: 'granted' },
+        { repo_url: 'https://github.com/acme/api', label: 'API', access: 'denied' },
+        { repo_url: 'https://github.com/acme/web', label: 'acme/web', access: 'denied' },
+      ],
+    });
     await renderLayout(makeProject());
-    expect(await screen.findByText('Você não tem acesso a este repositório no GitHub.')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Você não tem acesso no GitHub a: API, acme/web. Peça acesso a esses repositórios para disparar agentes neste projeto.',
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
   });
 
   it.each(['granted', 'unknown'] as const)('shows nothing when access is %s', async (access) => {
-    const check = vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue(access);
+    const check = vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({
+      access,
+      repositories: [{ repo_url: 'https://github.com/acme/demo', label: 'acme/demo', access }],
+    });
     await renderLayout(makeProject());
     await waitFor(() => expect(check).toHaveBeenCalledWith('p1'));
-    expect(screen.queryByText(/não tem acesso a este repositório/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/não tem acesso/)).not.toBeInTheDocument();
   });
 });

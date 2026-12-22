@@ -3,17 +3,21 @@ import uuid
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import PROJECT_SCOPE_TARGETS, Agent, PipelineScope, PipelineStep, Project
+from app.models import PROJECT_SCOPE_TARGETS, Agent, PipelineScope, PipelineStep, Project, ProjectRepository
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
 from app.schemas.agents import AgentSummary, StepRead, StepWrite
 from app.schemas.pipeline import PipelineRead, PipelineUpdate
 from app.services import boards as board_service
 from app.services.default_agents import ensure_default_agents
+from app.services import project_repositories as repository_service
 from app.services.errors import (
     DiscoverAgentCanWriteError,
     DiscoverAgentCustomCommandError,
     DiscoverTooManyStepsError,
+    DuplicateAliasError,
+    DuplicateRepositoryError,
     NotFoundError,
+    RepositoryRequiredError,
     ValidationFailed,
 )
 
@@ -35,26 +39,60 @@ async def create_project(
     worktree_setup_command: str | None | object = _UNSET,
     adr_dir: str | object = _UNSET,
 ) -> Project:
-    """Creates the project, board and default agents.
+    """Creates the project, its repository links, default board and default agents.
 
     Provisioning from a template passes `worktree_setup_command` and `adr_dir` from the template's
-    `project_defaults`; the public `ProjectCreate` schema stays unchanged (D5).
+    `project_defaults`; they apply to the single repository the template creates (D5, D2).
     """
-    values = data.model_dump()
-    if worktree_setup_command is not _UNSET:
-        values["worktree_setup_command"] = worktree_setup_command
-    if adr_dir is not _UNSET:
-        values["adr_dir"] = adr_dir
-    project = Project(**values)
+    if not data.repositories:
+        raise RepositoryRequiredError(
+            "Informe ao menos um repositório para criar o projeto.",
+            errors=[{"loc": ["repositories"], "msg": "at least one repository is required"}],
+        )
+    project = Project(name=data.name, description=data.description)
     # The default board copies the global auto-advance once: later changes never reach existing boards.
     project.boards = [await board_service.new_default_board(session, project)]
     session.add(project)
     await session.flush()
+    seen_slugs: set[str] = set()
+    seen_aliases: set[str] = set()
+    links: list[ProjectRepository] = []
+    for position, item in enumerate(data.repositories):
+        slug = repository_service.normalize_slug(item.repo_url)
+        if slug in seen_slugs:
+            raise DuplicateRepositoryError(
+                f"O repositório '{item.repo_url}' foi enviado mais de uma vez. Remova a repetição."
+            )
+        seen_slugs.add(slug)
+        alias = repository_service.normalize_alias(item.alias)
+        if alias is not None:
+            key = alias.lower()
+            if key in seen_aliases:
+                raise DuplicateAliasError(f"O rótulo '{alias}' foi enviado mais de uma vez. Escolha rótulos distintos.")
+            seen_aliases.add(key)
+        setup = item.worktree_setup_command
+        adr = item.adr_dir
+        if position == 0 and worktree_setup_command is not _UNSET:
+            setup = worktree_setup_command  # type: ignore[assignment]
+        if position == 0 and adr_dir is not _UNSET:
+            adr = adr_dir  # type: ignore[assignment]
+        links.append(
+            ProjectRepository(
+                project_id=project.id,
+                repo_url=item.repo_url,
+                repo_slug=slug,
+                alias=alias,
+                default_branch=item.default_branch,
+                worktree_setup_command=setup,
+                adr_dir=adr,
+                position=position,
+            )
+        )
+    session.add_all(links)
+    await session.flush()
     await ensure_default_agents(session, project)
     await session.commit()
     return project
-
-
 
 async def update_project(session: AsyncSession, project: Project, data: ProjectUpdate) -> Project:
     for key, value in data.model_dump(exclude_unset=True).items():
@@ -64,7 +102,15 @@ async def update_project(session: AsyncSession, project: Project, data: ProjectU
 
 
 async def to_read(session: AsyncSession, project: Project) -> ProjectRead:
-    return ProjectRead.model_validate(project)
+    links = await repository_service.active_repositories(session, project.id)
+    return ProjectRead(
+        id=project.id,
+        name=project.name,
+        description=project.description,
+        repositories=[await repository_service.to_read(link) for link in links],
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+    )
 
 
 def _step_read(step: PipelineStep) -> StepRead:

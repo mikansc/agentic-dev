@@ -5,7 +5,12 @@ from typing import Any
 
 import pytest
 
-from agentic_runner.ids import canonical_project_id, project_worktrees_root
+from agentic_runner.ids import (
+    canonical_project_id,
+    canonical_repository_id,
+    project_worktrees_root,
+    repository_worktrees_root,
+)
 
 PROJECT_ID = "d3f4e5a6-7b8c-4d9e-a0b1-c2d3e4f5a6b7"
 
@@ -37,3 +42,10 @@ def test_project_worktrees_root_resolves_an_alias_to_the_same_folder(tmp_path: P
 def test_project_worktrees_root_refuses_a_non_uuid(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="project_id inválido"):
         project_worktrees_root(tmp_path, "proj-1")
+
+
+def test_canonical_repository_id_and_worktrees_root(tmp_path: Path) -> None:
+    assert canonical_repository_id(PROJECT_ID.upper()) == PROJECT_ID
+    assert repository_worktrees_root(tmp_path, f"{{{PROJECT_ID}}}") == tmp_path / "worktrees" / PROJECT_ID
+    with pytest.raises(ValueError, match="repository_id inválido"):
+        canonical_repository_id("repo-1")

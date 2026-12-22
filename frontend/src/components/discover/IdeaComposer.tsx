@@ -4,7 +4,8 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath } from '../../routes/paths';
-import { api, errorCode, errorMessage } from '../../services/api';
+import { api, errorCode } from '../../services/api';
+import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import { Button, ErrorText, Label, Panel, Row, Stack, TextArea } from '../ui';
 import { AgentMissingNotice, isAgentMissing, useDiscoverAgentMissing } from './DiscoverNotices';
 import type { IdeaSource } from './ideaSources';
@@ -53,7 +54,7 @@ export function IdeaComposer({ projectId, sources }: { projectId: string; source
         {length > MAX_IDEA_LENGTH && <ErrorText>O texto passa de {MAX_IDEA_LENGTH.toLocaleString('pt-BR')} caracteres.</ErrorText>}
         {create.error && !isAgentMissing(create.error) && (
           <ErrorText role="alert">
-            {errorCode(create.error) === 'runner_offline' ? 'Runner offline.' : errorMessage(create.error)}
+            {errorCode(create.error) === 'runner_offline' ? 'Runner offline.' : dispatchErrorMessage(create.error)}
           </ErrorText>
         )}
         <Row $justify="flex-end">

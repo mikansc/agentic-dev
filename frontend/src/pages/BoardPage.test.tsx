@@ -12,7 +12,7 @@ import {
 } from '../components/kanban/RunnerOfflineBanner';
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner } from '../test/factories';
+import { makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeProjectRepository, makeRunner } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Board, TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectContext';
@@ -21,7 +21,11 @@ import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
+  vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
+  vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
 });
 
 const main = makeBoard();
@@ -167,6 +171,7 @@ describe('BoardPage', () => {
       epic_id: null,
       board_id: 'b2',
       github_issue_number: null,
+      repository_id: 'repo-1',
     });
   });
 
@@ -402,13 +407,13 @@ describe('BoardPage runner offline banner', () => {
       makeRunner({ id: 'r2', name: 'desktop' }),
       makeRunner({ id: 'r3', name: 'off', online: false }),
     ]);
-    const rescan = vi.spyOn(api, 'rescanMachine').mockResolvedValue({} as never);
+    const rescan = vi.spyOn(api, 'rescanRunner').mockResolvedValue({} as never);
     renderBoard([{ ...mine, status: 'waiting_clone' }]);
     const banner = await screen.findByTestId('clone-missing-banner');
     await user.click(within(banner).getByRole('button', { name: CLONE_RESCAN_LABEL }));
     await waitFor(() => expect(rescan).toHaveBeenCalledTimes(2));
-    expect(rescan).toHaveBeenCalledWith('p1', 'r1');
-    expect(rescan).toHaveBeenCalledWith('p1', 'r2');
+    expect(rescan).toHaveBeenCalledWith('r1');
+    expect(rescan).toHaveBeenCalledWith('r2');
   });
 
   it('does not show the clone banner for a colleague\'s card waiting for the clone', async () => {

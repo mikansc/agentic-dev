@@ -1,6 +1,8 @@
 import { CircleDot } from 'lucide-react';
 import { useContext, type SyntheticEvent } from 'react';
 import { githubIssueUrl } from '../../services/githubIssue';
+import { primaryRepoUrl } from '../../services/projectRepositories';
+import type { CardIssueRefData } from '../../types/api';
 import { ProjectContext } from '../layout/ProjectContext';
 import { IconLink, Text } from '../ui';
 
@@ -9,17 +11,30 @@ function stopCardInteraction(event: SyntheticEvent) {
 }
 
 /**
- * Displays `Closes #XXX` for a card linked to a GitHub issue, linking to the issue when the
- * enclosing project has a GitHub repository URL and falling back to plain text otherwise (D6).
+ * Displays `Closes #XXX` for a card linked to a GitHub issue, linking to the issue in the card's
+ * repository (D7) or falling back to the project's primary repository URL / plain text.
  */
-export function CardIssueRef({ issueNumber }: { issueNumber: number | null }) {
-  const repoUrl = useContext(ProjectContext)?.project.repo_url;
+export function CardIssueRef({
+  issueNumber,
+  issue,
+  repositorySlug,
+}: {
+  issueNumber: number | null;
+  issue?: CardIssueRefData | null;
+  repositorySlug?: string | null;
+}) {
+  const project = useContext(ProjectContext)?.project;
+  const repoUrl = repositorySlug
+    ? `https://github.com/${repositorySlug}`
+    : project
+      ? primaryRepoUrl(project)
+      : undefined;
   if (issueNumber === null || !Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
     return null;
   }
 
   const label = `Closes #${issueNumber}`;
-  const href = repoUrl ? githubIssueUrl(repoUrl, issueNumber) : null;
+  const href = issue?.url ?? (repoUrl ? githubIssueUrl(repoUrl, issueNumber) : null);
 
   if (href) {
     return (

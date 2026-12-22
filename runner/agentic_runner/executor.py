@@ -3,8 +3,8 @@
 - JOB_DISPATCH  -> in the card's worktree (on its branch): column actions, then the column's steps in order.
 - EPIC_DISPATCH -> an action on an epic's feature branch, in the epic's worktree (feature 029): `prepare`
   (branch, ADRs, draft PR), `update_adrs` and `generate_cards` (the card generation agent).
-- DISCOVER_DISPATCH -> one turn of an idea's refinement chat, read-only, in the project's discover
-  worktree, resuming the idea's Claude Code session (research R3/R4).
+- DISCOVER_DISPATCH -> one turn of an idea's refinement chat, read-only, in the project's planning workspace
+  (one worktree per repository, epic 1e9a218d, D4), resuming the idea's Claude Code session (research R3/R4).
 
 Each step runs one catalog agent and reports AGENT_RUN_STARTED / AGENT_RUN_FINISHED with its
 final answer, the skills it called and any warnings. A step only starts if the previous one
@@ -16,11 +16,12 @@ list of shell commands auto-approved.
 
 Card and epic jobs run in their own worktrees (`JobWorktrees`, feature 028), never in the project's
 clone, and at most `slots.limit` of them at once (the machine's `max_parallel`). Discover turns run in
-their own worktree too and take no slot (FR-011).
+the project's planning workspace (`PlanningWorkspace`) and take no slot (FR-011).
 
 Protocol v8 (D5, D10): one runner serves every project whose clone is at `<root>/<repo>`. Each job brings
 its `project_id` and `repo_url`; the clone is resolved and its `origin` checked before anything else,
-and each project gets its own `JobWorktrees` and `DiscoverWorktree`, created on first use.
+and each repository gets its own `JobWorktrees`, created on first use; each project gets one planning
+workspace, holding a worktree of every repository its discover turns read.
 
 Once a job reported its end (JOB_FINISHED, EPIC_FINISHED, DISCOVER_FINISHED), its clone is handed to
 `on_clone_used`, which measures its size in the background, outside the slots (epic 3a00a718, D13, RNF-04).
@@ -32,13 +33,22 @@ import functools
 import json
 import logging
 import re
+import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from agentic_runner.config import default_home
-from agentic_runner.discover_worktree import DiscoverWorktree
+from agentic_runner.discover_worktree import (
+    PlanningWorkspace,
+    WorkspaceRepository,
+    discover_workspace_path,
+    epic_workspace_path,
+    safe_folder,
+    valid_folder,
+    workspaces_root,
+)
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
 from agentic_runner.verdict import VERDICT_INSTRUCTION, VerdictError, extract_verdict
 from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env
@@ -61,7 +71,12 @@ from agentic_runner.harnesses.claude import (
     write_tool_flags as write_tool_flags,
 )
 from agentic_runner.harnesses.registry import get_adapter
-from agentic_runner.ids import canonical_project_id, project_worktrees_root
+from agentic_runner.ids import (
+    canonical_project_id,
+    canonical_repository_id,
+    project_worktrees_root,
+    repository_worktrees_root,
+)
 from agentic_runner.job_worktrees import FOLDERS, JobWorktrees, WorktreeKind
 from agentic_runner.repos import (
     clone_destination,
@@ -136,10 +151,14 @@ class RepositoryError(RuntimeError):
     `origin_mismatch`. None for a job whose own data is unusable (no project id, invalid URL): the cloud
     keeps serving the project, since the clone itself was not the problem."""
 
-    def __init__(self, message: str, *, reason: str | None = None, path: Path | None = None) -> None:
+    def __init__(
+        self, message: str, *, reason: str | None = None, path: Path | None = None, reported: bool = False
+    ) -> None:
         super().__init__(message)
         self.reason = reason
         self.path = path
+        # The missing clones were already reported one by one (a multi-repository turn, D4).
+        self.reported = reported
 
 
 class EpicJobError(RuntimeError):
@@ -154,7 +173,7 @@ class BuiltinActionError(RuntimeError):
         self.code = code
 
 
-async def _ignore_clone_missing(_project_id: str, _repo_url: str, _reason: str, _path: Path | None) -> None:
+async def _ignore_clone_missing(_repository_id: str, _repo_url: str, _reason: str, _path: Path | None) -> None:
     """Default `Executor.on_clone_missing` for tests and embeddings without a client."""
 
 
@@ -297,7 +316,8 @@ def describe_job(job: dict[str, Any]) -> dict[str, str]:
     if kind == "JOB_DISPATCH":
         info = {"kind": "card", "label": f"card {job.get('title') or job.get('task_id')} (coluna {column_label(job)})"}
     elif kind == "EPIC_DISPATCH":
-        info = {"kind": "epic", "label": f"{job.get('action')} do épico {job.get('epic_id')}"}
+        where = f" em {job['repository_label']}" if job.get("repository_label") else ""
+        info = {"kind": "epic", "label": f"{job.get('action')} do épico {job.get('epic_id')}{where}"}
     else:
         info = {"kind": "discover", "label": f"turno de discover da ideia {job.get('idea_id')}"}
     return {"job_id": str(job["job_id"]), **info, "started_at": _now()}
@@ -309,7 +329,8 @@ def job_target(job: dict[str, Any]) -> str:
     if kind == "JOB_DISPATCH":
         return f"task {job.get('task_id')}"
     if kind == "EPIC_DISPATCH":
-        return f"epic {job.get('epic_id')} ({job.get('action')})"
+        where = f", {job['repository_label']}" if job.get("repository_label") else ""
+        return f"epic {job.get('epic_id')} ({job.get('action')}{where})"
     return f"idea {job.get('idea_id')}"
 
 
@@ -319,12 +340,16 @@ def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
 
 
 def render_epic_context(epic: dict[str, Any], base_branch: str) -> str:
-    """The epic a card belongs to (feature 029): its title, the feature branch the card's PR targets and the
-    decisions the card implements."""
-    lines = [
-        f"## Épico: {epic.get('title', '')}",
-        f"Este card faz parte do épico. Seu PR aponta para a feature branch `{epic.get('feature_branch') or base_branch}`.",
-    ]
+    """The epic a card belongs to (feature 029): its title, the branch the card's PR targets and the decisions the
+    card implements. The feature branch exists only in the repositories the epic prepared; a card of another
+    repository targets its base branch (epic 1e9a218d, D13)."""
+    feature_branch = epic.get("feature_branch")
+    target = (
+        f"Seu PR aponta para a feature branch `{feature_branch}`."
+        if feature_branch
+        else f"O repositório deste card não tem a feature branch do épico: seu PR aponta para a branch base `{base_branch}`."
+    )
+    lines = [f"## Épico: {epic.get('title', '')}", f"Este card faz parte do épico. {target}"]
     decisions = epic.get("decisions") or []
     if decisions:
         lines.append("Decisões técnicas que este card implementa:")
@@ -387,6 +412,7 @@ def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
     if step.get("skills"):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
     parts.append(f"## Projeto\n{job.get('project_name', '')} (branch padrão: `{job['base_branch']}`)")
+    parts.append(render_workspace_repositories(discover_repositories(job)))
     if job.get("conversation_kind") == "technical":
         parts.append(render_technical_context(job.get("context") or {}))
     if job.get("transcript"):
@@ -395,9 +421,65 @@ def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
     return "\n\n".join(parts)
 
 
+def _workspace_repositories(job: dict[str, Any], *, fallback_ref: str | None = None) -> list[dict[str, str]]:
+    """The repositories of a planning workspace (v16, D4/D14): the dispatch's `repositories`, or its single
+    repository for a backend that does not send them yet, in a folder named after the repository."""
+    default_ref = str((job.get("base_branch") if fallback_ref is None else fallback_ref) or "")
+    raw = job.get("repositories")
+    if isinstance(raw, list) and raw:
+        return [
+            {
+                "repository_id": str(repo.get("repository_id") or ""),
+                "repo_url": str(repo.get("repo_url") or ""),
+                "base_branch": str(repo.get("base_branch") or default_ref),
+                "label": str(repo.get("label") or repo_name(str(repo.get("repo_url") or "")) or ""),
+                "folder": str(repo.get("folder") or ""),
+            }
+            for repo in raw
+            if isinstance(repo, dict)
+        ]
+    repo_url = str(job.get("repo_url") or "")
+    name = repo_name(repo_url) or ""
+    return [
+        {
+            "repository_id": str(job.get("repository_id") or job.get("project_id") or ""),
+            "repo_url": repo_url,
+            "base_branch": default_ref,
+            "label": name,
+            "folder": safe_folder(name),
+        }
+    ]
+
+
+def discover_repositories(job: dict[str, Any]) -> list[dict[str, str]]:
+    """The repositories of a discover turn's workspace (v16, D4)."""
+    return _workspace_repositories(job)
+
+
+def render_workspace_repositories(repositories: Sequence[Mapping[str, str]]) -> str:
+    """The workspace section of a discover prompt (D4): each repository's label, folder and base branch."""
+    lines = [
+        "## Repositórios do projeto",
+        "Você está na pasta comum do workspace, somente leitura, com cada repositório na sua própria pasta. "
+        "Cite os caminhos a partir da pasta do repositório (por exemplo, `<pasta>/src/app.py`).",
+    ]
+    lines += [f"- `{r['folder']}/`: {r['label']} (branch base: `{r['base_branch']}`)" for r in repositories]
+    return "\n".join(lines)
+
+
 def render_technical_context(context: dict[str, Any]) -> str:
-    """The epic a technical conversation refines (feature 029): PRD, summary and current decisions."""
+    """The epic a technical conversation refines (feature 029): PRD, repositories, summary and current decisions."""
     parts = [f"## PRD do épico\n{context.get('prd') or '(vazio)'}"]
+    repositories = context.get("repositories") or []
+    if repositories:
+        lines = ["## Repositórios disponíveis"]
+        for repo in repositories:
+            label = repo.get("label") or repo.get("slug") or repo.get("folder") or ""
+            slug = repo.get("slug") or ""
+            folder = repo.get("folder") or ""
+            base_branch = repo.get("base_branch") or ""
+            lines.append(f"- {label} (`{slug}`; pasta: `{folder}/`; branch base: `{base_branch}`)")
+        parts.append("\n".join(lines))
     if context.get("technical_summary"):
         parts.append(f"## Resumo técnico atual\n{context['technical_summary']}")
     decisions = context.get("decisions") or []
@@ -406,6 +488,16 @@ def render_technical_context(context: dict[str, Any]) -> str:
         for d in decisions:
             refs = "transversal" if d.get("cross_cutting") else ", ".join(d.get("requirement_refs") or [])
             lines.append(f"### {d['key']} — {d['title']} (v{d.get('version', 1)}; {refs})")
+            if "repositories" in d:
+                repos = d.get("repositories") or []
+                if repos:
+                    repo_labels = [
+                        f"{r['label']} (desvinculado)" if r.get("unlinked") else str(r["label"])
+                        for r in repos
+                    ]
+                    lines.append(f"Repositórios: {', '.join(repo_labels)}")
+                else:
+                    lines.append("Repositórios: Projeto (nível do projeto)")
             lines.append(d.get("description", ""))
             lines.append(f"Trade-offs: {d.get('tradeoffs', '')}")
             lines.append(f"Impactos: {d.get('impacts', '')}")
@@ -427,6 +519,7 @@ CARDS_ENVELOPE = """```json
     {
       "title": "Título curto do card (até 300 caracteres)",
       "description": "Markdown com ## Objetivo, ## Escopo, ## Critérios de aceite e ## Dependências",
+      "repository": "apelido, owner/repo ou pasta do repositório afetado",
       "requirement_refs": ["RF-07"],
       "decision_keys": ["D2"]
     }
@@ -437,19 +530,21 @@ CARDS_ENVELOPE = """```json
 
 def _render_decision(decision: dict[str, Any]) -> str:
     refs = "transversal" if decision.get("cross_cutting") else ", ".join(decision.get("requirement_refs") or [])
-    return "\n".join(
-        [
-            f"### {decision.get('key', '?')} — {decision.get('title', '')} ({refs})",
-            str(decision.get("description", "")),
-            f"Trade-offs: {decision.get('tradeoffs', '')}",
-            f"Impactos: {decision.get('impacts', '')}",
-        ]
-    )
+    lines = [
+        f"### {decision.get('key', '?')} — {decision.get('title', '')} ({refs})",
+        str(decision.get("description", "")),
+        f"Trade-offs: {decision.get('tradeoffs', '')}",
+        f"Impactos: {decision.get('impacts', '')}",
+    ]
+    if "repositories" in decision:
+        repos = decision.get("repositories") or []
+        lines.append(f"Repositórios: {', '.join(repos) if repos else 'nível do projeto'}")
+    return "\n".join(lines)
 
 
 def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | None = None) -> str:
-    """The card generation agent's prompt (feature 029, contracts/agent-envelope.md): the epic's PRD and
-    approved decisions, the scope and, for `changed`, the cards that already exist."""
+    """The card generation agent's prompt (feature 029, contracts/agent-envelope.md; epic 1e9a218d, D14):
+    the epic's PRD, affected repositories, approved decisions, scope and, for `changed`, the existing cards."""
     context = job.get("context") or {}
     scope = context.get("scope") or "all"
     parts: list[str] = []
@@ -462,6 +557,21 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
         "(somente leitura: não altere arquivos). Leia o PRD, as decisões aprovadas e o código, e quebre o "
         "trabalho em cards atômicos e independentes sempre que possível."
     )
+    repositories = context.get("repositories") or []
+    if repositories:
+        lines = [
+            "## Repositórios afetados",
+            "Você está na pasta comum do workspace, somente leitura, com cada repositório afetado na sua própria "
+            "pasta em `origin/<feature_branch>`. Cite os caminhos a partir da pasta do repositório.",
+        ]
+        for repo in repositories:
+            folder = repo.get("folder") or ""
+            label = repo.get("label") or repo.get("slug") or folder
+            slug = repo.get("slug") or ""
+            branch = repo.get("feature_branch") or job.get("feature_branch", "")
+            slug_part = f" ({slug})" if slug and slug != label else ""
+            lines.append(f"- `{folder}/`: {label}{slug_part} (branch: `{branch}`)")
+        parts.append("\n".join(lines))
     parts.append(f"## PRD do épico\n{context.get('prd') or '(vazio)'}")
     decisions = context.get("decisions") or []
     if decisions:
@@ -472,7 +582,9 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
         lines = ["## Cards que já existem (não repita)"]
         for card in existing:
             refs = ", ".join([*(card.get("requirement_refs") or []), *(card.get("decision_keys") or [])])
-            lines.append(f"- {card.get('title', '')}" + (f" ({refs})" if refs else ""))
+            repo_label = card.get("repository")
+            suffix = f" [{repo_label}]" if repo_label else ""
+            lines.append(f"- {card.get('title', '')}{suffix}" + (f" ({refs})" if refs else ""))
         if not existing:
             lines.append("- (nenhum)")
         parts.append("\n".join(lines))
@@ -481,9 +593,11 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
         "## Formato da resposta\n"
         "Responda apenas com este envelope JSON (pode estar num bloco ```json), sem texto fora dele:\n\n"
         + CARDS_ENVELOPE
-        + "\n\nRegras: ao menos 1 card; `title` com até 300 caracteres; cada card cita ao menos um requisito "
-        "(`RF-NN`, `RNF-NN`, `US-NN`) em `requirement_refs` ou uma decisão (`D<n>`) em `decision_keys`; use "
-        "só chaves de decisões listadas acima; devolva os cards na ordem de execução."
+        + "\n\nRegras: ao menos 1 card; `title` com até 300 caracteres; `repository` indica o repositório afetado "
+        "por apelido, `owner/repo` ou pasta (obrigatório quando há mais de um repositório afetado, implícito "
+        "quando há só um; referência fora do conjunto afetado falha a geração); cada card cita ao menos um "
+        "requisito (`RF-NN`, `RNF-NN`, `US-NN`) em `requirement_refs` ou uma decisão (`D<n>`) em `decision_keys`; "
+        "use só chaves de decisões listadas acima; devolva os cards na ordem de execução."
     )
     return "\n\n".join(p for p in parts if p)
 
@@ -530,8 +644,10 @@ class Executor:
         self.policy = policy
         # Keeps the system awake while at least one job runs (epic 32e2969e, D4).
         self.sleep_inhibitor = sleep_inhibitor if sleep_inhibitor is not None else create_sleep_inhibitor()
-        # Card and epic worktrees of each project, by project id (D5).
+        # Card and epic worktrees of each repository link, by repository_id (v16).
         self._job_worktrees: dict[str, JobWorktrees] = {}
+        # Git origin locks keyed by resolved clone path, shared across repository_ids using the same clone.
+        self._origin_locks: dict[Path, asyncio.Lock] = {}
         # Clones already pruned in this run: stale worktree registrations go away on first use (FR-040).
         self._pruned: set[Path] = set()
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -541,12 +657,14 @@ class Executor:
         self._targets: dict[str, str] = {}
         # Card (project id, task id) of each running card job: a new job of the same card supersedes the older ones.
         self._cards: dict[str, tuple[str, str]] = {}
-        # Project of each running job (v11): lets a CLONE_DELETE see the jobs that block it.
-        self._project_of: dict[str, str] = {}
-        # Clone of each running job (v11): the dispatch destination (`<root>/<repo>`), replaced by the real
-        # folder once `resolve_clone()` finds a renamed clone by `origin`. A deletion of that folder is blocked
-        # even when it names another project, since two projects may share the same clone (D9).
-        self._clone_of: dict[str, Path] = {}
+        # Repository links of each running job (v16): lets a CLONE_DELETE see the jobs that block it.
+        # A multi-repository discover turn claims every repository in `submit()` before `resolve_clone()` awaits.
+        self._repo_of: dict[str, set[str]] = {}
+        # Clones of each running job (v11): keyed by normalized `repo_url`, holding each dispatch destination
+        # (`<root>/<repo>`) until `resolve_clone()` replaces it with the real folder (renamed clones, #256).
+        # A deletion of that folder is blocked even when it names another project, since two projects may
+        # share the same clone (D9).
+        self._clone_of: dict[str, dict[str, Path]] = {}
         self.supersede_timeout = SUPERSEDE_TIMEOUT
         # Called whenever a job starts or ends: the daemon rewrites state.json (D9, D11).
         self.on_jobs_change: Callable[[], None] = lambda: None
@@ -562,9 +680,14 @@ class Executor:
         # Card and epic jobs running at once; follows the machine's max_parallel (feature 028, R11; D6).
         self.slots = SlotLimiter()
         self.cancel_emit_timeout = CANCEL_EMIT_TIMEOUT
-        self._worktrees: dict[str, DiscoverWorktree] = {}
+        # Planning workspace of each project's discover turns, by project_id (D4).
+        self._workspaces: dict[str, PlanningWorkspace] = {}
 
     # ---------- projects (protocol v8) ----------
+
+    @staticmethod
+    def _clone_key(repo_url: str) -> str:
+        return normalize_remote(repo_url) or repo_url
 
     async def resolve_clone(self, job: dict[str, Any]) -> Path:
         """The project's clone under the root, from the job's `repo_url`, with its `origin` checked (D10).
@@ -582,7 +705,7 @@ class Executor:
             if job_id in self._tasks:
                 # The clone may be a folder renamed outside the platform: record the real path so a deletion
                 # of that folder sees this job, whatever its project (D9).
-                self._clone_of[job_id] = location.path
+                self._clone_of.setdefault(job_id, {})[self._clone_key(repo_url)] = location.path
             return location.path
         path = location.path
         assert path is not None  # only an unrecognizable URL has no path, refused above
@@ -605,30 +728,38 @@ class Executor:
         )
 
     @staticmethod
-    def _project_id(job: dict[str, Any]) -> str:
-        project_id = job.get("project_id")
-        if not project_id:
-            raise RepositoryError("Job sem project_id: o servidor precisa do protocolo v8")
+    def _repository_id(job: dict[str, Any]) -> str:
+        raw = job.get("repository_id") or job.get("project_id")
+        if not raw:
+            raise RepositoryError("Job sem repository_id: o servidor precisa do protocolo v16")
         try:
-            return canonical_project_id(project_id)
+            return canonical_repository_id(raw)
         except ValueError as exc:
-            raise RepositoryError(f"project_id inválido no job: {project_id!r}") from exc
+            raise RepositoryError(f"repository_id inválido no job: {raw!r}") from exc
 
-    def worktrees_of(self, project_id: str, origin: Path) -> JobWorktrees:
-        """The project's card and epic worktrees, created on first use; `origin` is its current clone."""
-        project_id = canonical_project_id(project_id)
-        worktrees = self._job_worktrees.get(project_id)
+    def _origin_lock(self, origin: Path) -> asyncio.Lock:
+        """Shared git lock for a physical clone folder across all repository_ids that use it."""
+        return self._origin_locks.setdefault(origin.resolve(), asyncio.Lock())
+
+    def worktrees_of(self, repository_id: str, origin: Path) -> JobWorktrees:
+        """The repository's card and epic worktrees, created on first use; `origin` is its current clone."""
+        repository_id = canonical_repository_id(repository_id)
+        origin_lock = self._origin_lock(origin)
+        worktrees = self._job_worktrees.get(repository_id)
         if worktrees is None:
-            worktrees = self._job_worktrees[project_id] = JobWorktrees(self.data_dir, origin, project_id)
+            worktrees = self._job_worktrees[repository_id] = JobWorktrees(
+                self.data_dir, origin, repository_id, origin_lock=origin_lock
+            )
         else:
             worktrees.origin = origin
+            worktrees.origin_lock = origin_lock
         return worktrees
 
     async def _project_worktrees(self, job: dict[str, Any]) -> JobWorktrees:
-        """Resolves the job's clone and returns its project's worktrees, pruning the clone on first use."""
-        project_id = self._project_id(job)
+        """Resolves the job's clone and returns its repository's worktrees, pruning the clone on first use."""
+        repository_id = self._repository_id(job)
         clone = await self.resolve_clone(job)
-        worktrees = self.worktrees_of(project_id, clone)
+        worktrees = self.worktrees_of(repository_id, clone)
         if clone not in self._pruned:
             self._pruned.add(clone)
             try:
@@ -637,23 +768,23 @@ class Executor:
                 logger.warning("git worktree prune failed in %s: %s", clone, exc)
         return worktrees
 
-    async def _known_worktrees(self, project_id: str) -> JobWorktrees | None:
-        """Worktrees of a project for release/sync, which carry no `repo_url`: the instance of an earlier
+    async def _known_worktrees(self, repository_id: str) -> JobWorktrees | None:
+        """Worktrees of a repository for release/sync, which carry no `repo_url`: the instance of an earlier
         job, else one whose clone comes from a worktree left on disk; None when there is nothing to clean."""
         try:
-            project_id = canonical_project_id(project_id)
+            repository_id = canonical_repository_id(repository_id)
         except ValueError:
-            logger.warning("Ignoring worktree maintenance of invalid project_id %r", project_id)
+            logger.warning("Ignoring worktree maintenance of invalid repository_id %r", repository_id)
             return None
-        if (known := self._job_worktrees.get(project_id)) is not None:
+        if (known := self._job_worktrees.get(repository_id)) is not None:
             return known
-        root = project_worktrees_root(self.data_dir, project_id)
+        root = repository_worktrees_root(self.data_dir, repository_id)
         for folder in (root / sub for sub in FOLDERS.values()):
             if not folder.is_dir():
                 continue
             for entry in sorted(folder.iterdir()):
                 if (entry / ".git").exists() and (origin := await git.worktree_origin(entry)) is not None:
-                    return self.worktrees_of(project_id, origin)
+                    return self.worktrees_of(repository_id, origin)
         return None
 
     @staticmethod
@@ -670,15 +801,15 @@ class Executor:
     def _clone_used(self, job: dict[str, Any], clone: Path | None) -> None:
         """After the job's *_FINISHED went out (RNF-04): asks for its clone's size, if it was resolved."""
         if clone is not None:
-            self.on_clone_used(self._project_id(job), clone)
+            self.on_clone_used(self._repository_id(job), clone)
 
     async def _clone_missing(self, job: dict[str, Any], exc: RepositoryError) -> bool:
         """D6: tells the cloud the clone vanished or is unusable; True when it was that, not the job's own data."""
-        project_id = job.get("project_id")
-        if exc.reason is None or not project_id:
+        raw_repo_id = job.get("repository_id") or job.get("project_id")
+        if exc.reason is None or not raw_repo_id:
             return False
         try:
-            canonical = canonical_project_id(project_id)
+            canonical = canonical_repository_id(raw_repo_id)
         except ValueError:
             return False
         await self.on_clone_missing(canonical, str(job.get("repo_url") or ""), exc.reason, exc.path)
@@ -692,12 +823,12 @@ class Executor:
     def described_jobs(self) -> list[dict[str, str]]:
         return [self._described[job_id] for job_id in self._tasks if job_id in self._described]
 
-    def active_jobs_of(self, project_id: str) -> list[dict[str, str]]:
-        """Running jobs of the project, as CLONE_DELETE_RESULT.active_jobs (v11, D4): job id, kind and label."""
-        project_id = canonical_project_id(project_id)
+    def active_jobs_of(self, repository_id: str) -> list[dict[str, str]]:
+        """Running jobs of the repository link, as CLONE_DELETE_RESULT.active_jobs (v11/v16, D4): job id, kind and label."""
+        repository_id = canonical_repository_id(repository_id)
         jobs: list[dict[str, str]] = []
         for job_id in self._tasks:
-            if self._project_of.get(job_id) != project_id:
+            if repository_id not in self._repo_of.get(job_id, ()):
                 continue
             info = self._described.get(job_id)
             if info is not None:
@@ -713,41 +844,48 @@ class Executor:
             return []
         jobs: list[dict[str, str]] = []
         for job_id in self._tasks:
-            if not same_path(self._clone_of.get(job_id), clone):
+            if not any(same_path(path, clone) for path in self._clone_of.get(job_id, {}).values()):
                 continue
             info = self._described.get(job_id)
             if info is not None:
                 jobs.append({"job_id": job_id, "kind": info["kind"], "label": info["label"]})
         return jobs
 
-    def discover_turn_active(self, project_id: str) -> bool:
-        """Whether a discover turn is reading the project's worktree (v11): it blocks the deletion too."""
-        worktree = self._worktrees.get(canonical_project_id(project_id))
-        return worktree is not None and worktree.active > 0
+    def discover_turn_active(self, repository_id: str) -> bool:
+        """Whether a discover turn is reading the repository in a workspace (v11/v16, D4): it blocks the deletion."""
+        repository_id = canonical_repository_id(repository_id)
+        return any(workspace.uses_repository(repository_id) for workspace in self._workspaces.values())
 
     def discover_turn_at(self, clone: Path | None) -> bool:
-        """Whether a discover turn is reading a worktree of `clone`, whatever its project (v11, D5)."""
+        """Whether a discover turn is reading a worktree of `clone`, whatever its project (v11, D4/D5)."""
         if clone is None:
             return False
-        return any(worktree.active > 0 and same_path(worktree.origin, clone) for worktree in self._worktrees.values())
+        return any(workspace.uses_clone(clone) for workspace in self._workspaces.values())
 
-    async def known_clone(self, project_id: str) -> Path | None:
-        """The project's clone known from a job or a worktree left on disk; None when nothing is known (D11)."""
-        project_id = canonical_project_id(project_id)
-        if (worktrees := self._job_worktrees.get(project_id)) is not None:
+    async def known_clone(self, repository_id: str) -> Path | None:
+        """The repository's clone known from a job or a worktree left on disk; None when nothing is known (D11)."""
+        repository_id = canonical_repository_id(repository_id)
+        if (worktrees := self._job_worktrees.get(repository_id)) is not None:
             return worktrees.origin
-        if (worktree := self._worktrees.get(project_id)) is not None:
-            return worktree.origin
-        known = await self._known_worktrees(project_id)
+        for workspace in self._workspaces.values():
+            for member in workspace.members.values():
+                if member.repository_id == repository_id:
+                    return member.origin
+        known = await self._known_worktrees(repository_id)
         return None if known is None else known.origin
 
-    def forget_project(self, project_id: str, clone: Path | None = None) -> None:
-        """Drops the caches of a project whose clone was deleted (v11), so the next job starts clean."""
-        project_id = canonical_project_id(project_id)
-        self._job_worktrees.pop(project_id, None)
-        self._worktrees.pop(project_id, None)
+    def forget_repository(self, repository_id: str, clone: Path | None = None) -> None:
+        """Drops the caches of a repository whose clone was deleted (v11/v16), so the next job starts clean."""
+        repository_id = canonical_repository_id(repository_id)
+        self._job_worktrees.pop(repository_id, None)
+        for workspace in self._workspaces.values():
+            workspace.forget_repository(repository_id)
+            if clone is not None:
+                workspace.forget_clone(clone)
         if clone is not None:
             self._pruned.discard(clone)
+
+    forget_project = forget_repository
 
     def submit(self, message: dict[str, Any]) -> None:
         job_id = str(message["job_id"])
@@ -762,28 +900,50 @@ class Executor:
             return
         target = job_target(message)
         logger.info("Job %s received: %s", job_id, target)
-        raw_project_id = message.get("project_id")
+        raw_repo_id = message.get("repository_id") or message.get("project_id")
         clone = clone_destination(self.root_dir, str(message.get("repo_url") or ""))
-        project_id: str | None = None
-        if raw_project_id:
+        repository_id: str | None = None
+        if raw_repo_id:
             try:
-                project_id = canonical_project_id(raw_project_id)
+                repository_id = canonical_repository_id(raw_repo_id)
             except ValueError:
-                # The job runs and fails in `_project_id`, which reports the invalid id as a job error.
-                logger.warning("Job %s has invalid project_id %r", job_id, raw_project_id)
+                # The job runs and fails in `_repository_id`, which reports the invalid id as a job error.
+                logger.warning("Job %s has invalid repository_id %r", job_id, raw_repo_id)
         was_idle = not self._tasks
         if message.get("type") == "JOB_DISPATCH":
             # The card's older jobs, taken now: the new job cancels and waits for them before its slot (AD-160).
-            card = (project_id or str(raw_project_id), str(message.get("task_id")))
+            card = (repository_id or str(raw_repo_id), str(message.get("task_id")))
             older = [task for other, task in self._tasks.items() if self._cards.get(other) == card]
             runner = functools.partial(self.run_card_job, supersedes=older)
             self._cards[job_id] = card
+        repo_ids: set[str] = set()
+        clones: dict[str, Path] = {}
+        if repository_id is not None:
+            repo_ids.add(repository_id)
+        if clone is not None:
+            clones[self._clone_key(str(message.get("repo_url") or ""))] = clone
+        workspace_repos: list[dict[str, str]] = []
+        if message.get("type") == "DISCOVER_DISPATCH":
+            workspace_repos = discover_repositories(message)
+        elif message.get("type") == "EPIC_DISPATCH" and message.get("action") == "generate_cards":
+            workspace_repos = _workspace_repositories(message, fallback_ref=str(message.get("feature_branch") or ""))
+        for repo in workspace_repos:
+            raw_id = repo.get("repository_id")
+            if raw_id:
+                try:
+                    repo_ids.add(canonical_repository_id(raw_id))
+                except ValueError:
+                    logger.warning("Job %s has invalid repository_id %r", job_id, raw_id)
+            repo_url = repo.get("repo_url") or ""
+            dest = clone_destination(self.root_dir, repo_url)
+            if dest is not None:
+                clones[self._clone_key(repo_url)] = dest
         task = asyncio.create_task(runner(message), name=f"job-{job_id}")
         self._tasks[job_id] = task
-        if project_id is not None:
-            self._project_of[job_id] = project_id
-        if clone is not None:
-            self._clone_of[job_id] = clone
+        if repo_ids:
+            self._repo_of[job_id] = repo_ids
+        if clones:
+            self._clone_of[job_id] = clones
         self._described[job_id] = describe_job(message)
         self._targets[job_id] = target
         task.add_done_callback(lambda _: self._job_done(job_id))
@@ -799,7 +959,7 @@ class Executor:
             self.sleep_inhibitor.release()
         self._described.pop(job_id, None)
         self._cards.pop(job_id, None)
-        self._project_of.pop(job_id, None)
+        self._repo_of.pop(job_id, None)
         self._clone_of.pop(job_id, None)
         target = self._targets.pop(job_id, "?")
         logger.info("Job %s left the runner: %s (slots %d/%d)", job_id, target, self.slots.active, self.slots.limit)
@@ -847,23 +1007,85 @@ class Executor:
         task.add_done_callback(self._maintenance.discard)
         return task
 
-    def release_worktree(self, project_id: str, kind: str, worktree_id: str) -> asyncio.Task[None] | None:
+    async def _remove_epic_workspace(self, project_id: str, epic_id: str) -> None:
+        """Removes `workspaces/<project_id>/epics/<epic_id>/` and its cache entry when no turn is active."""
+        try:
+            canonical_project = canonical_project_id(project_id)
+            path = epic_workspace_path(self.data_dir, canonical_project, epic_id)
+        except ValueError:
+            return
+        key = f"epic:{canonical_project}:{path.name}"
+        workspace = self._workspaces.get(key)
+        try:
+            if workspace is not None:
+                if not await workspace.remove_all():
+                    logger.info("Epic workspace %s has an active turn; kept", path)
+                    return
+                if self._workspaces.get(key) is workspace and workspace.active == 0:
+                    self._workspaces.pop(key, None)
+            elif path.exists() or path.is_symlink():
+                await PlanningWorkspace.remove_directory(path)
+                logger.info("Removed epic workspace %s", path)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Could not remove epic workspace %s", path)
+
+    async def _sync_epic_workspaces(self, project_id: str, epics: list[str]) -> None:
+        """Removes epic workspaces of `project_id` whose epic id is not listed and that have no active turn."""
+        try:
+            canonical_project = canonical_project_id(project_id)
+        except ValueError:
+            return
+        keep: set[str] = set()
+        for raw_epic in epics:
+            try:
+                keep.add(str(uuid.UUID(str(raw_epic))))
+            except (TypeError, ValueError):
+                continue
+        prefix = f"epic:{canonical_project}:"
+        candidates = {key.removeprefix(prefix) for key in list(self._workspaces) if key.startswith(prefix)}
+        epics_root = workspaces_root(self.data_dir, canonical_project) / "epics"
+        if epics_root.is_dir():
+            candidates |= {entry.name for entry in epics_root.iterdir()}
+        for epic_id in sorted(candidates - keep):
+            await self._remove_epic_workspace(canonical_project, epic_id)
+
+    def release_worktree(
+        self,
+        project_id: str,
+        kind: str,
+        worktree_id: str,
+        *,
+        workspace_project_id: str | None = None,
+    ) -> asyncio.Task[None] | None:
         """WORKTREE_RELEASE: removes the worktree in the background once its job (if any) ends (FR-038)."""
         if kind not in ("card", "epic") or not worktree_id or not project_id:
             logger.warning("Ignoring WORKTREE_RELEASE of %r %r in project %r", kind, worktree_id, project_id)
             return None
         resolved: WorktreeKind = "card" if kind == "card" else "epic"
+        ws_project_id = workspace_project_id or project_id
         logger.info("Releasing %s worktree %s of project %s", kind, worktree_id, project_id)
 
         async def release() -> None:
             if (worktrees := await self._known_worktrees(project_id)) is not None:
                 await worktrees.release(resolved, worktree_id)
+            if resolved == "epic":
+                await self._remove_epic_workspace(ws_project_id, worktree_id)
 
         return self._background(release(), f"release-{kind}-{worktree_id}")
 
-    def sync_worktrees(self, project_id: str, cards: list[str], epics: list[str]) -> asyncio.Task[None]:
+    def sync_worktrees(
+        self,
+        project_id: str,
+        cards: list[str],
+        epics: list[str],
+        *,
+        workspace_project_id: str | None = None,
+    ) -> asyncio.Task[None]:
         """WORKTREE_SYNC: removes, in the background, the project's worktrees of cards and epics no longer
         active (R2)."""
+        ws_project_id = workspace_project_id or project_id
         logger.info(
             "Syncing worktrees of project %s: %d active card(s), %d active epic(s)", project_id, len(cards), len(epics)
         )
@@ -871,6 +1093,7 @@ class Executor:
         async def sync() -> None:
             if (worktrees := await self._known_worktrees(project_id)) is not None:
                 await worktrees.sync(cards, epics)
+            await self._sync_epic_workspaces(ws_project_id, epics)
 
         return self._background(sync(), f"worktree-sync-{project_id}")
 
@@ -926,6 +1149,7 @@ class Executor:
         command: str | None = None,
         stderr: list[str] | None = None,
         parser: OutputParser | None = None,
+        force_read_only: bool = False,
     ) -> OutputParser:
         adapter = _resolve_step_adapter(step)
         step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
@@ -937,7 +1161,7 @@ class Executor:
             "AGENTIC_AGENT_EFFORT": step.get("effort") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
             "AGENTIC_PROMPT": prompt,
-            "AGENTIC_CAN_WRITE": "1" if step.get("can_write") else "0",
+            "AGENTIC_CAN_WRITE": "1" if step.get("can_write") and not force_read_only else "0",
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
         if parser is None:
@@ -973,6 +1197,7 @@ class Executor:
                         step,
                         prompt,
                         self.policy,
+                        force_read_only=force_read_only,
                         command_override=self._command_override(adapter),
                     )
                 except ValueError as exc:
@@ -1005,8 +1230,11 @@ class Executor:
         finish: StepFinisher | None = None,
         *,
         cwd: Path,
+        workspace: PlanningWorkspace | None = None,
+        force_read_only: bool = False,
     ) -> str:
-        """Runs one step in `cwd` (the job's worktree) and reports it; returns its final answer or raises."""
+        """Runs one step in `cwd` (the job's worktree, or a planning workspace) and reports it; returns its
+        final answer or raises."""
         index = step["step_index"]
         warnings: list[dict[str, str]] = []
         chained = chained_input(previous, warnings) if step.get("chain_previous") and previous is not None else None
@@ -1022,6 +1250,7 @@ class Executor:
         await flush_log(log)
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         snap: workspace_guard.Snapshot | None = None
+        ws_snap: workspace_guard.WorkspaceSnapshot | None = None
         parsers: list[OutputParser] = []
         secrets = _step_secrets(step, None)
         try:
@@ -1036,24 +1265,40 @@ class Executor:
                 else adapter.create_parser(cwd, model=step.get("model"))
             )
             parsers.append(parser)
-            if not step.get("can_write"):
+            read_only = force_read_only or not step.get("can_write")
+            if read_only:
                 try:
-                    snap = await workspace_guard.snapshot(cwd)
+                    if workspace is not None:
+                        ws_snap = await workspace_guard.snapshot_workspace(cwd, workspace.folders())
+                    else:
+                        snap = await workspace_guard.snapshot(cwd)
                 except workspace_guard.NotAGitRepository as exc:
                     raise AgentFailed("Read-only agent requires a git repository") from exc
             try:
-                await self._run_agent(step, build_prompt(step, chained, warnings), log, cwd=cwd, parser=parser)
+                await self._run_agent(
+                    step,
+                    build_prompt(step, chained, warnings),
+                    log,
+                    cwd=cwd,
+                    parser=parser,
+                    force_read_only=force_read_only,
+                )
             finally:
-                if snap is not None:
+                if ws_snap is not None and workspace is not None:
+                    reverted = await workspace_guard.restore_workspace(cwd, ws_snap, keep=workspace.folders())
+                    if reverted:
+                        warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
+                        await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
+                elif snap is not None:
                     reverted = await workspace_guard.restore(cwd, snap)
                     if reverted:
                         warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
                         await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
             if denials := parser.permission_denials:
-                restricted = None if step.get("can_write") else requires_write
+                restricted = requires_write if read_only else None
                 warnings.append({"code": "permission_denied", "detail": format_denials(denials, cwd, restricted)})
                 await log("system", f"⛔ Agent '{step['name']}' was denied {len(denials)} action(s)\n")
-                if step.get("can_write"):
+                if not read_only:
                     # A write agent that was blocked did not finish its work: fail rather than auto-advance.
                     raise AgentFailed(
                         f"Agent '{step['name']}' was denied {len(denials)} action(s); see the permission_denied warning",
@@ -1226,11 +1471,23 @@ class Executor:
         finish: StepFinisher | None = None,
         *,
         cwd: Path,
+        workspace: PlanningWorkspace | None = None,
+        force_read_only: bool = False,
     ) -> str:
         # A chain restarted from step N > 0 starts with the saved output of step N-1 (protocol 3).
         answer: str | None = job.get("previous_output")
         for step in job["steps"]:
-            answer = await self._run_step(str(job["job_id"]), step, answer, build_prompt, log, finish, cwd=cwd)
+            answer = await self._run_step(
+                str(job["job_id"]),
+                step,
+                answer,
+                build_prompt,
+                log,
+                finish,
+                cwd=cwd,
+                workspace=workspace,
+                force_read_only=force_read_only,
+            )
         return answer or ""
 
     # ---------- card jobs ----------
@@ -1356,28 +1613,53 @@ class Executor:
         handlers: dict[str, Callable[[dict[str, Any], Path, Log], Awaitable[dict[str, Any]]]] = {
             "prepare": self._epic_prepare,
             "update_adrs": self._epic_update_adrs,
-            "generate_cards": self._epic_generate_cards,
         }
         result: dict[str, Any] = {"type": "EPIC_FINISHED", "epic_id": epic_id, "job_id": job_id, "action": action}
         clone: Path | None = None
+        workspace_repos: list[WorkspaceRepository] = []
         try:
-            handler = handlers.get(str(action))
-            if handler is None:
-                raise EpicJobError(f"Ação de épico ainda não suportada por este runner: {action}")
-            async with self.slots:
-                worktrees = await self._project_worktrees(job)
-                clone = worktrees.origin
-                await self._note_partial_clone(clone, log)
-                path = worktrees.epic_path(str(epic_id))
-                async with worktrees.lock(path):
-                    await worktrees.ensure_epic_worktree(str(epic_id), job["feature_branch"], job["base_branch"], log)
-                    result.update(await handler(job, path, log))
+            if action == "generate_cards":
+                # D14: card generation reads all affected repositories in a detached, read-only workspace
+                # without running setup commands.
+                async with self.slots:
+                    workspace, workspace_repos = await self._epic_workspace(job)
+                    async with workspace.turn(workspace_repos):
+                        await workspace.prepare(workspace_repos, log)
+                        output = await self._run_steps(
+                            job,
+                            lambda step, chained, warnings: build_card_generation_prompt(job, step),
+                            log,
+                            cwd=workspace.path,
+                            workspace=workspace,
+                            force_read_only=True,
+                        )
+                        result["output"] = output
+            else:
+                handler = handlers.get(str(action))
+                if handler is None:
+                    raise EpicJobError(f"Ação de épico ainda não suportada por este runner: {action}")
+                async with self.slots:
+                    worktrees = await self._project_worktrees(job)
+                    clone = worktrees.origin
+                    await self._note_partial_clone(clone, log)
+                    path = worktrees.epic_path(str(epic_id))
+                    if job.get("repository_label"):
+                        # One job per affected repository (epic 1e9a218d, D12): the log names the one being prepared.
+                        await log(
+                            "system",
+                            f"Repositório {job['repository_label']}: branch {job['feature_branch']} "
+                            f"a partir de {job['base_branch']}\n",
+                        )
+                    async with worktrees.lock(path):
+                        await worktrees.ensure_epic_worktree(str(epic_id), job["feature_branch"], job["base_branch"], log)
+                        result.update(await handler(job, path, log))
             result["status"] = "success"
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
         except RepositoryError as exc:
             await log("stderr", f"✖ {exc}\n")
-            if await self._clone_missing(job, exc):
+            missing = exc.reason is not None if exc.reported else await self._clone_missing(job, exc)
+            if missing:
                 result["error_code"] = "clone_missing"
             result.update(status="failed", error=str(exc))
         except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
@@ -1387,7 +1669,11 @@ class Executor:
         await log.flush()
         self._log_finished(result, job_target(job))
         await self._report(result)
-        self._clone_used(job, clone)
+        if workspace_repos:
+            for repo in workspace_repos:
+                self.on_clone_used(repo.repository_id, repo.origin)
+        else:
+            self._clone_used(job, clone)
 
     @staticmethod
     def _adr_files(job: dict[str, Any]) -> list[tuple[str, str]]:
@@ -1437,38 +1723,112 @@ class Executor:
         await self._sync_feature_pr_body(path, branch, pr.get("body"), log)
         return {}
 
-    async def _epic_generate_cards(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
-        """Runs the card generation agent(s) in the epic's worktree; the backend parses the `cards` envelope."""
-        await self._prepare_worktree(self._job_worktrees[self._project_id(job)], job, path, log)
-        output = await self._run_steps(
-            job, lambda step, chained, warnings: build_card_generation_prompt(job, step), log, cwd=path
-        )
-        return {"output": output}
-
     # ---------- discover turns ----------
 
-    async def _discover_worktree(self, job: dict[str, Any]) -> DiscoverWorktree:
-        """The project's discover worktree, created on first use from its clone at `<root>/<repo>` (D10)."""
-        project_id = self._project_id(job)
-        clone = await self.resolve_clone(job)
-        worktree = self._worktrees.get(project_id)
-        if worktree is None:
-            worktree = self._worktrees[project_id] = DiscoverWorktree(self.data_dir, clone, project_id)
-        worktree.origin = clone
-        return worktree
+    def _workspace_of(self, project_id: str) -> PlanningWorkspace:
+        workspace = self._workspaces.get(project_id)
+        if workspace is None:
+            workspace = self._workspaces[project_id] = PlanningWorkspace(
+                discover_workspace_path(self.data_dir, project_id)
+            )
+        return workspace
+
+    async def _resolve_workspace_repositories(
+        self, job: dict[str, Any], requested: list[dict[str, str]]
+    ) -> list[WorkspaceRepository]:
+        """Validates workspace folders and resolves every clone before a planning turn or card generation starts.
+
+        Fails naming each repository whose clone is missing or unusable, and reports each one to the cloud (D6)."""
+        seen: set[str] = set()
+        for repo in requested:
+            folder = repo["folder"]
+            if not valid_folder(folder) or folder.lower() in seen:
+                raise RepositoryError(f"Pasta inválida ou repetida no workspace: {folder!r} ({repo['label']})")
+            seen.add(folder.lower())
+        resolved: list[WorkspaceRepository] = []
+        failures: list[tuple[dict[str, str], str, RepositoryError]] = []
+        for repo in requested:
+            try:
+                repository_id = canonical_repository_id(repo["repository_id"])
+            except ValueError as exc:
+                raise RepositoryError(f"repository_id inválido no turno: {repo['repository_id']!r}") from exc
+            try:
+                # Pass job_id so each resolved (possibly renamed) clone replaces only its own entry in `_clone_of`.
+                origin = await self.resolve_clone({"job_id": job.get("job_id"), "repo_url": repo["repo_url"]})
+            except RepositoryError as exc:
+                failures.append((repo, repository_id, exc))
+                continue
+            resolved.append(
+                WorkspaceRepository(
+                    repository_id=repository_id,
+                    repo_url=repo["repo_url"],
+                    ref=repo["base_branch"],
+                    label=repo["label"],
+                    folder=repo["folder"],
+                    origin=origin,
+                )
+            )
+        if failures:
+            reason: str | None = None
+            for repo, repository_id, failure in failures:
+                if failure.reason is not None:
+                    reason = reason or failure.reason
+                    await self.on_clone_missing(repository_id, repo["repo_url"], failure.reason, failure.path)
+            raise RepositoryError(
+                "; ".join(f"Clone de {repo['label']} indisponível: {failure}" for repo, _, failure in failures),
+                reason=reason,
+                path=failures[0][2].path,
+                reported=True,
+            )
+        return resolved
+
+    async def _epic_workspace(self, job: dict[str, Any]) -> tuple[PlanningWorkspace, list[WorkspaceRepository]]:
+        """The epic's read-only card generation workspace at `workspaces/<project_id>/epics/<epic_id>/` (D14)."""
+        raw_project = job.get("project_id") or job.get("repository_id")
+        try:
+            project_id = canonical_project_id(raw_project)
+        except ValueError as exc:
+            raise RepositoryError(f"project_id inválido no job de épico: {raw_project!r}") from exc
+        try:
+            path = epic_workspace_path(self.data_dir, project_id, job.get("epic_id"))
+        except ValueError as exc:
+            raise RepositoryError(str(exc)) from exc
+        requested = _workspace_repositories(job, fallback_ref=str(job.get("feature_branch") or ""))
+        resolved = await self._resolve_workspace_repositories(job, requested)
+        key = f"epic:{project_id}:{path.name}"
+        workspace = self._workspaces.get(key)
+        if workspace is None:
+            workspace = self._workspaces[key] = PlanningWorkspace(path)
+        return workspace, resolved
+
+    async def _discover_workspace(self, job: dict[str, Any]) -> tuple[PlanningWorkspace, list[WorkspaceRepository]]:
+        """The project's planning workspace and its repositories, each with its clone under the root (D4, D10)."""
+        raw_project = job.get("project_id") or job.get("repository_id")
+        try:
+            project_id = canonical_project_id(raw_project)
+        except ValueError as exc:
+            raise RepositoryError(f"project_id inválido no turno: {raw_project!r}") from exc
+        resolved = await self._resolve_workspace_repositories(job, discover_repositories(job))
+        workspace = self._workspace_of(project_id)
+        # The single-repository worktrees of older runners go away on the first free mount (D4).
+        legacy = {project_worktrees_root(self.data_dir, project_id) / "discover"}
+        legacy |= {repository_worktrees_root(self.data_dir, r.repository_id) / "discover" for r in resolved}
+        workspace.legacy = sorted(legacy)
+        return workspace, resolved
 
     async def _discover_attempt(
         self,
         job: dict[str, Any],
-        cwd: Path,
+        workspace: PlanningWorkspace,
         session_id: str | None,
         log: Log,
         parsers: list[OutputParser],
     ) -> OutputParser:
-        """One run of the discover agent, read-only: whatever it changes in the worktree is reverted.
+        """One run of the discover agent, read-only: whatever it changes in the workspace is reverted.
 
         Its parser is appended to `parsers` before it runs, so the turn reports the usage of every attempt.
         """
+        cwd = workspace.path
         step = job["step"]
         prompt = build_discover_prompt(job, with_context=session_id is None)
         try:
@@ -1495,9 +1855,9 @@ class Executor:
             self._ensure_adapter_available(adapter, discover=True)
             parser = adapter.create_parser(cwd, model=step.get("model"))
         try:
-            snap = await workspace_guard.snapshot(cwd)
+            snap = await workspace_guard.snapshot_workspace(cwd, workspace.folders())
         except workspace_guard.NotAGitRepository as exc:
-            raise AgentFailed("Discover worktree is not a git repository") from exc
+            raise AgentFailed(f"A worktree of the discover workspace is not a git repository: {exc}") from exc
         stderr: list[str] = []
         parsers.append(parser)
         try:
@@ -1507,7 +1867,8 @@ class Executor:
                 raise SessionNotFound(f"Session {session_id} not found", exc.parser) from exc
             raise
         finally:
-            reverted = await workspace_guard.restore(cwd, snap)
+            # Worktrees another turn mounted meanwhile are part of the workspace, not the agent's writes.
+            reverted = await workspace_guard.restore_workspace(cwd, snap, keep=workspace.folders())
             if reverted:
                 await log("system", f"↺ Reverted changes of the discover agent: {', '.join(reverted)}\n")
         if adapter is not None and adapter.is_session_not_found("".join(stderr), parser, session_id):
@@ -1533,7 +1894,7 @@ class Executor:
             "session_reset": False,
         }
         parsers: list[OutputParser] = []
-        clone: Path | None = None
+        repositories: list[WorkspaceRepository] = []
         step = job.get("step") or {}
         try:
             adapter = _resolve_step_adapter(step)
@@ -1541,19 +1902,20 @@ class Executor:
             adapter = None
         secrets = _step_secrets(step, adapter)
         try:
-            # No slot: the turn reads its own worktree and never waits for a card or epic job (R4, FR-011).
-            worktree = await self._discover_worktree(job)
-            clone = worktree.origin
-            await worktree.prepare(job["base_branch"], log)
-            async with worktree.turn():
+            # No slot: the turn reads its own workspace and never waits for a card or epic job (R4, FR-011).
+            # Every clone is ready before the turn starts (D4); the turn claims them all at once.
+            workspace, repositories = await self._discover_workspace(job)
+            async with workspace.turn(repositories):
+                await workspace.prepare(repositories, log)
                 session_id = job.get("session_id") or None
                 try:
-                    parser = await self._discover_attempt(job, worktree.path, session_id, log, parsers)
+                    parser = await self._discover_attempt(job, workspace, session_id, log, parsers)
                 except SessionNotFound:
-                    # Resuming failed: redo the turn once from the transcript in a new session (R3).
+                    # Resuming failed (the session lived in the legacy worktree, or this machine never had it):
+                    # redo the turn once from the transcript in a new session (R3, D4).
                     await log("system", f"Session {session_id} not found; restarting the conversation from its history\n")
                     result["session_reset"] = True
-                    parser = await self._discover_attempt(job, worktree.path, None, log, parsers)
+                    parser = await self._discover_attempt(job, workspace, None, log, parsers)
             result.update(
                 status="success",
                 output=redact_secrets(parser.output, secrets),
@@ -1562,8 +1924,9 @@ class Executor:
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Turn cancelled")
         except RepositoryError as exc:
-            # D6: the turn's project clone is gone or unusable; the cloud reopens the clone confirmation.
-            if await self._clone_missing(job, exc):
+            # D6: a clone of the turn's workspace is gone or unusable; the cloud reopens the clone confirmation.
+            missing = exc.reason is not None if exc.reported else await self._clone_missing(job, exc)
+            if missing:
                 result["error_code"] = "clone_missing"
             error_text = redact_secrets(str(exc), secrets)
             await log("stderr", f"✖ {error_text}\n")
@@ -1583,4 +1946,5 @@ class Executor:
         await log.flush()
         self._log_finished(result, job_target(job))
         await self._report(result)
-        self._clone_used(job, clone)
+        for repo in repositories:
+            self.on_clone_used(repo.repository_id, repo.origin)

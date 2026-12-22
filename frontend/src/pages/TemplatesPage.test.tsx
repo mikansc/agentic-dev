@@ -5,6 +5,7 @@ import { api } from '../services/api';
 import {
   makeAppSettings,
   makeGitHubOwnerList,
+  makeGitHubRepository,
   makeProject,
   makeRepoOptions,
   makeRepoTemplate,
@@ -374,9 +375,8 @@ describe('TemplatesPage', () => {
     await waitFor(() =>
       expect(link).toHaveBeenCalledWith({
         name: 'Widgets App',
-        repo_url: 'https://github.com/alice/widgets',
         description: undefined,
-        default_branch: 'main',
+        repositories: [{ repo_url: 'https://github.com/alice/widgets', default_branch: 'main' }],
       }),
     );
     expect(location()).toBe('/projects/p9/board');
@@ -602,5 +602,45 @@ describe('TemplatesPage', () => {
   it('sets the tab title', async () => {
     renderPage();
     await waitFor(() => expect(document.title).toBe('Templates · Acme'));
+  });
+
+  it('creates a repository from template inside an existing project from the page', async () => {
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p-1', name: 'Core' })]);
+    const createInProject = vi.spyOn(api, 'createProjectRepositoryFromTemplate').mockResolvedValue({
+      repository: {
+        id: 'r-2',
+        project_id: 'p-1',
+        repo_url: 'https://github.com/admin/billing',
+        repo_slug: 'admin/billing',
+        alias: 'billing',
+        label: 'billing',
+        default_branch: 'main',
+        worktree_setup_command: null,
+        adr_dir: 'docs/adr',
+        position: 1,
+        unlinked_at: null,
+        unlinked_by_id: null,
+        created_at: '2026-12-20T00:00:00Z',
+        updated_at: '2026-12-20T00:00:00Z',
+      },
+      github: makeGitHubRepository({ full_name: 'admin/billing' }),
+      warnings: [{ code: 'branch_rename_failed', detail: 'A branch inicial continua main.' }],
+    });
+    renderPage();
+
+    await user.click(await screen.findByRole('radio', { name: 'Projeto existente' }));
+    await user.selectOptions(await screen.findByLabelText(/projeto existente/i), 'p-1');
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'billing');
+    await user.type(screen.getByLabelText('Rótulo'), 'billing');
+    await user.click(screen.getByRole('button', { name: 'Criar e vincular repositório' }));
+
+    expect(await screen.findByText('Repositório criado e vinculado com avisos')).toBeInTheDocument();
+    expect(screen.getByText('A branch inicial continua main.')).toBeInTheDocument();
+    expect(createInProject).toHaveBeenCalledWith('p-1', {
+      template_id: 't-blank',
+      repo_name: 'billing',
+      alias: 'billing',
+      parameters: {},
+    });
   });
 });

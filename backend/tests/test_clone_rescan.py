@@ -17,10 +17,17 @@ def _rescan(client: TestClient, project: dict[str, Any], runner_id: str) -> Any:
 
 
 def _rescan_message(project: dict[str, Any]) -> dict[str, Any]:
-    """v11 (epic 2866c246, D5): the project goes with RUNNER_RESCAN, so its clone is verified and measured."""
+    """v16 (AD-360): the repository goes with RUNNER_RESCAN, so its clone is verified and measured."""
     return {
         "type": "RUNNER_RESCAN",
-        "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+        "projects": [],
+        "repositories": [
+            {
+                "project_id": project["id"],
+                "repository_id": project["repositories"][0]["id"],
+                "repo_url": project["repo_url"],
+            }
+        ],
     }
 
 

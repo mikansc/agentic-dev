@@ -25,11 +25,12 @@ async def read_summary(
     source: UsageSource | None = None,
     status: RunStatus = None,
     epic_id: str | None = None,
+    repository_id: str | None = None,
 ) -> UsageSummaryRead:
     """Claude usage of every project in a range of local days (feature 020); any signed-in user."""
     return await service.summarize(
         session, date_from=date_from, date_to=to, tz_name=tz, project_id=project_id, agent=agent, source=source,
-        statuses=status, epic_id=epic_id,
+        statuses=status, epic_id=epic_id, repository_id=repository_id,
     )
 
 

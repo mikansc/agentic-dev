@@ -37,7 +37,7 @@ def test_new_epic_has_its_prd_approved_by_the_creator(client: TestClient) -> Non
     listed = client.get(f"/api/v1/projects/{project['id']}/epics").json()
     assert listed[0]["cards_total"] == 0 and listed[0]["cards_done"] == 0
     progress = client.get(f"{_base(project['id'], epic)}/progress").json()
-    assert progress == {"total": 0, "done": 0, "by_column": []}
+    assert progress == {"total": 0, "done": 0, "by_column": [], "by_repository": []}
     board_cards = client.get(f"/api/v1/projects/{project['id']}/board").json()
     assert [c["id"] for c in board_cards] == [controller["id"]]
     epic_cards = client.get(f"/api/v1/epics/{epic['id']}/cards").json()

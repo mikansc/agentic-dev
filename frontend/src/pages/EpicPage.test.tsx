@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeCard, makeEpic } from '../test/factories';
+import { makeAppSettings, makeBoard, makeCard, makeEpic, makeMe } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { EpicUsage } from '../types/api';
 import { EpicPage } from './EpicPage';
@@ -10,6 +10,9 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+  vi.spyOn(api, 'getEpicUsage').mockReturnValue(new Promise(() => {}));
 });
 
 const render = (route: string) =>
@@ -68,6 +71,7 @@ describe('EpicPage (feature 029)', () => {
       total: 2,
       done: 1,
       by_column: [{ board_id: 'b2', board_name: 'Speckit', column: 'doing', column_name: 'Doing', count: 1 }],
+      by_repository: [],
     });
     vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard(), makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false })]);
     render('/projects/p1/epics/e1/tarefas');

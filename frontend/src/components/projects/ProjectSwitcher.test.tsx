@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
 import { readRecent, touchRecent } from '../../services/preferences';
-import { makeProject } from '../../test/factories';
+import { makeProject, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectSwitcher } from './ProjectSwitcher';
 
@@ -110,6 +110,22 @@ describe('ProjectSwitcher', () => {
     expect(screen.getByRole('menuitem', { name: 'Projeto 2' })).toHaveFocus();
     await user.keyboard('{ArrowUp}');
     expect(screen.getByRole('menuitem', { name: 'Visualizar todos' })).toHaveFocus();
+  });
+
+  it('shows the repository count badge in Portuguese for multi-repository projects', async () => {
+    const multi = makeProject({
+      id: 'p2',
+      name: 'Multi',
+      repositories: [
+        makeProjectRepository({ id: 'r1', label: 'api' }),
+        makeProjectRepository({ id: 'r2', label: 'web' }),
+      ],
+    });
+    vi.spyOn(api, 'listProjects').mockResolvedValue([projects[0]!, multi]);
+    touchAll(['p1', 'p2']);
+    renderSwitcher();
+    await user.click(await screen.findByRole('button', { name: /Projeto atual/ }));
+    expect(within(screen.getByRole('menuitem', { name: /Multi/ })).getByText('2 repositórios')).toBeInTheDocument();
   });
 
   it('lists only the projects accessed so far', async () => {

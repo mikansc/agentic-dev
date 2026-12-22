@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { emptyPipeline, makeIdea, makeProject } from '../test/factories';
+import { emptyPipeline, makeAppSettings, makeIdea, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { GitHubIssue, IdeaSummary, Pipeline } from '../types/api';
 import { DiscoverPage } from './DiscoverPage';
@@ -29,7 +29,7 @@ function renderPage({ items = [] as IdeaSummary[], pipeline = linked } = {}) {
   });
 }
 
-const HEADING = 'Exportar PDF\nhttps://github.com/acme/demo/issues/7';
+const HEADING = 'Exportar PDF\nacme/demo#7\nhttps://github.com/acme/demo/issues/7';
 
 function gitHubIssue(overrides: Partial<GitHubIssue> = {}): GitHubIssue {
   return {
@@ -40,6 +40,7 @@ function gitHubIssue(overrides: Partial<GitHubIssue> = {}): GitHubIssue {
     created_at: '2026-10-28T12:00:00Z',
     comments: 0,
     body: 'Corpo da issue',
+    repository: 'acme/demo',
     ...overrides,
   };
 }
@@ -58,6 +59,8 @@ const start = () => screen.getByRole('button', { name: /iniciar refinamento/i })
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
   vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: [], truncated: false });
 });
 

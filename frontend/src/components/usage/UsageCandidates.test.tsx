@@ -1,5 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { api } from '../../services/api';
+import { makeProjectRepository } from '../../test/factories';
 import { makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
 import { renderWithProviders } from '../../test/utils';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
@@ -11,9 +12,12 @@ const render = (route = '/projects/p1/settings/usage') =>
 
 describe('UsageCandidates', () => {
   beforeEach(() => {
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
     vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
     vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
   });
   afterEach(() => vi.restoreAllMocks());
 

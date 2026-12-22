@@ -75,4 +75,25 @@ describe('RepositoryFields', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/use apenas letras, números, ponto, hífen e sublinhado/i);
     expect(screen.queryByText('Letras, números, ponto, hífen e sublinhado.')).not.toBeInTheDocument();
   });
+
+  it('shows Rótulo instead of Nome do projeto when destination is existing', async () => {
+    const user = setupUser();
+    const onAliasChange = vi.fn();
+    renderFields({ destination: 'existing', alias: '', onAliasChange });
+
+    expect(screen.queryByLabelText(/nome do projeto/i)).not.toBeInTheDocument();
+    const aliasInput = screen.getByLabelText('Rótulo');
+    await user.type(aliasInput, 'billing');
+    expect(onAliasChange).toHaveBeenCalled();
+    expect(screen.getByText(/nome curto para identificar o repositório no projeto/i)).toBeInTheDocument();
+  });
+
+  it('shows aliasError in place of the alias hint', () => {
+    renderFields({
+      destination: 'existing',
+      aliasError: 'O rótulo deve ter no máximo 200 caracteres.',
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/máximo 200 caracteres/i);
+  });
 });

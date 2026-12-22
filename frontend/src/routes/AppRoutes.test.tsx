@@ -10,7 +10,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
-import { emptyPipeline, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeGitHubOwnerList, makeMe, makeOperationsSummary, makeProject, makeRepoOptions, makeRepoTemplate } from '../test/factories';
+import { emptyPipeline, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeGitHubOwnerList, makeMe, makeOperationsSummary, makeProject, makeProjectRepository, makeRepoOptions, makeRepoTemplate } from '../test/factories';
 import { LocationProbe } from '../test/location';
 import { setupUser } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
@@ -23,6 +23,8 @@ let user: ReturnType<typeof setupUser>;
 let projects: Project[];
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
+  vi.spyOn(api, 'getProjectClonesGrouped').mockResolvedValue({ machines: [], repositories: [] });
   user = setupUser();
   projects = [makeProject({ id: 'p1', name: 'Alpha' }), makeProject({ id: 'p2', name: 'Beta' })];
 });
@@ -150,7 +152,7 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Agentic Dev' }));
     // The project layout and the board fire these on every render; left live they would hit the network
     // from jsdom and make the test depend on how fast that I/O settles.
-    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
     vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
     vi.spyOn(api, 'listProjects').mockResolvedValue(projects);
     vi.spyOn(api, 'getProject').mockImplementation(async (id) => {
@@ -169,6 +171,19 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate()]);
     vi.spyOn(api, 'listGitHubOwners').mockResolvedValue(makeGitHubOwnerList());
     vi.spyOn(api, 'getGitHubRepoOptions').mockResolvedValue(makeRepoOptions());
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'getProjectClones').mockResolvedValue([]);
+    vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    vi.spyOn(api, 'listHarnesses').mockResolvedValue([]);
+    vi.spyOn(api, 'getGitHubPat').mockResolvedValue({
+      configured: false,
+      token_type: null,
+      github_login: null,
+      scopes: [],
+      updated_at: null,
+    });
     vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
     vi.spyOn(api, 'getArchivedCardFilters').mockResolvedValue({
       epics: [],

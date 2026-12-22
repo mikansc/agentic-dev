@@ -23,6 +23,7 @@ from agentic_runner.executor import (
     build_card_prompt,
     build_discover_prompt,
     build_pr_body,
+    discover_repositories,
     render_command,
     render_discover_command,
 )
@@ -267,6 +268,7 @@ def test_running_jobs_are_described_for_stop() -> None:
     from agentic_runner.executor import describe_job
 
     assert describe_job(epic_job("generate_cards"))["label"] == "generate_cards do épico e-1"
+    assert describe_job(epic_job("prepare", repository_label="web"))["label"] == "prepare do épico e-1 em web"
     discover = describe_job({"type": "DISCOVER_DISPATCH", "job_id": "d-1", "idea_id": "i-1"})
     assert discover["kind"] == "discover" and discover["label"] == "turno de discover da ideia i-1"
 
@@ -510,8 +512,8 @@ async def test_ssh_or_differently_cased_origin_matches_the_project(repo: Path, o
     ("field", "value", "error"),
     [
         ("repo_url", "not a url", "URL de repositório inválida"),
-        ("project_id", None, "Job sem project_id"),
-        ("project_id", "proj-1", "project_id inválido"),
+        ("project_id", None, "Job sem repository_id"),
+        ("project_id", "proj-1", "repository_id inválido"),
     ],
 )
 async def test_job_without_a_usable_project_fails(repo: Path, field: str, value: object, error: str) -> None:
@@ -903,6 +905,11 @@ if resume == "gone":
 prompt = args[args.index("--") + 1]
 if "WRITE" in prompt:
     open("scribble.txt", "w").write("x")
+    # Each repository of the workspace too: a new file and a changed tracked one (D4).
+    for child in sorted(os.listdir(".")):
+        if os.path.isdir(os.path.join(child, ".git")) or os.path.isfile(os.path.join(child, ".git")):
+            open(os.path.join(child, "scribble.txt"), "w").write("x")
+            open(os.path.join(child, "README.md"), "w").write("hacked")
 session = resume or "new-session"
 for event in (
     {"type": "system", "subtype": "init", "session_id": session},
@@ -948,6 +955,11 @@ class FakeClaude:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
 
+def workspace_path(tmp_path: Path) -> Path:
+    """The project's planning workspace (D4): the cwd of its discover turns."""
+    return tmp_path / "data" / "workspaces" / PROJECT_ID / "discover"
+
+
 def discover_executor(repo: Path, tmp_path: Path, rec: Recorder, fake: FakeClaude) -> Executor:
     executor = Executor(repo.parent, rec, data_dir=tmp_path / "data", discover_command=fake.command)
     return executor
@@ -991,6 +1003,18 @@ def test_card_prompt_cites_the_epic_and_its_decisions() -> None:
     assert "## Épico" not in build_card_prompt(card_job([{"name": "Dev"}]), card_job([{"name": "Dev"}])["steps"][0])
 
 
+def test_card_prompt_of_a_repository_without_the_feature_branch_targets_its_base_branch() -> None:
+    """Epic 1e9a218d, D13: only the repositories the epic prepared have its feature branch."""
+    job = card_job(
+        [{"name": "Dev"}],
+        base_branch="develop",
+        epic={"id": "e-1", "title": "Auth", "feature_branch": None, "decisions": []},
+    )
+    prompt = build_card_prompt(job, job["steps"][0])
+    assert "não tem a feature branch do épico: seu PR aponta para a branch base `develop`" in prompt
+    assert "Seu PR aponta para a feature branch" not in prompt
+
+
 def test_write_agents_prompt_keeps_temporary_files_in_the_worktree() -> None:
     """Issue #106: no `/tmp`, no files outside the worktree and no background waits for write agents."""
     job = card_job([{"name": "Dev", "can_write": True}, {"name": "Reviewer"}])
@@ -1022,9 +1046,59 @@ def test_technical_prompt_carries_the_epic_context() -> None:
     assert "## Resumo técnico atual\nResumo" in full
     assert "### D1 — OAuth (v2; RF-01)" in full and "### D2 — Logs (v1; transversal)" in full
     assert "## Escopo desta rodada de revisão\n- D1: E o refresh token?" in full
+    assert "Repositórios:" not in full
+    assert "## Repositórios disponíveis" not in full
     assert full.index("## PRD do épico") < full.index("## Mensagem do usuário")
     # A product idea has no epic context.
     assert "## PRD do épico" not in build_discover_prompt(discover_job(), with_context=True)
+
+
+def test_technical_prompt_renders_available_and_decision_repositories() -> None:
+    job = {
+        **discover_job(),
+        "conversation_kind": "technical",
+        "context": {
+            "prd": "# PRD",
+            "repositories": [
+                {"label": "Backend", "slug": "acme/api", "folder": "api", "base_branch": "main"},
+                {"label": "acme/web", "slug": "acme/web", "folder": "web", "base_branch": "develop"},
+            ],
+            "technical_summary": "Resumo",
+            "decisions": [
+                {
+                    "key": "D1",
+                    "version": 1,
+                    "title": "API Auth",
+                    "description": "d",
+                    "requirement_refs": ["RF-01"],
+                    "repositories": [
+                        {"id": "1", "label": "Backend", "unlinked": False},
+                        {"id": "2", "label": "acme/old", "unlinked": True},
+                    ],
+                    "cross_cutting": False,
+                    "tradeoffs": "t",
+                    "impacts": "i",
+                },
+                {
+                    "key": "D2",
+                    "version": 1,
+                    "title": "Padrão de logs",
+                    "description": "d",
+                    "requirement_refs": [],
+                    "repositories": [],
+                    "cross_cutting": True,
+                    "tradeoffs": "t",
+                    "impacts": "i",
+                },
+            ],
+        },
+    }
+    full = build_discover_prompt(job, with_context=True)
+    assert "## Repositórios disponíveis" in full
+    assert "- Backend (`acme/api`; pasta: `api/`; branch base: `main`)" in full
+    assert "- acme/web (`acme/web`; pasta: `web/`; branch base: `develop`)" in full
+    assert "Repositórios: Backend, acme/old (desvinculado)" in full
+    assert "Repositórios: Projeto (nível do projeto)" in full
 
 
 async def test_submit_routes_discover_dispatch(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1043,7 +1117,7 @@ async def test_first_turn_has_full_prompt_without_resume(repo: Path, tmp_path: P
     assert "--resume" not in args
     prompt = args[args.index("--") + 1]
     assert "You refine ideas." in prompt and "Quero um carrinho" in prompt
-    assert Path(str(call["cwd"])).resolve() == (tmp_path / "data" / "worktrees" / PROJECT_ID / "discover").resolve()
+    assert Path(str(call["cwd"])).resolve() == workspace_path(tmp_path).resolve()
     [finished] = rec.of("DISCOVER_FINISHED")
     assert finished == {
         "type": "DISCOVER_FINISHED", "job_id": "dj-1", "idea_id": "idea-1", "turn_id": "turn-1", "status": "success",
@@ -1173,10 +1247,151 @@ async def test_discover_disallows_idea_tools(repo: Path, tmp_path: Path, monkeyp
 
 
 async def test_discover_writes_are_reverted(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (repo / "README.md").write_text("demo\n")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "-q", "-m", "readme")
     rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
     await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(message="WRITE please"))
     assert rec.of("DISCOVER_FINISHED")[0]["status"] == "success"
-    assert not (tmp_path / "data" / "worktrees" / PROJECT_ID / "discover" / "scribble.txt").exists()
+    workspace = workspace_path(tmp_path)
+    # The file created in the common folder is removed and the repository's worktree is restored (D4).
+    assert sorted(p.name for p in workspace.iterdir()) == ["repo"]
+    assert not (workspace / "repo" / "scribble.txt").exists()
+    assert (workspace / "repo" / "README.md").read_text() == "demo\n"
+    assert git(workspace / "repo", "status", "--porcelain") == ""
+    assert "repo/README.md, repo/scribble.txt, scribble.txt" in rec.output()
+
+
+API_REPOSITORY_ID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+API_URL = "https://github.com/acme/api"
+
+
+def api_clone(repo: Path, tmp_path: Path) -> Path:
+    """A second repository of the project, cloned at `<root>/api`, one commit ahead of `repo`."""
+    api = tmp_path / "api"
+    subprocess.run(["git", "clone", "-q", str(repo), str(api)], check=True)
+    git(api, "remote", "set-url", "origin", f"{API_URL}.git")
+    git(api, "config", "user.email", "t@example.com")
+    git(api, "config", "user.name", "Test")
+    (api / "API.md").write_text("api\n")
+    git(api, "add", "API.md")
+    git(api, "commit", "-q", "-m", "api")
+    # As if pushed: the workspace reads `origin/main`, not the developer's branch.
+    git(api, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return api
+
+
+def multi_repo_job(**extra: object) -> dict[str, Any]:
+    """A discover turn of a project with two repositories (v16, D4)."""
+    return discover_job(
+        repositories=[
+            {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": "main", "label": "Web", "folder": "repo"},
+            {"repository_id": API_REPOSITORY_ID, "repo_url": API_URL, "base_branch": "main", "label": "Backend",
+             "folder": "api"},
+        ],
+        **extra,
+    )
+
+
+def test_discover_prompt_lists_the_workspace_repositories() -> None:
+    prompt = build_discover_prompt(multi_repo_job(), with_context=True)
+    assert "## Repositórios do projeto" in prompt
+    assert "- `repo/`: Web (branch base: `main`)" in prompt
+    assert "- `api/`: Backend (branch base: `main`)" in prompt
+    assert prompt.index("## Repositórios do projeto") < prompt.index("## Mensagem do usuário")
+    # A backend without `repositories` still gets its single repository listed, in the same layout.
+    assert "- `repo/`: repo (branch base: `main`)" in build_discover_prompt(discover_job(), with_context=True)
+    # A resumed session already has the list.
+    assert build_discover_prompt(multi_repo_job(), with_context=False) == "Quero um carrinho"
+
+
+async def test_a_multi_repository_turn_reads_every_repository_from_the_common_folder(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = api_clone(repo, tmp_path)
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    measured: list[tuple[str, Path]] = []
+    executor.on_clone_used = lambda repository_id, clone: measured.append((repository_id, clone))
+
+    await executor.run_discover_job(multi_repo_job(message="WRITE please"))
+
+    assert rec.of("DISCOVER_FINISHED")[0]["status"] == "success"
+    [call] = fake.calls()
+    workspace = workspace_path(tmp_path)
+    assert Path(str(call["cwd"])).resolve() == workspace.resolve()
+    assert "- `api/`: Backend" in sent_prompt(call)
+    assert sorted(p.name for p in workspace.iterdir()) == ["api", "repo"]
+    assert git(workspace / "api", "rev-parse", "HEAD") == git(api, "rev-parse", "HEAD")
+    assert (workspace / "api" / "API.md").read_text() == "api\n"
+    for child in ("api", "repo"):
+        assert git(workspace / child, "branch", "--show-current").strip() == ""  # detached
+        assert git(workspace / child, "status", "--porcelain") == ""  # the agent's writes were reverted
+    assert sorted(measured) == sorted([(PROJECT_ID, repo), (API_REPOSITORY_ID, api)])
+
+
+async def test_a_turn_without_a_repository_left_removes_its_worktree(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api_clone(repo, tmp_path)
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    await executor.run_discover_job(multi_repo_job())
+    await executor.run_discover_job(discover_job(job_id="dj-2"))
+    assert [m["status"] for m in rec.of("DISCOVER_FINISHED")] == ["success", "success"]
+    assert [p.name for p in workspace_path(tmp_path).iterdir()] == ["repo"]
+
+
+async def test_a_turn_with_a_clone_missing_fails_naming_the_repository(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D4/D6: the turn starts only with every clone ready; the missing one is named and reported by itself."""
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    misses: list[tuple[str, str, str, Path | None]] = []
+
+    async def on_clone_missing(repository_id: str, repo_url: str, reason: str, path: Path | None) -> None:
+        misses.append((repository_id, repo_url, reason, path))
+
+    executor.on_clone_missing = on_clone_missing
+    await executor.run_discover_job(multi_repo_job())
+
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert (finished["status"], finished["error_code"]) == ("failed", "clone_missing")
+    assert "Clone de Backend indisponível" in finished["error"] and "Web" not in finished["error"]
+    assert misses == [(API_REPOSITORY_ID, API_URL, "missing", tmp_path / "api")]
+    assert fake.calls() == [] and not workspace_path(tmp_path).exists()
+
+
+@pytest.mark.parametrize("folder", ["../escape", ".git", "Repo"])
+async def test_an_unsafe_or_repeated_folder_fails_the_turn(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    job = multi_repo_job()
+    job["repositories"][1]["folder"] = folder
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(job)
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert finished["status"] == "failed" and "Pasta inválida ou repetida" in finished["error"]
+    assert "error_code" not in finished and fake.calls() == []
+
+
+async def test_the_first_mount_removes_the_legacy_worktree_and_the_session_restarts(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D4: the session of the legacy worktree is not found from the workspace; the turn restarts once from the
+    history (`session_reset`) and the legacy worktree is gone."""
+    legacy = tmp_path / "data" / "worktrees" / PROJECT_ID / "discover"
+    legacy.parent.mkdir(parents=True)
+    git(repo, "worktree", "add", "-q", "--detach", str(legacy), "main")
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(session_id="gone"))
+
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert (finished["status"], finished["session_reset"], finished["session_id"]) == ("success", True, "new-session")
+    assert not legacy.exists()
+    assert len(git(repo, "worktree", "list").splitlines()) == 2  # the clone and the workspace's worktree
 
 
 async def test_unknown_dispatch_type_is_ignored(repo: Path, tmp_path: Path) -> None:
@@ -1660,7 +1875,7 @@ async def test_measurement_runs_outside_the_slots_and_coalesces(repo: Path) -> N
         release.set()
     await meter.wait()
     assert len(sizes) == 2
-    assert [m["project_id"] for m in rec.of("REPO_STATS")] == [PROJECT_ID, PROJECT_ID]
+    assert [m["repository_id"] for m in rec.of("REPO_STATS")] == [PROJECT_ID, PROJECT_ID]
 
 
 async def test_failed_measurement_keeps_the_job_status(repo: Path) -> None:
@@ -1764,15 +1979,15 @@ async def test_active_jobs_at_finds_a_job_in_a_renamed_clone(repo: Path) -> None
     assert executor.active_jobs_at(renamed) == []
 
 
-async def test_discover_turn_active_follows_the_worktree_turn(
+async def test_discover_turn_active_follows_the_workspace_turn(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
     executor = discover_executor(repo, tmp_path, rec, fake)
-    worktree = await executor._discover_worktree(discover_job())
+    workspace, repositories = await executor._discover_workspace(discover_job())
     assert not executor.discover_turn_active(PROJECT_ID)
     assert not executor.discover_turn_at(repo)
-    async with worktree.turn():
+    async with workspace.turn(repositories):
         assert executor.discover_turn_active(PROJECT_ID)
         assert executor.discover_turn_active(PROJECT_ID.upper())
         assert executor.discover_turn_at(repo)
@@ -1790,6 +2005,39 @@ async def test_known_clone_and_forget_project_drop_the_caches(repo: Path, tmp_pa
     executor.forget_project(PROJECT_ID.upper(), repo)
     assert await executor.known_clone(PROJECT_ID) is None
     assert executor.worktrees_of(PROJECT_ID, repo) is not worktrees
+
+
+async def test_forget_repository_drops_other_workspace_members_of_same_clone(repo: Path, tmp_path: Path) -> None:
+    """R6: CloneDeleter removes worktrees of `clone` in every workspace, so `forget_repository` must drop
+    members of other `repository_id`s pointing at that same clone too."""
+    from agentic_runner.discover_worktree import WorkspaceRepository
+
+    other_repo_id = "22222222-2222-4222-8222-222222222222"
+    different_clone = tmp_path / "different"
+    different_clone.mkdir()
+    executor = Executor(repo.parent, Recorder(), data_dir=tmp_path / "data")
+    ws_a = executor._workspace_of(PROJECT_ID)
+    ws_b = executor._workspace_of(OTHER_PROJECT_ID)
+    ws_a.members["repo"] = WorkspaceRepository(
+        repository_id=PROJECT_ID, repo_url=REPO_URL, ref="main", label="a", folder="repo", origin=repo
+    )
+    ws_b.members["shared"] = WorkspaceRepository(
+        repository_id=other_repo_id, repo_url=REPO_URL, ref="main", label="b", folder="shared", origin=repo
+    )
+    ws_b.members["keep"] = WorkspaceRepository(
+        repository_id="33333333-3333-4333-8333-333333333333",
+        repo_url="https://github.com/acme/different.git",
+        ref="main",
+        label="c",
+        folder="keep",
+        origin=different_clone,
+    )
+
+    executor.forget_repository(PROJECT_ID, repo)
+
+    assert ws_a.folders() == set()
+    assert ws_b.folders() == {"keep"}
+    assert await executor.known_clone(other_repo_id) is None
 
 
 # ---------- sleep inhibitor (epic 32e2969e, D4) ----------
@@ -1966,3 +2214,48 @@ async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
 
     assert ensure_bodies == ["Original description\n\nCloses #123", "Plain description"]
     assert merge_bodies == ["Original description\n\nCloses #123"]
+
+
+def test_two_repositories_sharing_clone_share_origin_lock(repo: Path, tmp_path: Path) -> None:
+    """Two repository_ids pointing to the same physical clone share one origin_lock (v16)."""
+    executor = Executor(repo.parent, Recorder(), data_dir=tmp_path / "data")
+    repo_a = "11111111-1111-4111-8111-111111111111"
+    repo_b = "22222222-2222-4222-8222-222222222222"
+    wt_a = executor.worktrees_of(repo_a, repo)
+    wt_b = executor.worktrees_of(repo_b, repo)
+    assert wt_a is not wt_b
+    assert wt_a.origin_lock is wt_b.origin_lock
+
+
+async def test_card_job_uses_repository_id_for_worktree_and_clone_used(repo: Path, tmp_path: Path) -> None:
+    """v16: JOB_DISPATCH with repository_id puts the worktree under <data_dir>/worktrees/<repository_id>."""
+    rec = Recorder()
+    used: list[tuple[str, Path]] = []
+    data_dir = tmp_path / "data"
+    executor = Executor(repo.parent, rec, data_dir=data_dir)
+    executor.on_clone_used = lambda rid, path: used.append((rid, path))
+    repo_id = "11111111-1111-4111-8111-111111111111"
+    job = card_job([{"name": "A", "command": "echo ok"}], repository_id=repo_id)
+    await executor.run_card_job(job)
+
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    assert (data_dir / "worktrees" / repo_id / "cards" / job["task_id"]).is_dir()
+    assert used == [(repo_id, repo)]
+
+
+@pytest.mark.parametrize(
+    ("repo_url", "expected"),
+    [
+        ("https://github.com/acme/_tools", "tools"),
+        ("https://github.com/acme/.github", "github"),
+        ("https://github.com/acme/-dash", "dash"),
+        (f"https://github.com/acme/{'a' * 120}", "a" * 100),
+    ],
+)
+def test_discover_repositories_legacy_fallback_sanitizes_folder(repo_url: str, expected: str) -> None:
+    """R1: legacy dispatches without `repositories` must still yield folders valid under `FOLDER_PATTERN`."""
+    from agentic_runner.discover_worktree import valid_folder
+
+    [entry] = discover_repositories(discover_job(repo_url=repo_url))
+    assert entry["folder"] == expected
+    assert valid_folder(entry["folder"])

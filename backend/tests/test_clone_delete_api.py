@@ -99,6 +99,7 @@ def _result(sent: dict[str, Any], status: str, **extra: Any) -> dict[str, Any]:
         "type": "CLONE_DELETE_RESULT",
         "request_id": sent["request_id"],
         "project_id": sent["project_id"],
+        "repository_id": sent.get("repository_id"),
         "status": status,
         **extra,
     }
@@ -116,28 +117,29 @@ def _next_of(ws: Any, kind: str) -> dict[str, Any]:
     return dict(message)
 
 
-def _stored_stat(runner_id: str, project_id: str) -> RunnerRepoStat | None:
+def _stored_stat(runner_id: str, repository_id: str) -> RunnerRepoStat | None:
     async def work(session: AsyncSession) -> RunnerRepoStat | None:
-        return await session.get(RunnerRepoStat, (uuid.UUID(runner_id), uuid.UUID(project_id)))
+        return await session.get(RunnerRepoStat, (uuid.UUID(runner_id), uuid.UUID(repository_id)))
 
     return run_db(work)
 
 
-def _stat(runner_id: str, project_id: str) -> None:
+def _stat(runner_id: str, repository_id: str) -> None:
     async def work(session: AsyncSession) -> None:
-        session.add(RunnerRepoStat(runner_id=uuid.UUID(runner_id), project_id=uuid.UUID(project_id), size_bytes=1))
+        session.add(RunnerRepoStat(runner_id=uuid.UUID(runner_id), repository_id=uuid.UUID(repository_id), size_bytes=1))
 
     run_db(work)
 
 
 def test_the_owner_deletes_a_clean_clone_and_the_row_shows_it_not_cloned(client: TestClient) -> None:
     project = make_project(client)
+    repo_id = project["repositories"][0]["id"]
     with machine_online(client, project["runner_token"], "laptop") as runner:
         [machine] = _clones(client, project)
         runner_id = machine["runner_id"]
         assert machine["cloned"] is True and machine["can_delete"] is True
         assert machine["repo_name"] == "demo"
-        _stat(runner_id, project["id"])
+        _stat(runner_id, repo_id)
 
         with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
             browser.receive_json()
@@ -154,21 +156,22 @@ def test_the_owner_deletes_a_clean_clone_and_the_row_shows_it_not_cloned(client:
             assert event["machine"]["cloned"] is False
             status = _next_of(browser, "RUNNER_STATUS")
             assert (status["project_id"], status["online"]) == (project["id"], False)
-        assert _stored_stat(runner_id, project["id"]) is None
+        assert _stored_stat(runner_id, repo_id) is None
         assert _clones(client, project)[0]["cloned"] is False
 
 
 def test_not_found_also_returns_200_and_cleans_the_state(client: TestClient) -> None:
     project = make_project(client)
+    repo_id = project["repositories"][0]["id"]
     with machine_online(client, project["runner_token"], "laptop") as runner:
         [machine] = _clones(client, project)
-        _stat(machine["runner_id"], project["id"])
+        _stat(machine["runner_id"], repo_id)
         thread, holder = _delete_in_thread(client, project, machine["runner_id"])
         runner.send_json(_result(_receive_delete(runner), "not_found"))
         response = _join(thread, holder)
     assert response.status_code == 200, response.text
     assert response.json()["cloned"] is False
-    assert _stored_stat(machine["runner_id"], project["id"]) is None
+    assert _stored_stat(machine["runner_id"], repo_id) is None
 
 
 def test_the_runner_git_pending_block_returns_409_and_force_needs_the_name(client: TestClient) -> None:
@@ -319,6 +322,7 @@ def test_a_clone_in_flight_is_409(client: TestClient) -> None:
             session.add(
                 CloneRequest(
                     project_id=uuid.UUID(project["id"]),
+                    repository_id=uuid.UUID(project["repositories"][0]["id"]),
                     runner_id=uuid.UUID(machine["runner_id"]),
                     status=CloneStatus.CLONING,
                 )

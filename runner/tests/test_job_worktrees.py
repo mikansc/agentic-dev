@@ -77,7 +77,7 @@ def test_a_project_id_alias_names_the_canonical_folder(repo: Path, tmp_path: Pat
 
 
 def test_a_non_uuid_project_id_is_refused(repo: Path, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="project_id inválido"):
+    with pytest.raises(ValueError, match="repository_id inválido"):
         JobWorktrees(tmp_path / "data", repo, "proj-1")
 
 

@@ -83,9 +83,9 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         await asyncio.wait_for(client.registered.wait(), 5)
         # The clone's size is measured after each job, by the client's meter (D13).
         assert client.executor.on_clone_used == client.sizes.request
-        # Protocol 15: the reconnect claim (session_id + active_jobs) on top of the v14 agent verdict signal.
+        # Protocol 16: repository_id in repository-scoped messages on top of v15 reconnect claims.
         register = fake.registers[0]
-        assert register["protocol_version"] == PROTOCOL_VERSION == 15
+        assert register["protocol_version"] == PROTOCOL_VERSION == 16
         assert register["session_id"] == client.session_id
         assert register["active_jobs"] == []
         assert isinstance(register["harnesses"], list)
@@ -159,7 +159,7 @@ async def test_a_job_finding_the_clone_gone_reports_it_before_the_result(repo: P
         kinds = [m["type"] for m in fake.received]
         missing = kinds.index("CLONE_MISSING")
         assert kinds.index("RUNNER_REPOS") < missing < kinds.index("JOB_FINISHED")
-        assert (fake.received[missing]["project_id"], fake.received[missing]["reason"]) == (PROJECT_ID, "missing")
+        assert (fake.received[missing]["repository_id"], fake.received[missing]["reason"]) == (PROJECT_ID, "missing")
         assert fake.received[missing]["path"] == str(repo)
         assert [m for m in fake.of("RUNNER_REPOS") if m["repos"] == []]
         assert fake.of("JOB_FINISHED")[0]["error_code"] == "clone_missing"
@@ -209,8 +209,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_15() -> None:
-    assert PROTOCOL_VERSION == 15
+def test_protocol_version_is_16() -> None:
+    assert PROTOCOL_VERSION == 16
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -244,7 +244,7 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
         stop = asyncio.Event()
         task = asyncio.create_task(client.run_forever(stop))
         await asyncio.wait_for(client.registered.wait(), 5)
-        # The project comes with the dispatch (v8): the discover worktree is keyed by it.
+        # The project comes with the dispatch (v8): the planning workspace is keyed by it (D4).
         dispatch: dict[str, Any] = {
             "type": "DISCOVER_DISPATCH", "job_id": "dj-1", "idea_id": "i-1", "turn_id": "t-1", "kind": "chat",
             "project_id": PROJECT_ID, "repo_url": REPO_URL,
@@ -256,7 +256,7 @@ async def test_discover_dispatch_reaches_the_executor(repo: Path, tmp_path: Path
         await wait_until(lambda: fake.of("DISCOVER_FINISHED"))
         finished = fake.of("DISCOVER_FINISHED")[0]
         assert (finished["status"], finished["output"], finished["turn_id"]) == ("success", "answer", "t-1")
-        assert (tmp_path / "data" / "worktrees" / PROJECT_ID / "discover").is_dir()
+        assert (tmp_path / "data" / "workspaces" / PROJECT_ID / "discover" / "repo" / ".git").exists()
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)
@@ -446,7 +446,7 @@ async def test_rescan_measures_the_requested_projects_with_their_worktrees(repo:
         kinds = [m["type"] for m in fake.received if m["type"] in ("RUNNER_REPOS", "REPO_STATS")]
         assert kinds == ["RUNNER_REPOS", "REPO_STATS"]
         stats = fake.of("REPO_STATS")[0]
-        assert stats["project_id"] == PROJECT_ID
+        assert stats["repository_id"] == PROJECT_ID
         assert stats["path"] == str(repo)
         assert stats["worktrees_size_bytes"] >= 50_000
         assert stats["size_bytes"] == directory_size(repo) + stats["worktrees_size_bytes"]
@@ -493,7 +493,7 @@ async def test_rescan_reports_an_unusable_clone_as_clone_missing(repo: Path) -> 
         )
         await wait_until(lambda: fake.of("CLONE_MISSING"))
         missing = fake.of("CLONE_MISSING")[0]
-        assert (missing["project_id"], missing["reason"]) == (PROJECT_ID, "missing")
+        assert (missing["repository_id"], missing["reason"]) == (PROJECT_ID, "missing")
         assert missing["path"] == str(repo.parent / "absent")
         # The message loop and the session stay healthy; nothing is measured for the missing clone.
         await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
@@ -515,12 +515,12 @@ async def test_rescan_canonicalizes_the_requested_project_id(repo: Path) -> None
         (worktrees / "work.bin").write_bytes(b"x" * 50_000)
         await fake.connections[0].send(
             json.dumps(
-                {"type": "RUNNER_RESCAN", "projects": [{"project_id": PROJECT_ID.upper(), "repo_url": REPO_URL}]}
+                {"type": "RUNNER_RESCAN", "repositories": [{"repository_id": PROJECT_ID.upper(), "repo_url": REPO_URL}]}
             )
         )
         await wait_until(lambda: fake.of("REPO_STATS"))
         stats = fake.of("REPO_STATS")[0]
-        assert stats["project_id"] == PROJECT_ID
+        assert stats["repository_id"] == PROJECT_ID
         assert stats["worktrees_size_bytes"] >= 50_000
         stop.set()
         await fake.connections[0].close()
@@ -544,7 +544,7 @@ async def test_rescan_reports_clone_missing_with_the_canonical_id(repo: Path) ->
         )
         await wait_until(lambda: fake.of("CLONE_MISSING"))
         missing = fake.of("CLONE_MISSING")[0]
-        assert (missing["project_id"], missing["reason"]) == (PROJECT_ID, "missing")
+        assert (missing["repository_id"], missing["reason"]) == (PROJECT_ID, "missing")
         stop.set()
         await fake.connections[0].close()
         await asyncio.wait_for(task, 5)
@@ -567,7 +567,7 @@ async def test_rescan_ignores_a_project_with_an_invalid_id(repo: Path) -> None:
             )
         )
         await wait_until(lambda: fake.of("REPO_STATS"))
-        assert [m["project_id"] for m in fake.of("REPO_STATS")] == [PROJECT_ID]
+        assert [m["repository_id"] for m in fake.of("REPO_STATS")] == [PROJECT_ID]
         assert fake.of("CLONE_MISSING") == []
         # The message loop and the session stay healthy after the ignored entry.
         await fake.connections[0].send(json.dumps({"type": "RUNNER_CONFIG", "max_parallel": 4}))
@@ -683,7 +683,7 @@ async def test_clone_request_reports_repos_right_away_outside_the_slots(
         # Then the clone's size, measured in the background (D13).
         await wait_until(lambda: fake.of("REPO_STATS"))
         stats = fake.of("REPO_STATS")[0]
-        assert stats["project_id"] == PROJECT_ID and stats["size_bytes"] > 0
+        assert stats["repository_id"] == PROJECT_ID and stats["size_bytes"] > 0
         assert client.executor.slots.active == 1
         await client.executor.slots.release()
         stop.set()
@@ -756,7 +756,7 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         register = fake.registers[0]
-        assert register["protocol_version"] == 15
+        assert register["protocol_version"] == 16
         assert register["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]
         stop.set()
@@ -813,4 +813,47 @@ async def test_rescan_redetects_harnesses_and_nothing_else_scans(
 
         stop.set()
         await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_worktree_release_and_sync_forward_workspace_project_id(repo: Path) -> None:
+    """R3: multi-repo WORKTREE_RELEASE/WORKTREE_SYNC forward project_id for epic workspace cleanup."""
+    repo_id = "11111111-1111-1111-1111-111111111111"
+    epic_id = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d"
+    calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0) as server:
+        client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
+        client.executor.release_worktree = lambda *a, **kw: calls.append(("release", a, kw))  # type: ignore[method-assign]
+        client.executor.sync_worktrees = lambda *a, **kw: calls.append(("sync", a, kw))  # type: ignore[method-assign]
+        ws = fake.connections[0]
+        await ws.send(
+            json.dumps(
+                {
+                    "type": "WORKTREE_RELEASE",
+                    "project_id": PROJECT_ID,
+                    "repository_id": repo_id,
+                    "kind": "epic",
+                    "id": epic_id,
+                }
+            )
+        )
+        await ws.send(
+            json.dumps(
+                {
+                    "type": "WORKTREE_SYNC",
+                    "project_id": PROJECT_ID,
+                    "repository_id": repo_id,
+                    "cards": [],
+                    "epics": [epic_id],
+                }
+            )
+        )
+        await wait_until(lambda: len(calls) == 2)
+        assert calls == [
+            ("release", (repo_id, "epic", epic_id), {"workspace_project_id": PROJECT_ID}),
+            ("sync", (repo_id, [], [epic_id]), {"workspace_project_id": PROJECT_ID}),
+        ]
+        stop.set()
+        await ws.close()
         await asyncio.wait_for(task, 5)

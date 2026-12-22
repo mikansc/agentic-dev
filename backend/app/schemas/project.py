@@ -44,15 +44,101 @@ def _validate_adr_dir(value: str | None) -> str:
     return value
 
 
+def validate_default_branch(value: str) -> str:
+    """Normalizes a default branch and refuses names GitHub would reject; public for provisioning (D11)."""
+    value = value.strip()
+    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        raise ValueError("default_branch must not be blank or contain whitespace/control characters")
+    if len(value) > MAX_DEFAULT_BRANCH:
+        raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")
+    return value
+
+
+class ProjectRepositoryCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    repo_url: str
+    alias: str | None = Field(default=None, max_length=200)
+    default_branch: str = Field(default="main", min_length=1, max_length=MAX_DEFAULT_BRANCH)
+    worktree_setup_command: str | None = Field(default=None, max_length=2000)
+    adr_dir: str = Field(default="docs/adr", max_length=200)
+
+    _check_repo = field_validator("repo_url")(_validate_repo_url)
+    _check_default_branch = field_validator("default_branch")(validate_default_branch)
+    _check_description = field_validator("worktree_setup_command", mode="before")(_normalize_description)
+    _check_adr_dir = field_validator("adr_dir")(_validate_adr_dir)
+
+    @field_validator("alias")
+    @classmethod
+    def _check_alias(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+
+class ProjectRepositoryUpdate(BaseModel):
+    """Editable configuration of one link; `repo_url` is immutable (D2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    alias: str | None = Field(default=None, max_length=200)
+    default_branch: str | None = Field(default=None, min_length=1, max_length=MAX_DEFAULT_BRANCH)
+    worktree_setup_command: str | None = Field(default=None, max_length=2000)
+    adr_dir: str | None = Field(default=None, max_length=200)
+
+    _check_setup_command = field_validator("worktree_setup_command", mode="before")(_normalize_description)
+
+    @field_validator("alias")
+    @classmethod
+    def _check_alias(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @field_validator("default_branch")
+    @classmethod
+    def _check_default_branch(cls, value: str | None) -> str:
+        # Explicit null on this NOT NULL field is refused; omitted fields stay untouched.
+        if value is None:
+            raise ValueError("default_branch must not be null")
+        return validate_default_branch(value)
+
+    @field_validator("adr_dir")
+    @classmethod
+    def _check_adr(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("adr_dir must not be null")
+        return _validate_adr_dir(value)
+
+
+class ProjectRepositoryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    repo_url: str
+    repo_slug: str
+    alias: str | None
+    label: str
+    default_branch: str
+    worktree_setup_command: str | None
+    adr_dir: str = "docs/adr"
+    position: int
+    unlinked_at: datetime | None = None
+    unlinked_by_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class ProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=MAX_PROJECT_NAME)
-    repo_url: str
+    repositories: list[ProjectRepositoryCreate] = Field(min_length=1)
     description: str | None = None
-    default_branch: str = Field(default="main", min_length=1, max_length=MAX_DEFAULT_BRANCH)
 
-    _check_repo = field_validator("repo_url")(_validate_repo_url)
     _check_name = field_validator("name")(normalize_name)
     _check_description = field_validator("description", mode="before")(_normalize_description)
 
@@ -61,21 +147,9 @@ class ProjectUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=MAX_PROJECT_NAME)
-    repo_url: str | None = None
     description: str | None = None
-    default_branch: str | None = Field(default=None, min_length=1, max_length=MAX_DEFAULT_BRANCH)
-    worktree_setup_command: str | None = Field(default=None, max_length=2000)
-    # Feature 029: where the approved epics' ADRs are written in the repository.
-    adr_dir: str | None = Field(default=None, max_length=200)
 
     _check_description = field_validator("description", mode="before")(_normalize_description)
-    _check_adr_dir = field_validator("adr_dir")(_validate_adr_dir)
-    _check_setup_command = field_validator("worktree_setup_command", mode="before")(_normalize_description)
-
-    @field_validator("repo_url")
-    @classmethod
-    def _check_repo(cls, value: str | None) -> str | None:
-        return None if value is None else _validate_repo_url(value)
 
     @field_validator("name")
     @classmethod
@@ -92,9 +166,6 @@ class ProjectRead(BaseModel):
     id: uuid.UUID
     name: str
     description: str | None
-    repo_url: str
-    default_branch: str
+    repositories: list[ProjectRepositoryRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
-    worktree_setup_command: str | None
-    adr_dir: str = "docs/adr"

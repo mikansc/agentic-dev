@@ -187,4 +187,11 @@ describe('DeleteCloneModal (epic 2866c246, D2, D3, D8)', () => {
       gitIssueText({ path: '/code/demo', scope: 'worktree', dirty: false, unpushed_branches: [], stash_count: 0 }),
     ).toBe('pendência no git');
   });
+
+  it('calls deleteRepositoryClone when target includes repositoryId', async () => {
+    const removeRepo = vi.spyOn(api, 'deleteRepositoryClone').mockResolvedValue(machine());
+    const { user, dialog } = renderModal({ ...TARGET, repositoryId: 'repo-1' });
+    await user.click(within(dialog).getByRole('button', { name: DELETE_CLONE_LABEL }));
+    expect(removeRepo).toHaveBeenCalledWith('p1', 'repo-1', 'r1', false, undefined);
+  });
 });

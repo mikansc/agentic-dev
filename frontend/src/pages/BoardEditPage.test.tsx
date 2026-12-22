@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PR_WRITER_OFFER } from '../components/boards/handoff';
 import { api } from '../services/api';
-import { makeAgent, makeBoard, makeBoardColumns } from '../test/factories';
+import { makeAgent, makeAppSettings, makeBoard, makeBoardColumns, makeProjectRepository } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { AgentDetail, BoardColumns } from '../types/api';
 import { BoardEditPage } from './BoardEditPage';
@@ -10,7 +10,9 @@ import { BoardEditPage } from './BoardEditPage';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
 });
 
 const main = makeBoard();
@@ -69,6 +71,18 @@ describe('BoardEditPage (feature 026)', () => {
     await user.type(title, 'Speckit flow');
     await user.tab();
     expect(update).toHaveBeenCalledWith('b2', { name: 'Speckit flow' });
+  });
+
+  it('sets and clears the board default repository', async () => {
+    const update = vi.spyOn(api, 'updateBoard').mockResolvedValue({ ...spec, default_repository_id: 'repo-1' });
+    render();
+    const select = await screen.findByLabelText('Repositório padrão');
+    await user.selectOptions(select, 'repo-1');
+    expect(update).toHaveBeenCalledWith('b2', { default_repository_id: 'repo-1' });
+
+    update.mockResolvedValueOnce({ ...spec, default_repository_id: null });
+    await user.selectOptions(select, '');
+    expect(update).toHaveBeenCalledWith('b2', { default_repository_id: null });
   });
 
   it('shows the columns with Backlog and the final column fixed', async () => {

@@ -4,7 +4,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { Link, Route, Routes, useNavigate } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoardColumns, makeCard, makeProject } from '../../test/factories';
+import { makeBoardColumns, makeCard, makeMe, makeProject } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from '../kanban/Board';
@@ -15,8 +15,10 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
   vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
-  vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+  vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
+  vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
   vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
   vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
   vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
