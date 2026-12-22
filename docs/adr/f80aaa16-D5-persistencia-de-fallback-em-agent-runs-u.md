@@ -22,7 +22,8 @@ O PRD exige simultaneamente: passo único na cadeia (`RF-17`, `RF-18`), logs e c
 3. **Captura e consulta de logs da tentativa falha:**
    - Ambas as tentativas continuam emitindo `LOG_STREAM` normalmente para a aba **Logs** (com linha de sistema separando a virada para o fallback).
    - Durante a tentativa principal, `_run_step` mantém um buffer em memória limitado (máx. 256 KB, já redigido) e só o inclui em `AGENT_RUN_FINISHED.primary_attempt` quando o fallback é acionado (zero tráfego extra em execuções normais).
-   - Novo endpoint `GET /api/v1/cards/{card_id}/runs/{run_id}/fallback-logs` (mesma autorização de `GET /cards/{card_id}/runs`, valida `run.card_id == card_id`) retorna `{logs: str, truncated: bool}` para carregamento sob demanda na aba **Respostas**.
+   - Novo endpoint `GET /api/v1/cards/{card_id}/runs/{run_id}/fallback-logs` (mesma autorização de `GET /cards/{card_id}/runs`, valida `run.card_id == card_id`, `FallbackLogsRead`) retorna `{logs: str, truncated: bool}` (ou `404` quando o card/run não existe, o run pertence a outro card ou não há logs de fallback persistidos) para carregamento sob demanda na aba **Respostas**.
+   - `fallback_info` armazena enums fixos (`status` e `reason_code`, descartando `reason_code` desconhecido), modelos/harnesses/esforços das duas tentativas, `primary_usage_record_id`, `primary_logs_available` e `primary_logs_truncated`; `fallback_primary_logs` é truncada no **tail** de 256 KB e redigida no runner (com os segredos de ambas as tentativas) e novamente no backend.
 
 ## Consequências
 - **Positivas:** `candidates.py`, `usage.py` (dashboard/sumário/lista de chamadas) e toda a UI de `components/usage/` permanecem 100% intactos (`RF-19`); precificação por `(harness, identifier)` funciona com precisão mesmo em fallbacks cross-harness (`claude` ↔ `agy`); payloads de `CardChain` e `AGENT_RUN_UPDATED` permanecem leves.

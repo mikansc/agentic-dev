@@ -725,3 +725,42 @@ async def test_handoff_retry_redacts_the_other_attempt_secrets(
     assert rec.of("AGENT_RUN_FINISHED")[0]["handoff"] == HANDOFF_OK
     assert "cached credential ***" in rec.output()
     assert "fallback-secret-token" not in json.dumps(rec.messages)
+
+
+async def test_primary_attempt_logs_are_sent_redacted_only_when_fallback_runs(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+    command, _calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([
+            {
+                "name": "A",
+                "model": "rate-limited",
+                "agent_env": {"ANTHROPIC_AUTH_TOKEN": "primary-secret"},
+                "fallback": fallback_of(agent_env={"ANTHROPIC_AUTH_TOKEN": "fallback-secret"}),
+            },
+            {"name": "B", "model": "ok", "fallback": fallback_of()},
+        ])
+    )
+    first, second = rec.of("AGENT_RUN_FINISHED")
+    assert "logs" in first["primary_attempt"]
+    assert first["primary_attempt"]["logs_truncated"] is False
+    assert "primary-secret" not in first["primary_attempt"]["logs"]
+    assert "fallback-secret" not in first["primary_attempt"]["logs"]
+    assert "fallback" not in second and "primary_attempt" not in second
+
+
+def test_primary_log_buffer_truncates_at_tail_and_redacts() -> None:
+    from agentic_runner.executor import _PrimaryLogBuffer
+
+    buf = _PrimaryLogBuffer(secrets=["top-secret"], limit=32)
+    buf.append("HEADER_" * 10)
+    buf.append("token=top-secret TAIL_END")
+    text, truncated = buf.snapshot()
+    assert truncated is True
+    assert text is not None
+    assert len(text.encode("utf-8")) <= 32
+    assert text.endswith("TAIL_END")
+    assert "top-secret" not in text
+
