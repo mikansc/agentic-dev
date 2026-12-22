@@ -1326,9 +1326,9 @@
     "semantic_hash": ""
   },
   "backend/app/services/orchestrator.py": {
-    "mtime": 1797902520.5763025,
-    "seen": 1797903816.247054,
-    "ast_hash": "20baa6a59a054c37ec31027050a883d8",
+    "mtime": 1797904610.086534,
+    "seen": 1797904788.2723782,
+    "ast_hash": "2267ab70f1e6093a9a2557b6c7385b74",
     "semantic_hash": ""
   },
   "backend/app/services/personal_tokens.py": {
@@ -5268,9 +5268,9 @@
     "semantic_hash": ""
   },
   "runner/agentic_runner/executor.py": {
-    "mtime": 1797903365.0703096,
-    "seen": 1797903816.247535,
-    "ast_hash": "d9d0dcd7db3dbbce4a140126583cf3e6",
+    "mtime": 1797904432.487553,
+    "seen": 1797904788.287318,
+    "ast_hash": "dffbaa77e95e04442b41211542311f7f",
     "semantic_hash": ""
   },
   "runner/agentic_runner/handoff.py": {
@@ -5400,9 +5400,9 @@
     "semantic_hash": ""
   },
   "runner/agentic_runner/verdict.py": {
-    "mtime": 1797901767.6772082,
-    "seen": 1797903816.247552,
-    "ast_hash": "0b07b0e6935e589493707950a6bd0171",
+    "mtime": 1797904432.5201473,
+    "seen": 1797904788.287785,
+    "ast_hash": "563c6bb56261d68ebf3b795af85dfab5",
     "semantic_hash": ""
   },
   "runner/pyproject.toml": {
@@ -5604,9 +5604,9 @@
     "semantic_hash": ""
   },
   "runner/tests/test_verdict.py": {
-    "mtime": 1797901767.6854281,
-    "seen": 1797903816.2475772,
-    "ast_hash": "377c7c9caad085778e2834a0db59dd47",
+    "mtime": 1797904422.62205,
+    "seen": 1797904788.288447,
+    "ast_hash": "26b847273ad67eaef96a21828af0f5a4",
     "semantic_hash": ""
   },
   "runner/tests/test_version.py": {
@@ -9888,9 +9888,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_card_fallback.py": {
-    "mtime": 1797903657.6554327,
-    "seen": 1797903816.247082,
-    "ast_hash": "489a3771538b676f4e60335f7fce1d62",
+    "mtime": 1797904591.633156,
+    "seen": 1797904788.273243,
+    "ast_hash": "973c1ca202adcda98de2c5a5ecc2dfad",
     "semantic_hash": ""
   },
   "backend/tests/test_extreme_dates.py": {
@@ -10062,9 +10062,9 @@
     "semantic_hash": ""
   },
   "runner/tests/test_fallback.py": {
-    "mtime": 1797903502.3715055,
-    "seen": 1797903816.247566,
-    "ast_hash": "2c4a2a6a764622d4285fa79324887608",
+    "mtime": 1797904446.9200606,
+    "seen": 1797904788.288171,
+    "ast_hash": "2b6d50a2f048f7e6f06121d844863c2c",
     "semantic_hash": ""
   },
   "docs/adr/f80aaa16-D1-schema-de-fallback-em-agents-versionamen.md": {
