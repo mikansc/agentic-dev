@@ -565,3 +565,31 @@ async def test_step_usage_is_the_fallback_attempt_and_the_primary_usage_travels_
     # Raw-output fakes report no usage: neither attempt invents one.
     assert "usage" not in run
     assert "usage" not in run["primary_attempt"]
+
+
+async def test_cancelling_during_the_fallback_ends_the_step_cancelled_without_another_attempt(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+    command, calls = fake_cli
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=command)
+    executor.submit(card_job([
+        {"name": "A", "model": "rate-limited", "fallback": fallback_of("slow")},
+        {"name": "B", "model": "next-step"},
+    ]))
+    for _ in range(200):
+        if "fallback started" in rec.output():
+            break
+        await asyncio.sleep(0.05)
+    assert executor.cancel("job-1")
+    for _ in range(200):
+        if rec.of("JOB_FINISHED"):
+            break
+        await asyncio.sleep(0.05)
+
+    assert rec.of("JOB_FINISHED")[0]["status"] == "cancelled"
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert (run["status"], run["error"]) == ("cancelled", "Job cancelled")
+    assert run["fallback"]["status"] == "cancelled"
+    assert order(calls) == ["rate-limited", "slow"]
+    assert executor.active_jobs == []
