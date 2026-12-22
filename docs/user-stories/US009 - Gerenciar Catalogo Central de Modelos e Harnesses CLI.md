@@ -36,7 +36,7 @@
 - **RN02:** Modelos `litellm` rodam exclusivamente na plataforma (ex.: recuperação estruturada) e não podem ser atribuídos a agentes executados no Runner.
 - **RN03:** Preços de entrada e saída devem ser informados em par ou ambos omitidos (`422 validation_error` caso apenas um seja informado).
 - **RN04:** Os níveis de esforço disponíveis por harness são declarados no registry (`low`, `medium`, `high`, `xhigh`, `max` para `claude` e `agy`; lista vazia para `litellm`) e configurados por modelo de forma *opt-in* (`[]` desabilita seleção explícita nos agentes).
-- **RN05:** Via MCP, `list_models` devolve `available_efforts` de cada modelo junto de `id`, `title`, `identifier`, `harness` e `instructor_mode`, permitindo a assistentes externos escolher `effort` e `fallback_effort` válidos (`mcp-server/tests/contract/test_tools.py::test_list_models_returns_a_page_of_summaries`).
+- **RN05:** Via MCP, `list_models` devolve `available_efforts` de cada modelo junto de `id`, `title`, `identifier`, `harness` e `instructor_mode`, permitindo a assistentes externos escolher um `fallback_effort` válido em `create_agent`/`update_agent` (as tools MCP não configuram o `effort` do modelo principal) (`mcp-server/tests/contract/test_tools.py::test_list_models_returns_a_page_of_summaries`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Prevenção de injeção de flags CLI:** Identificadores começando com `-` são recusados em `422` antes de chegarem a comandos CLI.

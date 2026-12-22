@@ -37,7 +37,7 @@
 - **FA01 - Exclusão sem uso prévio:**
   1. Quando `usage_count == 0` e não selecionado em configurações globais, a exclusão é imediata sem exigir `confirm_title`.
 - **FA02 - Consulta via MCP (`list_models`):**
-  1. Clientes MCP listam paginadamente os modelos cadastrados com `id`, `title`, `identifier`, `harness`, `instructor_mode` e `available_efforts` (`MODEL_FIELDS` em `mcp-server/agentic_mcp/tools/read.py`), para escolher um `effort`/`fallback_effort` válido em `create_agent` e `update_agent`; apenas modelos de harness CLI (`claude`, `agy`) servem como `model_id` ou `fallback_model_id` (`mcp-server/tests/contract/test_tools.py::test_list_models_returns_a_page_of_summaries`).
+  1. Clientes MCP listam paginadamente os modelos cadastrados com `id`, `title`, `identifier`, `harness`, `instructor_mode` e `available_efforts` (`MODEL_FIELDS` em `mcp-server/agentic_mcp/tools/read.py`), para escolher um `fallback_effort` válido em `create_agent` e `update_agent` (as tools MCP não configuram o `effort` do modelo principal); apenas modelos de harness CLI (`claude`, `agy`) servem como `model_id` ou `fallback_model_id` (`mcp-server/tests/contract/test_tools.py::test_list_models_returns_a_page_of_summaries`).
 - **FA03 - Limpeza parcial ou total de `available_efforts` na edição:**
   1. Em `PATCH /api/v1/models/{model_id}`, omitir `available_efforts` (`null`) preserva a lista atual e enviar `[]` limpa todos os níveis do modelo, ajustando os agentes afetados para executarem com o padrão da CLI.
 
