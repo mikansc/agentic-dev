@@ -124,11 +124,20 @@ export function LogViewer({
   // The select shows the column being asked for while the move (or its interruption prompt) is in flight, and goes
   // back to the card's own column when the move ends: the card only changes when the server accepted it.
   const [moveTarget, setMoveTarget] = useState<ColumnKey>(card.column);
+  // The move callbacks outlive the modal (they live on the mutation): once it is closed, the toast still shows but
+  // closing again would close whatever card the user opened meanwhile.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const cardMove = useCardMove({
     onMoved: (moved) => {
       const name = columns.data?.columns.find((c) => c.key === moved.column)?.name ?? columnLabel(moved.column);
       showToast(moveResultMessage(moved, name));
-      onClose();
+      if (mounted.current) onClose();
     },
     onError: setError,
   });

@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
@@ -903,6 +904,33 @@ describe('LogViewer', () => {
       expect(move).toHaveBeenCalledTimes(1);
       expect(onClose).not.toHaveBeenCalled();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('still toasts but does not close again when the modal was closed before the move ended', async () => {
+      const { resolve } = deferredMove();
+      const onClose = vi.fn();
+      function Host() {
+        const [open, setOpen] = useState(true);
+        return open ? (
+          <LogViewer
+            card={card}
+            onClose={() => {
+              onClose();
+              setOpen(false);
+            }}
+          />
+        ) : null;
+      }
+      renderWithProviders(<Host />, pipelineClient({}));
+
+      await user.selectOptions(await columnSelect(), 'Review');
+      await user.click(screen.getByRole('button', { name: 'Fechar' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      await act(async () => resolve(makeCard({ ...card, column: 'review', status: 'idle' })));
+
+      expect(screen.getByTestId('toast')).toHaveTextContent('AD-1 movido para Review.');
+      expect(onClose).toHaveBeenCalledTimes(1);
     });
 
     it('reflects a column change pushed by card_updated while the modal is open', async () => {
