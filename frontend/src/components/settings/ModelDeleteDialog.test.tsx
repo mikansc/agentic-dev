@@ -98,11 +98,11 @@ describe('ModelDeleteDialog', () => {
   it('requires the title for a model used only as fallback and says the fallback is cleared', async () => {
     vi.spyOn(api, 'getModelUsage').mockResolvedValue([
       makeModelUsage({
-          project_id: null,
-          project_name: null,
-          agent_id: 'g1',
-          agent_name: 'GlobalBackup',
-          role: 'fallback',
+        project_id: null,
+        project_name: null,
+        agent_id: 'g1',
+        agent_name: 'GlobalBackup',
+        role: 'fallback',
       }),
       makeModelUsage({ agent_id: 'a1', agent_name: 'Backup', role: 'fallback' }),
     ]);

@@ -21,11 +21,11 @@ describe('ModelImpactDialog', () => {
   it('lists agents that use the model as fallback, grouping globals under Globais', () => {
     renderDialog([
       makeModelUsage({
-          project_id: null,
-          project_name: null,
-          agent_id: 'g1',
-          agent_name: 'GlobalBackup',
-          role: 'fallback',
+        project_id: null,
+        project_name: null,
+        agent_id: 'g1',
+        agent_name: 'GlobalBackup',
+        role: 'fallback',
       }),
       makeModelUsage({ agent_id: 'a1', agent_name: 'Backup', role: 'fallback' }),
     ]);
