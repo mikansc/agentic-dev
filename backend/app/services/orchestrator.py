@@ -1326,7 +1326,10 @@ class Orchestrator:
         try:
             # Resolved at every send, before the card changes state: the token only lives in this message (D4).
             # A fallback whose profile cannot be decrypted only marks `profile_unavailable` (D2, RF-14).
-            await provider_profile_service.attach_agent_env(session, specs)
+            # Pre-v16 runners never run the fallback: its spec still travels (outdated_runner), its token does not.
+            await provider_profile_service.attach_agent_env(
+                session, specs, include_fallback=runner.supports_fallback
+            )
         except ProviderProfileUnavailableError as exc:
             card.status = CardStatus.FAILED
             card.last_error = exc.detail

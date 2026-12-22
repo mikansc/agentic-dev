@@ -9,8 +9,8 @@ O card estava em execução (`RUNNING`) e passou para `runner_disconnected` com 
 
 - `Runner '<nome>' disconnected during the job` — o backend perdeu a sessão WebSocket com a máquina; ou
 - `Server restarted during the job` — o backend reiniciou com o job em andamento
-  (`backend/app/services/orchestrator.py:1439`, `recover_after_restart`; o `last_error` é gravado em
-  `:1472` e `:1487`).
+  (`backend/app/services/orchestrator.py:1687`, `recover_after_restart`; o `last_error` é gravado em
+  `:1720` e `:1735`).
 
 Com o protocolo v15, os jobs de card ficam reservados na janela de tolerância (grace): o card só vai para
 `runner_disconnected` se a máquina não reconectar dentro da janela, se reconectar sem reivindicar o job

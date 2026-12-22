@@ -268,11 +268,12 @@ async def agent_envs_for_specs(
     }
 
 
-async def attach_agent_env(session: AsyncSession, specs: list[StepSpec]) -> None:
+async def attach_agent_env(session: AsyncSession, specs: list[StepSpec], *, include_fallback: bool = True) -> None:
     """Sets `agent_env` on the specs whose `(harness, model)` has a provider profile; the others stay without it.
 
     The step's own profile failing to decrypt raises (the dispatch fails). The fallback's never does: its spec
     gets `profile_unavailable` and the step only fails on it if the primary fails for an eligible reason (D2).
+    `include_fallback=False` (pre-v16 runners, which never run the fallback) leaves the fallback without a token.
     """
     envs = await agent_envs_for_specs(session, specs)
     for spec in specs:
@@ -281,7 +282,8 @@ async def attach_agent_env(session: AsyncSession, specs: list[StepSpec]) -> None
         key = (spec.harness or ModelHarness.CLAUDE.value, spec.model)
         if key in envs:
             spec.agent_env = envs[key]
-    await _attach_fallback_env(session, specs)
+    if include_fallback:
+        await _attach_fallback_env(session, specs)
 
 
 async def _attach_fallback_env(session: AsyncSession, specs: list[StepSpec]) -> None:
