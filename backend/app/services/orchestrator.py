@@ -56,9 +56,9 @@ from app.models import (
     TechDecision,
     User,
 )
-from app.models.enums import AgentRunOutcome, JobKind
+from app.models.enums import AgentRunOutcome, JobKind, ModelHarness
 from app.models.mixins import utcnow
-from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+from app.schemas.agents import AgentRunRead, FallbackSpec, RunWarning, StepSpec
 from app.schemas.handoff import HandoffContent
 from app.schemas.slot_queue import SlotQueueItem, SlotQueueRead
 from app.schemas.task_card import TaskCardRead
@@ -91,6 +91,7 @@ from app.services import clones as clone_service
 from app.services.card_chain import ACTIVE_RUN_CARD_STATUSES
 from app.services import discover as discover_service
 from app.services import epic_execution
+from app.services import fallback_errors
 from app.services import handoffs as handoff_service
 from app.services import projects as project_service
 from app.services import provider_profiles as provider_profile_service
@@ -149,17 +150,37 @@ ExecutionOrigin = Literal["auto", "manual"]
 _held_slot_locks: ContextVar[frozenset[uuid.UUID]] = ContextVar("held_slot_locks", default=frozenset())
 
 
-def step_specs(steps: list[PipelineStep], start_index: int = 0, *, isolated: bool = False) -> list[StepSpec]:
+def _fallback_spec(snapshot: dict[str, Any]) -> FallbackSpec | None:
+    """The agent's fallback model from its snapshot, or None without one (a custom command never has one, D1)."""
+    if not snapshot.get("fallback_model") or snapshot.get("command"):
+        return None
+    return FallbackSpec(
+        model=snapshot["fallback_model"],
+        title=snapshot.get("fallback_model_title"),
+        harness=snapshot.get("fallback_harness") or ModelHarness.CLAUDE.value,
+        effort=snapshot.get("fallback_effort"),
+    )
+
+
+def step_specs(
+    steps: list[PipelineStep], start_index: int = 0, *, isolated: bool = False, include_fallback: bool = False
+) -> list[StepSpec]:
     """Snapshots each step's agent as it is now: later edits only affect later dispatches.
 
     From `start_index` on (a restarted chain), keeping each step's original index; `isolated` takes
-    only the step at `start_index` (Play).
+    only the step at `start_index` (Play). `include_fallback` attaches the agent's fallback model, and only
+    `_send_card_job` asks for it: epic, discover and card generation steps never carry one (RF-08, D2).
     """
-    return [
-        StepSpec(step_index=i, agent_id=s.agent_id, chain_previous=s.chain_previous and i > 0, **s.agent.snapshot())
-        for i, s in enumerate(steps)
-        if (i == start_index if isolated else i >= start_index)
-    ]
+    specs: list[StepSpec] = []
+    for i, s in enumerate(steps):
+        if not (i == start_index if isolated else i >= start_index):
+            continue
+        snapshot = s.agent.snapshot()
+        spec = StepSpec(step_index=i, agent_id=s.agent_id, chain_previous=s.chain_previous and i > 0, **snapshot)
+        if include_fallback:
+            spec.fallback = _fallback_spec(snapshot)
+        specs.append(spec)
+    return specs
 
 
 def _clear_pending_execution(card: TaskCard) -> None:
@@ -253,6 +274,64 @@ def _derive_run_outcome(
             reason = msg.error or "Agent job failed"
         return AgentRunOutcome.ERROR, reason[:500]
     return None, None
+
+
+def _run_snapshot(spec: StepSpec) -> dict[str, Any]:
+    """The agent snapshot persisted on a run. The fallback goes along (without `agent_env`) only when dispatched,
+    so the end of a run from a pre-v16 runner knows the step had one (D2)."""
+    snapshot = spec.model_dump(
+        mode="json",
+        include={"name", "model", "harness", "prompt", "skills", "command", "can_write", "effort", "version"},
+    )
+    if spec.fallback is not None:
+        snapshot["fallback"] = spec.fallback.model_dump(mode="json", exclude={"agent_env"})
+    return snapshot
+
+
+def _fallback_info(msg: AgentRunFinished) -> dict[str, Any]:
+    """`fallback_info` of a run whose v16 runner reported a fallback (D2): what the fallback did and why the
+    primary failed. The per-attempt usage is not kept here (D5)."""
+    assert msg.fallback is not None
+    info: dict[str, Any] = msg.fallback.model_dump(mode="json")
+    if (primary := msg.primary_attempt) is not None:
+        info.update(
+            reason_code=primary.reason_code,
+            reason_summary=primary.reason_summary,
+            primary_model=primary.model,
+            primary_harness=primary.harness,
+            primary_error=primary.error,
+        )
+    return info
+
+
+def _outdated_runner_fallback(conn: RunnerConnection, run: AgentRun, msg: AgentRunFinished) -> dict[str, Any] | None:
+    """`fallback_info` of a failed step whose fallback a pre-v16 runner could not run (D2, RF-14), or None.
+
+    Only when the step was dispatched with a fallback and the primary failed for an eligible reason: the
+    conservative classifier runs on `error` only, never on a declared error verdict, a permission denial or
+    an invalid handoff."""
+    fallback = (run.agent_snapshot or {}).get("fallback")
+    if msg.status != "failed" or conn.supports_fallback or msg.fallback is not None or not isinstance(fallback, dict):
+        return None
+    trigger = fallback_errors.classify_pre_v16_failure(
+        error=msg.error,
+        output=msg.output,
+        outcome=msg.outcome,
+        permission_denied=any(w.code == "permission_denied" for w in msg.warnings),
+        format_error=bool(msg.error and msg.error.startswith("Invalid handoff")),
+    )
+    if trigger is None:
+        return None
+    return {
+        "status": "outdated_runner",
+        "model": fallback.get("model"),
+        "title": fallback.get("title"),
+        "harness": fallback.get("harness"),
+        "effort": fallback.get("effort"),
+        "error": fallback_errors.OUTDATED_RUNNER_DETAIL,
+        "reason_code": trigger.reason_code,
+        "reason_summary": trigger.summary_pt_br,
+    }
 
 
 class Orchestrator:
@@ -1242,9 +1321,11 @@ class Orchestrator:
         retry: bool = False,
         isolated: bool = False,
     ) -> None:
-        specs = step_specs(steps, start_index, isolated=isolated)
+        # Only card jobs carry the fallback (RF-08); epic cards never reach this point, the guard keeps it so.
+        specs = step_specs(steps, start_index, isolated=isolated, include_fallback=card.type != CardType.EPIC)
         try:
             # Resolved at every send, before the card changes state: the token only lives in this message (D4).
+            # A fallback whose profile cannot be decrypted only marks `profile_unavailable` (D2, RF-14).
             await provider_profile_service.attach_agent_env(session, specs)
         except ProviderProfileUnavailableError as exc:
             card.status = CardStatus.FAILED
@@ -2187,20 +2268,7 @@ class Orchestrator:
                 target=target,
                 step_index=spec.step_index,
                 agent_id=spec.agent_id,
-                agent_snapshot=spec.model_dump(
-                    mode="json",
-                    include={
-                        "name",
-                        "model",
-                        "harness",
-                        "prompt",
-                        "skills",
-                        "command",
-                        "can_write",
-                        "effort",
-                        "version",
-                    },
-                ),
+                agent_snapshot=_run_snapshot(spec),
                 output="",
                 skills_called=[],
                 warnings=[],
@@ -2285,6 +2353,14 @@ class Orchestrator:
             run.warnings = [*(run.warnings or []), *(w.model_dump() for w in msg.warnings)]
             run.chained_input = msg.chained_input
             run.error = msg.error
+            if msg.fallback is not None:
+                run.fallback_info = _fallback_info(msg)
+            elif (outdated := _outdated_runner_fallback(conn, run, msg)) is not None:
+                # A pre-v16 runner cannot run the fallback: the step fails with both reasons (D2, RF-14).
+                run.fallback_info = outdated
+                run.error = fallback_errors.compose_failure(
+                    msg.error, fallback_errors.fallback_label(outdated), outdated["error"]
+                )
             if msg.handoff is not None and msg.status == "success":
                 # The runner validated the block; the cloud does not trust it blindly (feature 027, R4).
                 try:
@@ -2294,7 +2370,9 @@ class Orchestrator:
                     run.error = f"Invalid handoff: {exc.errors()[0]['msg']}"
             # Feature 039: record the declared verdict, else derive the outcome from the final status
             # (status wins); the reason is truncated again here as a guard (data-model.md).
-            run.outcome, run.outcome_reason = _derive_run_outcome(run.status, msg)
+            run.outcome, run.outcome_reason = _derive_run_outcome(
+                run.status, msg if run.error == msg.error else msg.model_copy(update={"error": run.error})
+            )
             run.started_at = run.started_at or utcnow()
             run.finished_at = msg.finished_at or utcnow()
             await usage_service.record_usage_safely(session, run=run, run_status=msg.status, usage=msg.usage)
@@ -2410,6 +2488,22 @@ class Orchestrator:
         # After the auto-advance (which inherits the freed slot) and the produced handoff (R22).
         await self._drain_served(conn)
 
+    @staticmethod
+    async def _outdated_fallback_error(session: AsyncSession, job_id: uuid.UUID | None) -> str | None:
+        """The composed error of the job's step whose fallback a pre-v16 runner could not run (D2), if any:
+        the runner's JOB_FINISHED only carries the primary's reason."""
+        if job_id is None:
+            return None
+        runs = (
+            await session.scalars(
+                select(AgentRun).where(AgentRun.job_id == job_id, AgentRun.status == AgentRunStatus.FAILED)
+            )
+        ).all()
+        return next(
+            (r.error for r in runs if isinstance(r.fallback_info, dict) and r.fallback_info.get("status") == "outdated_runner"),
+            None,
+        )
+
     async def _drain_served(self, conn: RunnerConnection) -> None:
         """A slot of the machine opened: every project of its owner may take it (AD-137)."""
         await self.drain_queue(conn.owner_id)
@@ -2466,7 +2560,9 @@ class Orchestrator:
             if msg.status == "failed":
                 # Edge case: a failing agent never advances the card.
                 card.status = CardStatus.FAILED
-                card.last_error = msg.error or msg.summary or "Agent job failed"
+                card.last_error = (
+                    await self._outdated_fallback_error(session, job_id) or msg.error or msg.summary or "Agent job failed"
+                )
                 _clear_pending_execution(card)
                 await session.commit()
                 await self.broadcast_card(card)

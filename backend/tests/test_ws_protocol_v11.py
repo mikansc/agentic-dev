@@ -36,9 +36,10 @@ PROJECT_ID = uuid.uuid4()
 REQUEST_ID = uuid.uuid4()
 
 
-def test_protocol_is_15_and_the_minimum_stays_14() -> None:
-    # v15 (runner disconnections) is additive; the minimum still refuses anything below 14.
-    assert RUNNER_PROTOCOL_VERSION == 15
+def test_protocol_is_16_and_the_minimum_stays_14() -> None:
+    # v15 (runner disconnections) and v16 (fallback model, epic f80aaa16) are additive; the minimum still
+    # refuses anything below 14.
+    assert RUNNER_PROTOCOL_VERSION == 16
     # Feature 039: the agent verdict needs v14, so the minimum rises to 14 and older runners are refused
     # with 4426 (FR-027); this supersedes the v9 minimum asserted here before.
     assert MIN_RUNNER_PROTOCOL_VERSION == 14

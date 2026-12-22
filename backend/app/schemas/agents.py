@@ -167,6 +167,30 @@ class StepRead(BaseModel):
     agent: AgentSummary
 
 
+class FallbackSpec(BaseModel):
+    """The agent's fallback model as dispatched with a card step (protocol v16, epic f80aaa16, D2).
+
+    The runner tries it once, in the same slot and job, only when the primary attempt fails for an eligible
+    reason (D3). `profile_unavailable` marks a fallback whose provider profile could not be decrypted at send
+    time: the card still starts, and the step only fails on it if the primary fails for an eligible reason.
+    """
+
+    model: str
+    title: str | None = None
+    harness: str = ModelHarness.CLAUDE.value
+    effort: str | None = None
+    profile_unavailable: bool = False
+    # Same rules as `StepSpec.agent_env`: never persisted, hidden from repr and omitted from the wire when unset.
+    agent_env: dict[str, str] | None = Field(default=None, repr=False)
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_agent_env(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("agent_env") is None:
+            data.pop("agent_env", None)
+        return data
+
+
 class StepSpec(BaseModel):
     """A resolved pipeline step as dispatched to the runner: a snapshot of the agent at dispatch time."""
 
@@ -187,12 +211,17 @@ class StepSpec(BaseModel):
     # Provider credentials resolved at send time (perfis de provedor, D4): never part of the persisted
     # `agent_snapshot` (`Agent.snapshot()` does not carry it), hidden from repr and omitted from the wire when unset.
     agent_env: dict[str, str] | None = Field(default=None, repr=False)
+    # Protocol v16 (epic f80aaa16, D2): only card jobs carry it (`step_specs(..., include_fallback=True)` in
+    # `_send_card_job`); epic, discover and card generation steps never do. Omitted from the wire when unset.
+    fallback: FallbackSpec | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_agent_env(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
         if data.get("agent_env") is None:
             data.pop("agent_env", None)
+        if data.get("fallback") is None:
+            data.pop("fallback", None)
         return data
 
 

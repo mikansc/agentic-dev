@@ -39,6 +39,8 @@ CLONE_DELETE_PROTOCOL_VERSION = 11
 EFFORT_PROTOCOL_VERSION = 12
 # First protocol version that claims its in-flight jobs on RUNNER_REGISTER (v15, runner disconnections).
 JOB_CLAIM_PROTOCOL_VERSION = 15
+# First protocol version that runs a card step's fallback model on an eligible failure (epic f80aaa16, D2).
+FALLBACK_PROTOCOL_VERSION = 16
 # How long a CLONE_DELETE may wait before the caller gives up (ADR D2): a later result arrives orphaned.
 CLONE_DELETE_TIMEOUT_SECONDS = 60.0
 
@@ -110,6 +112,11 @@ class RunnerConnection:
     def supports_job_claim(self) -> bool:
         """Whether the machine re-claims its in-flight jobs on reconnection (v15): it gets the grace window."""
         return self.protocol_version >= JOB_CLAIM_PROTOCOL_VERSION
+
+    @property
+    def supports_fallback(self) -> bool:
+        """Whether the machine runs a step's `fallback` (v16, D2): older ones run the card without it."""
+        return self.protocol_version >= FALLBACK_PROTOCOL_VERSION
 
     def serves(self, project_id: uuid.UUID) -> bool:
         """Whether the machine has the project's clone under its root folder (D17)."""
