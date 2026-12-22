@@ -8,11 +8,17 @@ from typing import Any
 
 import pytest
 
-from agentic_runner.executor import FALLBACK_CONTINUATION_INSTRUCTION, FALLBACK_PROFILE_UNAVAILABLE, Executor
+from agentic_runner.executor import (
+    FALLBACK_CONTINUATION_INSTRUCTION,
+    FALLBACK_PROFILE_UNAVAILABLE,
+    Executor,
+    LogCoalescer,
+)
 from agentic_runner.fallback import MAX_SUMMARY_CHARS, classify_failure, classify_failure_text
 from agentic_runner.harnesses.agy import AgyAdapter, AgyOutputParser
 from agentic_runner.tools.agent_output import AgentOutputParser
 from tests.conftest import PROJECT_ID, Recorder, card_job
+from tests.test_executor_handoff import FakeHandoffClaude, stream_turn
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "contracts" / "fallback-cases.json"
 SHARED_CASES: list[dict[str, Any]] = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
@@ -593,3 +599,129 @@ async def test_cancelling_during_the_fallback_ends_the_step_cancelled_without_an
     assert run["fallback"]["status"] == "cancelled"
     assert order(calls) == ["rate-limited", "slow"]
     assert executor.active_jobs == []
+
+
+async def test_cancelling_while_the_fallback_is_announced_reports_it_cancelled_not_failed(
+    repo: Path, fake_cli: tuple[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel while the fallback's announcement log is still being sent: the fallback never ran (D4 §3)."""
+    command, calls = fake_cli
+    announced = asyncio.Event()
+    original_log = LogCoalescer.log
+
+    async def log_blocking_on_the_announcement(self: LogCoalescer, stream: str, chunk: str) -> None:
+        if "trying fallback model" in chunk:
+            announced.set()
+            await asyncio.Event().wait()  # the WebSocket send never completes before the cancel
+        await original_log(self, stream, chunk)
+
+    monkeypatch.setattr(LogCoalescer, "log", log_blocking_on_the_announcement)
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=command)
+    executor.submit(card_job([{"name": "A", "model": "rate-limited", "fallback": fallback_of()}]))
+    await asyncio.wait_for(announced.wait(), timeout=10)
+    assert executor.cancel("job-1")
+    for _ in range(200):
+        if rec.of("JOB_FINISHED"):
+            break
+        await asyncio.sleep(0.05)
+
+    assert rec.of("JOB_FINISHED")[0]["status"] == "cancelled"
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert (run["status"], run["error"]) == ("cancelled", "Job cancelled")
+    assert run["fallback"]["status"] == "cancelled"
+    assert "error" not in run["fallback"]
+    assert order(calls) == ["rate-limited"]
+
+
+# ---------- handoff finisher after a fallback (D4 §3/§4, UC034 FA04.3) ----------
+
+HANDOFF_OK = {"summary": "Built the login", "decisions": ["JWT"], "pending": [], "risks": []}
+INVALID_HANDOFF = '<handoff>{"summary": "Built the login", "decisions": ["JWT"], "pending": []}</handoff>'
+RATE_LIMITED_TURN: dict[str, Any] = {"stderr": "API Error: 429 rate limit exceeded", "exit_code": 1}
+
+
+def _model_of(call: dict[str, Any]) -> str:
+    args: list[str] = call["args"]
+    return args[args.index("--model") + 1]
+
+
+async def test_valid_handoff_of_the_fallback_is_the_step_handoff(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeHandoffClaude(
+        tmp_path,
+        monkeypatch,
+        plan=[RATE_LIMITED_TURN, {"events": stream_turn(f"<handoff>{json.dumps(HANDOFF_OK)}</handoff>", session_id="sess-fb")}],
+    )
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(
+        card_job([{"name": "Dev", "model": "primary-model", "fallback": fallback_of("fallback-model")}], produce_handoff=True)
+    )
+
+    assert [_model_of(c) for c in fake.calls()] == ["primary-model", "fallback-model"]
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert (run["status"], run["fallback"]["status"]) == ("success", "success")
+    assert run["handoff"] == HANDOFF_OK
+    assert "warnings" not in run or not any(w["code"].startswith("handoff_") for w in run["warnings"])
+
+
+async def test_handoff_retry_after_a_fallback_resumes_the_fallback_session_with_its_model(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeHandoffClaude(
+        tmp_path,
+        monkeypatch,
+        plan=[
+            RATE_LIMITED_TURN,
+            {"events": stream_turn(INVALID_HANDOFF, session_id="sess-fb")},
+            {"events": stream_turn(f"<handoff>{json.dumps(HANDOFF_OK)}</handoff>", session_id="sess-fb", msg_id="m2")},
+        ],
+    )
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(
+        card_job([{"name": "Dev", "model": "primary-model", "fallback": fallback_of("fallback-model")}], produce_handoff=True)
+    )
+
+    calls = fake.calls()
+    assert [_model_of(c) for c in calls] == ["primary-model", "fallback-model", "fallback-model"]
+    assert calls[2]["resume"] == "sess-fb"
+    assert calls[2]["can_write_env"] == "0"
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert run["handoff"] == HANDOFF_OK
+    assert [w["code"] for w in run["warnings"]] == ["handoff_retried"]
+
+
+async def test_handoff_retry_redacts_the_other_attempt_secrets(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The primary succeeds with an invalid handoff; its `--resume` retry quotes the fallback's token (D4 §3)."""
+    fake = FakeHandoffClaude(
+        tmp_path,
+        monkeypatch,
+        plan=[
+            {"events": stream_turn(INVALID_HANDOFF, session_id="sess-1")},
+            {
+                "stderr": "warning: cached credential fallback-secret-token",
+                "events": stream_turn(f"<handoff>{json.dumps(HANDOFF_OK)}</handoff>", session_id="sess-1", msg_id="m2"),
+            },
+        ],
+    )
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(
+        card_job(
+            [{
+                "name": "Dev",
+                "model": "primary-model",
+                "agent_env": {"ANTHROPIC_AUTH_TOKEN": "primary-secret-token"},
+                "fallback": fallback_of(agent_env={"ANTHROPIC_AUTH_TOKEN": "fallback-secret-token"}),
+            }],
+            produce_handoff=True,
+        )
+    )
+
+    assert len(fake.calls()) == 2
+    assert rec.of("AGENT_RUN_FINISHED")[0]["handoff"] == HANDOFF_OK
+    assert "cached credential ***" in rec.output()
+    assert "fallback-secret-token" not in json.dumps(rec.messages)

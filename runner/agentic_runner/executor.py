@@ -85,9 +85,10 @@ Emit = Callable[[dict[str, Any]], Awaitable[None]]
 Log = Callable[[str, str], Awaitable[None]]
 # (step, chained input, the step's warnings) -> prompt; a builder may add warnings (e.g. truncation).
 PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], str]
-# (step, 1st parser, step's warnings, all parsers of the step) -> extra fields of AGENT_RUN_FINISHED.
+# (step, 1st parser, step's warnings, all parsers of the step, secrets of the whole step) -> extra fields of
+# AGENT_RUN_FINISHED. The secrets cover both attempts of a step with a fallback (epic f80aaa16, D4).
 StepFinisher = Callable[
-    [dict[str, Any], OutputParser, list[dict[str, str]], list[OutputParser]],
+    [dict[str, Any], OutputParser, list[dict[str, str]], list[OutputParser], Sequence[str]],
     Awaitable[dict[str, Any]],
 ]
 
@@ -1118,7 +1119,7 @@ class Executor:
                     if verdict.status == "error":
                         raise AgentFailed(verdict.reason or "Agent declared error", parser)
             # After a fallback, the handoff retry resumes the fallback's own session and harness (D4).
-            extra = await finish(attempt_step, parser, warnings, parsers) if finish is not None else {}
+            extra = await finish(attempt_step, parser, warnings, parsers, secrets) if finish is not None else {}
             if "output" in extra:
                 output = str(extra.pop("output"))
             result.update(
@@ -1130,6 +1131,11 @@ class Executor:
             return output
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
+            report = result.get("fallback")
+            if isinstance(report, dict) and report["status"] == "failed" and "error" not in report:
+                # Cancelled between the primary's failure and the fallback's outcome (e.g. while announcing it):
+                # the fallback never failed, so it is reported cancelled too (D4 §3).
+                report["status"] = "cancelled"
             raise
         except Exception as exc:
             if isinstance(exc, AgentFailed) and exc.parser is not None:
@@ -1272,10 +1278,13 @@ class Executor:
         cwd: Path,
         log: Log,
         parsers: list[OutputParser],
+        extra_secrets: Sequence[str] = (),
     ) -> OutputParser:
-        """One read-only `--resume` turn to repair an invalid `<handoff>` block without modifying the worktree."""
+        """One read-only `--resume` turn to repair an invalid `<handoff>` block without modifying the worktree.
+
+        `extra_secrets` are the step's other secrets (the other attempt's, D4), redacted from the retry too."""
         adapter = get_adapter(str(step.get("harness") or "claude"))
-        secrets = _step_secrets(step, adapter)
+        secrets = [*_step_secrets(step, adapter), *extra_secrets]
         prompt = build_handoff_retry_prompt(reason)
         try:
             command = adapter.build_command(
@@ -1306,6 +1315,7 @@ class Executor:
                 command=command,
                 stderr=stderr,
                 parser=retry_parser,
+                extra_secrets=extra_secrets,
             )
         except AgentFailed as exc:
             if adapter.is_session_not_found("".join(stderr), exc.parser, session_id):
@@ -1332,6 +1342,7 @@ class Executor:
             parser: OutputParser,
             warnings: list[dict[str, str]],
             parsers: list[OutputParser],
+            step_secrets: Sequence[str],
         ) -> dict[str, Any]:
             if not is_last_step(job, step):
                 return {}
@@ -1343,7 +1354,8 @@ class Executor:
 
             session_id = parser.session_id
             adapter = _resolve_step_adapter(step)
-            secrets = _step_secrets(step, adapter)
+            # Both attempts' secrets, not only this step's: the coalescer keeps the last list it was given (D4).
+            secrets = [*_step_secrets(step, adapter), *step_secrets]
             can_resume = (
                 bool(session_id)
                 and adapter is not None
@@ -1356,7 +1368,9 @@ class Executor:
                     f"↻ Invalid handoff ({redact_secrets(first_reason, secrets)}); retrying once with --resume (read-only)\n",
                 )
                 try:
-                    retry_parser = await self._retry_handoff(step, session_id, first_reason, cwd, log, parsers)
+                    retry_parser = await self._retry_handoff(
+                        step, session_id, first_reason, cwd, log, parsers, extra_secrets=step_secrets
+                    )
                 except SessionNotFound:
                     await log("system", f"Session {session_id} not found; skipping handoff retry\n")
                 except AgentFailed as exc:
