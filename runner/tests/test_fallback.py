@@ -764,3 +764,42 @@ def test_primary_log_buffer_truncates_at_tail_and_redacts() -> None:
     assert text.endswith("TAIL_END")
     assert "top-secret" not in text
 
+
+async def test_primary_attempt_with_fallback_redacts_split_secret_in_log_stream(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1: wrapping `LogCoalescer` must not disable `set_secrets` for cross-chunk redaction (D12)."""
+    import agentic_runner.executor as executor_mod
+
+    secret = "split-primary-secret-token"
+
+    async def fake_run_streaming(
+        _command: str,
+        _cwd: Path,
+        on_output: Any,
+        **_kwargs: Any,
+    ) -> int:
+        # Split the literal secret across two stderr chunks; neither chunk contains the full value.
+        await on_output("stderr", "leaked=split-primary-")
+        await on_output("stderr", "secret-token\n")
+        await on_output("stdout", "done")
+        return 0
+
+    monkeypatch.setattr(executor_mod, "run_streaming", fake_run_streaming)
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command="echo noop").run_card_job(
+        card_job([
+            {
+                "name": "A",
+                "model": "primary-model",
+                "agent_env": {"ANTHROPIC_AUTH_TOKEN": secret},
+                "fallback": fallback_of(),
+            }
+        ])
+    )
+
+    chunks = "".join(m["chunk"] for m in rec.of("LOG_STREAM") if m["stream"] == "stderr")
+    assert "leaked=***" in chunks
+    assert secret not in chunks
+    assert "fallback" not in rec.of("AGENT_RUN_FINISHED")[0]
+

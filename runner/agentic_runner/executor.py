@@ -1112,6 +1112,10 @@ class Executor:
             primary_logs: _PrimaryLogBuffer | None = None
             primary_log_fn: Log = log
             if fallback_step is not None:
+                # `primary_log_fn` hides `LogCoalescer` from `_run_agent`, so set secrets here for cross-chunk
+                # redaction during the primary attempt (D12).
+                if isinstance(log, LogCoalescer):
+                    log.set_secrets(secrets)
                 primary_logs = _PrimaryLogBuffer(secrets)
 
                 async def primary_log_fn(stream: str, text: str, _buf: _PrimaryLogBuffer = primary_logs) -> None:
