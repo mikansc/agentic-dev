@@ -300,38 +300,44 @@ describe('AgentRunList', () => {
       ...overrides,
     });
 
-    it.each<{ status: FallbackStatus; role: 'status' | 'alert'; text: RegExp }>([
+    it.each<{ status: FallbackStatus; role: 'status' | 'alert'; color: string; text: RegExp }>([
       {
         status: 'success',
         role: 'status',
+        color: '#e3a940',
         text: /claude-sonnet-4.*Cota diária atingida.*Executado com fallback para GPT-5/,
       },
       {
         status: 'failed',
         role: 'alert',
+        color: '#ef5f5f',
         text: /claude-sonnet-4.*Cota diária atingida.*fallback para GPT-5 também falhou/,
       },
       {
         status: 'cancelled',
         role: 'alert',
+        color: '#ef5f5f',
         text: /claude-sonnet-4.*Cota diária atingida.*fallback para GPT-5 foi cancelada/,
       },
       {
         status: 'unavailable_harness',
         role: 'alert',
+        color: '#ef5f5f',
         text: /claude-sonnet-4.*Cota diária atingida.*ferramenta não instalada/,
       },
       {
         status: 'profile_unavailable',
         role: 'alert',
+        color: '#ef5f5f',
         text: /claude-sonnet-4.*Cota diária atingida.*perfil do provedor inacessível/,
       },
       {
         status: 'outdated_runner',
         role: 'alert',
+        color: '#ef5f5f',
         text: /claude-sonnet-4.*Cota diária atingida.*runner está desatualizado/,
       },
-    ])('renders the PT-BR notice with correct role for status $status', ({ status, role, text }) => {
+    ])('renders the PT-BR notice with correct tone and role for status $status', ({ status, role, color, text }) => {
       renderWithProviders(
         <AgentRunList
           runs={[makeRun({ status: status === 'success' ? 'success' : 'failed', fallback: baseFallback({ status }) })]}
@@ -340,6 +346,7 @@ describe('AgentRunList', () => {
       const notice = screen.getByTestId('fallback-notice');
       expect(notice).toHaveAttribute('data-fallback-status', status);
       expect(screen.getByRole(role)).toBe(notice);
+      expect(notice).toHaveStyle({ color });
       expect(notice).toHaveTextContent(text);
     });
 

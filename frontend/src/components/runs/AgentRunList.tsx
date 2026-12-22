@@ -267,7 +267,6 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
           data-testid="fallback-notice"
           data-fallback-status={run.fallback.status}
           $tone={run.fallback.status === 'success' ? 'warning' : 'danger'}
-          role={run.fallback.status === 'success' ? 'status' : 'alert'}
           icon={<AlertTriangle size={13} />}
         >
           {fallbackMessage(run.fallback)}
