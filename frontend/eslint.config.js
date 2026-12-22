@@ -7,6 +7,14 @@ import tests from './eslint/tests/index.js';
 const LEGACY_IMPORT_MESSAGE =
   'Import legado bloqueado: componha usando os primitivos de components/ui/.';
 
+// Gate de chaves de cache (issue #448): `queryKey` literal contorna a matriz de invalidação do WebSocket.
+const QUERY_KEY_LITERAL_MESSAGE =
+  'queryKey literal bloqueada: use queryKeys (chave completa) ou queryKeyPrefixes (invalidação parcial) de hooks/useWebSocket.ts e declare chaves novas em queryKeyInvalidationMatrix.';
+const QUERY_KEY_LITERAL_SELECTORS = [
+  "Property[key.name='queryKey'] > ArrayExpression",
+  "Property[key.name='queryKey'] > :matches(TSAsExpression, TSSatisfiesExpression) > ArrayExpression",
+].map((selector) => ({ selector, message: QUERY_KEY_LITERAL_MESSAGE }));
+
 export default [
   {
     ignores: ['dist/**', 'node_modules/**', '.vitest/**'],
@@ -47,6 +55,9 @@ export default [
       'design-system/no-static-inline-style': 'error',
       'design-system/no-raw-css-tokens': 'error',
       'design-system/no-raw-aria-selection-role': 'error',
+
+      // Gate de chaves de cache literais (issue #448); o registro e os testes ficam isentos abaixo.
+      'no-restricted-syntax': ['error', ...QUERY_KEY_LITERAL_SELECTORS],
 
       // Gate de imports legados (RF-02).
       'no-restricted-imports': [
@@ -109,6 +120,13 @@ export default [
     },
   },
   {
+    // O registro monta as chaves e os testes montam chaves de cache à mão para semear/consultar o cache.
+    files: ['src/hooks/useWebSocket.ts', 'src/**/*.{test,spec}.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': 'off',
+    },
+  },
+  {
     files: ['src/styles/theme.ts', 'src/**/*.test.{ts,tsx}'],
     rules: {
       'design-system/no-raw-css-tokens': 'off',
@@ -128,8 +146,10 @@ export default [
     rules: {
       // Gate estrutural: test/utils só expõe os providers/helpers de renderização, nunca reexporta
       // factories, errors ou location (importe direto de src/test/factories, src/test/errors e src/test/location).
+      // O bloco substitui as opções de no-restricted-syntax: repete o gate de queryKey literal.
       'no-restricted-syntax': [
         'error',
+        ...QUERY_KEY_LITERAL_SELECTORS,
         {
           selector: 'ExportAllDeclaration',
           message: 'Não reexporte módulos em test/utils; importe diretamente de test/factories, test/errors ou test/location.',
