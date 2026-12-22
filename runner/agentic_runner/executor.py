@@ -41,7 +41,12 @@ from agentic_runner.config import default_home
 from agentic_runner.discover_worktree import DiscoverWorktree
 from agentic_runner.fallback import FallbackTrigger, classify_failure, compose_failure, fallback_label
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
-from agentic_runner.verdict import VERDICT_INSTRUCTION, VerdictError, extract_verdict
+from agentic_runner.verdict import (
+    VERDICT_INSTRUCTION,
+    VerdictError,
+    extract_verdict,
+    find_trailing_secret,
+)
 from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env
 from agentic_runner.harnesses.claude import (
     AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
@@ -75,7 +80,7 @@ from agentic_runner.repos import (
 from agentic_runner.sleep_inhibitor import SleepInhibitor, create_sleep_inhibitor
 from agentic_runner.slots import SlotLimiter
 from agentic_runner.tools import git, github, workspace_guard
-from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage
+from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage, redact_text
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy, requires_write
 from agentic_runner.tools.process import run_streaming
 
@@ -192,6 +197,105 @@ def redact_secrets(text: str, secrets: Sequence[str]) -> str:
     for secret in secrets:
         text = redact(text, secret)
     return text
+
+
+# Primary attempt's redacted tail kept in memory when a step has a fallback (epic f80aaa16, D5).
+MAX_FALLBACK_PRIMARY_LOG_BYTES = 256 * 1024
+
+
+def _slice_tail_utf8(data: bytes, limit: int) -> bytes:
+    """Keep at most the last `limit` bytes of UTF-8 `data` without splitting a leading codepoint."""
+    if len(data) <= limit:
+        return data
+    tail = data[-limit:]
+    offset = 0
+    while offset < len(tail) and (tail[offset] & 0xC0) == 0x80:
+        offset += 1
+    return tail[offset:]
+
+
+class _PrimaryLogBuffer:
+    """Bounded in-memory tail of the primary attempt's redacted logs (epic f80aaa16, D5).
+
+    Only allocated when the step has a fallback and only sent in `primary_attempt` when the fallback runs.
+    `append()` only scrubs literal `agent_env` secrets so variable-length pattern secrets split across
+    chunks are never partially redacted (which would leak their suffix). On compaction, completed lines
+    are redacted while the trailing incomplete line stays raw unless it alone exceeds `limit`; in that
+    case any trailing secret match is deferred intact if it fits, or redacted with its continuation
+    dropped across subsequent appends. `snapshot()` redacts the full remaining buffer before tail truncation."""
+
+    def __init__(self, secrets: Sequence[str] = (), limit: int = MAX_FALLBACK_PRIMARY_LOG_BYTES) -> None:
+        self._secrets = secrets
+        self._limit = limit
+        self._slack = min(limit, 64 * 1024)
+        self._buf = bytearray()
+        self._drop_continuation: re.Pattern[str] | None = None
+        self.truncated = False
+
+    def append(self, text: str) -> None:
+        if not text:
+            return
+        if self._drop_continuation is not None:
+            match = self._drop_continuation.match(text)
+            if match is not None:
+                text = text[match.end() :]
+            if text:
+                self._drop_continuation = None
+            else:
+                return
+        safe = redact_secrets(text, self._secrets)
+        self._buf.extend(safe.encode("utf-8", errors="replace"))
+        if len(self._buf) > self._limit + self._slack:
+            self._compact(final=False)
+
+    def _compact(self, *, final: bool = False) -> None:
+        raw = self._buf.decode("utf-8", errors="ignore")
+        if final:
+            encoded = redact_text(raw, self._secrets).encode("utf-8", errors="replace")
+            if len(encoded) > self._limit:
+                encoded = _slice_tail_utf8(encoded, self._limit)
+                self.truncated = True
+            self._buf = bytearray(encoded)
+            return
+
+        nl = raw.rfind("\n")
+        if nl != -1:
+            safe_complete_bytes = redact_text(raw[: nl + 1], self._secrets).encode("utf-8", errors="replace")
+            pending = raw[nl + 1 :]
+        else:
+            safe_complete_bytes = b""
+            pending = raw
+
+        pending_bytes = pending.encode("utf-8", errors="replace")
+        if len(pending_bytes) <= self._limit:
+            encoded = safe_complete_bytes + pending_bytes
+        else:
+            trailing = find_trailing_secret(pending)
+            if trailing is None:
+                pending_result_bytes = redact_text(pending, self._secrets).encode("utf-8", errors="replace")
+            else:
+                start, replacement, cont_re = trailing
+                safe_head_bytes = redact_text(pending[:start], self._secrets).encode("utf-8", errors="replace")
+                deferred_bytes = pending[start:].encode("utf-8", errors="replace")
+                if len(deferred_bytes) <= self._limit:
+                    pending_result_bytes = safe_head_bytes + deferred_bytes
+                else:
+                    pending_result_bytes = safe_head_bytes + replacement.encode("utf-8", errors="replace")
+                    self._drop_continuation = cont_re
+                    self.truncated = True
+            encoded = safe_complete_bytes + pending_result_bytes
+
+        if len(encoded) > self._limit:
+            encoded = _slice_tail_utf8(encoded, self._limit)
+            self.truncated = True
+        self._buf = bytearray(encoded)
+
+    def snapshot(self) -> tuple[str | None, bool]:
+        if not self._buf:
+            return None, False
+        self._compact(final=True)
+        text = self._buf.decode("utf-8", errors="ignore")
+        return text or None, self.truncated
 
 
 # LOG_STREAM coalescing (issue #203): one frame per parser chunk flooded the cloud's single receive loop
@@ -1078,9 +1182,22 @@ class Executor:
             )
             parsers.append(parser)
             attempt_step = step
+            primary_logs: _PrimaryLogBuffer | None = None
+            primary_log_fn: Log = log
+            if fallback_step is not None:
+                # `primary_log_fn` hides `LogCoalescer` from `_run_agent`, so set secrets here for cross-chunk
+                # redaction during the primary attempt (D12).
+                if isinstance(log, LogCoalescer):
+                    log.set_secrets(secrets)
+                primary_logs = _PrimaryLogBuffer(secrets)
+
+                async def primary_log_fn(stream: str, text: str, _buf: _PrimaryLogBuffer = primary_logs) -> None:
+                    _buf.append(text)
+                    await log(stream, text)
+
             try:
                 await self._attempt(
-                    step, build_prompt(step, chained, warnings), log, warnings, cwd=cwd, parser=parser,
+                    step, build_prompt(step, chained, warnings), primary_log_fn, warnings, cwd=cwd, parser=parser,
                     extra_secrets=fallback_secrets,
                 )
             except AgentFailed as exc:
@@ -1091,7 +1208,7 @@ class Executor:
                 attempt_step = fallback_step
                 parser = await self._run_fallback(
                     step, fallback_step, exc, trigger, chained, build_prompt, log, warnings, parsers, result,
-                    cwd=cwd, secrets=secrets,
+                    cwd=cwd, secrets=secrets, primary_logs=primary_logs,
                 )
             if denials := parser.permission_denials:
                 restricted = None if step.get("can_write") else requires_write
@@ -1209,6 +1326,7 @@ class Executor:
         *,
         cwd: Path,
         secrets: Sequence[str],
+        primary_logs: _PrimaryLogBuffer | None = None,
     ) -> OutputParser:
         """The step's single fallback attempt after an eligible primary failure (epic f80aaa16, D2/D4).
 
@@ -1227,6 +1345,11 @@ class Executor:
         }
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
             primary["usage"] = usage
+        if primary_logs is not None:
+            logs_text, logs_truncated = primary_logs.snapshot()
+            if logs_text is not None:
+                primary["logs"] = logs_text
+                primary["logs_truncated"] = logs_truncated
         # From here on the step's `usage` is the fallback's; the primary's travels in `primary_attempt` (D2).
         parsers.clear()
         report: dict[str, Any] = {

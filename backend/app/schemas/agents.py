@@ -7,6 +7,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
+    ValidationError,
     field_validator,
     model_serializer,
     model_validator,
@@ -16,6 +17,7 @@ from sqlalchemy import inspect as sa_inspect
 from app.models.enums import AgentRunOutcome, AgentRunStatus, ModelHarness, PipelineScope
 from app.schemas.model_catalog import ModelRef
 from app.schemas.usage import RunUsageRead
+from app.services.fallback_errors import FallbackReasonCode
 
 
 def _strip_required(value: str) -> str:
@@ -245,6 +247,51 @@ class ConsumedHandoffRead(BaseModel):
     version: int
 
 
+FallbackStatus = Literal[
+    "success", "failed", "cancelled", "unavailable_harness", "profile_unavailable", "outdated_runner"
+]
+
+
+class FallbackInfo(BaseModel):
+    """`agent_runs.fallback_info` (epic f80aaa16, D5/D10): what the step's single fallback did and why the primary
+    failed, in fixed enums so operational queries can group on them. `primary_usage_record_id` is the primary
+    attempt's call (attempt 1); the primary's logs live apart in `fallback_primary_logs`, read on demand."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    status: FallbackStatus
+    reason_code: FallbackReasonCode | None = None
+    reason_summary: str | None = None
+    # The fallback model, as dispatched.
+    model: str | None = None
+    title: str | None = None
+    harness: str | None = None
+    effort: str | None = None
+    error: str | None = None
+    # The primary model, as it failed.
+    primary_model: str | None = None
+    primary_harness: str | None = None
+    primary_effort: str | None = None
+    primary_error: str | None = None
+    primary_usage_record_id: uuid.UUID | None = None
+    # Whether `GET /cards/{card_id}/runs/{run_id}/fallback-logs` has the primary's logs, and if they were cut.
+    primary_logs_available: bool = False
+    primary_logs_truncated: bool = False
+
+
+class AgentRunFallbackRead(FallbackInfo):
+    """The fallback of a run as shown with it; `primary_usage` only when the query loaded the run's usages."""
+
+    primary_usage: RunUsageRead | None = None
+
+
+class FallbackLogsRead(BaseModel):
+    """On-demand logs of a run's failed primary attempt (epic f80aaa16, D5)."""
+
+    logs: str
+    truncated: bool = False
+
+
 class AgentRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -274,29 +321,53 @@ class AgentRunRead(BaseModel):
     outcome_reason: str | None = None
     started_at: datetime | None
     finished_at: datetime | None
-    # Claude usage (feature 020): only when the query loaded it, else None.
+    # Usage of the effective attempt (feature 020; the fallback's when it ran, epic f80aaa16 D5): only when the
+    # query loaded the run's usages, else None.
     usage: RunUsageRead | None = None
     # The call recorded for this run (registro de chamadas, D7); derived from `usage`, so None when it is not loaded.
     usage_record_id: uuid.UUID | None = None
     # Feature 027: only when the query loaded it, else None.
     consumed_handoff: ConsumedHandoffRead | None = None
+    # Epic f80aaa16 (D5): only for a step whose fallback was triggered. Never carries the primary's logs.
+    fallback: AgentRunFallbackRead | None = None
 
     @model_validator(mode="before")
     @classmethod
     def _usage_if_loaded(cls, data: Any) -> Any:
-        """`AgentRun.usage`/`consumed_handoff` never load implicitly (lazy="raise") and `board` is joined by the
+        """`AgentRun.usages`/`consumed_handoff` never load implicitly (lazy="raise") and `board` is joined by the
         queries: read each one only when already loaded, so a plain validation never triggers a lazy load."""
         if isinstance(data, dict) or not hasattr(data, "__mapper__"):
             return data
         unloaded = sa_inspect(data).unloaded
+        derived = ("usage", "usage_record_id", "board_prefix", "board_name", "fallback")
         values = {
-            name: None if name in unloaded else getattr(data, name)
-            for name in cls.model_fields
-            if name not in ("usage_record_id", "board_prefix", "board_name")
+            name: None if name in unloaded else getattr(data, name) for name in cls.model_fields if name not in derived
         }
-        values["usage_record_id"] = None if values["usage"] is None else values["usage"].id
+        usages = [] if "usages" in unloaded else list(data.usages)
+        effective = usages[-1] if usages else None
+        values["usage"] = effective
+        values["usage_record_id"] = None if effective is None else effective.id
+        info = None if "fallback_info" in unloaded else data.fallback_info
+        values["fallback"] = _fallback_read(info, None if "usages" in unloaded else usages)
         # The board's readable identity (D8): derived from the joined relation, never from the card's current board.
         board = None if "board" in unloaded else data.board
         values["board_prefix"] = board.prefix if board is not None else None
         values["board_name"] = board.name if board is not None else None
         return values
+
+
+def _fallback_read(info: Any, usages: list[Any] | None) -> AgentRunFallbackRead | None:
+    """The run's `fallback_info` as read, with the primary attempt's usage when `usages` were loaded.
+
+    A malformed row is shown as no fallback rather than failing the whole listing."""
+    if not isinstance(info, dict):
+        return None
+    try:
+        fallback = AgentRunFallbackRead.model_validate(info)
+    except ValidationError:
+        return None
+    if usages is not None and fallback.primary_usage_record_id is not None:
+        primary = next((u for u in usages if u.id == fallback.primary_usage_record_id), None)
+        if primary is not None:
+            fallback.primary_usage = RunUsageRead.model_validate(primary)
+    return fallback
