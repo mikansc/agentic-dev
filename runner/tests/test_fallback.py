@@ -17,7 +17,7 @@ from agentic_runner.executor import (
 from agentic_runner.fallback import MAX_SUMMARY_CHARS, classify_failure, classify_failure_text
 from agentic_runner.harnesses.agy import AgyAdapter, AgyOutputParser
 from agentic_runner.tools.agent_output import AgentOutputParser
-from tests.conftest import PROJECT_ID, Recorder, card_job
+from tests.conftest import FAKE_JWT, PROJECT_ID, Recorder, card_job
 from tests.test_executor_handoff import FakeHandoffClaude, stream_turn
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "contracts" / "fallback-cases.json"
@@ -820,7 +820,7 @@ def test_primary_log_buffer_redacts_pattern_secrets_across_tail_boundary() -> No
     assert "*** END" in text
 
     # Also covers pattern secrets split across consecutive appends before truncation.
-    bearer_suffix = "eyJhbGciOiJIUzI1NiJ9.payload.sig"
+    bearer_suffix = FAKE_JWT
     buf_split = _PrimaryLogBuffer(limit=len(bearer_suffix) + 8)
     buf_split.append(("Y" * 100) + " Authorization: Be")
     buf_split.append(f"arer {bearer_suffix} END")
@@ -853,9 +853,9 @@ def test_primary_log_buffer_redacts_pattern_secrets_across_tail_boundary() -> No
         ("", "agd_pat_12345678", "AGDTAIL999\n", "AGDTAIL999", "***\n"),
         (
             "",
-            "Authorization: Bearer eyJhbGciOiJIUzI1",
-            "NiJ9.payload.sig\n",
-            "NiJ9.payload.sig",
+            f"Authorization: Bearer {FAKE_JWT[:16]}",
+            f"{FAKE_JWT[16:]}\n",
+            FAKE_JWT[16:],
             "Authorization: Bearer ***\n",
         ),
     ],
@@ -882,9 +882,9 @@ def test_primary_log_buffer_redacts_split_variable_length_secrets_below_limit(
         ("ghp_12345678901234567890", "SECRETTAIL9876\n", "SECRETTAIL9876", "***\n"),
         ("AIza" + "A" * 35, "SECRET_GOOGLE_TAIL\n", "SECRET_GOOGLE_TAIL", "***\n"),
         (
-            "Authorization: Bearer eyJhbGciOi",
-            "JIUzI1NiJ9.payload.sig\n",
-            "JIUzI1NiJ9.payload.sig",
+            f"Authorization: Bearer {FAKE_JWT[:10]}",
+            f"{FAKE_JWT[10:]}\n",
+            FAKE_JWT[10:],
             "Authorization: Bearer ***\n",
         ),
         (

@@ -16,6 +16,7 @@ from agentic_runner.verdict import (
     extract_verdict,
     redact_secret_like,
 )
+from tests.conftest import FAKE_JWT
 
 CASES: list[dict[str, Any]] = json.loads((Path(__file__).parent / "fixtures" / "verdict_cases.json").read_text())
 
@@ -82,7 +83,7 @@ def test_redact_secret_like_covers_common_tokens() -> None:
 
 def test_redact_secret_like_covers_google_keys_headers_query_and_url_creds() -> None:
     google_key = "AIzaSyD1234567890abcdefghijklmnopqrstuv"
-    bearer = "eyJhbGciOiJIUzI1NiJ9.payload.sig"
+    bearer = FAKE_JWT
     basic = "dXNlcjpwYXNz"
     text = (
         f"key={google_key} "
