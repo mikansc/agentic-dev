@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -41,6 +42,17 @@ PROJECT_ID = "d3f4e5a6-7b8c-4d9e-a0b1-c2d3e4f5a6b7"
 OTHER_PROJECT_ID = "9b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b"
 REPO_URL = "https://github.com/acme/repo"
 REMOTE = "remote.git"
+
+# Credential-shaped fakes for the redaction tests (#474). They are assembled at runtime so no literal with the shape
+# of a real credential sits in the repo (secret scanners flag those); each value equals the literal it replaced.
+FAKE_JWT_HEADER = base64.urlsafe_b64encode(b'{"alg":"HS256"}').decode().rstrip("=")
+FAKE_JWT = f"{FAKE_JWT_HEADER}.payload.sig"
+FAKE_ANTHROPIC_KEY_PREFIX = "sk-" + "ant-api03-"
+FAKE_ANTHROPIC_KEY_SUFFIX = "1234567890abcdef1234567890"
+FAKE_ANTHROPIC_KEY = FAKE_ANTHROPIC_KEY_PREFIX + FAKE_ANTHROPIC_KEY_SUFFIX
+FAKE_URL_USER = "user"
+FAKE_URL_PASSWORD = "s3cr3t"
+FAKE_URL_CREDENTIALS = f"{FAKE_URL_USER}:{FAKE_URL_PASSWORD}"
 
 
 @pytest.fixture
