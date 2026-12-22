@@ -13,6 +13,7 @@ import {
   type ProviderProfile,
   type EpicSummary,
   type Epic,
+  type EpicRepository,
   type GitHubOwnerList,
   type GitHubRepoOptions,
   type GitHubRepository,
@@ -25,6 +26,7 @@ import {
   type Note,
   type Pipeline,
   type Project,
+  type ProjectRepository,
   type OperationsSummary,
   type RepoTemplate,
   type RunnerMachine,
@@ -37,16 +39,35 @@ import {
  * precisa de um objeto pode carregar este módulo sem puxar styled-components, react-query e o layout.
  */
 
+export function makeProjectRepository(overrides: Partial<ProjectRepository> = {}): ProjectRepository {
+  const slug = overrides.repo_slug ?? 'acme/demo';
+  return {
+    id: 'repo-1',
+    project_id: 'p1',
+    repo_url: `https://github.com/${slug}`,
+    repo_slug: slug,
+    alias: null,
+    label: slug,
+    default_branch: 'main',
+    worktree_setup_command: null,
+    adr_dir: 'docs/adr',
+    position: 0,
+    unlinked_at: null,
+    unlinked_by_id: null,
+    created_at: '2026-10-25T00:00:00Z',
+    updated_at: '2026-10-25T00:00:00Z',
+    ...overrides,
+  };
+}
+
 export function makeProject(overrides: Partial<Project> = {}): Project {
   return {
     id: 'p1',
     name: 'Demo',
     description: null,
-    repo_url: 'https://github.com/acme/demo',
-    default_branch: 'main',
+    repositories: [makeProjectRepository()],
     created_at: '2026-10-25T00:00:00Z',
     updated_at: '2026-10-25T00:00:00Z',
-    worktree_setup_command: null,
     ...overrides,
   };
 }
@@ -215,6 +236,28 @@ export function makeEpicSummary(overrides: Partial<EpicSummary> = {}): EpicSumma
   };
 }
 
+export function makeEpicRepository(overrides: Partial<EpicRepository> = {}): EpicRepository {
+  return {
+    repository_id: 'r1',
+    label: 'api',
+    repo_url: 'https://github.com/acme/api',
+    default_branch: 'main',
+    adr_dir: 'docs/adr',
+    position: 0,
+    status: null,
+    action: 'prepare',
+    error: null,
+    has_branch: false,
+    feature_pr_url: null,
+    feature_pr_state: null,
+    attempts: 0,
+    failures: 0,
+    cards_total: 0,
+    cards_done: 0,
+    ...overrides,
+  };
+}
+
 export function makeEpic(overrides: Partial<Epic> = {}): Epic {
   return {
     ...makeEpicSummary(),
@@ -235,6 +278,8 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     completed_at: null,
     job_action: null,
     job_state: null,
+    job_repository_id: null,
+    repositories: [],
     source_idea_id: null,
     technical_conversation_id: null,
     open_round: null,

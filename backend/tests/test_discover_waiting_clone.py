@@ -134,7 +134,7 @@ def test_a_definitive_clone_failure_fails_the_turn_with_the_classified_message(c
 
     body = idea_body(client, idea)
     assert body["active_turn"] is None
-    assert body["messages"][-1]["body"] == "Não foi possível clonar o repositório: Rede."
+    assert body["messages"][-1]["body"] == "Não foi possível clonar acme/demo: Rede."
     assert stored_turn(idea["active_turn"]["id"]).status == DiscoverTurnStatus.FAILED
 
 

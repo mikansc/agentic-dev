@@ -25,6 +25,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
+import { dispatchErrorMessage } from '../components/projects/repositoryErrors';
 import { down } from '../styles/theme';
 import type { DiscoverAnswer, Epic, Idea } from '../types/api';
 
@@ -59,7 +60,7 @@ const CONFLICT_TEXT: Record<string, string> = {
 
 function actionError(error: unknown): string {
   const code = errorCode(error);
-  return (code && CONFLICT_TEXT[code]) || errorMessage(error);
+  return (code && CONFLICT_TEXT[code]) || dispatchErrorMessage(error);
 }
 
 /** A closed idea's product can be reopened from an agent reply only while its epic is active, in planning and

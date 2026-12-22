@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import CloneStatus
 
@@ -25,10 +25,12 @@ class CloneRequestRead(BaseModel):
 
 
 class MachineCloneRead(BaseModel):
-    """One machine of the current user and the project's clone there (one row of the settings, D12)."""
+    """One machine of the current user and a repository's clone there (one row of the settings, D12)."""
 
     runner_id: uuid.UUID
     runner_name: str
+    repository_id: uuid.UUID | None = None
+    repository_label: str | None = None
     online: bool
     # The clone's real folder on that machine: the one last measured by the runner (REPO_STATS, #256) or
     # `<root>/<repo>` while no measurement carries it; None when the machine never reported its root folder.
@@ -60,8 +62,20 @@ class MachineCloneRead(BaseModel):
     can_delete: bool
 
 
-class ProjectClonesRead(BaseModel):
+class RepositoryClonesRead(BaseModel):
+    """Clones of one project repository across the user's machines (D5, RF-21)."""
+
+    repository_id: uuid.UUID
+    label: str
+    repo_url: str
+    repo_name: str | None
+    default_branch: str
     machines: list[MachineCloneRead]
+
+
+class ProjectClonesRead(BaseModel):
+    machines: list[MachineCloneRead] = Field(default_factory=list)
+    repositories: list[RepositoryClonesRead] = Field(default_factory=list)
 
 
 # ---------- confirmation of a clone a dispatch asked for (RF-06, RF-07, D9, D11) ----------
@@ -77,20 +91,31 @@ class CloneMachineOption(BaseModel):
     path: str | None
     slot_jobs: int
     max_parallel: int
+    missing: int = 1
+
+
+class CloneConfirmationRepo(BaseModel):
+    """One missing repository in a clone confirmation batch (D5)."""
+
+    repository_id: uuid.UUID
+    label: str
+    repo: str
 
 
 class CloneConfirmationRead(BaseModel):
-    """A clone request waiting for its requester's confirmation: what the modal shows (D12)."""
+    """A clone request (or batch) waiting for its requester's confirmation: what the modal shows (D5, D12)."""
 
     request_id: uuid.UUID
+    batch_id: uuid.UUID | None = None
     project_id: uuid.UUID
     project_name: str
-    # `owner/repo` of the project's repository.
+    # `owner/repo` of the primary/first missing repository.
     repo: str
+    repositories: list[CloneConfirmationRepo] = Field(default_factory=list)
     # The machines that may clone it; with more than one the modal lists them (RF-06), with one it only
     # confirms (RF-07).
     machines: list[CloneMachineOption]
-    # The least busy of `machines`, pre-selected (by slot jobs over `max_parallel`); None without machines.
+    # The pre-selected machine (fewest missing, then least busy); None without machines.
     runner_id: uuid.UUID | None
     created_at: datetime
 

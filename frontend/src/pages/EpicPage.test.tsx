@@ -71,6 +71,7 @@ describe('EpicPage (feature 029)', () => {
       total: 2,
       done: 1,
       by_column: [{ board_id: 'b2', board_name: 'Speckit', column: 'doing', column_name: 'Doing', count: 1 }],
+      by_repository: [],
     });
     vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard(), makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false })]);
     render('/projects/p1/epics/e1/tarefas');

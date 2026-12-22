@@ -58,8 +58,9 @@ from app.schemas.discover import (
     RestartPreview,
 )
 from app.services import discover_envelope
+from app.services import project_repositories as repository_service
 from app.services import projects as project_service
-from app.services.connection_manager import manager
+from app.services.connection_manager import MULTI_REPO_PROTOCOL_VERSION, manager
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
 from app.services.discover_envelope import (
     DecisionsEnvelope,
@@ -81,6 +82,7 @@ from app.services.errors import (
     NotFoundError,
     NotRetryableError,
     QuestionsPendingError,
+    RunnerOutdatedError,
     TechnicalConversationError,
     TurnInProgressError,
     TurnNotRunningError,
@@ -209,6 +211,13 @@ async def check_discover_ready(
     step = await discover_step(session, project_id, kind)
     if step is None:
         raise DiscoverAgentMissingError(_PIPELINES[kind][2])
+    active_repos = await repository_service.active_repositories(session, project_id)
+    if len(active_repos) > 1 and manager.has_outdated_only(
+        requested_by, min_protocol=MULTI_REPO_PROTOCOL_VERSION
+    ):
+        raise RunnerOutdatedError(
+            "Atualize o Local Runner para a versão mais recente (protocolo v16) para executar planejamento multi-repositório."
+        )
     if not manager.runners_for(project_id) and not manager.needs_clone(requested_by, project_id):
         raise NoRunnerError(NO_RUNNER)
     return step

@@ -102,6 +102,7 @@ class TechDecisionVersion(UUIDPrimaryKey, Archivable, Base):
     title: Mapped[str] = mapped_column(String(DECISION_TITLE_MAX))
     description: Mapped[str] = mapped_column(Text)
     requirement_refs: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    repository_ids: Mapped[list[str]] = mapped_column(JSONType, default=list, server_default="[]")
     cross_cutting: Mapped[bool] = mapped_column(Boolean, default=False)
     tradeoffs: Mapped[str] = mapped_column(Text)
     impacts: Mapped[str] = mapped_column(Text)

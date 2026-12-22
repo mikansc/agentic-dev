@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import crypto
 from app.core.current_user import CurrentUser
-from app.models import KanbanBoard, PipelineStep, Project, UserGitHubPat
+from app.models import ProjectRepository, KanbanBoard, PipelineStep, Project, UserGitHubPat
 from app.models.mixins import utcnow
 from app.schemas.repo_template import TemplateProjectDefaults
 from app.services import github_auth, projects, repo_access, repo_provisioning
@@ -205,6 +205,19 @@ def project_state(project_id: uuid.UUID) -> tuple[list[KanbanBoard], list[Pipeli
     return run_db(work)
 
 
+def repository_of(project_id: uuid.UUID) -> ProjectRepository:
+    async def work(session: AsyncSession) -> ProjectRepository:
+        link = await session.scalar(
+            select(ProjectRepository).where(
+                ProjectRepository.project_id == project_id, ProjectRepository.unlinked_at.is_(None)
+            )
+        )
+        assert link is not None
+        return link
+
+    return run_db(work)
+
+
 def body_of(route: respx.Route) -> dict[str, Any]:
     payload: dict[str, Any] = json.loads(route.calls.last.request.content)
     return payload
@@ -239,14 +252,15 @@ def test_personal_owner_creates_private_repo_and_commits_files_atomically(
 
     assert result.warnings == []
     assert result.repository.full_name == "admin/widgets"
-    assert result.project.name == "Widgets"
-    assert result.project.description == "Widgets project"
-    assert result.project.repo_url == "https://github.com/admin/widgets"
-    assert result.project.default_branch == "main"
-    assert result.project.worktree_setup_command == "npm ci"
-    assert result.project.adr_dir == "docs/decisions"
+    assert result.registered.name == "Widgets"
+    assert result.registered.description == "Widgets project"
+    link = repository_of(result.registered.id)
+    assert link.repo_url == "https://github.com/admin/widgets"
+    assert link.default_branch == "main"
+    assert link.worktree_setup_command == "npm ci"
+    assert link.adr_dir == "docs/decisions"
 
-    boards, steps, _ = project_state(result.project.id)
+    boards, steps, _ = project_state(result.registered.id)
     assert len(boards) == 1 and boards[0].is_default is True
     assert len(steps) == 3  # the three project-level default agents
 
@@ -267,7 +281,7 @@ def test_org_owner_uses_the_app_token(client: TestClient, github: respx.MockRout
     assert created.calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
     assert git["tree"].calls.last.request.headers["authorization"] == f"Bearer {APP_TOKEN}"
     assert result.repository.owner == "acme"
-    assert result.project.default_branch == "main"
+    assert repository_of(result.registered.id).default_branch == "main"
     assert project_count() == 1
 
 
@@ -415,7 +429,7 @@ def test_commit_failure_keeps_the_project_and_returns_a_warning(
     result = provision(request(owner=None))
 
     assert [warning.code for warning in result.warnings] == ["template_files_commit_failed"]
-    assert result.project.repo_url == "https://github.com/admin/widgets"
+    assert repository_of(result.registered.id).repo_url == "https://github.com/admin/widgets"
     assert project_count() == 1
 
 
@@ -439,7 +453,7 @@ def test_rename_failure_keeps_the_created_branch_and_returns_a_warning(
     )
 
     assert [warning.code for warning in result.warnings] == ["branch_rename_failed"]
-    assert result.project.default_branch == "main"
+    assert repository_of(result.registered.id).default_branch == "main"
     assert result.repository.default_branch == "main"
     assert git["new_commit"].calls.call_count == 1
 
@@ -471,7 +485,7 @@ def test_rename_refusal_is_a_warning_and_never_deletes_the_repository(
     )
 
     assert [warning.code for warning in result.warnings] == ["branch_rename_failed"]
-    assert result.project.default_branch == "main"
+    assert repository_of(result.registered.id).default_branch == "main"
     assert not deleted.called  # a rename failure is reported, never destructive
     assert project_count() == 1
     assert git["new_commit"].calls.call_count == 1
@@ -495,7 +509,7 @@ def test_successful_rename_commits_on_the_new_branch(client: TestClient, github:
     )
 
     assert body_of(renamed) == {"new_name": "trunk"}
-    assert result.project.default_branch == "trunk"
+    assert repository_of(result.registered.id).default_branch == "trunk"
     assert git["new_commit"].calls.call_count == 1
     assert result.warnings == []
 
@@ -513,7 +527,7 @@ def test_pat_repository_invisible_to_the_app_warns_with_the_install_url(
     warning = next(w for w in result.warnings if w.code == "github_app_access_missing")
     assert warning.install_url == INSTALL_URL
     assert warning.as_dict()["install_url"] == INSTALL_URL
-    assert result.project.repo_url == "https://github.com/admin/widgets"
+    assert repository_of(result.registered.id).repo_url == "https://github.com/admin/widgets"
     assert project_count() == 1
 
 
@@ -579,7 +593,7 @@ def test_request_is_normalized_before_the_remote_calls(client: TestClient, githu
 
     assert body_of(created)["name"] == "widgets"
     assert result.repository.full_name == "admin/widgets"
-    assert result.project.name == "Widgets"
+    assert result.registered.name == "Widgets"
 
 
 # ---------- rollback of a provisioning that failed (D12, D16) ----------
@@ -654,12 +668,18 @@ def test_rollback_keeps_the_repository_when_the_project_was_saved(
     deleted = github.delete(f"{API}/repos/admin/widgets").mock(return_value=httpx.Response(204))
 
     async def saved_then_raised(session: AsyncSession, data: Any, **kwargs: Any) -> Any:
+        project = Project(name=data.name, description=data.description)
+        session.add(project)
+        await session.flush()
+        item = data.repositories[0]
+        slug = item.repo_url.removeprefix("https://github.com/").removesuffix(".git")
         session.add(
-            Project(
-                name=data.name,
-                repo_url=data.repo_url,
-                description=data.description,
-                default_branch=data.default_branch,
+            ProjectRepository(
+                project_id=project.id,
+                repo_url=item.repo_url,
+                repo_slug=slug,
+                default_branch=item.default_branch,
+                position=0,
             )
         )
         await session.commit()
@@ -771,7 +791,19 @@ def test_lost_creation_probe_keeps_a_repository_a_saved_project_points_at(
 
     def save_project() -> None:
         async def work(session: AsyncSession) -> None:
-            session.add(Project(name="Widgets", repo_url="https://github.com/admin/widgets"))
+            project = Project(name="Widgets")
+            session.add(project)
+            await session.flush()
+            session.add(
+                ProjectRepository(
+                    project_id=project.id,
+                    repo_url="https://github.com/admin/widgets",
+                    repo_slug="admin/widgets",
+                    default_branch="main",
+                    position=0,
+                )
+            )
+            await session.commit()
 
         run_db(work)
 
@@ -801,7 +833,19 @@ def test_lost_creation_probe_keeps_a_recent_repository_a_saved_project_points_at
 
     def save_project() -> None:
         async def work(session: AsyncSession) -> None:
-            session.add(Project(name="Widgets", repo_url="https://github.com/admin/widgets"))
+            project = Project(name="Widgets")
+            session.add(project)
+            await session.flush()
+            session.add(
+                ProjectRepository(
+                    project_id=project.id,
+                    repo_url="https://github.com/admin/widgets",
+                    repo_slug="admin/widgets",
+                    default_branch="main",
+                    position=0,
+                )
+            )
+            await session.commit()
 
         run_db(work)
 
@@ -923,3 +967,214 @@ def test_failed_save_check_keeps_the_repository(
         provision(request(owner=None, files={}))
 
     assert not deleted.called
+
+
+def _seed_existing_project() -> uuid.UUID:
+    from app.schemas.project import ProjectCreate, ProjectRepositoryCreate
+
+    async def create(session: AsyncSession) -> uuid.UUID:
+        project = await projects.create_project(
+            session,
+            ProjectCreate(
+                name="Existing Platform",
+                description="Preserved description",
+                repositories=[ProjectRepositoryCreate(repo_url="https://github.com/acme/core", alias="core")],
+            ),
+        )
+        return project.id
+
+    return run_db(create)
+
+
+def _link_register(project_id: uuid.UUID, *, alias: str | None = None, defaults: TemplateProjectDefaults | None = None):
+    from app.schemas.project import ProjectRepositoryCreate
+    from app.services import project_repositories
+
+    resolved_defaults = defaults or TemplateProjectDefaults()
+
+    async def register(session: AsyncSession, repository: Any) -> ProjectRepository:
+        project = await projects.get_project(session, project_id)
+        return await project_repositories.add_repository(
+            session,
+            project,
+            ProjectRepositoryCreate(
+                repo_url=repository.html_url,
+                alias=alias,
+                default_branch=repository.default_branch,
+                worktree_setup_command=resolved_defaults.worktree_setup_command,
+                adr_dir=resolved_defaults.adr_dir,
+            ),
+        )
+
+    return register
+
+
+def _active_links_for(project_id: uuid.UUID) -> list[tuple[str, str | None, str, str | None, str]]:
+    async def load(session: AsyncSession) -> list[tuple[str, str | None, str, str | None, str]]:
+        rows = (
+            await session.scalars(
+                select(ProjectRepository)
+                .where(ProjectRepository.project_id == project_id, ProjectRepository.unlinked_at.is_(None))
+                .order_by(ProjectRepository.position)
+            )
+        ).all()
+        return [(r.repo_url, r.alias, r.default_branch, r.worktree_setup_command, r.adr_dir) for r in rows]
+
+    return run_db(load)
+
+
+def test_provision_for_existing_project_keeps_existing_links_and_applies_defaults(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    pid = _seed_existing_project()
+    store_pat()
+    authorize_app()
+    create_route(github, "/user/repos", "admin/billing", default_branch="main")
+    git_routes(github, "admin/billing", branch="trunk")
+    github.post(f"{API}/repos/admin/billing/branches/main/rename").mock(
+        return_value=httpx.Response(201, json={"name": "trunk"})
+    )
+    access_route(github, "admin/billing")
+
+    defaults = TemplateProjectDefaults(
+        default_branch="trunk",
+        worktree_setup_command="uv sync",
+        adr_dir="docs/decisions",
+    )
+
+    user = current_user()
+
+    async def work(session: AsyncSession) -> ProvisionResult[ProjectRepository]:
+        return await repo_provisioning.provision_repository(
+            session,
+            user,
+            ProvisionRequest(
+                repo_name="billing",
+                project_name=None,
+                owner=None,
+                files=FILES,
+                project_defaults=defaults,
+            ),
+            register=_link_register(pid, alias="billing", defaults=defaults),
+        )
+
+    result = run_db(work)
+    assert result.registered.alias == "billing"
+    assert result.warnings == []
+    assert _active_links_for(pid) == [
+        ("https://github.com/acme/core", "core", "main", None, "docs/adr"),
+        ("https://github.com/admin/billing", "billing", "trunk", "uv sync", "docs/decisions"),
+    ]
+
+
+@pytest.mark.parametrize("failure", ["duplicate_alias", "runtime_error"])
+def test_failed_link_registration_deletes_the_remote_repository(
+    client: TestClient, github: respx.MockRouter, failure: str
+) -> None:
+    from app.services.errors import DuplicateAliasError
+
+    pid = _seed_existing_project()
+    store_pat()
+    create_route(github, "/user/repos", "admin/billing")
+    deleted = github.delete(f"{API}/repos/admin/billing").mock(return_value=httpx.Response(204))
+
+    async def failing_register(session: AsyncSession, repository: Any) -> ProjectRepository:
+        if failure == "duplicate_alias":
+            return await _link_register(pid, alias="core")(session, repository)
+        raise RuntimeError("link insert failed")
+
+    user = current_user()
+
+    async def work(session: AsyncSession) -> ProvisionResult[ProjectRepository]:
+        return await repo_provisioning.provision_repository(
+            session,
+            user,
+            ProvisionRequest(repo_name="billing", project_name=None, owner=None, files={}),
+            register=failing_register,
+        )
+
+    expected_exc = DuplicateAliasError if failure == "duplicate_alias" else RuntimeError
+    with pytest.raises(expected_exc):
+        run_db(work)
+
+    assert deleted.calls.call_count == 1
+    assert _active_links_for(pid) == [
+        ("https://github.com/acme/core", "core", "main", None, "docs/adr"),
+    ]
+
+
+def test_failed_link_registration_with_delete_403_reports_leftover_and_keeps_project_intact(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    pid = _seed_existing_project()
+    store_pat()
+    create_route(github, "/user/repos", "admin/billing")
+    github.delete(f"{API}/repos/admin/billing").mock(
+        return_value=httpx.Response(403, json={"message": "Forbidden"})
+    )
+
+    async def failing_register(session: AsyncSession, repository: Any) -> ProjectRepository:
+        raise RuntimeError("db failure")
+
+    user = current_user()
+
+    async def work(session: AsyncSession) -> ProvisionResult[ProjectRepository]:
+        return await repo_provisioning.provision_repository(
+            session,
+            user,
+            ProvisionRequest(repo_name="billing", project_name=None, owner=None, files={}),
+            register=failing_register,
+        )
+
+    with pytest.raises(ProvisioningFailedError) as raised:
+        run_db(work)
+
+    leftover = raised.value.extra["repository_leftover"]
+    assert leftover["code"] == "repository_leftover"
+    assert "admin/billing" in leftover["detail"]
+    assert _active_links_for(pid) == [
+        ("https://github.com/acme/core", "core", "main", None, "docs/adr"),
+    ]
+
+
+def test_nonfatal_warnings_still_link_repository_to_existing_project(
+    client: TestClient, github: respx.MockRouter
+) -> None:
+    pid = _seed_existing_project()
+    store_pat()
+    authorize_app()
+    create_route(github, "/user/repos", "admin/billing", default_branch="main")
+    github.post(f"{API}/repos/admin/billing/branches/main/rename").mock(
+        return_value=httpx.Response(502, json={"message": "Bad Gateway"})
+    )
+    github.get(f"{API}/repos/admin/billing/git/ref/heads/main").mock(
+        return_value=httpx.Response(502, json={"message": "Bad Gateway"})
+    )
+    github.get(f"{API}/repos/admin/billing").mock(return_value=httpx.Response(404))
+
+    defaults = TemplateProjectDefaults(default_branch="trunk")
+
+    user = current_user()
+
+    async def work(session: AsyncSession) -> ProvisionResult[ProjectRepository]:
+        return await repo_provisioning.provision_repository(
+            session,
+            user,
+            ProvisionRequest(
+                repo_name="billing",
+                project_name=None,
+                owner=None,
+                files=FILES,
+                project_defaults=defaults,
+            ),
+            register=_link_register(pid, alias="billing", defaults=defaults),
+        )
+
+    result = run_db(work)
+    assert [w.code for w in result.warnings] == [
+        "branch_rename_failed",
+        "template_files_commit_failed",
+        "github_app_access_missing",
+    ]
+    assert len(_active_links_for(pid)) == 2
+    assert result.registered.repo_url == "https://github.com/admin/billing"

@@ -30,6 +30,8 @@ class ActiveJob:
     # The project whose clone the job works on (epic 2866c246, D2): lets the cloud check for active jobs
     # before asking the machine to delete that clone. None on jobs recorded before v11 kept it.
     project_id: uuid.UUID | None = None
+    # The repository links whose clones the job uses (v16, D3).
+    repository_ids: frozenset[uuid.UUID] = frozenset()
     takes_slot: bool = True
 
 
@@ -39,6 +41,8 @@ CLONE_DELETE_PROTOCOL_VERSION = 11
 EFFORT_PROTOCOL_VERSION = 12
 # First protocol version that claims its in-flight jobs on RUNNER_REGISTER (v15, runner disconnections).
 JOB_CLAIM_PROTOCOL_VERSION = 15
+# First protocol version that keys clones/worktrees by repository_id and supports multi-repo planning (v16, D3).
+MULTI_REPO_PROTOCOL_VERSION = 16
 # How long a CLONE_DELETE may wait before the caller gives up (ADR D2): a later result arrives orphaned.
 CLONE_DELETE_TIMEOUT_SECONDS = 60.0
 
@@ -73,6 +77,8 @@ class RunnerConnection:
     name: str
     # Projects whose repository the runner reported under its root folder (`repos`, RUNNER_REPOS).
     projects: frozenset[uuid.UUID] = frozenset()
+    # Active repository links whose slug the runner reported under its root folder (v16, D3).
+    repositories: frozenset[uuid.UUID] = frozenset()
     # CLI harnesses available on this machine (v10+ RUNNER_REGISTER/RUNNER_REPOS; v9 defaults to {"claude"}).
     harnesses: frozenset[str] = frozenset({ModelHarness.CLAUDE.value})
     protocol_version: int = 9
@@ -111,9 +117,23 @@ class RunnerConnection:
         """Whether the machine re-claims its in-flight jobs on reconnection (v15): it gets the grace window."""
         return self.protocol_version >= JOB_CLAIM_PROTOCOL_VERSION
 
+    @property
+    def supports_multi_repo(self) -> bool:
+        """Whether the machine speaks protocol v16+ for multi-repository planning/generation (D3)."""
+        return self.protocol_version >= MULTI_REPO_PROTOCOL_VERSION
+
     def serves(self, project_id: uuid.UUID) -> bool:
-        """Whether the machine has the project's clone under its root folder (D17)."""
+        """Whether the machine has at least one active repository clone of the project (D3, D17)."""
         return project_id in self.projects
+
+    def serves_repository(self, repository_id: uuid.UUID) -> bool:
+        """Whether the machine has this repository link's clone under its root folder (v16, D3)."""
+        return repository_id in self.repositories
+
+    def serves_all(self, repository_ids: Iterable[uuid.UUID]) -> bool:
+        """Whether the machine has clones for every repository in `repository_ids` (v16, D3)."""
+        wanted = frozenset(repository_ids)
+        return wanted <= self.repositories or wanted <= self.projects
 
     def supports(self, required: Iterable[str]) -> bool:
         """Whether the machine has every CLI harness in `required`."""
@@ -123,8 +143,44 @@ class RunnerConnection:
         self.last_seen = time.monotonic()
 
 
+_REPO_SCOPED_OUTBOUND = frozenset(
+    {
+        "JOB_DISPATCH",
+        "EPIC_DISPATCH",
+        "DISCOVER_DISPATCH",
+        "CLONE_REQUEST",
+        "CLONE_DELETE",
+        "WORKTREE_SYNC",
+        "WORKTREE_RELEASE",
+    }
+)
+
+
 def _payload(message: BaseModel | dict[str, Any]) -> dict[str, Any]:
-    return message.model_dump(mode="json") if isinstance(message, BaseModel) else message
+    return message.model_dump(mode="json") if isinstance(message, BaseModel) else dict(message)
+
+
+def translate_for_runner(conn: RunnerConnection, message: BaseModel | dict[str, Any]) -> dict[str, Any]:
+    """Compatibility layer (D3): translates v16 `repository_id` messages to `project_id` for v14/v15 runners."""
+    payload = _payload(message)
+    if conn.supports_multi_repo:
+        return payload
+    kind = payload.get("type")
+    if kind in _REPO_SCOPED_OUTBOUND:
+        repo_id = payload.pop("repository_id", None)
+        if repo_id is not None:
+            payload["project_id"] = repo_id
+    elif kind == "RUNNER_RESCAN":
+        repos = payload.pop("repositories", None)
+        if repos:
+            payload["projects"] = [
+                {
+                    "project_id": item.get("repository_id") or item.get("project_id"),
+                    "repo_url": item["repo_url"],
+                }
+                for item in repos
+            ]
+    return payload
 
 
 class ConnectionManager:
@@ -208,10 +264,31 @@ class ConnectionManager:
             return []
         return sorted(self._dispatchable(owner_id), key=lambda c: (c.name, c.runner_id))
 
-    def has_compatible_runner(self, owner_id: uuid.UUID | None, harnesses: Iterable[str] = ()) -> bool:
+    def has_compatible_runner(
+        self,
+        owner_id: uuid.UUID | None,
+        harnesses: Iterable[str] = (),
+        *,
+        min_protocol: int | None = None,
+    ) -> bool:
         """Whether the owner has at least one dispatchable machine online supporting all `harnesses`."""
         required = frozenset(harnesses)
-        return any(conn.supports(required) for conn in self.dispatchable_runners(owner_id))
+        return any(
+            conn.supports(required) and (min_protocol is None or conn.protocol_version >= min_protocol)
+            for conn in self.dispatchable_runners(owner_id)
+        )
+
+    def has_outdated_only(
+        self,
+        owner_id: uuid.UUID | None,
+        harnesses: Iterable[str] = (),
+        *,
+        min_protocol: int = MULTI_REPO_PROTOCOL_VERSION,
+    ) -> bool:
+        """True when the owner has compatible runners online, but none meeting `min_protocol` (D3)."""
+        return self.has_compatible_runner(owner_id, harnesses) and not self.has_compatible_runner(
+            owner_id, harnesses, min_protocol=min_protocol
+        )
 
     def missing_harnesses(self, owner_id: uuid.UUID | None, harnesses: Iterable[str]) -> list[str]:
         """Required harnesses missing across online dispatchable machines of `owner_id`."""
@@ -231,64 +308,94 @@ class ConnectionManager:
     def candidates(
         self,
         owner_id: uuid.UUID | None,
-        project_id: uuid.UUID,
+        target: uuid.UUID | Iterable[uuid.UUID],
         *,
         any_machine: bool = False,
         harnesses: Iterable[str] = (),
+        min_protocol: int | None = None,
+        repository: bool = False,
     ) -> list[RunnerConnection]:
-        """The owner's machines online with the project's clone and supporting `harnesses` (epic 3a00a718, D1, D17;
-        feature 035): a machine without them never gets a job it cannot run. Empty without an owner: a job nobody
-        asked for runs nowhere. A machine draining for a `stop` is never a candidate, so its jobs go to another
-        machine or stay `queued` (D9).
+        """The owner's machines online with the required clone(s) and supporting `harnesses` (D3).
 
-        `any_machine` keeps the former fallback (every compatible machine of the owner when none has the clone)
-        for epic jobs and discover turns, which only wait for a clone from the next card of the epic on."""
+        A single `target` is a project, served by a machine with any of its clones, or, with `repository`, a
+        repository link, served only by a machine with that very clone: a card runs in its target repository,
+        and a legacy link whose id is the project's must not match a machine with another clone of it (R1)."""
         required = frozenset(harnesses)
-        machines = [c for c in self.dispatchable_runners(owner_id) if c.supports(required)]
-        serving = [c for c in machines if c.serves(project_id)]
+        machines = [
+            c
+            for c in self.dispatchable_runners(owner_id)
+            if c.supports(required) and (min_protocol is None or c.protocol_version >= min_protocol)
+        ]
+        if isinstance(target, uuid.UUID):
+            serving = [
+                c
+                for c in machines
+                if c.serves_repository(target) or (not repository and c.serves(target))
+            ]
+        else:
+            wanted = frozenset(target)
+            serving = [c for c in machines if c.serves_all(wanted)]
         return serving or machines if any_machine else serving
 
     def has_runner_for(
         self,
         owner_id: uuid.UUID | None,
-        project_id: uuid.UUID,
+        target: uuid.UUID | Iterable[uuid.UUID],
         *,
         any_machine: bool = False,
         harnesses: Iterable[str] = (),
+        min_protocol: int | None = None,
+        repository: bool = False,
     ) -> bool:
-        """Whether the owner has a compatible machine online with the project's clone: tells `waiting_slot` from
-        `queued` and `waiting_clone`, and lets a `queued` card leave the queue (D6, D17)."""
-        return bool(self.candidates(owner_id, project_id, any_machine=any_machine, harnesses=harnesses))
+        """Whether the owner has a compatible machine online with the required clone(s)."""
+        return bool(
+            self.candidates(
+                owner_id,
+                target,
+                any_machine=any_machine,
+                harnesses=harnesses,
+                min_protocol=min_protocol,
+                repository=repository,
+            )
+        )
 
     def needs_clone(
         self,
         owner_id: uuid.UUID | None,
-        project_id: uuid.UUID,
+        target: uuid.UUID | Iterable[uuid.UUID],
         *,
         harnesses: Iterable[str] = (),
+        min_protocol: int | None = None,
+        repository: bool = False,
     ) -> bool:
-        """Whether the owner has a compatible machine online taking jobs but none of them has the project's clone:
-        the item waits in `waiting_clone` rather than `queued`, which keeps meaning no runner online (D1, RF-02)."""
+        """Whether the owner has a compatible machine online taking jobs but none has all required clones."""
         required = frozenset(harnesses)
-        return self.has_compatible_runner(owner_id, required) and not self.has_runner_for(
-            owner_id, project_id, harnesses=required
+        return self.has_compatible_runner(
+            owner_id, required, min_protocol=min_protocol
+        ) and not self.has_runner_for(
+            owner_id, target, harnesses=required, min_protocol=min_protocol, repository=repository
         )
 
     def pick_runner(
         self,
         owner_id: uuid.UUID | None,
-        project_id: uuid.UUID,
+        target: uuid.UUID | Iterable[uuid.UUID],
         *,
         slots: bool = True,
         any_machine: bool = False,
         harnesses: Iterable[str] = (),
+        min_protocol: int | None = None,
+        repository: bool = False,
     ) -> RunnerConnection | None:
-        """The owner's machine to dispatch a job of the project to (D1, D6, D17).
-
-        Among the candidates, with `slots` the one with the fewest slot jobs below its own `max_parallel`,
-        None when all are full; without `slots` (discover turns and PR jobs, outside the limit) the least
-        busy, counting every job. `any_machine` as in `candidates`."""
-        conns = self.candidates(owner_id, project_id, any_machine=any_machine, harnesses=harnesses)
+        """The owner's machine to dispatch a job to (D1, D3, D6, D17)."""
+        conns = self.candidates(
+            owner_id,
+            target,
+            any_machine=any_machine,
+            harnesses=harnesses,
+            min_protocol=min_protocol,
+            repository=repository,
+        )
         if not slots:
             return min(conns, key=lambda c: len(c.active_jobs), default=None)
         return min((c for c in conns if c.has_free_slot), key=lambda c: c.slot_jobs, default=None)
@@ -324,9 +431,9 @@ class ConnectionManager:
         if (
             pending is None
             or pending.runner_id != conn.runner_id
-            # The reservation already names the project that was asked to be deleted (defense in depth):
+            # The reservation already names the repository/project that was asked to be deleted (defense in depth):
             # a result claiming another one must not resolve this waiter, even from the right machine.
-            or msg.project_id != pending.project_id
+            or msg.resolved_repository_id != pending.project_id
         ):
             return False
         del self._clone_deletes[msg.request_id]
@@ -391,7 +498,7 @@ class ConnectionManager:
 
     async def send_to_runner(self, conn: RunnerConnection, message: BaseModel | dict[str, Any]) -> bool:
         try:
-            await conn.socket.send_json(_payload(message))
+            await conn.socket.send_json(translate_for_runner(conn, message))
             return True
         except Exception:  # noqa: BLE001 - a dead socket is handled by the disconnect path
             logger.warning("Failed to send to runner %s", conn.name, exc_info=True)

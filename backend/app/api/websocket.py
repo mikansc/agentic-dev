@@ -13,12 +13,14 @@ import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import ValidationError
+from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnected
 
 from app.core.config import get_settings
 from app.core.current_user import CurrentUser
 from app.core.database import db
-from app.models import CloneStatus
+from app.models import CloneRequest, CloneStatus, ProjectRepository
+from app.models.enums import ACTIVE_CLONE_STATUSES
 from app.schemas.ws_messages import (
     MIN_RUNNER_PROTOCOL_VERSION,
     AgentRunFinished,
@@ -87,11 +89,11 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
         if auth is None:
             await _refuse(websocket, "Invalid runner token")
             return None
-        projects = await runner_service.served_projects(session, msg.repos)
+        repositories, projects = await runner_service.served_repositories(session, msg.repos)
         harnesses = runner_service.normalize_harnesses(msg.harnesses, protocol_version=msg.protocol_version)
         runner = await runner_service.register(session, auth, msg, projects, harnesses)
         # A machine that reconnects with the clone in place clears a warning left by an older session (D6).
-        await clone_service.clear_external_removals(session, runner.id, projects)
+        await clone_service.clear_external_removals(session, runner.id, repositories)
         conn = RunnerConnection(
             socket=websocket,
             runner_id=runner.id,
@@ -99,6 +101,7 @@ async def _authenticate(websocket: WebSocket) -> tuple[RunnerConnection, int] | 
             token_id=runner.token_id,
             name=runner.name,
             projects=projects,
+            repositories=repositories,
             harnesses=frozenset(harnesses),
             protocol_version=msg.protocol_version,
             max_parallel=runner.max_parallel,
@@ -127,53 +130,83 @@ async def update_repos(conn: RunnerConnection, msg: RunnerRepos) -> None:
             msg.harnesses, protocol_version=conn.protocol_version
         )
     async with db.session() as session:
-        projects = await runner_service.served_projects(session, msg.repos)
+        repositories, projects = await runner_service.served_repositories(session, msg.repos)
         added, removed = projects - conn.projects, conn.projects - projects
-        await runner_service.set_repos(session, conn.runner_id, msg.repos, projects, harnesses=normalized_harnesses)
-        # A project that vanished from the root folder without a manual deletion is an external removal (D6):
-        # RUNNER_REPOS can only say it is gone, so CLONE_MISSING, sent before the job result, refines the reason.
-        externally_removed: list[uuid.UUID] = []
-        for project_id in sorted(removed):
+        added_repos, removed_repos = repositories - conn.repositories, conn.repositories - repositories
+        await runner_service.set_repos(
+            session,
+            conn.runner_id,
+            msg.repos,
+            projects,
+            harnesses=normalized_harnesses,
+            repositories=repositories,
+        )
+        # A repository that vanished from the root folder without a manual deletion is an external removal (D6).
+        externally_removed: list[tuple[uuid.UUID, uuid.UUID]] = []
+        for repo_id in sorted(removed_repos):
             stat = await clone_service.mark_removed_externally(
-                session, conn.runner_id, project_id, "missing", overwrite_reason=False
+                session, conn.runner_id, repo_id, "missing", overwrite_reason=False
             )
             if stat is not None:
-                externally_removed.append(project_id)
+                link = await session.get(ProjectRepository, repo_id)
+                if link is not None:
+                    externally_removed.append((link.project_id, repo_id))
         # A clone that reappeared (new clone, a clone made by hand, rescan) clears its warning (D6).
-        await clone_service.clear_external_removals(session, conn.runner_id, added)
+        await clone_service.clear_external_removals(session, conn.runner_id, added_repos)
+        # Items wait for a specific repository (R1): a new clone of a project the machine already served
+        # can still be the one they wait for.
+        projects_with_new_clones = (
+            frozenset(
+                await session.scalars(
+                    select(ProjectRepository.project_id).where(ProjectRepository.id.in_(added_repos))
+                )
+            )
+            if added_repos
+            else frozenset()
+        )
     conn.projects = projects
+    conn.repositories = repositories
     harnesses_changed = False
     if normalized_harnesses is not None:
         new_harnesses = frozenset(normalized_harnesses)
         harnesses_changed = new_harnesses != conn.harnesses
         conn.harnesses = new_harnesses
-    for project_id in externally_removed:
-        await clone_service.notify_state(conn.owner_id, project_id, conn.runner_id)
+    for project_id, repo_id in externally_removed:
+        await clone_service.notify_state(conn.owner_id, project_id, conn.runner_id, repository_id=repo_id)
     await orchestrator.send_worktree_sync(conn, added)
     if added or removed or harnesses_changed:
         await orchestrator.notify_runner_status(conn.owner_id, added | removed)
-    if added or harnesses_changed:
-        # The machine can now take the owner's queued work in the projects it just started serving (AD-137),
-        # including the cards, epic jobs and discover turns that waited for those clones (epic 3a00a718, RF-16).
-        for project_id in sorted(added):
-            await settle_found_clone(conn, project_id)
+    if added_repos or harnesses_changed:
+        for repo_id in sorted(added_repos):
+            await settle_found_clone(conn, repo_id)
+        for project_id in sorted(added | projects_with_new_clones):
             await orchestrator.requeue_waiting_clone(conn.owner_id, project_id)
             await orchestrator.resume_waiting_discover_turns(conn.owner_id, project_id)
         await orchestrator.drain_queue(conn.owner_id)
 
 
-async def settle_found_clone(conn: RunnerConnection, project_id: uuid.UUID) -> None:
-    """A clone the machine reported while the owner's request waited for the confirmation, e.g. made by hand
-    after a failure or a refusal (RF-27, D10): the request ends and the modal closes in every tab of the owner."""
+async def settle_found_clone(conn: RunnerConnection, repository_id: uuid.UUID) -> None:
+    """A clone the machine reported while the owner's request waited for the confirmation, e.g. made by hand."""
     async with db.session() as session:
-        settled = await clone_service.settle_found(session, conn.owner_id, project_id, conn.runner_id)
-    if settled is None:
-        return
-    request, preselected = settled
+        settled = await clone_service.settle_found(session, conn.owner_id, repository_id, conn.runner_id)
+        if settled is None:
+            return
+        request, preselected = settled
+        batch_still_waiting = False
+        if request.batch_id is not None:
+            pending = await session.scalar(
+                select(CloneRequest.id).where(
+                    CloneRequest.batch_id == request.batch_id,
+                    CloneRequest.status.in_(ACTIVE_CLONE_STATUSES),
+                )
+            )
+            batch_still_waiting = pending is not None
     await clone_service.notify_request(conn.owner_id, request.id)
-    await clone_service.notify_state(conn.owner_id, project_id, conn.runner_id)
+    await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id, repository_id=repository_id)
     if preselected != conn.runner_id:
-        await clone_service.notify_state(conn.owner_id, project_id, preselected)
+        await clone_service.notify_state(conn.owner_id, request.project_id, preselected, repository_id=repository_id)
+    if not batch_still_waiting:
+        await orchestrator.resume_waiting_clone(conn.owner_id, request.project_id)
 
 
 async def clone_progress(conn: RunnerConnection, msg: CloneProgress) -> None:
@@ -182,17 +215,17 @@ async def clone_progress(conn: RunnerConnection, msg: CloneProgress) -> None:
         request = await clone_service.record_progress(session, msg.request_id, conn.runner_id, msg.phase, msg.percent)
     if request is not None:
         logger.info(
-            "Clone %s of project %s on runner %s: %s %s%%",
-            msg.request_id, msg.project_id, conn.name, msg.phase, msg.percent,
+            "Clone %s of repository %s on runner %s: %s %s%%",
+            msg.request_id, msg.resolved_repository_id, conn.name, msg.phase, msg.percent,
         )
         # Only what was written goes to the browsers: the same rate limit (D11).
-        await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
+        await clone_service.notify_state(
+            conn.owner_id, request.project_id, conn.runner_id, repository_id=request.repository_id
+        )
 
 
 async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
-    """CLONE_RESULT: ends the request; the clone itself reaches the served projects by RUNNER_REPOS (RF-15), which
-    the runner sends first. The owner's cards waiting for the clone then go on (RF-16), or fail with the classified
-    message after a definitive failure (RF-20). Cards cancelled meanwhile are not waiting anymore (RF-23)."""
+    """CLONE_RESULT: ends the request; resumes waiting items when single or when entire batch succeeded."""
     async with db.session() as session:
         request = await clone_service.finish(
             session,
@@ -202,10 +235,23 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
             category=msg.category,
             message=msg.message,
         )
+        batch_still_waiting = False
+        repo_label: str | None = None
+        if request is not None:
+            link = await session.get(ProjectRepository, request.repository_id)
+            repo_label = link.label if link is not None else None
+            if request.status == CloneStatus.SUCCEEDED and request.batch_id is not None:
+                pending = await session.scalar(
+                    select(CloneRequest.id).where(
+                        CloneRequest.batch_id == request.batch_id,
+                        CloneRequest.status.in_(ACTIVE_CLONE_STATUSES),
+                    )
+                )
+                batch_still_waiting = pending is not None
     logger.info(
-        "Clone %s of project %s on runner %s: %s%s%s",
+        "Clone %s of repository %s on runner %s: %s%s%s",
         msg.request_id,
-        msg.project_id,
+        request.repository_id if request is not None else msg.resolved_repository_id,
         conn.name,
         msg.status,
         "" if msg.cloned or msg.status != "success" else " (already cloned)",
@@ -213,35 +259,59 @@ async def clone_result(conn: RunnerConnection, msg: CloneResult) -> None:
     )
     if request is None:
         return
-    await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
+    await clone_service.notify_state(
+        conn.owner_id, request.project_id, conn.runner_id, repository_id=request.repository_id
+    )
     await clone_service.notify_request(conn.owner_id, request.id)
     if request.status == CloneStatus.SUCCEEDED:
-        await orchestrator.resume_waiting_clone(conn.owner_id, request.project_id)
+        if not batch_still_waiting:
+            await orchestrator.resume_waiting_clone(conn.owner_id, request.project_id)
     else:
-        await orchestrator.fail_waiting_clone(conn.owner_id, request.project_id, clone_service.failure_error(request))
+        await orchestrator.fail_waiting_clone(
+            conn.owner_id,
+            request.project_id,
+            clone_service.failure_error(request, repo_label),
+            repository_ids=[request.repository_id],
+            batch=request.batch_id is not None,
+        )
 
 
 async def clone_missing(conn: RunnerConnection, msg: CloneMissing) -> None:
-    """CLONE_MISSING (v11, D1, D6): the clone is gone or unusable, with the reason the RUNNER_REPOS sent first
-    could not carry. Persists the warning, drops the project from this session's served set and tells the
-    owner's browsers; jobs already running that report `clone_missing` are handled by the orchestrator."""
+    """CLONE_MISSING (v11/v16, D1, D6): the clone is gone or unusable, with the reason the RUNNER_REPOS sent first
+    could not carry. Persists the warning, drops the repository from this session's served set."""
+    repo_id = msg.resolved_repository_id
     async with db.session() as session:
-        stat = await clone_service.mark_removed_externally(session, conn.runner_id, msg.project_id, msg.reason)
-    conn.projects = conn.projects - {msg.project_id}
-    if stat is None:
+        stat = await clone_service.mark_removed_externally(session, conn.runner_id, repo_id, msg.reason)
+        link = await session.get(ProjectRepository, repo_id) if stat is not None else None
+        remaining = (
+            await session.scalar(
+                select(ProjectRepository.id).where(
+                    ProjectRepository.project_id == link.project_id,
+                    ProjectRepository.id.in_(conn.repositories - {repo_id}),
+                    ProjectRepository.unlinked_at.is_(None),
+                )
+            )
+            if link is not None and (conn.repositories - {repo_id})
+            else None
+        )
+    conn.repositories = conn.repositories - {repo_id}
+    if link is not None and remaining is None:
+        conn.projects = conn.projects - {link.project_id}
+    if stat is None or link is None:
         return
-    await clone_service.notify_state(conn.owner_id, msg.project_id, conn.runner_id)
-    await orchestrator.notify_runner_status(conn.owner_id, {msg.project_id})
+    await clone_service.notify_state(conn.owner_id, link.project_id, conn.runner_id, repository_id=repo_id)
+    await orchestrator.notify_runner_status(conn.owner_id, {link.project_id})
 
 
 async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
-    """REPO_STATS (D13): the machine's last measured size of the project's clone, its worktrees and its
+    """REPO_STATS (D13): the machine's last measured size of the repository's clone, its worktrees and its
     checkout (RF-29)."""
+    repo_id = msg.resolved_repository_id
     async with db.session() as session:
         stat = await clone_service.record_stats(
             session,
             conn.runner_id,
-            msg.project_id,
+            repo_id,
             msg.size_bytes,
             msg.measured_at,
             msg.dirty,
@@ -249,8 +319,9 @@ async def repo_stats(conn: RunnerConnection, msg: RepoStats) -> None:
             msg.worktrees_size_bytes,
             msg.path,
         )
-    if stat is not None:
-        await clone_service.notify_state(conn.owner_id, msg.project_id, conn.runner_id)
+        link = await session.get(ProjectRepository, repo_id) if stat is not None else None
+    if stat is not None and link is not None:
+        await clone_service.notify_state(conn.owner_id, link.project_id, conn.runner_id, repository_id=repo_id)
 
 
 @router.websocket("/ws/runners")
@@ -332,10 +403,10 @@ async def runners_endpoint(websocket: WebSocket) -> None:
                     # from the reservation) is dropped without failing the session.
                     if not manager.resolve_clone_delete(conn, msg):
                         logger.warning(
-                            "Discarding CLONE_DELETE_RESULT %s for project %s: unknown/timed-out request, "
-                            "another machine, or project diverging from the reservation",
+                            "Discarding CLONE_DELETE_RESULT %s for repository %s: unknown/timed-out request, "
+                            "another machine, or repository diverging from the reservation",
                             msg.request_id,
-                            msg.project_id,
+                            msg.resolved_repository_id,
                         )
                 case CloneMissing():
                     # v11 (D1, D6): RUNNER_REPOS already left the project out of the served set; this refines

@@ -26,6 +26,8 @@ from app.models import (
     GitHubAuthorization,
     PersonalAccessToken,
     Project,
+    ProjectRepository,
+    ProjectRepository,
     Runner,
     TokenScope,
     User,
@@ -324,21 +326,26 @@ def test_repo_access_and_project_creation_work_offline_including_ssh_urls(
 
     created_https = client.post(
         "/api/v1/projects",
-        json={"name": "Alpha", "repo_url": "https://github.com/acme/alpha", "default_branch": "main"},
+        json={"name": "Alpha", "repositories": [{"repo_url": "https://github.com/acme/alpha", "default_branch": "main"}]},
     )
     assert created_https.status_code == 201
     alpha_id = created_https.json()["id"]
 
     created_ssh = client.post(
         "/api/v1/projects",
-        json={"name": "Beta", "repo_url": "git@github.com:acme/beta.git", "default_branch": "develop"},
+        json={"name": "Beta", "repositories": [{"repo_url": "git@github.com:acme/beta.git", "default_branch": "develop"}]},
     )
     assert created_ssh.status_code == 201
-    assert created_ssh.json()["repo_url"] == "https://github.com/acme/beta"
+    assert created_ssh.json()["repositories"][0]["repo_url"] == "https://github.com/acme/beta"
 
     access = client.get(f"/api/v1/projects/{alpha_id}/repository-access")
     assert access.status_code == 200
-    assert access.json() == {"access": "granted"}
+    assert access.json() == {
+        "access": "granted",
+        "repositories": [
+            {"repo_url": "https://github.com/acme/alpha", "label": "acme/alpha", "access": "granted"}
+        ],
+    }
 
     root = _db_user(ROOT_ADMIN_EMAIL)
     assert root is not None
@@ -412,11 +419,37 @@ def test_lists_repositories_derived_from_local_projects_and_empty_issues_by_defa
     mock_env: Callable[..., TestClient],
 ) -> None:
     async def seed_projects(session: AsyncSession) -> str:
-        p1 = Project(name="Zeta", repo_url="git@github.com:org/zeta.git", default_branch="develop")
-        p2 = Project(name="Alpha", repo_url="https://github.com/org/alpha", default_branch="main")
-        p3 = Project(name="Alpha Copy", repo_url="https://github.com/ORG/Alpha.git", default_branch="main")
+        p1 = Project(name="Zeta")
+        p2 = Project(name="Alpha")
+        p3 = Project(name="Alpha Copy")
         session.add_all([p1, p2, p3])
         await session.flush()
+        session.add_all(
+            [
+                ProjectRepository(
+                    project_id=p1.id,
+                    repo_url="git@github.com:org/zeta.git",
+                    repo_slug="org/zeta",
+                    default_branch="develop",
+                    position=0,
+                ),
+                ProjectRepository(
+                    project_id=p2.id,
+                    repo_url="https://github.com/org/alpha",
+                    repo_slug="org/alpha",
+                    default_branch="main",
+                    position=0,
+                ),
+                ProjectRepository(
+                    project_id=p3.id,
+                    repo_url="https://github.com/ORG/Alpha.git",
+                    repo_slug="org/alpha",
+                    default_branch="main",
+                    position=0,
+                ),
+            ]
+        )
+        await session.commit()
         return str(p1.id)
 
     project_id = run_db(seed_projects)
@@ -446,9 +479,19 @@ def test_fixture_file_merges_repositories_labels_and_filters_issues(
     mock_env: Callable[..., TestClient], tmp_path: Path
 ) -> None:
     async def seed_project(session: AsyncSession) -> str:
-        p = Project(name="WebApp", repo_url="https://github.com/acme/webapp", default_branch="main")
+        p = Project(name="WebApp")
         session.add(p)
         await session.flush()
+        session.add(
+            ProjectRepository(
+                project_id=p.id,
+                repo_url="https://github.com/acme/webapp",
+                repo_slug="acme/webapp",
+                default_branch="main",
+                position=0,
+            )
+        )
+        await session.commit()
         return str(p.id)
 
     project_id = run_db(seed_project)

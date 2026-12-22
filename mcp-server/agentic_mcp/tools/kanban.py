@@ -8,7 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools.boards import resolve_board, resolve_board_ref, resolve_card
+from agentic_mcp.tools.boards import resolve_board, resolve_board_ref, resolve_card, resolve_repository_ref
 from agentic_mcp.tools._common import (
     DESTRUCTIVE,
     READ_ONLY,
@@ -85,10 +85,20 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 )
             ),
         ] = None,
+        repository_id: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Repositório alvo do card: ID (UUID) ou rótulo do vínculo ativo do projeto. Omitido, usa o "
+                    "padrão do quadro ou o único vínculo ativo."
+                )
+            ),
+        ] = None,
         board_id: BoardRef = None,
     ) -> dict[str, Any]:
         # Omitted, the API uses the default board.
         board = await resolve_board(client, project_id, board_id) if board_id is not None else None
+        repo = await resolve_repository_ref(client, project_id, repository_id)
         body = {
             "title": title,
             "description": description,
@@ -96,6 +106,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "epic_id": epic_id,
             "agentic_execution": agentic_execution,
             "github_issue_number": github_issue_number,
+            "repository_id": repo,
             "board_id": board,
         }
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/cards", json=body)
@@ -145,6 +156,15 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             bool,
             Field(description="true para remover o vínculo com a issue do GitHub (envia github_issue_number=null)."),
         ] = False,
+        repository_id: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Novo repositório alvo do card: ID (UUID) ou rótulo do vínculo ativo do projeto "
+                    "(permitido apenas no Backlog)."
+                )
+            ),
+        ] = None,
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
         if unlink and epic_id is not None:
@@ -165,6 +185,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "type": type,
             "epic_id": epic_id,
             "github_issue_number": github_issue_number,
+            "repository_id": repository_id,
         }
         if unlink:
             body["epic_id"] = None
@@ -173,15 +194,21 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         if not unlink and not clear_github_issue and all(value is None for value in body.values()):
             raise ToolError(
                 "validacao",
-                "informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number ou clear_github_issue=true",
+                "informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id",
                 detalhes={"campos": [{"campo": "title", "regra": "ao menos um campo"}]},
             )
+        card_id = await resolve_card(client, card_id, project_id)
+        if repository_id is not None:
+            repo_project_id = project_id
+            if repo_project_id is None:
+                current_card = await client.get(f"/cards/{card_id}")
+                repo_project_id = str(current_card["project_id"])
+            body["repository_id"] = await resolve_repository_ref(client, repo_project_id, repository_id)
         keep_null: list[str] = []
         if unlink:
             keep_null.append("epic_id")
         if clear_github_issue:
             keep_null.append("github_issue_number")
-        card_id = await resolve_card(client, card_id, project_id)
         result: dict[str, Any] = await client.patch(
             f"/cards/{card_id}", json=body, keep_null=keep_null
         )

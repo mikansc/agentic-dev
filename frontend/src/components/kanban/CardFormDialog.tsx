@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useState, type FormEvent } from 'react';
 import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
-import { parseGitHubIssueInput } from '../../services/githubIssue';
+import { githubIssueUrlInput, parseGitHubIssueInput } from '../../services/githubIssue';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
-import { Button, ErrorText, Input, Label, Modal, Row, Stack, TextArea } from '../ui';
+import { ProjectContext } from '../layout/ProjectContext';
+import { Button, ErrorText, Input, Label, Modal, Notice, Row, Stack, TextArea } from '../ui';
 import { CARD_TYPE_LABELS, type CardInput, type CardType, type TaskCard } from '../../types/api';
 
 const TITLE_MAX = 300;
@@ -17,6 +18,7 @@ interface CardDraft {
   description: string;
   epic_id: string;
   type: CardType;
+  repository_id?: string;
   github_issue_input?: string;
 }
 
@@ -40,7 +42,15 @@ function changes(card: TaskCard, input: CardInput): Partial<CardInput> {
   if (input.epic_id !== card.epic_id) diff.epic_id = input.epic_id;
   // The type only travels when it changed, so an edit never sends it back unchanged.
   if (input.type !== undefined && input.type !== card.type) diff.type = input.type;
-  if (input.github_issue_number !== undefined && input.github_issue_number !== card.github_issue_number) {
+  if (input.repository_id !== undefined && input.repository_id !== card.repository_id) {
+    diff.repository_id = input.repository_id;
+  }
+  const repositoryChanged = diff.repository_id !== undefined;
+  if (
+    input.github_issue_number !== undefined &&
+    (input.github_issue_number !== card.github_issue_number ||
+      (repositoryChanged && card.github_issue_number !== null))
+  ) {
     diff.github_issue_number = input.github_issue_number;
   }
   return diff;
@@ -60,6 +70,7 @@ interface Props {
  */
 export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const queryClient = useQueryClient();
+  const contextProject = useContext(ProjectContext)?.project;
   // New cards keep a draft; editing an existing card starts from it and never drafts (FR-021).
   const draftScope = card ? null : `card-form:${projectId}:${boardId ?? 'none'}`;
   const draft = draftScope ? readDraft<CardDraft>(draftScope) : null;
@@ -68,6 +79,8 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const [epicId, setEpicId] = useState(card?.epic_id ?? draft?.epic_id ?? '');
   // New cards start as Tarefa; an old draft saved without a type falls back to it too.
   const [type, setType] = useState<CardType>(card?.type ?? draft?.type ?? 'task');
+  const [repositoryId, setRepositoryId] = useState(card?.repository_id ?? draft?.repository_id ?? '');
+  const [issueClearedWarning, setIssueClearedWarning] = useState(false);
   const [githubIssueInput, setGithubIssueInput] = useState(
     card ? (card.github_issue_number != null ? String(card.github_issue_number) : '') : (draft?.github_issue_input ?? ''),
   );
@@ -78,22 +91,53 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
         description,
         epic_id: epicId,
         type,
+        ...(repositoryId ? { repository_id: repositoryId } : {}),
         ...(githubIssueInput ? { github_issue_input: githubIssueInput } : {}),
       });
     }
-  }, [draftScope, title, description, epicId, type, githubIssueInput]);
+  }, [draftScope, title, description, epicId, type, repositoryId, githubIssueInput]);
   const epics = useQuery({ queryKey: queryKeys.epics(projectId), queryFn: () => api.listEpics(projectId) });
+  const boards = useQuery({ queryKey: queryKeys.boards(projectId), queryFn: () => api.listBoards(projectId) });
+  const repositories = useQuery({
+    queryKey: queryKeys.projectRepositories(projectId),
+    queryFn: () => api.listProjectRepositories(projectId),
+    initialData: contextProject?.id === projectId ? contextProject.repositories : undefined,
+  });
+  const activeRepositories = (repositories.data ?? []).filter((repo) => repo.unlinked_at == null);
+  const targetBoardId = card ? card.board_id : boardId;
+  const targetBoard = boards.data?.find((b) => (targetBoardId ? b.id === targetBoardId : b.is_default));
+  const boardDefaultRepoId = targetBoard?.default_repository_id ?? null;
+  const derivedDefaultRepoId =
+    activeRepositories.find((repo) => repo.id === boardDefaultRepoId)?.id ??
+    (activeRepositories.length === 1 ? (activeRepositories[0]?.id ?? '') : '');
+  const validRepositoryId =
+    !card && repositories.data !== undefined && repositoryId && !activeRepositories.some((repo) => repo.id === repositoryId)
+      ? ''
+      : repositoryId;
+  const effectiveRepositoryId = validRepositoryId || card?.repository_id || derivedDefaultRepoId;
+  const repositoryLocked = Boolean(card && card.column !== 'backlog');
   const isEpicType = type === 'epic';
   const selectedEpic = epics.data?.find((epic) => epic.id === epicId);
   const selectedEpicInvalidForEpicType = Boolean(epicId && selectedEpic?.status === 'completed');
   const missingValidEpic = isEpicType && (!epicId || selectedEpicInvalidForEpicType);
   const parsedIssue = parseGitHubIssueInput(githubIssueInput);
   const issueError = parsedIssue.error;
+  const rawIssueUrl = issueError ? null : githubIssueUrlInput(githubIssueInput);
+  const githubIssuePayload: number | string | null = rawIssueUrl ?? parsedIssue.value;
   const handleTypeChange = (nextType: CardType) => {
     setType(nextType);
     if (nextType === 'epic' && selectedEpicInvalidForEpicType) {
       setEpicId('');
     }
+  };
+  const handleRepositoryChange = (nextRepoId: string) => {
+    if (nextRepoId !== effectiveRepositoryId && githubIssueInput.trim() !== '') {
+      setGithubIssueInput('');
+      setIssueClearedWarning(true);
+    } else {
+      setIssueClearedWarning(false);
+    }
+    setRepositoryId(nextRepoId);
   };
   const input: CardInput = {
     title: title.trim(),
@@ -101,7 +145,8 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
     // Creating sends the type, Tarefa included; editing sends it only when it differs.
     type,
     epic_id: epicId || null,
-    github_issue_number: parsedIssue.value,
+    github_issue_number: githubIssuePayload,
+    ...(!isEpicType && effectiveRepositoryId ? { repository_id: effectiveRepositoryId } : {}),
     ...(!card && boardId ? { board_id: boardId } : {}),
   };
 
@@ -164,11 +209,41 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
           </Input>
         </Label>
         {missingValidEpic && <ErrorText>Cards do tipo Épico exigem um épico ativo selecionado.</ErrorText>}
+        {!isEpicType && activeRepositories.length > 0 && (
+          <Label>
+            Repositório
+            <Input
+              as="select"
+              value={effectiveRepositoryId}
+              disabled={repositoryLocked}
+              onChange={(e) => handleRepositoryChange(e.target.value)}
+            >
+              {!effectiveRepositoryId && (
+                <option value="" disabled>
+                  Selecione um repositório
+                </option>
+              )}
+              {activeRepositories.map((repo) => (
+                <option key={repo.id} value={repo.id}>
+                  {repo.label}
+                </option>
+              ))}
+            </Input>
+          </Label>
+        )}
+        {issueClearedWarning && (
+          <Notice $tone="warning" role="status">
+            A issue vinculada foi limpa ao trocar de repositório. Informe uma issue do novo repositório ou salve sem issue.
+          </Notice>
+        )}
         <Label>
           Issue do GitHub (opcional)
           <Input
             value={githubIssueInput}
-            onChange={(e) => setGithubIssueInput(e.target.value)}
+            onChange={(e) => {
+              setGithubIssueInput(e.target.value);
+              if (issueClearedWarning) setIssueClearedWarning(false);
+            }}
             placeholder="Ex.: 123, #123 ou URL da issue"
           />
         </Label>

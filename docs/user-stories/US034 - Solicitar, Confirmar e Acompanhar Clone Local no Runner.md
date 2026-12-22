@@ -4,7 +4,7 @@
 - **ID:** US034
 - **Épico / Domínio:** Local Runner, Clones Locais e Execução Isolada
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`ProjectMachines` em `/projects/:projectId/settings`, `CloneConfirmationModal` global), API REST (`GET /api/v1/projects/{project_id}/clones`, `POST .../clones/{runner_id}`, `POST .../clones/{runner_id}/rescan`, `GET .../clone-requests/pending`, `POST .../clone-requests/{request_id}/confirm`, `POST .../clone-requests/{request_id}/refuse`), WebSocket (`/ws/runners`, `/ws/clients`)
+- **Superfícies:** Interface Web (`ProjectMachines` em `/projects/:projectId/settings`, `CloneConfirmationModal` global), API REST (`GET /api/v1/projects/{project_id}/clones`, `POST .../repositories/{repository_id}/clones/{runner_id}`, `POST .../repositories/{repository_id}/clones/{runner_id}/rescan`, `GET .../clone-requests/pending`, `POST .../clone-requests/{request_or_batch_id}/confirm`, `POST .../clone-requests/{request_or_batch_id}/refuse`), WebSocket (`/ws/runners`, `/ws/clients`)
 - **Casos de Uso Relacionados:** [UC032](../use-cases/UC032%20-%20Gerenciar%20Clones%20Locais%20e%20Solicitar%20Confirmacao%20de%20Clone.md)
 
 ## 2. História de Usuário
@@ -18,14 +18,14 @@
 
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Clone direto em **Propriedades → Geral → Máquinas**
-- **Dado** uma máquina própria online conectada em protocolo v9+ ainda sem o clone do projeto,
-- **Quando** o usuário clica em **Clonar** na linha da máquina em `ProjectMachines` (`POST .../clones/{runner_id}`),
+- **Dado** uma máquina própria online conectada em protocolo v14+ ainda sem o clone do repositório alvo,
+- **Quando** o usuário clica em **Clonar** na linha da máquina do repositório em `ProjectMachines` (`POST .../repositories/{repository_id}/clones/{runner_id}`),
 - **Então** o Runner executa `git`/`gh` locais sem credenciais vindas do servidor em pasta temporária oculta enviando `CLONE_PROGRESS` (máx. 1/s + mudanças de fase), renomeia atomicamente para `<raiz>/<repo>`, mede disco (`REPO_STATS`) e emite `CLONE_RESULT` + `RUNNER_REPOS`.
 
-### CA02 - Confirmação global no despacho sem clone (`waiting_clone`)
-- **Dado** despacho de card, épico ou Discover em que o solicitante possui Runner compatível online mas nenhum deles tem o clone do projeto,
-- **Quando** o item entra em `waiting_clone` e cria `CloneRequest` (`awaiting_confirmation`) pré-selecionando a máquina menos ocupada,
-- **Então** todas as abas abertas do usuário exibem `CloneConfirmationModal` (`"Clonar o repositório?"`); ao confirmar uma máquina, clona e devolve os itens em `waiting_clone` à fila mantendo ordem FIFO (ou falha-os com `"Clone recusado pelo usuário"` se recusar).
+### CA02 - Confirmação global no despacho sem clone (`waiting_clone` e lote multi-repositório)
+- **Dado** despacho de card/preparação sem o clone do repositório alvo, ou despacho de Discover/Técnico/geração em projeto multi-repositório sem todos os clones em uma máquina v16,
+- **Quando** o item entra em `waiting_clone` e cria `CloneRequest` ou lote (`batch_id`) em `awaiting_confirmation` pré-selecionando a máquina com menos faltantes,
+- **Então** todas as abas abertas do usuário exibem `CloneConfirmationModal` listando os repositórios faltantes e a contagem por máquina; ao confirmar, clona apenas os faltantes (encerrando os já presentes como `succeeded`) e devolve os itens à fila mantendo ordem FIFO (ou falha nomeando o repositório se recusar ou falhar).
 
 ### CA03 - Clone manual detectado por `Verificar agora` e aviso de `CLONE_MISSING`
 - **Dado** usuário que clonou manualmente no terminal ou apagou/corrompeu a pasta em disco,
@@ -34,7 +34,7 @@
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Nenhuma credencial GitHub trafega do plano de controle em `CLONE_REQUEST`; o clone utiliza exclusivamente `git`/`gh` autenticados localmente.
-- **RN02:** Há no máximo um `CloneRequest` ativo por `(project_id, runner_id)` e `Cloner` não ocupa vaga de `max_parallel`.
+- **RN02:** Há no máximo um `CloneRequest` ativo por `(repository_id, runner_id)` e `Cloner` não ocupa vaga de `max_parallel`. Actions multi-repositório de planejamento/geração falham com `runner_outdated` se houver apenas runners `< v16`, e rotas por repositório retornam `409 repository_unlinked` quando o vínculo estiver desvinculado.
 - **RN03:** Operar máquinas exige `runner.owner_id == user.id` (`403 forbidden` para terceiros).
 
 ## 6. Cenários de Borda e Segurança

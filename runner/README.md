@@ -178,7 +178,7 @@ Todos os comandos aceitam `--home <pasta>` ou a variável `AGENTIC_RUNNER_HOME` 
 | `runner.pid` | PID do runner; o `flock` nele marca a instância viva |
 | `state.json` | PID, início, versão, conexão, último heartbeat, pasta raiz, jobs ativos (com a lista que o `stop` mostra), limite, modo de parada, contagem de desconexões (`disconnects`) e a última queda (`last_disconnect`: horário, motivo, código/motivo de fechamento e jobs ativos) |
 | `runner.log` | log com data e hora, rotacionado a cada 5 MB (3 arquivos antigos); o token aparece só pelo prefixo |
-| `worktrees/` | worktrees dos jobs e do Discover |
+| `worktrees/` | worktrees dos jobs e do Discover em `<data_dir>/worktrees/<repository_id>/` (protocolo v16) |
 | `clones/` | marcadores JSON dos clones em andamento; ao iniciar, o runner remove só as pastas temporárias que esses marcadores apontam |
 | `permissions.toml` | permissões extras dos agentes (opcional) |
 
@@ -209,18 +209,19 @@ valor.
 
 ### Exclusão do clone
 
-O botão **Excluir clone** das propriedades do projeto (por máquina, protocolo 11 ou superior) remove o clone
-(em `<raiz>/<repo>` ou na pasta renomeada encontrada pelo `origin`) e `<data_dir>/worktrees/<project_id>`.
-Nada é apagado na nuvem: o projeto pode ser clonado de novo depois.
+O botão **Excluir clone** (por repositório/máquina, protocolo 11 ou superior; protocolo atual v16 com chave
+`repository_id` e compatibilidade v14/v15 via `project_id`) remove o clone (em `<raiz>/<repo>` ou na pasta
+renomeada encontrada pelo `origin`) e `<data_dir>/worktrees/<repository_id>`. Nada é apagado na nuvem: o
+repositório pode ser clonado de novo depois.
 
 A exclusão é recusada quando:
 
-- há job ativo do projeto (card, ação de épico ou turno de Discover) ou um clone dele em andamento — nesse
-  caso nem o modo Forçar passa; espere os jobs terminarem. A checagem é pelo projeto **e** pelo caminho do
-  clone: jobs e clones em andamento de outro projeto que compartilhe o mesmo clone também bloqueiam;
-- o `CLONE_DELETE` chega com `project_id` e `repo_url`; o `repo_url` continua sendo a origem confiável do
-  caminho (`origin` é conferido), mas o `project_id` do mesmo par é usado para as worktrees e para listar os
-  jobs. O backend sempre constrói os dois juntos;
+- há job ativo do repositório (card, ação de épico ou turno de Discover) ou um clone dele em andamento — nesse
+  caso nem o modo Forçar passa; espere os jobs terminarem. A checagem é pelo repositório **e** pelo caminho do
+  clone: jobs e clones em andamento de outro projeto que compartilhe o mesmo clone físico também bloqueiam;
+- o `CLONE_DELETE` chega com `repository_id` (ou `project_id` legado em v14/v15) e `repo_url`; o `repo_url`
+  continua sendo a origem confiável do caminho (`origin` é conferido), mas o `repository_id` é usado para as
+  worktrees, locks compartilhados por pasta física do clone e para listar os jobs;
 - sem Forçar, há pendências git no clone ou nas worktrees: mudanças não commitadas, branches com commits não
   enviados ou stashes. O modo Forçar descarta esse conteúdo local de forma permanente (a interface pede o
   nome da pasta do repositório para confirmar).

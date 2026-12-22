@@ -96,7 +96,9 @@ def test_approval_prepares_the_branch_then_generates_the_cards(client: TestClien
         [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
         after_prepare = client.get(epic_url(epic)).json()
         assert after_prepare["feature_branch"] == prepare["feature_branch"]
-        assert (after_prepare["feature_pr_url"], after_prepare["feature_pr_state"]) == ("https://github.com/acme/demo/pull/7", "open")
+        assert [(pr["url"], pr["state"], pr["label"]) for pr in after_prepare["feature_prs"]] == [
+            ("https://github.com/acme/demo/pull/7", "open", "acme/demo")
+        ]
         assert after_prepare["status"] == "preparing" and after_prepare["job_action"] == "generate_cards"
 
         assert generate["action"] == "generate_cards" and generate["context"]["scope"] == "all"
@@ -141,6 +143,31 @@ def test_generate_cards_dispatch_carries_the_agent_effort(client: TestClient) ->
     assert [(s["name"], s["model"], s["effort"]) for s in generate["steps"]] == [
         ("Gerador de cards", "effortful-model", "high")
     ]
+
+
+def test_epic_dispatch_carries_the_workspace_repositories(client: TestClient) -> None:
+    """D4/D14: a preparation brings the same `repositories` as a discover turn; the generation brings the affected
+    repository checked out at the feature branch, and the context names it with its folder."""
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        _, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+
+    repository = {
+        "repository_id": project["repositories"][0]["id"],
+        "repo_url": "https://github.com/acme/demo",
+        "label": "acme/demo",
+        "folder": "demo",
+    }
+    branch = prepare["feature_branch"]
+    assert prepare["repositories"] == [{**repository, "base_branch": "main"}]
+    assert generate["repositories"] == [{**repository, "base_branch": branch}]
+    # The legacy single-repository path of v14/v15 runners keeps its repository and base branch.
+    assert (generate["repository_id"], generate["base_branch"]) == (repository["repository_id"], "main")
+    assert generate["context"]["repositories"] == [
+        {"label": "acme/demo", "slug": "acme/demo", "folder": "demo", "feature_branch": branch}
+    ]
+    assert {tuple(d["repositories"]) for d in generate["context"]["decisions"]} == {("acme/demo",)}
 
 
 def test_generated_cards_keep_the_envelope_order_at_the_end_of_the_backlog(client: TestClient) -> None:
@@ -220,7 +247,18 @@ def test_prepare_failure_and_retry(client: TestClient) -> None:
         epic, _, prepare = refine_and_approve(client, project, runner)
         finish(runner, prepare, status="failed", error="git push recusado")
         failed = client.get(epic_url(epic)).json()
-        assert (failed["status"], failed["prepare_error"], failed["feature_branch"]) == ("prepare_failed", "git push recusado", None)
+        assert (failed["status"], failed["prepare_error"], failed["feature_branch"]) == (
+            "prepare_failed",
+            "Falha ao preparar acme/demo: git push recusado",
+            None,
+        )
+        [repository] = failed["repositories"]
+        assert (repository["status"], repository["error"], repository["attempts"], repository["failures"]) == (
+            "failed",
+            "git push recusado",
+            1,
+            1,
+        )
         assert client.post(epic_url(epic, "/cards/generate")).json()["code"] == "epic_state"
         assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
         [again] = dispatches(runner)
@@ -377,7 +415,8 @@ def test_final_column_merges_into_the_feature_branch_without_finalizing_pr(clien
         assert [m for m in messages if m["type"] == "EPIC_DISPATCH"] == []
 
     current = client.get(epic_url(epic)).json()
-    assert (current["status"], current["feature_pr_state"], current["job_action"]) == ("executing", "open", None)
+    assert (current["status"], current["job_action"]) == ("executing", None)
+    assert [pr["state"] for pr in current["feature_prs"]] == ["open"]
 
 
 def test_merge_conflict_sends_the_card_back_to_its_last_agent_column(client: TestClient) -> None:
@@ -732,7 +771,13 @@ def test_moving_controller_card_to_production_completes_executing_epic_and_relea
         assert archived_ctrl["column"] == "production"
 
         released = [m for m in sync_runner(runner) if m["type"] == "WORKTREE_RELEASE"]
-        assert {"type": "WORKTREE_RELEASE", "project_id": project["id"], "kind": "epic", "id": epic["id"]} in released
+        assert {
+            "type": "WORKTREE_RELEASE",
+            "project_id": project["id"],
+            "repository_id": project["repositories"][0]["id"],
+            "kind": "epic",
+            "id": epic["id"],
+        } in released
         assert not any(m["type"] == "JOB_DISPATCH" for m in sync_runner(runner))
 
         events: list[dict[str, Any]] = []

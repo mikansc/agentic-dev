@@ -38,6 +38,22 @@ class UsageTotals(BaseModel):
     mixed_cost_sources: bool = False
 
 
+class UsageRepositoryRow(BaseModel):
+    """The usage charged to one repository link, or to the project level (planning) when `repository_id` is null (D18).
+
+    `label` is the link's current label; `unlinked` says the link was unlinked since."""
+
+    repository_id: uuid.UUID | None
+    label: str | None
+    project_id: uuid.UUID | None
+    project_name: str | None
+    unlinked: bool = False
+    cost_usd: float | None
+    tokens: TokenTotals
+    runs: int
+    no_data_runs: int
+
+
 class EpicUsageRead(BaseModel):
     """All the consumption of one epic, over its whole history (Discover, card generation and cards)."""
 
@@ -45,6 +61,8 @@ class EpicUsageRead(BaseModel):
     tokens: TokenTotals
     runs: int
     no_data_runs: int
+    # Per repository of the cards, and the project level (planning) as the row without a repository (D18).
+    by_repository: list[UsageRepositoryRow] = Field(default_factory=list)
 
 
 class UsageBucket(BaseModel):
@@ -100,6 +118,7 @@ class UsageSummaryRead(BaseModel):
     series: UsageSeries
     agents: list[UsageAgentRow]
     models: list[UsageModelRow]
+    by_repository: list[UsageRepositoryRow] = Field(default_factory=list)
 
 
 class UsageAgentOption(BaseModel):
@@ -154,6 +173,8 @@ class AgentCallRead(BaseModel):
     discover_turn_id: uuid.UUID | None
     retry_of_run_id: uuid.UUID | None
     source: UsageSource
+    # The card's repository link; null for the project level (D18).
+    repository_id: uuid.UUID | None = None
     agent_id: uuid.UUID | None
     agent_name: str
     agent_version: int | None

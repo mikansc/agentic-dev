@@ -10,7 +10,16 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 from app.core.database import db
-from app.models import AgentRun, AgentRunStatus, CardStatus, PipelineScope, PipelineStep, TaskCard, User
+from app.models import (
+    AgentRun,
+    AgentRunStatus,
+    CardStatus,
+    PipelineScope,
+    PipelineStep,
+    ProjectRepository,
+    TaskCard,
+    User,
+)
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -240,8 +249,19 @@ async def _admin_id() -> uuid.UUID:
         return (await session.execute(select(User.id).where(User.github_login == "admin"))).scalar_one()
 
 
+async def _repository_ids(project_id: str) -> frozenset[uuid.UUID]:
+    async with db.session() as session:
+        rows = await session.scalars(
+            select(ProjectRepository.id).where(
+                ProjectRepository.project_id == uuid.UUID(project_id), ProjectRepository.unlinked_at.is_(None)
+            )
+        )
+        return frozenset(rows)
+
+
 async def _runner_of_admin(socket: FakeSocket, project_id: str) -> RunnerConnection:
-    """The admin's machine, serving the project: the owner the write token's dispatches go to."""
+    """The admin's machine, with the project's clones: the owner the write token's dispatches go to. A card runs
+    in its target repository, so the machine holds the repository links' clones, not just the project."""
     return RunnerConnection(
         socket=socket,
         runner_id=uuid.uuid4(),
@@ -249,6 +269,7 @@ async def _runner_of_admin(socket: FakeSocket, project_id: str) -> RunnerConnect
         token_id=uuid.uuid4(),
         name="fake",
         projects=frozenset({uuid.UUID(project_id)}),
+        repositories=await _repository_ids(project_id),
     )
 
 
@@ -593,7 +614,7 @@ async def test_us3_run_card_reruns_a_failed_card_with_the_flag_on(env: Env) -> N
 
 
 async def test_us4_set_column_handoff(env: Env) -> None:
-    project = await env.write.call("create_project", name="Handoff", repo_url="https://github.com/acme/handoff")
+    project = await env.write.call("create_project", name="Handoff", repositories=[{"repo_url": "https://github.com/acme/handoff"}])
     result = await env.write.call("set_column_handoff", project_id=project["id"], column="review", consumes=True)
     # Review has no agents by default, so the PR writer is not its first step.
     assert "PR writer" in result["warning"]
@@ -609,7 +630,7 @@ async def test_us4_set_column_handoff(env: Env) -> None:
 
 
 async def test_us4_create_agent_and_put_it_in_review(env: Env) -> None:
-    project = await env.write.call("create_project", name="Novo", repo_url="https://github.com/acme/novo")
+    project = await env.write.call("create_project", name="Novo", repositories=[{"repo_url": "https://github.com/acme/novo"}])
     assert "runner_token" not in project and project["runner_setup"]
     agent = await env.write.call(
         "create_agent", project_id=project["id"], name="Revisor", prompt="Revise o PR.", skills=["git"], can_write=False
@@ -711,12 +732,14 @@ async def test_reads_are_fast_with_50_epics_and_500_cards(env: Env) -> None:
     board = await _default_board(env, project["id"])
     columns = ("backlog", "todo", "doing", "review", "staging")
     async with db.session() as session:
+        repo_id = uuid.UUID(project["repositories"][0]["id"])
         for n in range(500):
             epic = epics[n % 50]
             session.add(
                 TaskCard(
                     project_id=uuid.UUID(project["id"]),
                     board_id=uuid.UUID(board["id"]),
+                    repository_id=repo_id,
                     number=51 + n,
                     epic_id=uuid.UUID(epic["id"]),
                     title=f"Card {n}",
@@ -1199,8 +1222,8 @@ async def test_boards_by_prefix_and_cards_by_key(env: Env) -> None:
 
 
 async def test_us4_global_agents_create_promote_read_and_delete_conflict(env: Env) -> None:
-    project_a = await env.project(name="Projeto Alpha", repo_url="https://github.com/acme/alpha")
-    project_b = await env.project(name="Projeto Beta", repo_url="https://github.com/acme/beta")
+    project_a = await env.project(name="Projeto Alpha", repositories=[{"repo_url": "https://github.com/acme/alpha"}])
+    project_b = await env.project(name="Projeto Beta", repositories=[{"repo_url": "https://github.com/acme/beta"}])
 
     # 1. Criação local padrão quando is_global é omitido
     local_agent = await env.write.call(

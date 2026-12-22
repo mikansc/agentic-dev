@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import TaskCard, User
+from app.models import ProjectRepository, TaskCard, User
 from tests.conftest import default_board, login_as, make_epic, make_project, make_user, run_db, set_card
 
 API = "/api/v1"
@@ -54,11 +54,16 @@ def _seed_archived(
             select(func.max(TaskCard.number)).where(TaskCard.board_id == board_uuid)
         )
         number = (current or 0) + 1
+        # Every non-controller card targets one of the project's repositories (D7).
+        repository_id = await session.scalar(
+            select(ProjectRepository.id).where(ProjectRepository.project_id == uuid.UUID(project_id)).limit(1)
+        )
         cards: list[TaskCard] = []
         for row in rows:
             card = TaskCard(
                 project_id=uuid.UUID(project_id),
                 board_id=board_uuid,
+                repository_id=repository_id,
                 number=number,
                 title=row["title"],
                 is_archived=True,

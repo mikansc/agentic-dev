@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
+import { makeProjectRepository } from '../../test/factories';
 import { makeAgentCall, makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
@@ -7,6 +8,7 @@ import { ProjectUsagePanel } from './ProjectUsagePanel';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
 });
 

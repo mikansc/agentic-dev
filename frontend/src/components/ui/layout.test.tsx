@@ -100,6 +100,15 @@ describe('layout primitives', () => {
     expect(row).not.toHaveAttribute('$align');
   });
 
+  it('Row supports $inline as inline-flex without leaking a DOM attribute', () => {
+    const css = cssOf(<Row $inline>conteúdo</Row>);
+    expect(css).toContain('display:inline-flex');
+
+    const { container } = renderWithTheme(<Row $inline>conteúdo</Row>);
+    const row = container.firstElementChild as HTMLElement;
+    expect(row).not.toHaveAttribute('$inline');
+  });
+
   it('Stack supports $flex and $minHeight without leaking DOM attributes', () => {
     const css = cssOf(
       <Stack $flex={1} $minHeight={200}>

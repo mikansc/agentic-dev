@@ -74,7 +74,8 @@ def test_a_definitive_failure_fails_the_cards_with_the_classified_message(
         assert _dispatches(sync_runner(runner)) == []
     failed = card_of(client, card)
     assert failed["status"] == "failed"
-    assert failed["last_error"] == f"Não foi possível clonar o repositório: {message}"
+    label = project["repositories"][0]["label"]
+    assert failed["last_error"] == f"Não foi possível clonar {label}: {message}"
     # The normal retry asks for the clone again (RF-08, RF-20).
     retried = client.post(f"/api/v1/cards/{card['id']}/retry")
     assert retried.status_code == 200 and retried.json()["status"] == "queued"

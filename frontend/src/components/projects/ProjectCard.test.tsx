@@ -1,5 +1,5 @@
 import { screen } from '@testing-library/react';
-import { makeProject } from '../../test/factories';
+import { makeProject, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders } from '../../test/utils';
 import { ProjectCard } from './ProjectCard';
 
@@ -10,7 +10,9 @@ describe('ProjectCard', () => {
         project={makeProject({
           id: 'p9',
           name: 'Beta',
-          repo_url: 'https://github.com/acme/beta',
+          repositories: [
+            makeProjectRepository({ repo_url: 'https://github.com/acme/beta', repo_slug: 'acme/beta' }),
+          ],
           description: 'Portal do cliente',
         })}
       />,

@@ -77,7 +77,15 @@ def test_technical_architect_prompt_has_the_rule(rule: str, passage: str) -> Non
 
 
 def test_technical_architect_prompt_keeps_the_envelope_fields() -> None:
-    for passage in ('"recommended": true', "requirement_refs", "cross_cutting", "impacts", '"type": "decisions"'):
+    for passage in (
+        '"recommended": true',
+        "requirement_refs",
+        "repositories",
+        "cross_cutting",
+        "impacts",
+        '"type": "decisions"',
+        "cite em `repositories` os repositórios que a decisão altera; deixe vazio só em decisão conceitual".capitalize(),
+    ):
         assert passage in TECHNICAL_ARCHITECT.prompt
     assert TECHNICAL_ARCHITECT.can_write is False and TECHNICAL_ARCHITECT.command is None
 
@@ -88,7 +96,7 @@ def test_card_generator_prompt_has_the_rule(rule: str, passage: str) -> None:
 
 
 def test_card_generator_prompt_has_the_card_sections() -> None:
-    for passage in ("## Objetivo", "## Escopo", "## Dependências", "Fora do escopo"):
+    for passage in ("## Objetivo", "## Escopo", "## Dependências", "Fora do escopo", "## Repositório do card", "`repository`"):
         assert passage in CARD_GENERATOR.prompt
     assert CARD_GENERATOR.can_write is False and CARD_GENERATOR.command is None
 

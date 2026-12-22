@@ -200,6 +200,6 @@ def test_a_machine_that_got_the_clone_meanwhile_ends_the_request_without_cloning
     machine = _machine(connections, "laptop")
     request, _ = _open(connections, project)
     assert request is not None
-    machine.projects = frozenset({uuid.UUID(project["id"])})
+    machine.repositories = frozenset({uuid.UUID(project["repositories"][0]["id"])})
     assert _confirm(connections, project, request.id).status == CloneStatus.SUCCEEDED
     assert _sent(machine) == []

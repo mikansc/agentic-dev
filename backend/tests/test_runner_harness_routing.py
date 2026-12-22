@@ -138,7 +138,14 @@ def test_v10_registration_persists_cli_harnesses_and_rescan_updates_and_drains_q
         assert sync_runner(ws) == [
             {
                 "type": "RUNNER_RESCAN",
-                "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+                "projects": [],
+                "repositories": [
+                    {
+                        "project_id": project["id"],
+                        "repository_id": project["repositories"][0]["id"],
+                        "repo_url": project["repo_url"],
+                    }
+                ],
             }
         ]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["claude"]})
@@ -162,7 +169,14 @@ def test_v10_registration_persists_cli_harnesses_and_rescan_updates_and_drains_q
         assert sync_runner(ws) == [
             {
                 "type": "RUNNER_RESCAN",
-                "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+                "projects": [],
+                "repositories": [
+                    {
+                        "project_id": project["id"],
+                        "repository_id": project["repositories"][0]["id"],
+                        "repo_url": project["repo_url"],
+                    }
+                ],
             }
         ]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["agy", "claude"]})
@@ -227,7 +241,14 @@ def test_rescan_adding_harness_drains_queued_card_via_periodic_or_rescan_repos(c
         assert sync_runner(ws) == [
             {
                 "type": "RUNNER_RESCAN",
-                "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+                "projects": [],
+                "repositories": [
+                    {
+                        "project_id": project["id"],
+                        "repository_id": project["repositories"][0]["id"],
+                        "repo_url": project["repo_url"],
+                    }
+                ],
             }
         ]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["agy"]})

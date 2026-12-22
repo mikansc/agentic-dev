@@ -4,7 +4,7 @@
 - **ID:** US027
 - **Épico / Domínio:** Quadros Kanban, Cards, Cadeias e Handoffs
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`/projects/:projectId/settings/boards`, `/projects/:projectId/settings/boards/:prefix`, `/projects/:projectId/board?board=PREFIXO`), API REST (`GET/POST /api/v1/projects/{project_id}/boards`, `GET .../by-prefix/{prefix}`, `GET/PATCH/DELETE /api/v1/boards/{board_id}`, `GET/PUT /api/v1/boards/{board_id}/columns`, `PUT .../auto-advance`, `PUT .../handoff`, `GET/PUT /api/v1/boards/{board_id}/pipeline`), MCP (`list_boards`, `get_pipeline`, `set_pipeline`, `set_column_auto_advance`, `set_column_handoff`), WebSocket (`BOARDS_UPDATED`, `AGENTS_CHANGED`)
+- **Superfícies:** Interface Web (`/projects/:projectId/settings/boards`, `/projects/:projectId/settings/boards/:prefix`, `/projects/:projectId/board?board=PREFIXO`), API REST (`GET/POST /api/v1/projects/{project_id}/boards`, `GET .../by-prefix/{prefix}`, `GET/PATCH/DELETE /api/v1/boards/{board_id}`, `GET/PUT /api/v1/boards/{board_id}/columns`, `PUT .../auto-advance`, `PUT .../handoff`, `GET/PUT /api/v1/boards/{board_id}/pipeline`), MCP (`list_boards`, `set_board_default_repository`, `get_pipeline`, `set_pipeline`, `set_column_auto_advance`, `set_column_handoff`), WebSocket (`BOARDS_UPDATED`, `AGENTS_CHANGED`)
 - **Casos de Uso Relacionados:** [UC025](../use-cases/UC025%20-%20Gerenciar%20Multiplos%20Quadros%20Kanban%20e%20Configuracoes%20de%20Colunas.md)
 
 ## 2. História de Usuário
@@ -36,6 +36,7 @@
 - **RN01:** Todo projeto mantém exatamente um quadro `is_default = true`; excluir o quadro padrão (`409 board_is_default`) ou quadro com cards ativos (`409 board_has_cards`) é bloqueado.
 - **RN02:** `backlog` (`role = initial`) é sempre a 1ª coluna e `production` (`role = final`) é sempre a última; colunas livres não podem ser removidas enquanto tiverem cards ativos (`409 column_has_cards`).
 - **RN03:** Coluna com `handoff_produces = true` exige pelo menos 1 agente configurado na cadeia (`422 validation_error` / `columns_invalid`).
+- **RN04:** O repositório padrão do quadro (`default_repository_id`) é opcional, configurável na UI (`BoardHeaderForm`, `NewBoardDialog`), API (`PATCH /boards/{id}`) e MCP (`set_board_default_repository` por ID ou rótulo), e é limpo automaticamente quando o vínculo correspondente é desvinculado do projeto (D7).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Prefixo desconhecido na URL `/board?board=INVALIDO`:** `BoardPage` exibe o aviso `"Quadro não encontrado; exibindo o padrão"` e limpa o parâmetro para o quadro padrão.
