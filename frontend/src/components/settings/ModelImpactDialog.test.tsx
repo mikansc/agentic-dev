@@ -72,6 +72,7 @@ describe('ModelImpactDialog', () => {
           'nas próximas execuções e têm a versão incrementada.',
       ),
     ).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Alpha: Dev']);
     expect(screen.queryByText(/fallback/)).not.toBeInTheDocument();
   });
 });
