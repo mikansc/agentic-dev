@@ -103,7 +103,7 @@ export function AppShell() {
 
   return (
     <ShellContext.Provider value={shell}>
-      <ToastProvider>
+      <ToastProvider scope={currentId}>
         <Shell>
           <Navbar onCreateProject={() => setCreating(true)} onViewAll={() => setViewingAll(true)} />
           <OpsBar $justify="space-between">

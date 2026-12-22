@@ -63,9 +63,18 @@ export function Toast({ toast, onClose }: { toast: ToastContent; onClose: () => 
   );
 }
 
-/** Hosts the toast for every page of the authenticated app: it lives in the AppShell (#473). */
-export function ToastProvider({ children }: { children: ReactNode }) {
+/**
+ * Hosts the toast for every page of the authenticated app: it lives in the AppShell (#473).
+ * A change of `scope` (the current project) clears it, as the per-project provider did on remount: a toast
+ * and its action belong to the project that raised it.
+ */
+export function ToastProvider({ children, scope }: { children: ReactNode; scope?: string }) {
   const [toast, setToast] = useState<ToastContent | null>(null);
+  const [toastScope, setToastScope] = useState(scope);
+  if (toastScope !== scope) {
+    setToastScope(scope);
+    setToast(null);
+  }
   const showToast = useCallback((next: ToastContent) => setToast(next), []);
   const dismiss = useCallback(() => setToast(null), []);
   const value = useMemo(() => ({ showToast }), [showToast]);

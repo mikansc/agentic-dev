@@ -603,6 +603,30 @@ describe('AppRoutes', () => {
     expect(await screen.findByTestId('toast')).toHaveTextContent('Template excluído.');
   });
 
+  // Review R1: the app-level provider must not carry a project's toast into another project.
+  it('clears the toast of a project when switching to another project', async () => {
+    vi.spyOn(api, 'getCardByKey').mockRejectedValue(notFound());
+    await renderApp('/projects/p1/board?card=DEV-404');
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Card não encontrado');
+    await user.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+    const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
+    await user.click(await within(modal).findByRole('button', { name: 'Beta' }));
+    await waitFor(() => expect(location()).toBe('/projects/p2/board'));
+    expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
+    expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
+  });
+
+  it('keeps the toast while navigating inside the same project', async () => {
+    vi.spyOn(api, 'getCardByKey').mockRejectedValue(notFound());
+    await renderApp('/projects/p1/board?card=DEV-404');
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Card não encontrado');
+    const sections = await screen.findByRole('navigation', { name: 'Seções do projeto' });
+    await user.click(within(sections).getByRole('link', { name: 'Épicos' }));
+    await waitFor(() => expect(location()).toBe('/projects/p1/epics'));
+    expect(screen.getByTestId('toast')).toHaveTextContent('Card não encontrado');
+  });
+
   it('reaches the templates page from the shell navigation', async () => {
     await renderApp('/');
     await user.click(await screen.findByRole('link', { name: 'Templates' }));
