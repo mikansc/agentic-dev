@@ -2045,3 +2045,12 @@ async def test_instructions_document_notes_scope_and_discover_import() -> None:
     for term in ("list_notes", "get_note", "create_note", "update_note", "archive_note", "reopen_note", "create_idea"):
         assert term in INSTRUCTIONS, term
     assert "read" in INSTRUCTIONS and "write" in INSTRUCTIONS
+
+
+def test_cli_harnesses_description_matches_backend_registry() -> None:
+    """The hand-written harness list in model_id/fallback_model_id descriptions mirrors the backend registry."""
+    from app.core.harnesses import cli_harnesses
+
+    from agentic_mcp.tools.config import CLI_HARNESSES
+
+    assert set(re.findall(r'harness="([^"]+)"', CLI_HARNESSES)) == set(cli_harnesses())
