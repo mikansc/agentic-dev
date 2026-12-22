@@ -229,7 +229,7 @@ export const queryKeyInvalidationMatrix = {
   pendingClone: { sources: ['cloneRequest', 'runner'], events: { RUNNER_STATUS: 'invalidate', CLONE_REQUEST_STATE: 'set' } },
   repositoryAccess: { sources: ['project', 'projectRepository', 'github'], events: { PROJECT_UPDATED: 'invalidate' } },
   githubRepositories: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
-  restartPreview: { sources: ['idea'], events: {}, reason: 'read on demand when the dialog opens (gcTime 0)' },
+  restartPreview: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
 } satisfies Record<keyof typeof queryKeys, QueryKeyInvalidation>;
 
 /** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching epic, not archived. */
@@ -472,6 +472,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'DISCOVER_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.idea(event.idea_id) });
+      // The idea changed: an open restart dialog refetches what the reset discards, whatever the message (`queryKeys.restartPreview`).
+      void client.invalidateQueries({ queryKey: ['restartPreview', event.idea_id] });
       break;
     case 'DISCOVER_LOG':
       discoverLogStore.append(event.idea_id, { turn_id: event.turn_id, chunk: event.chunk });
