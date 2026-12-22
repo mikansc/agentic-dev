@@ -683,6 +683,138 @@ async def test_us4_model_outside_the_catalog_is_refused(env: Env, model_id: str)
     assert failure.categoria == "validacao"
 
 
+async def _cli_model(env: Env, **payload: Any) -> dict[str, Any]:
+    response = await env.rest.post("/api/v1/models", json=payload)
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def test_us4_agent_fallback_is_configured_and_cleared(env: Env) -> None:
+    """Epic f80aaa16 (D9): the MCP configures the fallback like the UI, on any CLI harness."""
+    project = await env.project()
+    ids = {"project_id": project["id"]}
+    primary = await _cli_model(env, title="Opus", identifier="claude-opus-5-5", available_efforts=["low", "high"])
+    fallback = await _cli_model(
+        env, title="Gemini", identifier="gemini-3-pro", harness="agy", available_efforts=["low", "medium"]
+    )
+
+    efforts = {m["id"]: m["available_efforts"] for m in (await env.read.call("list_models"))["items"]}
+    assert (efforts[primary["id"]], efforts[fallback["id"]]) == (["low", "high"], ["low", "medium"])
+
+    agent = await env.write.call(
+        "create_agent",
+        **ids,
+        name="Dev",
+        prompt="Implemente.",
+        model_id=primary["id"],
+        fallback_model_id=fallback["id"],
+        fallback_effort="medium",
+    )
+    assert (agent["fallback_model_id"], agent["fallback_effort"]) == (fallback["id"], "medium")
+    assert (agent["fallback_model"]["id"], agent["fallback_model"]["harness"]) == (fallback["id"], "agy")
+    read = await env.read.call("get_agent", **ids, agent_id=agent["id"])
+    assert (read["fallback_model_id"], read["fallback_effort"]) == (fallback["id"], "medium")
+    [listed] = [a for a in (await env.read.call("list_agents", **ids))["items"] if a["id"] == agent["id"]]
+    assert (listed["fallback_model_id"], listed["fallback_effort"]) == (fallback["id"], "medium")
+
+    no_effort = await env.write.call("update_agent", **ids, agent_id=agent["id"], clear_fallback_effort=True)
+    assert (no_effort["fallback_model_id"], no_effort["fallback_effort"]) == (fallback["id"], None)
+    no_fallback = await env.write.call("update_agent", **ids, agent_id=agent["id"], clear_fallback_model=True)
+    assert (no_fallback["fallback_model_id"], no_fallback["fallback_model"]) == (None, None)
+    # The cleared fields are persisted, not only echoed by the tool.
+    response = await env.rest.get(f"/api/v1/projects/{project['id']}/agents/{agent['id']}")
+    stored = response.json()
+    assert (stored["model_id"], stored["fallback_model_id"], stored["fallback_effort"]) == (primary["id"], None, None)
+
+
+async def test_us4_agent_fallback_rules_come_from_the_api(env: Env) -> None:
+    """The MCP does not repeat the business rules: the API refuses each invalid fallback (D9 item 5)."""
+    project = await env.project()
+    ids = {"project_id": project["id"]}
+    primary = await _cli_model(env, title="Opus", identifier="claude-opus-5-5", available_efforts=["low", "high"])
+    fallback = await _cli_model(env, title="Haiku", identifier="claude-haiku-5-5", available_efforts=["low"])
+    base = {"name": "Dev", "prompt": "Implemente.", "model_id": primary["id"]}
+
+    for invalid in (
+        {"fallback_model_id": primary["id"]},
+        {"fallback_model_id": fallback["id"], "fallback_effort": "high"},
+        {"fallback_effort": "low"},
+        {"fallback_model_id": fallback["id"], "command": "make agent"},
+        {"fallback_model_id": MISSING},
+    ):
+        failure = await env.write.fail("create_agent", **ids, **base, **invalid)
+        assert failure.categoria == "validacao", invalid
+
+    agent = await env.write.call("create_agent", **ids, **base, fallback_model_id=fallback["id"])
+    failure = await env.write.fail("update_agent", **ids, agent_id=agent["id"], fallback_effort="high")
+    assert failure.categoria == "validacao"
+    failure = await env.write.fail(
+        "update_agent", **ids, agent_id=agent["id"], fallback_model_id=fallback["id"], clear_fallback_model=True
+    )
+    assert failure.categoria == "validacao"
+    stored = (await env.rest.get(f"/api/v1/projects/{project['id']}/agents/{agent['id']}")).json()
+    assert (stored["fallback_model_id"], stored["fallback_effort"]) == (fallback["id"], None)
+
+
+async def test_us1_card_runs_carry_the_compact_fallback(env: Env) -> None:
+    """The stored fallback_info reaches list_card_runs/get_card_chain without the primary's logs (D9/D10)."""
+    project = await env.project()
+    epic = await env.epic(project["id"])
+    card = (await env.rest.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Login"})).json()
+    info = {
+        "status": "success",
+        "reason_code": "quota_or_rate_limit",
+        "reason_summary": "Limite de uso",
+        "model": "claude-haiku-5-5",
+        "title": "Haiku",
+        "harness": "claude",
+        "effort": "low",
+        "primary_model": "claude-opus-5-5",
+        "primary_harness": "claude",
+        "primary_effort": "high",
+        "primary_error": "429",
+        "primary_usage_record_id": str(uuid.uuid4()),
+        "primary_logs_available": True,
+    }
+    async with db.session() as session:
+        session.add(
+            AgentRun(
+                project_id=uuid.UUID(project["id"]),
+                job_id=uuid.uuid4(),
+                card_id=uuid.UUID(card["id"]),
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                step_index=0,
+                agent_snapshot={"name": "Dev"},
+                output="ok",
+                status=AgentRunStatus.SUCCESS,
+                fallback_info=info,
+                fallback_primary_logs="segredo do principal",
+            )
+        )
+        await session.commit()
+
+    [run] = (await env.read.call("list_card_runs", card_id=card["id"]))["items"]
+    assert run["fallback"] == {
+        "status": "success",
+        "reason_code": "quota_or_rate_limit",
+        "reason_summary": "Limite de uso",
+        "model": "claude-haiku-5-5",
+        "title": "Haiku",
+        "harness": "claude",
+        "effort": "low",
+        "error": None,
+        "primary_model": "claude-opus-5-5",
+        "primary_harness": "claude",
+        "primary_effort": "high",
+        "primary_error": "429",
+        "primary_logs_available": True,
+        "primary_logs_truncated": False,
+    }
+    assert "segredo do principal" not in json.dumps(run)
+
+
 async def test_us4_delete_agent_in_use_lists_usages(env: Env) -> None:
     project, _ = await _card_with_doing_agent(env)
     # Every project also has the seeded stage defaults (features 019 and 030).

@@ -1278,8 +1278,8 @@ async def test_card_chain_summarizes_the_latest_runs(mcp: Client, mock_api: Mock
 
 # Raw `fallback` of a run as the API returns it (AgentRunFallbackRead), with the fields MCP leaves out.
 RAW_FALLBACK = {
-    "status": "succeeded",
-    "reason_code": "rate_limit",
+    "status": "success",
+    "reason_code": "quota_or_rate_limit",
     "reason_summary": "Limite de uso do modelo principal",
     "model": "claude-haiku-5-5",
     "title": "Haiku",
@@ -1296,8 +1296,8 @@ RAW_FALLBACK = {
     "primary_usage": {"input_tokens": 10, "output_tokens": 2},
 }
 COMPACT_FALLBACK = {
-    "status": "succeeded",
-    "reason_code": "rate_limit",
+    "status": "success",
+    "reason_code": "quota_or_rate_limit",
     "reason_summary": "Limite de uso do modelo principal",
     "model": "claude-haiku-5-5",
     "title": "Haiku",
