@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { logStore, taskLogKey, useLiveLogs, type LogLine } from '../../hooks/logStore';
 import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
-import { queryKeys } from '../../hooks/useWebSocket';
+import { queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import { Button, CheckboxField, ErrorText, InlineCode, Label, Markdown, Modal, Muted, Notice, Row, Select, Tabs, useToast } from '../ui';
@@ -101,7 +101,7 @@ export function LogViewer({
   // are the source; the drawer opened by `?card=` can hold a card no board lists (archived, filtered), whose
   // updates only reach the `cardByKey` cache (RF-19), so that one counts only when strictly newer.
   useEffect(() => {
-    const boards = () => queryClient.getQueriesData<TaskCard[]>({ queryKey: ['board', card.project_id] });
+    const boards = () => queryClient.getQueriesData<TaskCard[]>({ queryKey: queryKeyPrefixes.board(card.project_id) });
     let seen = boards().some(([, cards]) => cards?.some((c) => c.id === card.id));
     const unsubscribe = queryClient.getQueryCache().subscribe(() => {
       let present = false;
@@ -112,7 +112,7 @@ export function LogViewer({
         present = true;
         if (found.updated_at !== card.updated_at) next = found;
       }
-      for (const [, cached] of queryClient.getQueriesData<TaskCard>({ queryKey: ['cardByKey', card.project_id] })) {
+      for (const [, cached] of queryClient.getQueriesData<TaskCard>({ queryKey: queryKeyPrefixes.cardByKey(card.project_id) })) {
         if (cached?.id === card.id && isNewer(cached.updated_at, next?.updated_at ?? card.updated_at)) next = cached;
       }
       if (next) setCard(next);
@@ -178,7 +178,7 @@ export function LogViewer({
     onSuccess: (updated) => {
       setError(null);
       setCard(updated);
-      void queryClient.invalidateQueries({ queryKey: ['board', card.project_id] });
+      void queryClient.invalidateQueries({ queryKey: queryKeyPrefixes.board(card.project_id) });
     },
     onError: (err) => setError(dispatchErrorMessage(err)),
   });

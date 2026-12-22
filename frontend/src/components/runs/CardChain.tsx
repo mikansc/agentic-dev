@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link2, Play, RotateCcw, Square } from 'lucide-react';
-import { queryKeys } from '../../hooks/useWebSocket';
+import { queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import type { CardStatus, ChainStep, ChainStepStatus } from '../../types/api';
@@ -27,7 +27,7 @@ export function CardChain({ cardId, readOnly = false }: { cardId: string; readOn
         ? api.restartCardStep(cardId, step.step_index, step.agent_id)
         : api.stopCardStep(cardId, step.step_index, step.agent_id);
     },
-    onSuccess: (card) => void queryClient.invalidateQueries({ queryKey: ['board', card.project_id] }),
+    onSuccess: (card) => void queryClient.invalidateQueries({ queryKey: queryKeyPrefixes.board(card.project_id) }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.cardChain(cardId) }),
   });
 

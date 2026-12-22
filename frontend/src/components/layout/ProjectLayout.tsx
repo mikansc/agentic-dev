@@ -27,7 +27,7 @@ export function ProjectLayout() {
   const project = useQuery({ queryKey: queryKeys.project(projectId), queryFn: () => api.getProject(projectId) });
   // Informational only (FR-029): "unknown" (GitHub down, no authorization) shows nothing.
   const repoAccess = useQuery({
-    queryKey: ['repositoryAccess', projectId],
+    queryKey: queryKeys.repositoryAccess(projectId),
     queryFn: () => api.getRepositoryAccess(projectId),
     enabled: Boolean(project.data),
     staleTime: 5 * 60 * 1000,

@@ -281,7 +281,7 @@ export function ProjectRepositories({ project }: { project: Project }) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
       void queryClient.invalidateQueries({ queryKey: queryKeys.projectRepositories(project.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.boards(project.id) });
-      void queryClient.invalidateQueries({ queryKey: ['repositoryAccess', project.id] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.repositoryAccess(project.id) });
     },
     onError: (error) => {
       if (errorCode(error) !== 'repository_unlink_blocked') return;
@@ -309,7 +309,7 @@ export function ProjectRepositories({ project }: { project: Project }) {
     });
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
     void queryClient.invalidateQueries({ queryKey: queryKeys.projectRepositories(project.id) });
-    void queryClient.invalidateQueries({ queryKey: ['repositoryAccess', project.id] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.repositoryAccess(project.id) });
   };
 
   const blockerCount = (blockers?.cards.length ?? 0) + (blockers?.epics.length ?? 0);

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
+import { queryKeyPrefixes } from '../../hooks/useWebSocket';
 import { api, errorCode } from '../../services/api';
 import type { ColumnKey, TaskCard } from '../../types/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
@@ -51,7 +52,7 @@ export function useCardMove({ onMoved, onError }: CardMoveOptions = {}): CardMov
   const mutation = useMutation({
     mutationFn: ({ card, column, force }: MoveVars) => api.moveCard(card.id, column, { force }),
     onMutate: ({ card, column }): { previous: BoardSnapshot } => {
-      const queryKey = ['board', card.project_id];
+      const queryKey = queryKeyPrefixes.board(card.project_id);
       const previous = queryClient.getQueriesData<TaskCard[]>({ queryKey });
       queryClient.setQueriesData<TaskCard[]>({ queryKey }, (old) =>
         old?.map((c) => (c.id === card.id ? { ...c, column } : c)),
