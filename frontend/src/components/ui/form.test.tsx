@@ -138,10 +138,18 @@ describe('Select', () => {
     expect(full).toContain('width:100%');
   });
 
+  it('applies the touch target only below the sm breakpoint and only when asked', () => {
+    const plain = cssOf(<Select aria-label="Modelo" $size="sm" />);
+    expect(plain).not.toContain('min-height');
+
+    const touch = cssOf(<Select aria-label="Modelo" $size="sm" $touchTarget />);
+    expect(touch).toMatch(/@media \(max-width: ?640px\)\{\.[\w-]+\{min-height:44px;\}\}/);
+  });
+
   it('renders a native combobox and does not forward the style props', () => {
     render(
       <ThemeProvider theme={theme}>
-        <Select aria-label="Modelo" $size="sm" $fullWidth defaultValue="a">
+        <Select aria-label="Modelo" $size="sm" $fullWidth $touchTarget defaultValue="a">
           <option value="a">Modelo A</option>
         </Select>
       </ThemeProvider>,
@@ -150,6 +158,7 @@ describe('Select', () => {
     expect(select).toHaveValue('a');
     expect(select).not.toHaveAttribute('$size');
     expect(select).not.toHaveAttribute('$fullWidth');
+    expect(select).not.toHaveAttribute('$touchTarget');
   });
 });
 

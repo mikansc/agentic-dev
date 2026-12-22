@@ -44,6 +44,10 @@ describe('theme tokens', () => {
     expect(theme.colors.backdrop).toBe('rgba(0, 0, 0, 0.55)');
   });
 
+  it('exposes the touch target token as 44px', () => {
+    expect(theme.touchTarget).toBe('44px');
+  });
+
   it('exposes pill and full radii alongside the existing scale', () => {
     expect(theme.radii).toEqual({ sm: '6px', md: '10px', lg: '14px', pill: '999px', full: '50%' });
   });

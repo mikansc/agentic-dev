@@ -175,6 +175,8 @@ export interface InsetCardProps {
   $radius?: 'sm' | 'md';
   /** Token de fundo: `surface` ou `surfaceRaised`. Padrão: `surfaceRaised`. */
   $surface?: 'surface' | 'surfaceRaised';
+  /** Card levantado (ex.: arrastado por toque): sombra `theme.shadow` e borda `primary`. */
+  $lifted?: boolean;
 }
 
 /**
@@ -187,7 +189,8 @@ export interface InsetCardProps {
  * normalizam alinhamento, largura e altura mínima (números em px). `$row`
  * troca o eixo principal para linha, enquanto `$gap` (padrão `1`), `$padding`
  * (padrão `3`), `$radius` (padrão `md`) e `$surface` (padrão `surfaceRaised`)
- * restringem as variações aos tokens do tema.
+ * restringem as variações aos tokens do tema. `$lifted` destaca o card
+ * levantado com a sombra `theme.shadow` e a borda `primary`.
  */
 export const InsetCard = styled.div<InsetCardProps>`
   display: flex;
@@ -226,6 +229,12 @@ export const InsetCard = styled.div<InsetCardProps>`
         outline: 2px solid ${theme.colors.primary};
         outline-offset: -2px;
       }
+    `}
+  ${({ $lifted, theme }) =>
+    $lifted &&
+    css`
+      border-color: ${theme.colors.primary};
+      box-shadow: ${theme.shadow};
     `}
 `;
 

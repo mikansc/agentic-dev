@@ -2,27 +2,37 @@ import {
   DndContext,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useCardSelection } from '../../hooks/useCardSelection';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { api, errorCode, errorMessage } from '../../services/api';
+import { api, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import type { ColumnKey, TaskCard } from '../../types/api';
-import { Button, ConfirmDialog, ErrorText, LoadingState, Notice, Row } from '../ui';
+import { Button, ErrorText, LoadingState, Notice, Row } from '../ui';
 import { useShell, type CommandAction } from '../layout/ShellContext';
 import { BatchActionBar } from './BatchActionBar';
 import { CardBox, CardContent } from './Card';
 import { Column } from './Column';
+import {
+  collisionDetectionFor,
+  isTouchActivation,
+  LongPressTouchSensor,
+  NonTouchPointerSensor,
+  pointerSensorOptions,
+  touchAutoScrollOptions,
+  touchSensorOptions,
+} from './dragSensors';
+import { InterruptMoveDialog } from './InterruptMoveDialog';
+import { useCardMove } from './useCardMove';
 
 const DragOverlayCard = styled(CardBox)`
   cursor: grabbing;
@@ -56,7 +66,9 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
   const pipeline = useBoardPipeline(boardId);
   // The slot queue is project-wide: a card shows its position among every waiting item (research R24).
   const { positionOfCard } = useSlotQueue(projectId);
-  const [active, setActive] = useState<TaskCard | null>(null);
+  // `touch` is read while rendering (collision, auto-scroll and the lifted overlay), so it lives in state, not a ref (D11).
+  const [active, setActive] = useState<{ card: TaskCard; touch: boolean } | null>(null);
+  const touch = active?.touch ?? false;
   const [error, setError] = useState<string | null>(null);
   const [batchPending, setBatchPending] = useState(false);
   const [batchNotice, setBatchNotice] = useState<string | null>(null);
@@ -67,10 +79,9 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
   );
   const { registerCommands } = useShell();
   const targetColumnRef = useRef<HTMLSelectElement>(null);
-  /** A move refused because the card is running: the confirmation is rendered as a real, focus-trapped dialog. */
-  const [pendingInterrupt, setPendingInterrupt] = useState<{ card: TaskCard; column: ColumnKey } | null>(null);
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(NonTouchPointerSensor, pointerSensorOptions),
+    useSensor(LongPressTouchSensor, touchSensorOptions),
     useSensor(KeyboardSensor),
   );
 
@@ -83,34 +94,11 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
     return groups;
   }, [board.data, columns.data]);
 
-  const move = useMutation({
-    mutationFn: ({ card, column, force }: { card: TaskCard; column: ColumnKey; force: boolean }) =>
-      api.moveCard(card.id, column, { force }),
-    onMutate: ({ card, column }) => {
-      setError(null);
-      const previous = queryClient.getQueryData<TaskCard[]>(boardKey);
-      queryClient.setQueryData<TaskCard[]>(boardKey, (old) =>
-        old?.map((c) => (c.id === card.id ? { ...c, column } : c)),
-      );
-      return { previous };
-    },
-    onError: (err, vars, context) => {
-      queryClient.setQueryData(boardKey, context?.previous);
-      if (errorCode(err) === 'job_running') {
-        if (!vars.force) setPendingInterrupt({ card: vars.card, column: vars.column });
-        return;
-      }
-      setError(dispatchErrorMessage(err));
-    },
-    onSuccess: (card) => {
-      queryClient.setQueryData<TaskCard[]>(boardKey, (old) =>
-        card.is_archived ? old?.filter((c) => c.id !== card.id) : old?.map((c) => (c.id === card.id ? card : c)),
-      );
-    },
-  });
+  const cardMove = useCardMove({ onError: setError });
 
   const onDragStart = (event: DragStartEvent) => {
-    setActive((event.active.data.current as { card: TaskCard } | undefined)?.card ?? null);
+    const card = (event.active.data.current as { card: TaskCard } | undefined)?.card;
+    setActive(card ? { card, touch: isTouchActivation(event.activatorEvent) } : null);
   };
 
   const onDragEnd = (event: DragEndEvent) => {
@@ -118,15 +106,8 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
     const card = (event.active.data.current as { card: TaskCard } | undefined)?.card;
     const column = event.over?.id as ColumnKey | undefined;
     if (!card || !column || card.column === column) return;
-    move.mutate({ card, column, force: false });
-  };
-
-  const confirmForcedMove = () => {
-    if (!pendingInterrupt) return;
-    const target = pendingInterrupt;
-    setPendingInterrupt(null);
     setError(null);
-    move.mutate({ card: target.card, column: target.column, force: true });
+    cardMove.move(card, column);
   };
 
   /** Runs one action over every selected card, then clears the selection and refreshes the board (FR-016). */
@@ -188,17 +169,7 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
           {batchNotice}
         </Notice>
       )}
-      {pendingInterrupt && (
-        <ConfirmDialog
-          title="Interromper execução"
-          message={`Um agente está executando em "${pendingInterrupt.card.title}". Deseja interromper o job atual e mover o card?`}
-          confirmLabel="Interromper e mover"
-          onConfirm={confirmForcedMove}
-          onCancel={() => setPendingInterrupt(null)}
-          pending={move.isPending}
-          danger
-        />
-      )}
+      <InterruptMoveDialog cardMove={cardMove} />
       <SelectionBar>
         <Button $variant="ghost" onClick={() => (selection.active ? selection.stop() : selection.start())}>
           {selection.active ? 'Cancelar seleção' : 'Selecionar cards'}
@@ -217,7 +188,14 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
           targetSelectRef={targetColumnRef}
         />
       )}
-      <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActive(null)}>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={collisionDetectionFor(touch)}
+        autoScroll={touch ? touchAutoScrollOptions : true}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onDragCancel={() => setActive(null)}
+      >
         <Columns>
           {(columns.data?.columns ?? []).map((column) => (
             <Column
@@ -233,8 +211,8 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
         </Columns>
         <DragOverlay>
           {active && (
-            <DragOverlayCard>
-              <CardContent card={active} queuePosition={positionOfCard(active.id)} />
+            <DragOverlayCard $lifted={active.touch}>
+              <CardContent card={active.card} queuePosition={positionOfCard(active.card.id)} />
             </DragOverlayCard>
           )}
         </DragOverlay>
