@@ -83,7 +83,7 @@ export function RepoPicker({ value, onChange, multiple = true }: Props) {
   return (
     <>
       {value.length > 0 && (
-        <Row $gap={1.5} aria-label="Repositórios selecionados">
+        <Row $gap={1.5} role="group" aria-label="Repositórios selecionados">
           {value.map((repo) => (
             <Badge
               key={repo.full_name}

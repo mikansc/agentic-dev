@@ -34,7 +34,7 @@ const DecisionControl = styled(SegmentedControl)`
 /** The requirements a version serves, or "Transversal". */
 export function RequirementChips({ version }: { version: TechDecisionVersion }) {
   return (
-    <Row as="span" $gap={1} aria-label="Requisitos">
+    <Row as="span" $gap={1} role="group" aria-label="Requisitos">
       {version.cross_cutting ? (
         <Badge $variant="outline">Transversal</Badge>
       ) : (

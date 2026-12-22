@@ -18,7 +18,7 @@ export function CardRefs({ card }: { card: TaskCard }) {
   const decisions = card.epic_id ? (card.decision_keys ?? []) : [];
   if (requirements.length === 0 && decisions.length === 0) return null;
   return (
-    <Row aria-label="Rastreabilidade" $gap={2} $align="center">
+    <Row role="group" aria-label="Rastreabilidade"$gap={2} $align="center">
       {requirements.length > 0 && <Muted>Requisitos:</Muted>}
       {requirements.map((ref) => (
         <Badge key={ref} $variant="outline">{ref}</Badge>

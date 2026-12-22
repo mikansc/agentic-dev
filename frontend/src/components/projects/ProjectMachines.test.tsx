@@ -401,11 +401,11 @@ describe('clone helpers', () => {
     expect(rescan).toHaveBeenCalledTimes(1);
     expect(rescanRepo).not.toHaveBeenCalled();
 
-    const backendGroup = screen.getByLabelText('Máquinas de backend');
+    const backendGroup = screen.getByRole('group', { name: 'Máquinas de backend' });
     await user.click(within(backendGroup).getByRole('button', { name: 'Clonar' }));
     expect(cloneRepo).toHaveBeenCalledWith('p1', 'repo-1', 'r1');
     // "Verificar agora" on a row still scans that repository only.
-    const frontendGroup = screen.getByLabelText('Máquinas de frontend');
+    const frontendGroup = screen.getByRole('group', { name: 'Máquinas de frontend' });
     await user.click(within(frontendGroup).getByRole('button', { name: RESCAN_LABEL }));
     expect(rescanRepo).toHaveBeenCalledWith('p1', 'repo-2', 'r1');
     expect(rescanRepo).toHaveBeenCalledTimes(1);
