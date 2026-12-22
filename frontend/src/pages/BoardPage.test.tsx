@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { useNavigate } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   CLONE_MISSING_LINK,
   CLONE_RESCAN_LABEL,
@@ -57,6 +57,21 @@ function BackButton() {
     </button>
   );
 }
+
+function KanbanLink() {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate('/projects/p1/board')}>
+      Ir ao Kanban
+    </button>
+  );
+}
+
+const renderWithKanbanLink = (route = '/projects/p1/board') =>
+  renderWithProviders(withProject(<><BoardPage /><KanbanLink /></>), {
+    route,
+    path: '/projects/:projectId/board',
+  });
 
 const renderWithBack = (route = '/projects/p1/board') =>
   renderWithProviders(withProject(<><BoardPage /><BackButton /></>), {
@@ -170,6 +185,29 @@ describe('BoardPage', () => {
       expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
       await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
       expect(await screen.findByRole('button', { name: 'Quadro' })).toHaveTextContent('Speckit');
+    });
+
+    it('restores the saved board without showing, fetching or clearing the default board first', async () => {
+      localStorage.setItem(lastBoardKey('p1'), 'b2');
+      const removeItem = vi.spyOn(Storage.prototype, 'removeItem');
+      onTestFinished(() => removeItem.mockRestore());
+      render('/projects/p1/board');
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
+      expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
+      expect(vi.mocked(api.getBoard).mock.calls.map(([, boardId]) => boardId)).not.toContain('b1');
+      expect(removeItem).not.toHaveBeenCalledWith('agentic:v1:last-board:p1');
+      expect(localStorage.getItem('agentic:v1:last-board:p1')).toBe('b2');
+    });
+
+    it('restores the saved board on a new navigation to the Kanban without ?board= while the page is open', async () => {
+      renderWithKanbanLink('/projects/p1/board?board=SPEC');
+      expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
+      await waitFor(() => expect(localStorage.getItem('agentic:v1:last-board:p1')).toBe('b2'));
+      await user.click(screen.getByRole('button', { name: 'Ir ao Kanban' }));
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
+      expect(await screen.findByRole('button', { name: 'Quadro' })).toHaveTextContent('Speckit');
+      expect(screen.getByText('Escrever spec')).toBeInTheDocument();
+      expect(localStorage.getItem('agentic:v1:last-board:p1')).toBe('b2');
     });
 
     it('restores the saved board keeping the epic and card params', async () => {

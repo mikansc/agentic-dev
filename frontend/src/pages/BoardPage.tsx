@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import styled from 'styled-components';
 import { Board } from '../components/kanban/Board';
 import { BoardSelector } from '../components/kanban/BoardSelector';
@@ -37,16 +37,25 @@ const HeaderRow = styled(Row).attrs({ $justify: 'space-between', $gap: 3 })`
 /**
  * The project's Kanban. Which board shows comes from `?board=PREFIX` (feature 026, R13): without it, the
  * default board; an unknown prefix falls back to the default, drops the query (replace) and says so.
- * Without it the last non-default board seen in the project (localStorage) is restored into the URL. The board
- * shown is always the one saved. `?epic=<id>` shows only the cards of that epic (feature 029), with a chip that removes the filter.
+ * Without it, on entering the Kanban or on a new navigation (PUSH) to it, the last non-default board seen in the
+ * project (localStorage) is restored into the URL; going back (POP) inside the visit does not. The board shown is
+ * always the one saved. `?epic=<id>` shows only the cards of that epic (feature 029), with a chip that removes the filter.
  */
 export function BoardPage() {
   const { project, openCard } = useProjectContext();
   const [creating, setCreating] = useState(false);
   const [notFound, setNotFound] = useState(false);
-  const [settledFor, setSettledFor] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  // The first location of this mount is the entry into the Kanban; once it changes, a POP is going back in history.
+  const [entryKey] = useState(location.key);
+  const [moved, setMoved] = useState(false);
+  const left = moved || location.key !== entryKey;
+  useEffect(() => {
+    if (left) setMoved(true);
+  }, [left]);
   const boards = useBoards(project.id);
   useDocumentTitle(SECTION_LABELS.board, project.name);
 
@@ -62,10 +71,11 @@ export function BoardPage() {
   // The filtered epic may have left the active list; getEpic still gives its title (D5).
   const epicTitle = epicId ? listed.find((item) => item.id === epicId)?.title ?? epic.data?.title ?? '…' : 'Todos';
   const fromQuery = boardByPrefix(boards.data, requested);
-  // Entering the Kanban of a project without ?board= restores the last non-default board seen there. It only
-  // happens once per project visit, so choosing the default board or going back never re-applies it.
-  const pending = settledFor !== project.id;
-  const savedId = pending && !requested ? readLastBoardId(project.id) : null;
+  // Without ?board=, the last non-default board seen is restored when entering the Kanban or on a new navigation to
+  // it (e.g. the sidebar link), never when going back in history. Derived from the location alone, so the board
+  // stays restored until the URL carries it (the router commits navigations in a transition).
+  const restoring = !requested && (!left || navigationType === 'PUSH');
+  const savedId = restoring ? readLastBoardId(project.id) : null;
   const restored = savedId ? boards.data?.find((b) => b.id === savedId && !b.is_default) : undefined;
   const board = fromQuery ?? restored ?? defaultBoard(boards.data);
   const unknown = !!requested && !!boards.data && !fromQuery;
@@ -89,19 +99,16 @@ export function BoardPage() {
   useEffect(() => {
     if (!boardId || !boardPrefix) return;
     writeLastBoardId(project.id, savedBoardId);
-    if (!pending) return;
-    setSettledFor(project.id);
-    if (restoredPrefix) {
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set('board', restoredPrefix);
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [project.id, boardId, boardPrefix, savedBoardId, pending, restoredPrefix, setParams]);
+    if (!restoredPrefix) return;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('board', restoredPrefix);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [project.id, boardId, boardPrefix, savedBoardId, restoredPrefix, setParams]);
 
   useEffect(() => {
     if (!unknown) return;
@@ -134,6 +141,8 @@ export function BoardPage() {
           projectName={project.name}
           onChange={(next) => {
             setNotFound(false);
+            // Saved before navigating: choosing the default is a PUSH without ?board=, which must not restore.
+            writeLastBoardId(project.id, next.is_default ? null : next.id);
             // A new history entry per switch; the default board keeps the canonical URL, without the query.
             const prefix = next.is_default ? null : next.prefix;
             void navigate(epicId ? epicBoardPath(project.id, epicId, prefix) : boardPath(project.id, prefix));
