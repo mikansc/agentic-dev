@@ -12,7 +12,7 @@ import {
 } from '../components/kanban/RunnerOfflineBanner';
 import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeRunner } from '../test/factories';
+import { makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeMe, makeProject, makeProjectRepository, makeRunner } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Board, TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectContext';
@@ -21,6 +21,7 @@ import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
   vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
   vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });

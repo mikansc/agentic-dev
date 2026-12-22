@@ -14,6 +14,7 @@ import { LogViewer, RETRYABLE } from './LogViewer';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
 });
 

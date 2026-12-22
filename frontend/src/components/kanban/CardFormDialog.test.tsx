@@ -13,6 +13,9 @@ import { CardFormDialog } from './CardFormDialog';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
+  vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
+  vi.spyOn(api, 'listEpics').mockResolvedValue([]);
   user = setupUser();
 });
 

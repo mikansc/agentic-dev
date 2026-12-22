@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PR_WRITER_OFFER } from '../components/boards/handoff';
 import { api } from '../services/api';
-import { makeAgent, makeAppSettings, makeBoard, makeBoardColumns } from '../test/factories';
+import { makeAgent, makeAppSettings, makeBoard, makeBoardColumns, makeProjectRepository } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { AgentDetail, BoardColumns } from '../types/api';
 import { BoardEditPage } from './BoardEditPage';
@@ -10,6 +10,7 @@ import { BoardEditPage } from './BoardEditPage';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
   vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
 });

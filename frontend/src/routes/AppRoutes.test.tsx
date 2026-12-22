@@ -10,7 +10,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
-import { emptyPipeline, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeGitHubOwnerList, makeMe, makeOperationsSummary, makeProject, makeRepoOptions, makeRepoTemplate } from '../test/factories';
+import { emptyPipeline, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeGitHubOwnerList, makeMe, makeOperationsSummary, makeProject, makeProjectRepository, makeRepoOptions, makeRepoTemplate } from '../test/factories';
 import { LocationProbe } from '../test/location';
 import { setupUser } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
@@ -23,6 +23,8 @@ let user: ReturnType<typeof setupUser>;
 let projects: Project[];
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
+  vi.spyOn(api, 'getProjectClonesGrouped').mockResolvedValue({ machines: [], repositories: [] });
   user = setupUser();
   projects = [makeProject({ id: 'p1', name: 'Alpha' }), makeProject({ id: 'p2', name: 'Beta' })];
 });
