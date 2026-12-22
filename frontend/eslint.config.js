@@ -47,6 +47,7 @@ export default [
       'design-system/no-static-inline-style': 'error',
       'design-system/no-raw-css-tokens': 'error',
       'design-system/no-raw-aria-selection-role': 'error',
+      'design-system/no-aria-label-on-generic': 'error',
 
       // Gate de imports legados (RF-02).
       'no-restricted-imports': [
@@ -99,6 +100,7 @@ export default [
       'design-system/no-disallowed-css-effects': 'off',
       'design-system/no-redundant-styled': 'off',
       'design-system/no-raw-aria-selection-role': 'off',
+      'design-system/no-aria-label-on-generic': 'off',
     },
   },
   {
@@ -106,6 +108,7 @@ export default [
     rules: {
       'design-system/no-redundant-styled': 'off',
       'design-system/no-raw-aria-selection-role': 'off',
+      'design-system/no-aria-label-on-generic': 'off',
     },
   },
   {
