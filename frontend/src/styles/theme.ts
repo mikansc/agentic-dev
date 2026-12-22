@@ -38,6 +38,8 @@ export const theme = {
   },
   radii: { sm: '6px', md: '10px', lg: '14px', pill: '999px', full: '50%' },
   breakpoints,
+  /** Altura mínima de um alvo de toque (RNF-03): a dos controles que o dedo precisa acertar em telas pequenas. */
+  touchTarget: '44px',
   space: (n: number) => `${n * 4}px`,
   fontSize: {
     '2xs': '10px',
