@@ -72,6 +72,34 @@ describe('queryKey literal ESLint gate (issue #448)', () => {
     expect(messages).toEqual([gateError, gateError]);
   });
 
+  it('fails lint for a literal queryKey array behind a double cast or a quoted property name', async () => {
+    const messages = await lintProbe(`
+      import { useQuery, type QueryKey } from '@tanstack/react-query';
+
+      export function useProbe(id: string) {
+        useQuery({ queryKey: ['doubleCast', id] as unknown as QueryKey, queryFn: async () => id });
+        return useQuery({ 'queryKey': ['quoted', id], queryFn: async () => id });
+      }
+    `);
+
+    expect(messages).toEqual([gateError, gateError]);
+  });
+
+  it('fails lint for literal queryKey arrays in ternary and nullish branches', async () => {
+    const messages = await lintProbe(`
+      import { useQuery } from '@tanstack/react-query';
+      import { queryKeys } from './hooks/useWebSocket';
+
+      export function useProbe(id: string, scoped: boolean, override?: readonly unknown[]) {
+        useQuery({ queryKey: scoped ? ['scoped', id] : ['global'], queryFn: async () => id });
+        useQuery({ queryKey: scoped ? queryKeys.idea(id) : (['fallback'] as const), queryFn: async () => id });
+        return useQuery({ queryKey: override ?? ['nullish', id], queryFn: async () => id });
+      }
+    `);
+
+    expect(messages).toEqual([gateError, gateError, gateError, gateError]);
+  });
+
   it('accepts keys from the queryKeys and queryKeyPrefixes registry', async () => {
     const messages = await lintProbe(`
       import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -81,6 +109,7 @@ describe('queryKey literal ESLint gate (issue #448)', () => {
         const queryClient = useQueryClient();
         const query = useQuery({ queryKey: queryKeys.repositoryAccess(projectId), queryFn: async () => projectId });
         const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeyPrefixes.board(projectId) });
+        useQuery({ queryKey: projectId ? queryKeys.project(projectId) : queryKeys.projects, queryFn: async () => projectId });
         return { query, refresh };
       }
     `);

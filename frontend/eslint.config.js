@@ -10,9 +10,14 @@ const LEGACY_IMPORT_MESSAGE =
 // Gate de chaves de cache (issue #448): `queryKey` literal contorna a matriz de invalidação do WebSocket.
 const QUERY_KEY_LITERAL_MESSAGE =
   'queryKey literal bloqueada: use queryKeys (chave completa) ou queryKeyPrefixes (invalidação parcial) de hooks/useWebSocket.ts e declare chaves novas em queryKeyInvalidationMatrix.';
+// `queryKey` também entre aspas; o array pode vir sob até dois invólucros (cast, ternário, `??`/`||`).
+const QUERY_KEY_PROPERTY = "Property:matches([key.name='queryKey'], [key.value='queryKey'])";
+const QUERY_KEY_WRAPPER =
+  ':matches(TSAsExpression, TSSatisfiesExpression, TSTypeAssertion, TSNonNullExpression, ConditionalExpression, LogicalExpression)';
 const QUERY_KEY_LITERAL_SELECTORS = [
-  "Property[key.name='queryKey'] > ArrayExpression",
-  "Property[key.name='queryKey'] > :matches(TSAsExpression, TSSatisfiesExpression) > ArrayExpression",
+  `${QUERY_KEY_PROPERTY} > ArrayExpression`,
+  `${QUERY_KEY_PROPERTY} > ${QUERY_KEY_WRAPPER} > ArrayExpression`,
+  `${QUERY_KEY_PROPERTY} > ${QUERY_KEY_WRAPPER} > ${QUERY_KEY_WRAPPER} > ArrayExpression`,
 ].map((selector) => ({ selector, message: QUERY_KEY_LITERAL_MESSAGE }));
 
 export default [
