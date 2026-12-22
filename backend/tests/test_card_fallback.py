@@ -535,3 +535,129 @@ def test_fallback_without_primary_attempt_does_not_alias_primary_usage_record_id
     assert records[0].attempt_index == 2
     assert records[0].run_status == "success"
     assert records[0].cost_usd == Decimal("5.000000")
+
+
+def test_fallback_disambiguates_same_identifier_by_harness_pricing(client: TestClient) -> None:
+    """R5: both attempts share the same model identifier across harnesses with distinct prices."""
+    project = make_project(client)
+    primary = _create_model(
+        client,
+        title="Claude Shared",
+        identifier="shared-pricing-model",
+        harness="claude",
+        input_price="1.00",
+        output_price="10.00",
+    )
+    fallback = _create_model(
+        client,
+        title="Agy Shared",
+        identifier="shared-pricing-model",
+        harness="agy",
+        input_price="5.00",
+        output_price="20.00",
+    )
+    agent = make_agent(
+        client,
+        project["id"],
+        name="Dev",
+        model_id=primary["id"],
+        fallback_model_id=fallback["id"],
+    )
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    token = issue_token(client, name="v16")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        card, dispatch = _dispatch_card(client, project, ws)
+        _finish_step(
+            ws,
+            dispatch,
+            status="success",
+            usage=_usage_payload("shared-pricing-model", input_tokens=1_000_000, output_tokens=0),
+            fallback={
+                "status": "success",
+                "model": fallback["identifier"],
+                "title": fallback["title"],
+                "harness": "agy",
+            },
+            primary_attempt={
+                "model": primary["identifier"],
+                "harness": "claude",
+                "error": "rate limit exceeded",
+                "reason_code": "quota_or_rate_limit",
+                "usage": _usage_payload("shared-pricing-model", input_tokens=1_000_000, output_tokens=0),
+            },
+        )
+
+    [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+
+    async def load_records(session: AsyncSession) -> list[UsageRecord]:
+        return list(
+            (
+                await session.scalars(
+                    select(UsageRecord)
+                    .where(UsageRecord.agent_run_id == uuid.UUID(run["id"]))
+                    .order_by(UsageRecord.attempt_index)
+                )
+            ).all()
+        )
+
+    attempt1, attempt2 = run_db(load_records)
+    assert (attempt1.attempt_index, attempt1.run_status) == (1, "failed")
+    assert attempt1.cost_usd == Decimal("1.000000")
+    assert (attempt2.attempt_index, attempt2.run_status) == (2, "success")
+    assert attempt2.cost_usd == Decimal("5.000000")
+
+
+def test_failed_fallback_records_both_attempts_as_failed_waste(client: TestClient) -> None:
+    """R5: when the fallback also fails, both attempt 1 and attempt 2 are recorded failed and count as waste."""
+    project = make_project(client)
+    primary, fallback = _setup_agent_with_fallback(client, project)
+    token = issue_token(client, name="v16")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        card, dispatch = _dispatch_card(client, project, ws)
+        _finish_step(
+            ws,
+            dispatch,
+            status="failed",
+            error="Modelo principal: rate limit\nModelo de fallback (Gemini 4 Neon): timeout",
+            usage=_usage_payload(fallback["identifier"], input_tokens=600_000, output_tokens=0),
+            fallback={
+                "status": "failed",
+                "model": fallback["identifier"],
+                "title": fallback["title"],
+                "harness": "agy",
+                "error": "timeout",
+            },
+            primary_attempt={
+                "model": primary["identifier"],
+                "harness": "claude",
+                "error": "rate limit",
+                "reason_code": "quota_or_rate_limit",
+                "usage": _usage_payload(primary["identifier"], input_tokens=400_000, output_tokens=0),
+            },
+        )
+
+    [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert run["status"] == "failed"
+    assert run["fallback"]["status"] == "failed"
+
+    async def load_records(session: AsyncSession) -> list[UsageRecord]:
+        return list(
+            (
+                await session.scalars(
+                    select(UsageRecord)
+                    .where(UsageRecord.agent_run_id == uuid.UUID(run["id"]))
+                    .order_by(UsageRecord.attempt_index)
+                )
+            ).all()
+        )
+
+    records = run_db(load_records)
+    assert [(r.attempt_index, r.run_status) for r in records] == [(1, "failed"), (2, "failed")]
+
+    groups = client.get(f"/api/v1/projects/{project['id']}/agent-call-groups")
+    assert groups.status_code == 200, groups.text
+    [group] = groups.json()["items"]
+    waste = next(s for s in group["signals"] if s["key"] == "waste")
+    assert waste["value"] == 1.0
