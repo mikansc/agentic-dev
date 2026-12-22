@@ -211,7 +211,7 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
         </Columns>
         <DragOverlay>
           {active && (
-            <DragOverlayCard>
+            <DragOverlayCard $lifted={active.touch}>
               <CardContent card={active.card} queuePosition={positionOfCard(active.card.id)} />
             </DragOverlayCard>
           )}

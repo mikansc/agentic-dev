@@ -217,6 +217,11 @@ describe('Board', () => {
       );
     }
 
+    /** The card box inside the overlay (an `article`), not the overlay wrapper. */
+    function overlayCard(): HTMLElement {
+      return within(screen.getByTestId('drag-overlay')).getByText('Corrigir login').closest('article') as HTMLElement;
+    }
+
     it('keeps the rectangle collision and the stock auto-scroll before any drag', async () => {
       await renderIdleBoard();
 
@@ -243,6 +248,25 @@ describe('Board', () => {
 
       expect(dnd.collisionDetection).toBe(rectIntersection);
       expect(dnd.autoScroll).toBe(true);
+    });
+
+    it('a touch drag lifts the overlay card with the theme shadow and the primary border', async () => {
+      await renderIdleBoard();
+
+      startDrag({ touches: [] });
+
+      const lifted = overlayCard();
+      expect(lifted).toHaveStyle({ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)', borderColor: '#6c8cff' });
+    });
+
+    it('a mouse drag keeps the overlay card without shadow or primary border', async () => {
+      await renderIdleBoard();
+
+      startDrag({ pointerType: 'mouse', clientX: 1, clientY: 1 });
+
+      const plain = overlayCard();
+      expect(plain).not.toHaveStyle({ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)' });
+      expect(plain).not.toHaveStyle({ borderColor: '#6c8cff' });
     });
 
     it('goes back to the stock behaviour once a touch drag ends', async () => {

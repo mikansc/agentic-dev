@@ -429,6 +429,19 @@ describe('layout primitives', () => {
     expect(css).toContain('outline-offset:-2px');
   });
 
+  it('InsetCard $lifted adds the theme shadow and the primary border; it is off by default', () => {
+    const lifted = cssOf(<InsetCard $lifted>cartão</InsetCard>);
+    expect(lifted).toContain('box-shadow:0 8px 24px rgba(0, 0, 0, 0.35)');
+    expect(lifted).toContain('border-color:#6c8cff');
+
+    const plain = cssOf(<InsetCard>cartão</InsetCard>);
+    expect(plain).not.toContain('box-shadow');
+    expect(plain).not.toContain('border-color');
+
+    const { container } = renderWithTheme(<InsetCard $lifted>cartão</InsetCard>);
+    expect(container.firstElementChild).not.toHaveAttribute('$lifted');
+  });
+
   it('InsetCard $align, $width and $minHeight normalize layout values', () => {
     const css = cssOf(
       <InsetCard $align="center" $width={420} $minHeight={200}>
