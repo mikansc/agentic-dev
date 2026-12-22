@@ -54,6 +54,7 @@ from app.models import (
     Project,
     TaskCard,
     TechDecision,
+    UsageRecord,
     User,
 )
 from app.models.enums import AgentRunOutcome, JobKind, ModelHarness
@@ -344,9 +345,23 @@ async def _record_run_usage(session: AsyncSession, run: AgentRun, msg: AgentRunF
     like any failed call; the fallback, when it ran, is attempt 2 with the step's final status, priced on the
     fallback's harness. `fallback_info.primary_usage_record_id` points to attempt 1."""
     primary = msg.primary_attempt
+    first: UsageRecord | None = None
     final_status = run.status.value
-    if msg.fallback is None or primary is None:
+    if msg.fallback is None:
         first = await usage_service.record_usage_safely(session, run=run, run_status=final_status, usage=msg.usage)
+    elif primary is None:
+        # Payload without `primary_attempt`: never alias the fallback's record as `primary_usage_record_id`.
+        fallback_ran = msg.fallback.status in FALLBACK_RAN_STATUSES and (
+            msg.fallback.status != "cancelled" or msg.usage is not None
+        )
+        await usage_service.record_usage_safely(
+            session,
+            run=run,
+            run_status=final_status,
+            usage=msg.usage,
+            attempt_index=2 if fallback_ran else 1,
+            harness_override=msg.fallback.harness if fallback_ran else None,
+        )
     else:
         first = await usage_service.record_usage_safely(
             session,

@@ -469,3 +469,69 @@ def test_invalid_handoff_records_failed_usage_status_for_waste(client: TestClien
     [group] = groups.json()["items"]
     waste = next(s for s in group["signals"] if s["key"] == "waste")
     assert waste["value"] == 1.0
+
+
+def test_fallback_without_primary_attempt_does_not_alias_primary_usage_record_id(client: TestClient) -> None:
+    """R4: if `fallback` is present without `primary_attempt`, do not point `primary_usage_record_id` to fallback."""
+    project = make_project(client)
+    primary = _create_model(
+        client,
+        title="Shared Claude",
+        identifier="shared-model",
+        harness="claude",
+        input_price="1.00",
+        output_price="10.00",
+    )
+    fallback = _create_model(
+        client,
+        title="Shared Agy",
+        identifier="shared-model",
+        harness="agy",
+        input_price="5.00",
+        output_price="20.00",
+    )
+    agent = make_agent(
+        client,
+        project["id"],
+        name="Dev",
+        model_id=primary["id"],
+        fallback_model_id=fallback["id"],
+    )
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    token = issue_token(client, name="v16")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        card, dispatch = _dispatch_card(client, project, ws)
+        _finish_step(
+            ws,
+            dispatch,
+            status="success",
+            usage=_usage_payload("shared-model", input_tokens=1_000_000, output_tokens=0),
+            fallback={
+                "status": "success",
+                "model": fallback["identifier"],
+                "title": fallback["title"],
+                "harness": "agy",
+            },
+        )
+
+    [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert run["fallback"]["primary_usage_record_id"] is None
+    assert run["fallback"]["primary_usage"] is None
+
+    async def load_records(session: AsyncSession) -> list[UsageRecord]:
+        return list(
+            (
+                await session.scalars(
+                    select(UsageRecord)
+                    .where(UsageRecord.agent_run_id == uuid.UUID(run["id"]))
+                    .order_by(UsageRecord.attempt_index)
+                )
+            ).all()
+        )
+
+    records = run_db(load_records)
+    assert len(records) == 1
+    assert records[0].attempt_index == 2
+    assert records[0].run_status == "success"
+    assert records[0].cost_usd == Decimal("5.000000")
