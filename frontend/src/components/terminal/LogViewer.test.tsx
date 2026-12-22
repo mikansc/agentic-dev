@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -904,6 +904,63 @@ describe('LogViewer', () => {
       expect(move).toHaveBeenCalledTimes(1);
       expect(onClose).not.toHaveBeenCalled();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    // Firefox and Chrome/Edge on Windows/Linux change a closed select's value on each arrow key and fire `change`;
+    // jsdom does not, so the browser's sequence (keydown, then change) is dispatched by hand. Awaited because a move
+    // would reach the API only on a later tick.
+    async function browseWithArrow(select: HTMLElement, value: string) {
+      await act(async () => {
+        fireEvent.keyDown(select, { key: 'ArrowDown' });
+        fireEvent.change(select, { target: { value } });
+      });
+    }
+
+    it('does not move while the options are browsed with the arrow keys, and moves with Enter (WCAG 3.2.2)', async () => {
+      const move = vi.spyOn(api, 'moveCard').mockReturnValue(new Promise(() => {}));
+      const onClose = vi.fn();
+      renderWithProviders(<LogViewer card={card} onClose={onClose} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      select.focus();
+      await browseWithArrow(select, 'review');
+      await browseWithArrow(select, 'staging');
+
+      expect(move).not.toHaveBeenCalled();
+      expect(select).toHaveValue('staging');
+      expect(select).toHaveAccessibleDescription('Pressione Enter para mover');
+
+      // The mutation calls the API on a later tick.
+      await act(async () => fireEvent.keyDown(select, { key: 'Enter' }));
+
+      expect(move).toHaveBeenCalledExactlyOnceWith('c1', 'staging', { force: false });
+    });
+
+    it('drops the column browsed with the arrow keys when the select loses focus', async () => {
+      const move = vi.spyOn(api, 'moveCard');
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      select.focus();
+      await browseWithArrow(select, 'review');
+      fireEvent.blur(select);
+
+      expect(select).toHaveValue('doing');
+      expect(screen.queryByText('Pressione Enter para mover')).not.toBeInTheDocument();
+      expect(move).not.toHaveBeenCalled();
+    });
+
+    it('moves at once when an option is picked from the list opened with the keyboard and confirmed with Enter', async () => {
+      const move = vi.spyOn(api, 'moveCard').mockReturnValue(new Promise(() => {}));
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      select.focus();
+      fireEvent.keyDown(select, { key: 'ArrowDown', altKey: true });
+      fireEvent.keyDown(select, { key: 'Enter' });
+      await act(async () => fireEvent.change(select, { target: { value: 'review' } }));
+
+      expect(move).toHaveBeenCalledExactlyOnceWith('c1', 'review', { force: false });
     });
 
     it('still toasts but does not close again when the modal was closed before the move ended', async () => {

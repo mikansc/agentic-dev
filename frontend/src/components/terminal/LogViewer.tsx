@@ -59,6 +59,11 @@ function isNewer(candidate: string, current: string): boolean {
 
 type View = 'answers' | 'logs' | 'handoff';
 
+/** Keys that walk a select's options (arrows, paging, type-ahead) rather than confirm or leave it. */
+function isBrowsingKey(key: string): boolean {
+  return key.startsWith('Arrow') || key === 'Home' || key === 'End' || key.startsWith('Page') || (key.length === 1 && key !== ' ');
+}
+
 /** Card details with persisted logs followed by the live stream for that card. */
 export function LogViewer({
   card: initial,
@@ -141,8 +146,22 @@ export function LogViewer({
     },
     onError: setError,
   });
+  // Some browsers change a closed select's value on every arrow key; a column reached that way is only a draft,
+  // moved with Enter and dropped on blur, so browsing the options never moves the card (WCAG 3.2.2). Pointer, touch
+  // and the native picker still move at once (D5).
+  const [draftColumn, setDraftColumn] = useState<ColumnKey | null>(null);
+  const keyboardBrowsing = useRef(false);
+  const moveTo = (column: ColumnKey) => {
+    keyboardBrowsing.current = false;
+    setDraftColumn(null);
+    setError(null);
+    setMoveTarget(column);
+    cardMove.move(card, column);
+  };
+  const showDraftHint = draftColumn !== null && draftColumn !== card.column;
   const moving = cardMove.isPending || cardMove.pendingInterrupt !== null;
-  const selectedColumn = cardMove.pendingInterrupt?.column ?? (cardMove.isPending ? moveTarget : card.column);
+  const selectedColumn =
+    cardMove.pendingInterrupt?.column ?? (cardMove.isPending ? moveTarget : (draftColumn ?? card.column));
   // Only a loaded list that holds the card's column can show it as selected; otherwise the plain text stands in.
   const canPickColumn = !card.is_archived && columns.data?.columns.some((c) => c.key === card.column);
   const columnSteps = pipeline.data?.columns[card.column] ?? [];
@@ -203,26 +222,47 @@ export function LogViewer({
       <Row $gap={3}>
         <StatusBadge status={card.status} queuePosition={positionOfCard(card.id)} />
         {canPickColumn ? (
-          <Label>
-            Coluna
-            <Select
-              $size="sm"
-              $touchTarget
-              value={selectedColumn}
-              disabled={moving}
-              onChange={(e) => {
-                setError(null);
-                setMoveTarget(e.target.value);
-                cardMove.move(card, e.target.value);
-              }}
-            >
-              {columns.data?.columns.map((column) => (
-                <option key={column.key} value={column.key}>
-                  {column.name}
-                </option>
-              ))}
-            </Select>
-          </Label>
+          <>
+            <Label>
+              Coluna
+              <Select
+                $size="sm"
+                $touchTarget
+                value={selectedColumn}
+                disabled={moving}
+                aria-describedby={showDraftHint ? 'card-column-draft-hint' : undefined}
+                onPointerDown={() => {
+                  keyboardBrowsing.current = false;
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    // With no draft, Enter picks from the open list: that change moves at once.
+                    keyboardBrowsing.current = false;
+                    if (draftColumn === null) return;
+                    e.preventDefault();
+                    moveTo(draftColumn);
+                    return;
+                  }
+                  keyboardBrowsing.current = isBrowsingKey(e.key);
+                }}
+                onBlur={() => {
+                  keyboardBrowsing.current = false;
+                  setDraftColumn(null);
+                }}
+                onChange={(e) => {
+                  if (keyboardBrowsing.current) setDraftColumn(e.target.value);
+                  else moveTo(e.target.value);
+                }}
+              >
+                {columns.data?.columns.map((column) => (
+                  <option key={column.key} value={column.key}>
+                    {column.name}
+                  </option>
+                ))}
+              </Select>
+            </Label>
+            {showDraftHint && <Muted id="card-column-draft-hint">Pressione Enter para mover</Muted>}
+          </>
         ) : (
           <Muted>Coluna: {columnName}</Muted>
         )}
