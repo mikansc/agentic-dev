@@ -41,9 +41,25 @@ class ColumnPipeline(BaseModel):
 AgentName = Annotated[str, Field(description="Nome do agente, único no projeto ou globalmente se is_global=true.")]
 Prompt = Annotated[str, Field(description="Instruções (prompt) que o agente recebe a cada execução.")]
 Description = Annotated[str | None, Field(description="Descrição curta do que o agente faz.")]
+# Harnesses with kind="cli" in the backend registry (app/core/harnesses.py); litellm is API-only.
+CLI_HARNESSES = 'harness de CLI (harness="claude" ou harness="agy")'
 ModelId = Annotated[
     str | None,
-    Field(description='ID (UUID) de um modelo do catálogo com harness="claude" (list_models); omitido, o padrão do runner.'),
+    Field(description=f"ID (UUID) de um modelo do catálogo com {CLI_HARNESSES} (list_models); omitido, o padrão do runner."),
+]
+FallbackModelId = Annotated[
+    str | None,
+    Field(
+        description=f"ID (UUID) do modelo de fallback, com {CLI_HARNESSES} e diferente do model_id (list_models); "
+        "usado uma única vez quando o modelo principal falha. Não combina com command."
+    ),
+]
+FallbackEffort = Annotated[
+    str | None,
+    Field(
+        description="Esforço de raciocínio do modelo de fallback, um dos available_efforts dele (list_models); "
+        "exige fallback_model_id. Não combina com command."
+    ),
 ]
 Skills = Annotated[list[str] | None, Field(description="Skills disponíveis ao agente (nomes).")]
 Command = Annotated[str | None, Field(description="Comando customizado que o runner executa no lugar do padrão.")]
@@ -114,7 +130,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Cadastra um agente no catálogo do projeto (ou global para todos os projetos com is_global=true; project_id continua obrigatório na chamada). "
             "Depois, coloque-o num pipeline do projeto ou numa coluna com set_pipeline. "
-            'can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com harness="claude".'
+            f"can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com {CLI_HARNESSES}. "
+            "fallback_model_id e fallback_effort definem o modelo de fallback e o esforço dele, validados pela API como na interface web."
         ),
     )
     async def create_agent(
@@ -125,6 +142,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         model_id: ModelId = None,
         skills: Skills = None,
         command: Command = None,
+        fallback_model_id: FallbackModelId = None,
+        fallback_effort: FallbackEffort = None,
         can_write: Annotated[bool, Field(description="true para o agente poder escrever no repositório.")] = False,
         is_global: Annotated[
             bool,
@@ -138,6 +157,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "model_id": model_id,
             "skills": skills,
             "command": command,
+            "fallback_model_id": fallback_model_id,
+            "fallback_effort": fallback_effort,
             "can_write": can_write,
             "is_global": is_global,
         }
@@ -150,7 +171,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Altera um agente do catálogo (local ou global, mantendo project_id na chamada); só os campos enviados mudam e as próximas execuções usam a nova versão. "
             "is_global=true promove um agente local a global de forma unilateral (tentar rebaixar com is_global=false retorna erro de validação 422). "
-            'Sem model_id, o modelo atual é mantido; model_id aceita apenas modelos com harness="claude"; clear_model=true volta ao padrão do runner.'
+            f"Sem model_id, o modelo atual é mantido; model_id aceita apenas modelos com {CLI_HARNESSES}; clear_model=true volta ao padrão do runner. "
+            "fallback_model_id/fallback_effort trocam o modelo de fallback e o esforço dele; clear_fallback_model=true e "
+            "clear_fallback_effort=true os removem. As regras do fallback são validadas pela API como na interface web."
         ),
     )
     async def update_agent(
@@ -161,11 +184,19 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description: Description = None,
         model_id: Annotated[
             str | None,
-            Field(description='ID (UUID) de um modelo do catálogo com harness="claude" (list_models); omitido, mantém o atual.'),
+            Field(description=f"ID (UUID) de um modelo do catálogo com {CLI_HARNESSES} (list_models); omitido, mantém o atual."),
         ] = None,
         clear_model: Annotated[bool, Field(description="true para o agente voltar ao modelo padrão do runner.")] = False,
         skills: Skills = None,
         command: Command = None,
+        fallback_model_id: FallbackModelId = None,
+        clear_fallback_model: Annotated[
+            bool, Field(description="true para remover o modelo de fallback (não combina com fallback_model_id).")
+        ] = False,
+        fallback_effort: FallbackEffort = None,
+        clear_fallback_effort: Annotated[
+            bool, Field(description="true para remover o esforço do fallback (não combina com fallback_effort).")
+        ] = False,
         can_write: Annotated[bool | None, Field(description="Permite (true) ou impede (false) a escrita.")] = None,
         is_global: Annotated[
             bool | None,
@@ -178,6 +209,19 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "use model_id ou clear_model=true, não os dois",
                 detalhes={"campos": [{"campo": "clear_model", "regra": "não combina com model_id"}]},
             )
+        if clear_fallback_model and fallback_model_id is not None:
+            raise ToolError(
+                "validacao",
+                "use fallback_model_id ou clear_fallback_model=true, não os dois",
+                detalhes={"campos": [{"campo": "clear_fallback_model", "regra": "não combina com fallback_model_id"}]},
+            )
+        if clear_fallback_effort and fallback_effort is not None:
+            raise ToolError(
+                "validacao",
+                "use fallback_effort ou clear_fallback_effort=true, não os dois",
+                detalhes={"campos": [{"campo": "clear_fallback_effort", "regra": "não combina com fallback_effort"}]},
+            )
+        cleared = {"model_id": clear_model, "fallback_model_id": clear_fallback_model, "fallback_effort": clear_fallback_effort}
         body = {
             "name": name,
             "prompt": prompt,
@@ -185,11 +229,15 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "model_id": model_id,
             "skills": skills,
             "command": command,
+            "fallback_model_id": fallback_model_id,
+            "fallback_effort": fallback_effort,
             "can_write": can_write,
             "is_global": is_global,
         }
         result: dict[str, Any] = await client.patch(
-            f"/projects/{project_id}/agents/{agent_id}", json=body, keep_null=("model_id",) if clear_model else ()
+            f"/projects/{project_id}/agents/{agent_id}",
+            json=body,
+            keep_null=tuple(field for field, clear in cleared.items() if clear),
         )
         return result
 

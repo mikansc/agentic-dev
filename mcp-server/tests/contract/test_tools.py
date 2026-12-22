@@ -548,6 +548,21 @@ CONFIG_CALLS = [
     ),
     Call(
         "create_agent",
+        {"project_id": P, "name": "Dev", "prompt": "Implemente.", "model_id": M, "fallback_model_id": "f1", "fallback_effort": "high"},
+        "POST",
+        f"/projects/{P}/agents",
+        body={
+            "name": "Dev",
+            "prompt": "Implemente.",
+            "model_id": M,
+            "fallback_model_id": "f1",
+            "fallback_effort": "high",
+            "can_write": False,
+            "is_global": False,
+        },
+    ),
+    Call(
+        "create_agent",
         {"project_id": P, "name": "Dev Global", "prompt": "Implemente.", "is_global": True},
         "POST",
         f"/projects/{P}/agents",
@@ -587,6 +602,34 @@ CONFIG_CALLS = [
         "PATCH",
         f"/projects/{P}/agents/{A}",
         body={"model_id": None},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "fallback_model_id": "f1", "fallback_effort": "low"},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"fallback_model_id": "f1", "fallback_effort": "low"},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "clear_fallback_model": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"fallback_model_id": None},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "clear_fallback_effort": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"fallback_effort": None},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "fallback_model_id": "f2", "clear_fallback_effort": True},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"fallback_model_id": "f2", "fallback_effort": None},
     ),
     Call("delete_agent", {"project_id": P, "agent_id": A, "confirm": True}, "DELETE", f"/projects/{P}/agents/{A}"),
     Call(
@@ -896,9 +939,15 @@ async def test_structured_output_and_agent_model_descriptions(mcp: Client) -> No
 
     for name in ("create_agent", "update_agent"):
         tool_def = catalog[name]
-        assert 'harness="claude"' in (tool_def.description or ""), name
-        model_prop = tool_def.input_schema["properties"]["model_id"]
-        assert 'harness="claude"' in model_prop["description"], name
+        description = tool_def.description or ""
+        # Epic f80aaa16 (D9): any CLI harness is accepted, not only claude.
+        assert 'harness="claude"' in description and 'harness="agy"' in description, name
+        assert 'apenas modelos com harness="claude"' not in description, name
+        properties = tool_def.input_schema["properties"]
+        assert 'harness="claude"' in properties["model_id"]["description"], name
+        assert 'harness="agy"' in properties["model_id"]["description"], name
+        assert 'harness="agy"' in properties["fallback_model_id"]["description"], name
+        assert "available_efforts" in properties["fallback_effort"]["description"], name
 
 
 async def test_kanban_board_filters_by_column_and_sorts(mcp: Client, mock_api: MockApi) -> None:
@@ -1582,6 +1631,28 @@ async def test_update_agent_refuses_model_id_with_clear_model(mcp: Client, mock_
     is_error, text = await call(mcp, "update_agent", {"project_id": P, "agent_id": A, "model_id": M, "clear_model": True})
     assert is_error and text.startswith("validacao:")
     assert mock_api.requests == []
+
+
+@pytest.mark.parametrize(
+    ("value", "flag"),
+    [({"fallback_model_id": "f1"}, "clear_fallback_model"), ({"fallback_effort": "high"}, "clear_fallback_effort")],
+)
+async def test_update_agent_refuses_fallback_value_with_its_clear_flag(
+    mcp: Client, mock_api: MockApi, value: dict[str, str], flag: str
+) -> None:
+    """Epic f80aaa16 (D9): each clear_* flag conflicts only with its own field; nothing reaches the API."""
+    is_error, text = await call(mcp, "update_agent", {"project_id": P, "agent_id": A, **value, flag: True})
+    assert is_error and text.startswith("validacao: ")
+    assert f'"campo": "{flag}"' in text
+    assert mock_api.requests == []
+
+
+async def test_create_agent_defaults_send_no_fallback(mcp: Client) -> None:
+    properties = (await tools(mcp))["create_agent"].input_schema["properties"]
+    assert properties["fallback_model_id"]["default"] is None
+    assert properties["fallback_effort"]["default"] is None
+    update = (await tools(mcp))["update_agent"].input_schema["properties"]
+    assert (update["clear_fallback_model"]["default"], update["clear_fallback_effort"]["default"]) == (False, False)
 
 
 async def test_set_card_agentic_execution_requires_the_flag_and_reports_conflicts(
