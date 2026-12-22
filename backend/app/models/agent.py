@@ -216,10 +216,11 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     # Board of the run (feature 026); joined so the history shows the board it happened in, even
     # after the card moves to another board. None once the board is deleted (SET NULL).
     board: Mapped["KanbanBoard | None"] = relationship(lazy="joined")
-    # Claude usage reported when the run finished (feature 020); None before it, or for older runs.
+    # Usage reported when the run finished (feature 020), one call per attempt (epic f80aaa16, D5): the
+    # primary is attempt 1 and a fallback that ran is attempt 2. Empty before it, or for older runs.
     # Never loaded implicitly: readers that show it ask for it (selectinload / refresh).
-    usage: Mapped["UsageRecord | None"] = relationship(
-        viewonly=True, lazy="raise", foreign_keys="UsageRecord.agent_run_id"
+    usages: Mapped[list["UsageRecord"]] = relationship(
+        viewonly=True, lazy="raise", foreign_keys="UsageRecord.agent_run_id", order_by="UsageRecord.attempt_index"
     )
     # The handoff version step 0 received (feature 027); loaded only by readers that show it.
     consumed_handoff: Mapped["CardHandoff | None"] = relationship(

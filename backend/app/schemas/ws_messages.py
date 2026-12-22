@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, CloneStatus, DiscoverTurnStatus, LogStream
-from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+from app.schemas.agents import AgentRunRead, FallbackStatus, RunWarning, StepSpec
 from app.schemas.clone import CloneConfirmationRead, MachineCloneRead
 from app.schemas.handoff import DispatchHandoff
 from app.schemas.slot_queue import SlotQueueItem
@@ -288,11 +288,6 @@ class AgentRunFinished(_Msg):
     primary_attempt: "PrimaryAttemptReport | None" = None
 
 
-FallbackStatus = Literal[
-    "success", "failed", "cancelled", "unavailable_harness", "profile_unavailable", "outdated_runner"
-]
-
-
 class FallbackReport(BaseModel):
     """The fallback attempt of a step (v16, D2): `success`/`failed`/`cancelled` once it ran; `unavailable_harness`
     or `profile_unavailable` when it could not start; `outdated_runner` is set by the cloud for runners below v16."""
@@ -318,6 +313,10 @@ class PrimaryAttemptReport(BaseModel):
     reason_code: str | None = None
     reason_summary: str | None = None
     usage: RunUsage | None = None
+    # The primary attempt's redacted logs (the tail of at most 256 KB), sent only when the fallback was
+    # triggered (D5); the cloud redacts and cuts them again before keeping them for on-demand reading.
+    logs: str | None = None
+    logs_truncated: bool = False
 
 
 AgentRunFinished.model_rebuild()

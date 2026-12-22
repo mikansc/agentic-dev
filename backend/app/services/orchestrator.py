@@ -2380,7 +2380,7 @@ class Orchestrator:
             run.finished_at = msg.finished_at or utcnow()
             await usage_service.record_usage_safely(session, run=run, run_status=msg.status, usage=msg.usage)
             await session.commit()
-            await session.refresh(run, ["usage"])  # browsers show the run's usage right away (US3)
+            await session.refresh(run, ["usages"])  # browsers show the run's usage right away (US3)
         await self._broadcast_runs(run.project_id, [run])
 
     # ---------- runner messages ----------
@@ -2585,7 +2585,7 @@ class Orchestrator:
                     (
                         await session.scalars(
                             select(AgentRun)
-                            .options(selectinload(AgentRun.usage), selectinload(AgentRun.consumed_handoff))
+                            .options(selectinload(AgentRun.usages), selectinload(AgentRun.consumed_handoff))
                             .where(AgentRun.job_id == job_id)
                             .order_by(AgentRun.step_index.desc())
                         )

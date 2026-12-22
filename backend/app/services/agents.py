@@ -342,7 +342,7 @@ async def list_runs(session: AsyncSession, *conditions: ColumnElement[bool]) -> 
     query = (
         select(AgentRun)
         .where(*conditions)
-        .options(selectinload(AgentRun.usage), selectinload(AgentRun.consumed_handoff))
+        .options(selectinload(AgentRun.usages), selectinload(AgentRun.consumed_handoff))
     )
     runs = (await session.scalars(query)).all()
     job_started: dict[uuid.UUID, datetime] = {}
