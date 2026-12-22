@@ -5268,9 +5268,9 @@
     "semantic_hash": ""
   },
   "runner/agentic_runner/executor.py": {
-    "mtime": 1797904432.487553,
-    "seen": 1797904788.287318,
-    "ast_hash": "dffbaa77e95e04442b41211542311f7f",
+    "mtime": 1797905510.178034,
+    "seen": 1797905660.920395,
+    "ast_hash": "ace10d724ec9644681cd6f81a6e34eca",
     "semantic_hash": ""
   },
   "runner/agentic_runner/handoff.py": {
@@ -5400,9 +5400,9 @@
     "semantic_hash": ""
   },
   "runner/agentic_runner/verdict.py": {
-    "mtime": 1797904432.5201473,
-    "seen": 1797904788.287785,
-    "ast_hash": "563c6bb56261d68ebf3b795af85dfab5",
+    "mtime": 1797905373.5565667,
+    "seen": 1797905660.920865,
+    "ast_hash": "9f679b3b93cfa7466ba2d3e9ad4104e0",
     "semantic_hash": ""
   },
   "runner/pyproject.toml": {
@@ -10062,9 +10062,9 @@
     "semantic_hash": ""
   },
   "runner/tests/test_fallback.py": {
-    "mtime": 1797904446.9200606,
-    "seen": 1797904788.288171,
-    "ast_hash": "2b6d50a2f048f7e6f06121d844863c2c",
+    "mtime": 1797905510.2111847,
+    "seen": 1797905660.9212658,
+    "ast_hash": "b99b7154c552baa68be2f581315d89ad",
     "semantic_hash": ""
   },
   "docs/adr/f80aaa16-D1-schema-de-fallback-em-agents-versionamen.md": {
