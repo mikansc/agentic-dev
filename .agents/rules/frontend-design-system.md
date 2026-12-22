@@ -36,6 +36,7 @@ Sempre consuma o tema via `theme` (ou props de `styled-components` tipadas com `
 - `theme.space(n)` (múltiplos de `4px`)
 - `theme.fontSize`, `theme.font`
 - `theme.radii`, `theme.shadow`, `theme.transition`, `theme.zIndex`, `theme.chart`
+- `theme.touchTarget` (`44px`): altura mínima de alvos de toque; use-o via a prop `$touchTarget` do `Select`, que o aplica em `down('sm')`.
 - `theme.breakpoints` (`xs: 520`, `sm: 640`, `md: 720`, `lg: 900`, `xl: 1100`) e os helpers `down(breakpoint)` / `up(breakpoint)` para `@media`.
 
 ## Gates determinísticos do ESLint (`frontend/eslint.config.js`)
