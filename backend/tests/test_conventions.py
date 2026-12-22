@@ -1,6 +1,7 @@
 """Conventions of the suite whose breakage fails other tests, not the one that broke them
 (.agents/rules/backend-tests.md): checked on the source of every test module, like the ESLint guards of the frontend."""
 
+import ast
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 
 RULE = ".agents/rules/backend-tests.md"
 TESTS = Path(__file__).parent
+APP = TESTS.parent / "app"
 
 ENGINE_EVENT = re.compile(r"\bevent\.(?:listen|listens_for)\(")
 DB_CONFIGURE = re.compile(r"\bdb\.configure\(")
@@ -26,6 +28,50 @@ def violations(source: str) -> list[str]:
     if APP_CLIENT.search(source):
         found.append("TestClient(<client>.app): use login_as, anonymous_client or other_client(client)")
     return found
+
+
+USAGE_RECORDERS = {"record_usage", "record_usage_safely"}
+
+
+def _is_runner_status(node: ast.expr) -> bool:
+    """`msg.status`: the status the runner reported, not the one the backend persisted."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "status"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "msg"
+    )
+
+
+def usage_status_violations(source: str) -> list[int]:
+    """Lines where `record_usage`/`record_usage_safely` receives the runner's `msg.status` as `run_status`.
+
+    Directly or through a name assigned `msg.status` in the same function (issue #467): the call must use the
+    status of the run or turn as `finish_*` persisted it, which can differ from what the runner reported."""
+    found: list[int] = []
+    for scope in ast.walk(ast.parse(source)):
+        if not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        aliases = {
+            target.id
+            for node in ast.walk(scope)
+            if isinstance(node, ast.Assign) and _is_runner_status(node.value)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        for node in ast.walk(scope):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if (func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)) not in USAGE_RECORDERS:
+                continue
+            for keyword in node.keywords:
+                value = keyword.value
+                if keyword.arg == "run_status" and (
+                    _is_runner_status(value) or (isinstance(value, ast.Name) and value.id in aliases)
+                ):
+                    found.append(node.lineno)
+    return sorted(set(found))
 
 
 def _query_param_names(route: Any) -> set[str]:
@@ -73,6 +119,33 @@ def test_every_test_module_follows_the_conventions() -> None:
         if path.name != Path(__file__).name and (problems := violations(path.read_text(encoding="utf-8")))
     }
     assert broken == {}, f"see {RULE}"
+
+
+def test_usage_is_recorded_with_the_persisted_status() -> None:
+    broken = {
+        str(path.relative_to(APP)): lines
+        for path in sorted(APP.rglob("*.py"))
+        if (lines := usage_status_violations(path.read_text(encoding="utf-8")))
+    }
+    assert broken == {}, f"run_status must be the persisted status of the run or turn, not msg.status; see {RULE}"
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("def f(msg):\n    record_usage_safely(s, run_status=msg.status, usage=msg.usage)", 1),
+        ("async def f(msg):\n    await usage_service.record_usage_safely(s, run_status=msg.status)", 1),
+        ("async def f(msg):\n    await usage_service.record_usage(s, run_status=msg.status)", 1),
+        ("def f(msg):\n    status = msg.status\n    record_usage_safely(s, run_status=status)", 1),
+        ("def f(msg, turn):\n    record_usage_safely(s, run_status=turn_run_status(turn))", 0),
+        ("def f(msg, run):\n    record_usage_safely(s, run_status=run.status.value)", 0),
+        ("def f(msg):\n    other(run_status=msg.status)", 0),
+        ("def f(msg):\n    status = msg.status\n    other(run_status=status)", 0),
+        ("def f(msg):\n    record_usage_safely(s, usage=msg.usage)", 0),
+    ],
+)
+def test_usage_status_violations_are_found(source: str, found: int) -> None:
+    assert len(usage_status_violations(source)) == found
 
 
 @pytest.mark.parametrize(
