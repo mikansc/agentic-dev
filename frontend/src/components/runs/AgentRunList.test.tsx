@@ -288,7 +288,7 @@ describe('AgentRunList', () => {
     const baseFallback = (overrides: Partial<AgentRunFallback> = {}): AgentRunFallback => ({
       status: 'success',
       reason_code: 'quota_or_rate_limit',
-      reason_summary: 'Cota diária atingida',
+      reason_summary: 'Cota diária atingida.',
       model: 'gpt-5',
       title: 'GPT-5',
       harness: 'codex',
@@ -348,6 +348,25 @@ describe('AgentRunList', () => {
       expect(screen.getByRole(role)).toBe(notice);
       expect(notice).toHaveStyle({ color });
       expect(notice).toHaveTextContent(text);
+      expect(notice).not.toHaveTextContent('.).');
+    });
+
+    it('strips trailing periods from backend reason_summary labels without duplicating punctuation', () => {
+      renderWithProviders(
+        <AgentRunList
+          runs={[
+            makeRun({
+              status: 'success',
+              fallback: baseFallback({
+                reason_summary: 'Limite de uso ou cota esgotada no provedor.',
+              }),
+            }),
+          ]}
+        />,
+      );
+      expect(screen.getByTestId('fallback-notice')).toHaveTextContent(
+        'Modelo principal (claude-sonnet-4) falhou (Limite de uso ou cota esgotada no provedor). Executado com fallback para GPT-5.',
+      );
     });
 
     it('falls back to "modelo padrão da ferramenta" when primary_model is null', () => {

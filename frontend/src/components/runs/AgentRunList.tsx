@@ -129,13 +129,22 @@ const FALLBACK_WITHOUT_SECOND_ATTEMPT = new Set<FallbackStatus>([
   'outdated_runner',
 ]);
 
+function normalizeFallbackReason(fallback: AgentRunFallback): string {
+  const candidates = [
+    fallback.reason_summary,
+    fallback.reason_code ? FALLBACK_REASON_LABELS[fallback.reason_code] : null,
+    fallback.primary_error,
+  ];
+  for (const candidate of candidates) {
+    const normalized = candidate?.trim().replace(/\.+$/, '').trim();
+    if (normalized) return normalized;
+  }
+  return 'motivo não informado';
+}
+
 function fallbackMessage(fallback: AgentRunFallback): string {
   const primary = fallback.primary_model || 'modelo padrão da ferramenta';
-  const reason =
-    fallback.reason_summary ||
-    (fallback.reason_code ? FALLBACK_REASON_LABELS[fallback.reason_code] : null) ||
-    fallback.primary_error ||
-    'motivo não informado';
+  const reason = normalizeFallbackReason(fallback);
   const fallbackModel = fallback.title || fallback.model || fallback.harness || 'modelo de fallback';
 
   switch (fallback.status) {
