@@ -190,7 +190,7 @@ export interface InsetCardProps {
  * troca o eixo principal para linha, enquanto `$gap` (padrão `1`), `$padding`
  * (padrão `3`), `$radius` (padrão `md`) e `$surface` (padrão `surfaceRaised`)
  * restringem as variações aos tokens do tema. `$lifted` destaca o card
-levantado com a sombra `theme.shadow` e a borda `primary`.
+ * levantado com a sombra `theme.shadow` e a borda `primary`.
  */
 export const InsetCard = styled.div<InsetCardProps>`
   display: flex;
