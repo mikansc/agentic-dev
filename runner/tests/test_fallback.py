@@ -1,4 +1,5 @@
-"""Tests for the conservative two-phase fallback failure classifier (RF-11, RF-12, D3)."""
+"""Tests for the conservative two-phase fallback failure classifier (RF-11, RF-12, D3) and for the single
+fallback attempt of a card step in `_run_step` (epic f80aaa16, D2/D4)."""
 
 import asyncio
 import json
@@ -7,9 +8,11 @@ from typing import Any
 
 import pytest
 
+from agentic_runner.executor import FALLBACK_CONTINUATION_INSTRUCTION, FALLBACK_PROFILE_UNAVAILABLE, Executor
 from agentic_runner.fallback import MAX_SUMMARY_CHARS, classify_failure, classify_failure_text
-from agentic_runner.harnesses.agy import AgyOutputParser
+from agentic_runner.harnesses.agy import AgyAdapter, AgyOutputParser
 from agentic_runner.tools.agent_output import AgentOutputParser
+from tests.conftest import PROJECT_ID, Recorder, card_job
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "contracts" / "fallback-cases.json"
 SHARED_CASES: list[dict[str, Any]] = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
@@ -291,3 +294,274 @@ def test_transient_error_cleared_on_success_is_not_classified() -> None:
     )
     agy.feed(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "done"}}))
     assert classify_failure(parser=agy, error_message="Agent exited with code 1") is None
+
+
+# ---------- execution of the fallback in `_run_step` (epic f80aaa16, D2/D4) ----------
+
+# A fake `claude` CLI whose behaviour depends on the model it is given (`{model}` of the agent command): it
+# records each call and its prompt under `calls/`, then acts as the model's name says.
+FAKE_CLI = r"""#!/bin/sh
+model="$1"
+calls="__CALLS__"
+echo "$model" >> "$calls/order.log"
+printf '%s' "$AGENTIC_PROMPT" > "$calls/prompt-$model.txt"
+printf '%s' "$ANTHROPIC_AUTH_TOKEN" > "$calls/token-$model.txt"
+case "$model" in
+  rate-limited) echo "API Error: 429 rate limit exceeded (token $ANTHROPIC_AUTH_TOKEN)" >&2; exit 1 ;;
+  partial-writer) echo half > partial.txt; echo "API Error: 429 too many requests" >&2; exit 1 ;;
+  overloaded) echo "API Error: 503 service unavailable" >&2; exit 1 ;;
+  broken) echo "segmentation fault in plugin" >&2; exit 1 ;;
+  declares-error) printf '%s' '<agent_status>{"status":"error","reason":"tests are red"}</agent_status>' ;;
+  slow) echo "fallback started"; sleep 30 ;;
+  *) if [ -f partial.txt ]; then echo "saw partial"; fi; echo "done by $model" ;;
+esac
+"""
+
+
+@pytest.fixture
+def fake_cli(tmp_path: Path) -> tuple[str, Path]:
+    calls = tmp_path / "calls"
+    calls.mkdir()
+    script = tmp_path / "fake_claude.sh"
+    script.write_text(FAKE_CLI.replace("__CALLS__", str(calls)), encoding="utf-8")
+    return f"sh {script} {{model}}", calls
+
+
+def fallback_of(model: str = "ok-fallback", **extra: Any) -> dict[str, Any]:
+    return {"model": model, "title": "Fallback Model", "harness": "claude", "effort": None, **extra}
+
+
+def order(calls: Path) -> list[str]:
+    log = calls / "order.log"
+    return log.read_text(encoding="utf-8").split() if log.exists() else []
+
+
+async def test_eligible_failure_runs_the_fallback_once_and_the_chain_goes_on(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+
+    command, calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([
+            {"name": "A", "model": "rate-limited", "fallback": fallback_of()},
+            {"name": "B", "model": "next-step", "chain_previous": True},
+        ])
+    )
+
+    assert order(calls) == ["rate-limited", "ok-fallback", "next-step"]
+    first, second = rec.of("AGENT_RUN_FINISHED")
+    assert first["status"] == "success"
+    assert first["output"] == "done by ok-fallback"
+    assert first["fallback"]["status"] == "success"
+    assert first["fallback"]["model"] == "ok-fallback"
+    assert first["primary_attempt"]["model"] == "rate-limited"
+    assert first["primary_attempt"]["reason_code"] == "quota_or_rate_limit"
+    assert second["status"] == "success"
+    assert second["chained_input"] == "done by ok-fallback"
+    assert "fallback" not in second
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    # A single slot and job: one JOB_STARTED and one AGENT_RUN_STARTED per step.
+    assert len(rec.of("JOB_STARTED")) == 1
+    assert [m["step_index"] for m in rec.of("AGENT_RUN_STARTED")] == [0, 1]
+
+
+async def test_non_eligible_failure_never_runs_the_fallback(repo: Path, fake_cli: tuple[str, Path]) -> None:
+
+    command, calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([{"name": "A", "model": "broken", "fallback": fallback_of()}])
+    )
+
+    assert order(calls) == ["broken"]
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert "fallback" not in run and "primary_attempt" not in run
+    assert run["error"] == "Agent 'A' exited with code 1"
+
+
+async def test_step_without_fallback_fails_as_before(repo: Path, fake_cli: tuple[str, Path]) -> None:
+
+    command, calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([{"name": "A", "model": "rate-limited"}])
+    )
+
+    assert order(calls) == ["rate-limited"]
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert "fallback" not in run
+
+
+async def test_write_agent_keeps_the_partial_worktree_and_gets_the_continuation_prompt(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+
+    command, calls = fake_cli
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=command)
+    await executor.run_card_job(
+        card_job([{"name": "Dev", "model": "partial-writer", "can_write": True, "fallback": fallback_of()}])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert run["output"] == "saw partial\ndone by ok-fallback"
+    assert (executor.worktrees_of(PROJECT_ID, repo).card_path("task-1") / "partial.txt").read_text() == "half\n"
+    primary_prompt = (calls / "prompt-partial-writer.txt").read_text(encoding="utf-8")
+    fallback_prompt = (calls / "prompt-ok-fallback.txt").read_text(encoding="utf-8")
+    assert "## Continuing after a failed attempt" not in primary_prompt
+    assert fallback_prompt.endswith(FALLBACK_CONTINUATION_INSTRUCTION)
+    # The rest of the logical input is the same as the primary's.
+    assert fallback_prompt.startswith(primary_prompt)
+
+
+async def test_read_only_agent_has_the_primary_changes_reverted_before_the_fallback(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+
+    command, calls = fake_cli
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=command)
+    await executor.run_card_job(
+        card_job([{"name": "Reviewer", "model": "partial-writer", "can_write": False, "fallback": fallback_of()}])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    # The fallback did not see the primary's file: it was reverted before it started.
+    assert run["output"] == "done by ok-fallback"
+    assert not (executor.worktrees_of(PROJECT_ID, repo).card_path("task-1") / "partial.txt").exists()
+    assert [w["code"] for w in run["warnings"]] == ["write_attempt"]
+    assert "## Continuing after a failed attempt" not in (calls / "prompt-ok-fallback.txt").read_text(encoding="utf-8")
+
+
+async def test_double_failure_reports_both_reasons_and_stops_the_chain(repo: Path, fake_cli: tuple[str, Path]) -> None:
+
+    command, calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([
+            {"name": "A", "model": "rate-limited", "fallback": fallback_of("overloaded")},
+            {"name": "B", "model": "next-step"},
+        ])
+    )
+
+    assert order(calls) == ["rate-limited", "overloaded"]
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert run["error"] == (
+        "Modelo principal: Agent 'A' exited with code 1\n"
+        "Modelo de fallback (Fallback Model): Agent 'A' exited with code 1"
+    )
+    assert run["fallback"]["status"] == "failed"
+    assert run["primary_attempt"]["error"] == "Agent 'A' exited with code 1"
+    assert [m["step_index"] for m in rec.of("AGENT_RUN_STARTED")] == [0]
+    job = rec.of("JOB_FINISHED")[0]
+    assert job["status"] == "failed"
+    assert job["error"].startswith("Modelo principal:") and "Modelo de fallback (Fallback Model):" in job["error"]
+
+
+async def test_error_verdict_of_the_fallback_fails_the_step_with_both_reasons(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+
+    command, _calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([{"name": "A", "model": "rate-limited", "fallback": fallback_of("declares-error")}])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert run["outcome"] == "error"
+    assert run["fallback"] == {
+        "status": "failed",
+        "model": "declares-error",
+        "title": "Fallback Model",
+        "harness": "claude",
+        "effort": None,
+        "error": "tests are red",
+    }
+    assert run["error"] == "Modelo principal: Agent 'A' exited with code 1\nModelo de fallback (Fallback Model): tests are red"
+
+
+async def test_missing_fallback_harness_only_fails_after_an_eligible_primary_failure(
+    repo: Path, fake_cli: tuple[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    monkeypatch.setattr(AgyAdapter, "is_available", lambda self: False)
+    command, calls = fake_cli
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=command)
+    agy_fallback = fallback_of("gemini-3-pro", harness="agy")
+
+    await executor.run_card_job(card_job([{"name": "A", "model": "healthy", "fallback": agy_fallback}]))
+    assert rec.of("AGENT_RUN_FINISHED")[0]["status"] == "success"
+
+    rec.messages.clear()
+    await executor.run_card_job(card_job([{"name": "A", "model": "rate-limited", "fallback": agy_fallback}]))
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert run["fallback"]["status"] == "unavailable_harness"
+    assert run["fallback"]["error"].startswith("não executado: Harness 'agy' não encontrado")
+    assert run["error"].startswith("Modelo principal: Agent 'A' exited with code 1\nModelo de fallback (Fallback Model): não executado")
+    assert order(calls) == ["healthy", "rate-limited"]
+
+
+async def test_unavailable_fallback_profile_only_fails_after_an_eligible_primary_failure(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+
+    command, calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([{"name": "A", "model": "rate-limited", "fallback": fallback_of(profile_unavailable=True)}])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert run["fallback"]["status"] == "profile_unavailable"
+    assert run["fallback"]["error"] == FALLBACK_PROFILE_UNAVAILABLE
+    assert order(calls) == ["rate-limited"]
+
+
+async def test_each_attempt_gets_only_its_own_credentials_and_both_are_redacted(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+
+    command, calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([{
+            "name": "A",
+            "model": "rate-limited",
+            "agent_env": {"ANTHROPIC_AUTH_TOKEN": "primary-secret-token"},
+            "fallback": fallback_of(agent_env={"ANTHROPIC_AUTH_TOKEN": "fallback-secret-token"}),
+        }])
+    )
+
+    assert (calls / "token-rate-limited.txt").read_text(encoding="utf-8") == "primary-secret-token"
+    assert (calls / "token-ok-fallback.txt").read_text(encoding="utf-8") == "fallback-secret-token"
+    wire = json.dumps(rec.messages)
+    assert "primary-secret-token" not in wire
+    assert "fallback-secret-token" not in wire
+    assert rec.of("AGENT_RUN_FINISHED")[0]["status"] == "success"
+
+
+async def test_step_usage_is_the_fallback_attempt_and_the_primary_usage_travels_apart(
+    repo: Path, fake_cli: tuple[str, Path]
+) -> None:
+
+    command, _calls = fake_cli
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=command).run_card_job(
+        card_job([{"name": "A", "model": "rate-limited", "fallback": fallback_of()}])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    # Raw-output fakes report no usage: neither attempt invents one.
+    assert "usage" not in run
+    assert "usage" not in run["primary_attempt"]

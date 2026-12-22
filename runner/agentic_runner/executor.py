@@ -39,6 +39,7 @@ from typing import Any
 
 from agentic_runner.config import default_home
 from agentic_runner.discover_worktree import DiscoverWorktree
+from agentic_runner.fallback import FallbackTrigger, classify_failure, compose_failure, fallback_label
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
 from agentic_runner.verdict import VERDICT_INSTRUCTION, VerdictError, extract_verdict
 from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env
@@ -108,6 +109,14 @@ Nobody approves permission prompts in this run: whatever falls outside these rul
 - Do not read or write files outside the worktree, such as `~/.claude`.
 - Do not use `Monitor` and do not wait on background commands: run long commands (e.g. the test suite) in the
   foreground and wait for them to finish."""
+# Appended to the fallback's prompt of a write agent (epic f80aaa16, D4, RF-13): the primary's partial work stays.
+FALLBACK_CONTINUATION_INSTRUCTION = """## Continuing after a failed attempt
+A previous attempt at this step, with another model, was interrupted by a technical failure of the provider or
+model. It may have left partial changes in the worktree (edited files, commits, a pushed branch or an open PR).
+Before going on, inspect `git status`, `git diff` and `git log` to see what was already done, keep what is
+correct and finish the task."""
+# Why a fallback did not run when its provider profile could not be decrypted at dispatch (D2).
+FALLBACK_PROFILE_UNAVAILABLE = "não executado: o perfil de provedor do modelo de fallback não pôde ser lido."
 # Longest wait for the report of a cancelled step or job: a send stuck on a half-open WebSocket must not keep
 # the cancelled job, and its slot, alive (AD-160). The report is dropped with a warning past it.
 CANCEL_EMIT_TIMEOUT = 10.0
@@ -280,6 +289,29 @@ def _resolve_step_adapter(step: Mapping[str, Any]) -> HarnessAdapter | None:
     if step.get("command"):
         return None
     return get_adapter(str(step.get("harness") or "claude"))
+
+
+def build_fallback_step(step: Mapping[str, Any], fallback: Mapping[str, Any]) -> dict[str, Any]:
+    """The step as its fallback model runs it (D2): the same agent (prompt, skills, write access) with the
+    fallback's model, harness, effort and credentials; never the primary's `agent_env` nor a custom command."""
+    fallback_step = {k: v for k, v in step.items() if k not in ("agent_env", "command", "fallback")}
+    fallback_step.update(
+        model=fallback.get("model"),
+        harness=str(fallback.get("harness") or "claude"),
+        effort=fallback.get("effort"),
+    )
+    if isinstance(fallback.get("agent_env"), Mapping):
+        fallback_step["agent_env"] = dict(fallback["agent_env"])
+    return fallback_step
+
+
+def _fallback_secrets(fallback_step: Mapping[str, Any]) -> list[str]:
+    """Secrets of the fallback's credentials, redacted from the primary attempt too (D4)."""
+    try:
+        adapter = _resolve_step_adapter(fallback_step)
+    except ValueError:
+        adapter = None
+    return _step_secrets(fallback_step, adapter)
 
 
 def _now() -> str:
@@ -926,6 +958,7 @@ class Executor:
         command: str | None = None,
         stderr: list[str] | None = None,
         parser: OutputParser | None = None,
+        extra_secrets: Sequence[str] = (),
     ) -> OutputParser:
         adapter = _resolve_step_adapter(step)
         step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
@@ -946,8 +979,9 @@ class Executor:
                 if adapter is None
                 else adapter.create_parser(cwd, model=step.get("model"))
             )
-        # Secrets never reach a log or a failure message (D6).
-        secrets = _step_secrets(step, adapter)
+        # Secrets never reach a log or a failure message (D6). `extra_secrets` carries the other attempt's of a
+        # step with a fallback, so neither model's token leaks through the other's logs (epic f80aaa16, D4).
+        secrets = [*_step_secrets(step, adapter), *extra_secrets]
         # The coalescer re-applies redaction to the joined text, covering a secret split across chunks (D12).
         if isinstance(emit_log, LogCoalescer):
             emit_log.set_secrets(secrets)
@@ -956,8 +990,11 @@ class Executor:
             await emit_log(stream, redact_secrets(chunk, secrets))
 
         async def on_output(stream: str, chunk: str) -> None:
-            if stream == "stderr" and stderr is not None:
-                stderr.append(chunk)
+            if stream == "stderr":
+                # The fallback classifier reads the CLI's stderr through the parser (D3).
+                parser.feed_stderr(chunk, secrets)
+                if stderr is not None:
+                    stderr.append(chunk)
             if stream != "stdout":
                 await log(stream, chunk)
             elif (shown := parser.feed(chunk)) is not None:
@@ -1021,34 +1058,40 @@ class Executor:
         }
         await flush_log(log)
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
-        snap: workspace_guard.Snapshot | None = None
         parsers: list[OutputParser] = []
-        secrets = _step_secrets(step, None)
+        fallback = step.get("fallback") if isinstance(step.get("fallback"), Mapping) else None
+        fallback_step = build_fallback_step(step, fallback) if fallback is not None else None
+        # Both attempts' secrets are redacted during the whole step (D4): an error of one may quote the other's.
+        fallback_secrets = _fallback_secrets(fallback_step) if fallback_step is not None else []
+        secrets = [*_step_secrets(step, None), *fallback_secrets]
         try:
             try:
                 adapter = _resolve_step_adapter(step)
             except ValueError as exc:
                 raise AgentFailed(str(exc)) from exc
-            secrets = _step_secrets(step, adapter)
+            secrets = [*_step_secrets(step, adapter), *fallback_secrets]
             parser: OutputParser = (
                 AgentOutputParser(cwd)
                 if adapter is None
                 else adapter.create_parser(cwd, model=step.get("model"))
             )
             parsers.append(parser)
-            if not step.get("can_write"):
-                try:
-                    snap = await workspace_guard.snapshot(cwd)
-                except workspace_guard.NotAGitRepository as exc:
-                    raise AgentFailed("Read-only agent requires a git repository") from exc
+            attempt_step = step
             try:
-                await self._run_agent(step, build_prompt(step, chained, warnings), log, cwd=cwd, parser=parser)
-            finally:
-                if snap is not None:
-                    reverted = await workspace_guard.restore(cwd, snap)
-                    if reverted:
-                        warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
-                        await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
+                await self._attempt(
+                    step, build_prompt(step, chained, warnings), log, warnings, cwd=cwd, parser=parser,
+                    extra_secrets=fallback_secrets,
+                )
+            except AgentFailed as exc:
+                if fallback_step is None or (trigger := self._fallback_trigger(exc, secrets)) is None:
+                    raise
+                # Read-only agents already had the primary's changes reverted by `_attempt`; write agents keep
+                # the worktree as is and get the continuation section in the prompt (D4, RF-13).
+                attempt_step = fallback_step
+                parser = await self._run_fallback(
+                    step, fallback_step, exc, trigger, chained, build_prompt, log, warnings, parsers, result,
+                    cwd=cwd, secrets=secrets,
+                )
             if denials := parser.permission_denials:
                 restricted = None if step.get("can_write") else requires_write
                 warnings.append({"code": "permission_denied", "detail": format_denials(denials, cwd, restricted)})
@@ -1074,7 +1117,8 @@ class Executor:
                         result["outcome_reason"] = verdict.reason
                     if verdict.status == "error":
                         raise AgentFailed(verdict.reason or "Agent declared error", parser)
-            extra = await finish(step, parser, warnings, parsers) if finish is not None else {}
+            # After a fallback, the handoff retry resumes the fallback's own session and harness (D4).
+            extra = await finish(attempt_step, parser, warnings, parsers) if finish is not None else {}
             if "output" in extra:
                 output = str(extra.pop("output"))
             result.update(
@@ -1093,7 +1137,16 @@ class Executor:
                     output=redact_secrets(exc.parser.output, secrets),
                     skills_called=exc.parser.skills_called,
                 )
-            result.update(status="failed", error=redact_secrets(str(exc), secrets))
+            error = redact_secrets(str(exc), secrets)
+            report = result.get("fallback")
+            if isinstance(report, dict) and report["status"] == "success":
+                # The fallback ran but the step still failed after it (denial, error verdict): both reasons (RF-15).
+                report.update(status="failed", error=error)
+                primary_error = result["primary_attempt"]["error"]
+                error = compose_failure(primary_error, fallback_label(report), error)
+                result.update(status="failed", error=error)
+                raise AgentFailed(error, exc.parser if isinstance(exc, AgentFailed) else None) from exc
+            result.update(status="failed", error=error)
             raise
         finally:
             result["finished_at"] = _now()
@@ -1102,6 +1155,114 @@ class Executor:
             # The run's logs must reach the cloud before its result (issue #203).
             await flush_log(log)
             await self._report(result)
+
+    async def _attempt(
+        self,
+        step: dict[str, Any],
+        prompt: str,
+        log: Log,
+        warnings: list[dict[str, str]],
+        *,
+        cwd: Path,
+        parser: OutputParser,
+        extra_secrets: Sequence[str] = (),
+    ) -> None:
+        """One run of the step's agent; whatever a read-only agent changed is reverted when it ends, success or not."""
+        snap: workspace_guard.Snapshot | None = None
+        if not step.get("can_write"):
+            try:
+                snap = await workspace_guard.snapshot(cwd)
+            except workspace_guard.NotAGitRepository as exc:
+                raise AgentFailed("Read-only agent requires a git repository") from exc
+        try:
+            await self._run_agent(step, prompt, log, cwd=cwd, parser=parser, extra_secrets=extra_secrets)
+        finally:
+            if snap is not None:
+                reverted = await workspace_guard.restore(cwd, snap)
+                if reverted:
+                    warnings.append({"code": "write_attempt", "detail": "Reverted: " + ", ".join(reverted)})
+                    await log("system", f"↺ Reverted changes of read-only agent: {', '.join(reverted)}\n")
+
+    @staticmethod
+    def _fallback_trigger(exc: AgentFailed, secrets: Sequence[str]) -> FallbackTrigger | None:
+        """Why the primary's failure lets the fallback run, or None (conservative classifier, D3)."""
+        return classify_failure(parser=exc.parser, error_message=str(exc), exc=exc.__cause__, secrets=secrets)
+
+    async def _run_fallback(
+        self,
+        step: dict[str, Any],
+        fallback_step: dict[str, Any],
+        primary_exc: AgentFailed,
+        trigger: FallbackTrigger,
+        chained: str | None,
+        build_prompt: PromptBuilder,
+        log: Log,
+        warnings: list[dict[str, str]],
+        parsers: list[OutputParser],
+        result: dict[str, Any],
+        *,
+        cwd: Path,
+        secrets: Sequence[str],
+    ) -> OutputParser:
+        """The step's single fallback attempt after an eligible primary failure (epic f80aaa16, D2/D4).
+
+        It runs in the caller's slot, worktree lock and job, with no timeout of its own. Returns its parser on
+        success; otherwise raises `AgentFailed` with both reasons. `result` gets `primary_attempt` and `fallback`.
+        """
+        fallback: Mapping[str, Any] = step["fallback"]
+        label = fallback_label(fallback)
+        primary_error = redact_secrets(str(primary_exc), secrets)
+        primary: dict[str, Any] = {
+            "model": step.get("model"),
+            "harness": step.get("harness") or "claude",
+            "error": primary_error,
+            "reason_code": trigger.reason_code,
+            "reason_summary": trigger.summary_pt_br,
+        }
+        if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
+            primary["usage"] = usage
+        # From here on the step's `usage` is the fallback's; the primary's travels in `primary_attempt` (D2).
+        parsers.clear()
+        report: dict[str, Any] = {
+            "status": "failed",
+            "model": fallback.get("model"),
+            "title": fallback.get("title"),
+            "harness": fallback_step["harness"],
+            "effort": fallback.get("effort"),
+        }
+        result.update(primary_attempt=primary, fallback=report)
+
+        def unavailable(status: str, detail: str) -> AgentFailed:
+            report.update(status=status, error=detail)
+            return AgentFailed(compose_failure(primary_error, label, detail), primary_exc.parser)
+
+        await log("system", f"↻ Primary model failed ({trigger.summary_pt_br}); trying fallback model {label} once\n")
+        if fallback.get("profile_unavailable"):
+            raise unavailable("profile_unavailable", FALLBACK_PROFILE_UNAVAILABLE)
+        # The fallback's CLI is only required now, after the primary failed (RF-09, RF-14).
+        try:
+            adapter = get_adapter(fallback_step["harness"])
+            self._ensure_adapter_available(adapter)
+        except (ValueError, AgentFailed) as exc:
+            raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
+        # Same logical input as the primary; its warnings (e.g. truncation) were already recorded.
+        prompt = build_prompt(fallback_step, chained, [])
+        if step.get("can_write"):
+            prompt = f"{prompt}\n\n{FALLBACK_CONTINUATION_INSTRUCTION}"
+        parser = adapter.create_parser(cwd, model=fallback_step.get("model"))
+        parsers.append(parser)
+        try:
+            await self._attempt(fallback_step, prompt, log, warnings, cwd=cwd, parser=parser, extra_secrets=secrets)
+        except asyncio.CancelledError:
+            # Cancelled by hand during the fallback: the step ends as cancelled, never with another attempt.
+            report["status"] = "cancelled"
+            raise
+        except Exception as exc:
+            detail = redact_secrets(str(exc), secrets)
+            report.update(status="failed", error=detail)
+            raise AgentFailed(compose_failure(primary_error, label, detail), parser) from exc
+        report["status"] = "success"
+        return parser
 
     async def _retry_handoff(
         self,
