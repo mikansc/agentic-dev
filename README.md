@@ -10,9 +10,9 @@ cards no Kanban), pipelines configuráveis de agentes e um Kanban reativo cujas 
 | Métrica | Valor (até 21/12/2026) |
 | --- | --- |
 | Criado em | 23/10/2026 |
-| Linhas (arquivos rastreados no Git) | 290.181 |
-| Commits | 1.817 |
-| Pull Requests | 384 |
+| Linhas (arquivos rastreados no Git) | 290.264 |
+| Commits | 1.820 |
+| Pull Requests | 387 |
 | Issues fechadas | 65 |
 
 | Diretório   | Stack                                                        |
