@@ -36,6 +36,7 @@
 - **RN02:** Modelos `litellm` rodam exclusivamente na plataforma (ex.: recuperação estruturada) e não podem ser atribuídos a agentes executados no Runner.
 - **RN03:** Preços de entrada e saída devem ser informados em par ou ambos omitidos (`422 validation_error` caso apenas um seja informado).
 - **RN04:** Os níveis de esforço disponíveis por harness são declarados no registry (`low`, `medium`, `high`, `xhigh`, `max` para `claude` e `agy`; lista vazia para `litellm`) e configurados por modelo de forma *opt-in* (`[]` desabilita seleção explícita nos agentes).
+- **RN05:** Via MCP, `list_models` devolve `available_efforts` de cada modelo junto de `id`, `title`, `identifier`, `harness` e `instructor_mode`, permitindo a assistentes externos escolher `effort` e `fallback_effort` válidos (`mcp-server/tests/contract/test_tools.py::test_list_models_returns_a_page_of_summaries`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Prevenção de injeção de flags CLI:** Identificadores começando com `-` são recusados em `422` antes de chegarem a comandos CLI.
@@ -44,5 +45,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** CRUD completo em `/settings/models`, políticas de harness, seleção e normalização de `available_efforts` com ajuste automático de agentes, propagação `AGENTS_CHANGED`, confirmação por título em exclusão e MCP `list_models`.
-- **Referências no Código:** `backend/app/api/v1/models.py`, `backend/app/api/v1/harnesses.py`, `backend/app/core/harnesses.py`, `backend/app/services/model_catalog.py`, `frontend/src/pages/ModelsPage.tsx`, `frontend/src/components/settings/ModelCatalog.tsx`, `frontend/src/components/settings/ModelFormDialog.tsx`, `frontend/src/components/settings/modelRules.ts`.
+- **Referências no Código:** `backend/app/api/v1/models.py`, `backend/app/api/v1/harnesses.py`, `backend/app/core/harnesses.py`, `backend/app/services/model_catalog.py`, `frontend/src/pages/ModelsPage.tsx`, `frontend/src/components/settings/ModelCatalog.tsx`, `frontend/src/components/settings/ModelFormDialog.tsx`, `frontend/src/components/settings/modelRules.ts`, `mcp-server/agentic_mcp/tools/read.py`.
 - **Specs e ADRs Associados:** `specs/035-multi-cli-harnesses/spec.md`, `specs/035-multi-cli-harnesses/adr-0022-multi-cli-harnesses.md`, `docs/adr/f3dacad3-D1-tabela-model-catalog-para-o-catalogo-da.md`, `docs/adr/f3dacad3-D5-edicao-e-exclusao-atomicas-com-trava-na.md`, `docs/adr/f075e931-D1-niveis-de-esforco-declarados-no-registry.md`, `docs/adr/f075e931-D2-colunas-de-esforco-no-modelo-e-no-agente.md`, `docs/adr/f075e931-D4-remocao-de-nivel-ajusta-agentes-sem-dial.md`.

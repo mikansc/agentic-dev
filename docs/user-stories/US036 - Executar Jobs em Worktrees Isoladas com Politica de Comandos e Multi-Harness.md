@@ -37,6 +37,7 @@
 - **RN02:** Passos com `agent.command` fixo rodam diretamente sem exigir binário de harness CLI; erros de sintaxe ou conflito em `permissions.toml` abortam a inicialização do Runner (código 2).
 - **RN03:** `WorkspaceGuard` ignora arquivos listados em `.gitignore` ao verificar/restaurar sujeira da worktree.
 - **RN04:** O campo `StepSpec.effort` (protocolo v12) é aditivo e validado contra `CLI_EFFORT_LEVELS` (`low`, `medium`, `high`, `xhigh`, `max`), recusando valores iniciados por `-` ou não suportados (`validate_effort`); runners `v9`–`v11` ignoram a chave e executam no padrão da CLI.
+- **RN05:** Em cards do Kanban, só o `JOB_DISPATCH` leva `StepSpec.fallback` (protocolo v16); se a tentativa principal falhar por motivo elegível, o runner executa **uma única** tentativa com o modelo de fallback na mesma vaga, worktree e `job_id`. Runners v14/v15 não executam o fallback e o backend grava `fallback_info.status = "outdated_runner"` (ver UC034 FA04; `runner/tests/test_fallback.py`, `backend/tests/test_runner_harness_routing.py`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Clone ausente ou corrompido na hora do job:** Runner reporta `CLONE_MISSING` (`clone_missing`) devolvendo o item a `waiting_clone`.
@@ -45,5 +46,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Isolamento de worktrees, política `read_only`/`write.deny` em `claude`/`agy`, `--effort` em `claude`/`agy` e variável `AGENTIC_AGENT_EFFORT`, `WorkspaceGuard` com `write_attempt`, `worktree_setup_command`, validação prévia de harness e limpeza `WORKTREE_RELEASE`.
-- **Referências no Código:** `runner/agentic_runner/executor.py`, `runner/agentic_runner/job_worktrees.py`, `runner/agentic_runner/tools/command_policy.py`, `runner/agentic_runner/tools/workspace_guard.py`, `runner/agentic_runner/harnesses/`, `backend/app/core/harnesses.py`.
+- **Referências no Código:** `runner/agentic_runner/executor.py`, `runner/agentic_runner/job_worktrees.py`, `runner/agentic_runner/tools/command_policy.py`, `runner/agentic_runner/tools/workspace_guard.py`, `runner/agentic_runner/harnesses/`, `backend/app/core/harnesses.py`, `runner/tests/test_fallback.py`.
 - **Specs e ADRs Associados:** `specs/003-write-agent-permissions/adr-0002-write-agent-permissions.md`, `specs/028-runner-worktree-jobs/adr-0018-runner-job-worktrees.md`, `specs/032-runner-command-policy/adr-0020-runner-command-policy.md`, `specs/035-multi-cli-harnesses/adr-0022-multi-cli-harnesses.md`, `docs/adr/f075e931-D1-niveis-de-esforco-declarados-no-registry.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`, `docs/adr/fefb9785-D6-remocao-de-ready-for-merge-e-polling-de.md`.
