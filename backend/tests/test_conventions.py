@@ -52,13 +52,18 @@ def usage_status_violations(source: str) -> list[int]:
     for scope in ast.walk(ast.parse(source)):
         if not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        aliases = {
-            target.id
-            for node in ast.walk(scope)
-            if isinstance(node, ast.Assign) and _is_runner_status(node.value)
-            for target in node.targets
-            if isinstance(target, ast.Name)
-        }
+        aliases: set[str] = set()
+        for node in ast.walk(scope):
+            # `status = msg.status`, `status: str = msg.status` and `(status := msg.status)`.
+            if isinstance(node, ast.Assign) and _is_runner_status(node.value):
+                aliases |= {target.id for target in node.targets if isinstance(target, ast.Name)}
+            elif (
+                isinstance(node, ast.AnnAssign | ast.NamedExpr)
+                and node.value is not None
+                and _is_runner_status(node.value)
+                and isinstance(node.target, ast.Name)
+            ):
+                aliases.add(node.target.id)
         for node in ast.walk(scope):
             if not isinstance(node, ast.Call):
                 continue
@@ -137,8 +142,13 @@ def test_usage_is_recorded_with_the_persisted_status() -> None:
         ("async def f(msg):\n    await usage_service.record_usage_safely(s, run_status=msg.status)", 1),
         ("async def f(msg):\n    await usage_service.record_usage(s, run_status=msg.status)", 1),
         ("def f(msg):\n    status = msg.status\n    record_usage_safely(s, run_status=status)", 1),
+        ("def f(msg):\n    status: str = msg.status\n    record_usage_safely(s, run_status=status)", 1),
+        ("def f(msg):\n    if (status := msg.status):\n        record_usage_safely(s, run_status=status)", 1),
         ("def f(msg, turn):\n    record_usage_safely(s, run_status=turn_run_status(turn))", 0),
         ("def f(msg, run):\n    record_usage_safely(s, run_status=run.status.value)", 0),
+        ("def f(msg):\n    record_usage_safely(s, run_status=AgentRunStatus.FAILED.value)", 0),
+        ("def f(msg, run):\n    status: str = run.status.value\n    record_usage_safely(s, run_status=status)", 0),
+        ("def f(msg):\n    status: str\n    record_usage_safely(s, run_status=status)", 0),
         ("def f(msg):\n    other(run_status=msg.status)", 0),
         ("def f(msg):\n    status = msg.status\n    other(run_status=status)", 0),
         ("def f(msg):\n    record_usage_safely(s, usage=msg.usage)", 0),
