@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
-import { queryKeys } from '../../hooks/useWebSocket';
+import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { ProjectContext } from '../layout/ProjectContext';
 import { makeBoard, makeBoardColumns, makeCard, makeProject, makeProjectRepository, makeRun } from '../../test/factories';
@@ -708,5 +708,75 @@ describe('LogViewer', () => {
       client.setQueryData(queryKeys.board('p1', 'b1'), [moved]);
     });
     await waitFor(() => expect(onKeyChange).toHaveBeenCalledWith('SPEC-4', moved));
+  });
+
+  describe('follows the cardByKey cache (RF-19)', () => {
+    const base = makeCard({ id: 'c1', project_id: 'p1', board_id: 'b1', key: 'AD-1', column: 'doing', updated_at: '2026-12-01T00:00:00Z' });
+
+    beforeEach(() => {
+      vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+      vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    });
+
+    it('shows the column of a card no board lists when its cardByKey entry gets a newer version', async () => {
+      const client = pipelineClient({});
+      client.setQueryData(queryKeys.cardByKey('p1', 'AD-1'), base);
+      renderWithProviders(<LogViewer card={base} onClose={() => {}} />, client);
+      expect(await screen.findByText('Coluna: Doing')).toBeInTheDocument();
+
+      act(() =>
+        applyServerEvent(client, 'p1', {
+          type: 'CARD_UPDATED',
+          card: { ...base, column: 'review', updated_at: '2026-12-01T00:05:00Z' },
+        }),
+      );
+
+      expect(await screen.findByText('Coluna: Review')).toBeInTheDocument();
+    });
+
+    it('ignores a cardByKey entry that is older than the card shown', async () => {
+      const client = pipelineClient({});
+      const shown = { ...base, updated_at: '2026-12-01T00:10:00Z' };
+      renderWithProviders(<LogViewer card={shown} onClose={() => {}} />, client);
+      expect(await screen.findByText('Coluna: Doing')).toBeInTheDocument();
+
+      act(() =>
+        client.setQueryData(queryKeys.cardByKey('p1', 'AD-1'), { ...base, column: 'review', updated_at: '2026-12-01T00:05:00Z' }),
+      );
+
+      expect(screen.getByText('Coluna: Doing')).toBeInTheDocument();
+      expect(screen.queryByText('Coluna: Review')).not.toBeInTheDocument();
+    });
+
+    it('keeps the newest version when the board list and cardByKey disagree', async () => {
+      const client = pipelineClient({});
+      renderWithProviders(<LogViewer card={base} onClose={() => {}} />, client);
+      expect(await screen.findByText('Coluna: Doing')).toBeInTheDocument();
+
+      act(() => {
+        client.setQueryData(queryKeys.board('p1', 'b1'), [{ ...base, column: 'staging', updated_at: '2026-12-01T00:03:00Z' }]);
+        client.setQueryData(queryKeys.cardByKey('p1', 'AD-1'), { ...base, column: 'review', updated_at: '2026-12-01T00:07:00Z' });
+      });
+
+      expect(await screen.findByText('Coluna: Review')).toBeInTheDocument();
+    });
+
+    it('does not follow the cardByKey entry of another card', async () => {
+      const client = pipelineClient({});
+      renderWithProviders(<LogViewer card={base} onClose={() => {}} />, client);
+      expect(await screen.findByText('Coluna: Doing')).toBeInTheDocument();
+
+      act(() =>
+        client.setQueryData(queryKeys.cardByKey('p1', 'AD-2'), {
+          ...base,
+          id: 'c2',
+          key: 'AD-2',
+          column: 'review',
+          updated_at: '2026-12-01T00:07:00Z',
+        }),
+      );
+
+      expect(screen.getByText('Coluna: Doing')).toBeInTheDocument();
+    });
   });
 });

@@ -48,6 +48,11 @@ export function canRunAgents(card: TaskCard, steps: PipelineStep[]): boolean {
   return !card.is_archived && card.type !== 'epic' && steps.length > 0;
 }
 
+/** Whether the `candidate` version of a card is strictly later than the `current` one. */
+function isNewer(candidate: string, current: string): boolean {
+  return Date.parse(candidate) > Date.parse(current);
+}
+
 type View = 'answers' | 'logs' | 'handoff';
 
 /** Card details with persisted logs followed by the live stream for that card. */
@@ -82,18 +87,25 @@ export function LogViewer({
     notifyKeyChange();
   }, [card.key]);
 
-  // Follow card updates pushed over the WebSocket; close when the card is deleted elsewhere.
+  // Follow card updates pushed over the WebSocket; close when the card is deleted elsewhere. The boards' lists
+  // are the source; the drawer opened by `?card=` can hold a card no board lists (archived, filtered), whose
+  // updates only reach the `cardByKey` cache (RF-19), so that one counts only when strictly newer.
   useEffect(() => {
     const boards = () => queryClient.getQueriesData<TaskCard[]>({ queryKey: ['board', card.project_id] });
     let seen = boards().some(([, cards]) => cards?.some((c) => c.id === card.id));
     const unsubscribe = queryClient.getQueryCache().subscribe(() => {
       let present = false;
+      let next: TaskCard | null = null;
       for (const [, cards] of boards()) {
         const found = cards?.find((c) => c.id === card.id);
         if (!found) continue;
         present = true;
-        if (found.updated_at !== card.updated_at) setCard(found);
+        if (found.updated_at !== card.updated_at) next = found;
       }
+      for (const [, cached] of queryClient.getQueriesData<TaskCard>({ queryKey: ['cardByKey', card.project_id] })) {
+        if (cached?.id === card.id && isNewer(cached.updated_at, next?.updated_at ?? card.updated_at)) next = cached;
+      }
+      if (next) setCard(next);
       if (seen && !present && !card.is_archived) onClose();
       seen = seen || present;
     });
