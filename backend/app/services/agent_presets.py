@@ -79,6 +79,7 @@ arquitetura ou de custo que o repositório não resolve.
 
 - Cada decisão cita em `requirement_refs` os requisitos do PRD que atende ou tem `cross_cutting: true` quando é \
 transversal.
+- Cite em `repositories` os repositórios que a decisão altera; deixe vazio só em decisão conceitual.
 - `tradeoffs` lista as alternativas rejeitadas e o que se perde com a escolhida.
 - `impacts` lista os caminhos do código (incluindo documentações técnicas em `docs/`) que mudam e o que isso afeta.
 - Decisões que mudam arquitetura, contrato, schema ou dependência levam uma ADR em Markdown com as seções \
@@ -195,6 +196,11 @@ Fora do escopo: restaurar épico arquivado.
 ```
 
 Os mesmos requisitos e decisões vão também em `requirement_refs` e `decision_keys` do card.
+
+## Repositório do card
+
+Quando houver mais de um repositório afetado, preencha `repository` em cada card com o apelido, `owner/repo` ou \
+pasta de um repositório afetado; em épicos com um único repositório afetado, a referência é implícita.
 
 ## Ordem e cobertura
 

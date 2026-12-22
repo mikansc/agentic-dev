@@ -46,6 +46,57 @@ function uniqueIssues(issues: GitHubIssue[]): GitHubIssue[] {
 
 /** The repository's open issues, newest first unless changed. Reads GitHub through the API: no runner needed. */
 export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProps) {
+  const project = useQuery({
+    queryKey: queryKeys.project(projectId),
+    queryFn: () => api.getProject(projectId),
+  });
+  const activeRepositories = (project.data?.repositories ?? []).filter((repo) => repo.unlinked_at === null);
+  const [pickedRepositoryId, setPickedRepositoryId] = useState('');
+  const selectedRepositoryId =
+    activeRepositories.length === 1
+      ? (activeRepositories[0]?.id ?? '')
+      : activeRepositories.some((repo) => repo.id === pickedRepositoryId)
+        ? pickedRepositoryId
+        : '';
+
+  if (project.isPending) return <Muted>Carregando repositórios…</Muted>;
+  if (project.error) return <ErrorText role="alert">{issuesErrorMessage(project.error)}</ErrorText>;
+
+  return (
+    <>
+      <Label>
+        Repositório
+        <Select
+          value={selectedRepositoryId}
+          onChange={(event) => setPickedRepositoryId(event.target.value)}
+        >
+          {activeRepositories.length > 1 && <option value="">Selecione um repositório…</option>}
+          {activeRepositories.map((repo) => (
+            <option key={repo.id} value={repo.id}>
+              {repo.label}
+            </option>
+          ))}
+        </Select>
+      </Label>
+      {selectedRepositoryId ? (
+        <IssuesRepositoryContent
+          key={selectedRepositoryId}
+          projectId={projectId}
+          repositoryId={selectedRepositoryId}
+          onImport={onImport}
+        />
+      ) : (
+        <Muted>Selecione um repositório para carregar as labels e issues.</Muted>
+      )}
+    </>
+  );
+}
+
+function IssuesRepositoryContent({
+  projectId,
+  repositoryId,
+  onImport,
+}: IdeaSourceScreenProps & { repositoryId: string }) {
   // One debounce for both, so typing and then ticking a label is a single search.
   const [search, setSearch] = useState({ term: '', labels: [] as string[] });
   const [order, setOrder] = useState<GitHubIssueOrder>('desc');
@@ -54,8 +105,8 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
   const atLabelLimit = search.labels.length >= MAX_FILTER_LABELS;
 
   const labels = useQuery({
-    queryKey: queryKeys.githubLabels(projectId),
-    queryFn: ({ signal }) => api.listGitHubLabels(projectId, signal),
+    queryKey: queryKeys.githubLabels(projectId, repositoryId),
+    queryFn: ({ signal }) => api.listGitHubLabels(projectId, repositoryId, signal),
     staleTime: LABELS_STALE_MS,
     retry: false,
   });
@@ -65,8 +116,8 @@ export function IssuesSourceScreen({ projectId, onImport }: IdeaSourceScreenProp
 
   // Each combination of filters is its own list, so a change always starts from the first page.
   const issues = useInfiniteQuery({
-    queryKey: queryKeys.githubIssues(projectId, filters),
-    queryFn: ({ pageParam, signal }) => api.listGitHubIssues(projectId, pageParam, filters, signal),
+    queryKey: queryKeys.githubIssues(projectId, repositoryId, filters),
+    queryFn: ({ pageParam, signal }) => api.listGitHubIssues(projectId, pageParam, filters, repositoryId, signal),
     initialPageParam: 1,
     getNextPageParam: (last) => last.next_page ?? undefined,
     staleTime: ISSUES_STALE_MS,

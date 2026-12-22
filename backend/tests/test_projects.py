@@ -8,20 +8,31 @@ from tests.conftest import AGENT, default_board, make_agent, make_project
 
 
 def test_create_project_does_not_expose_a_project_token(client: TestClient) -> None:
-    response = client.post("/api/v1/projects", json={"name": "Demo", "repo_url": "https://github.com/acme/demo"})
+    response = client.post(
+        "/api/v1/projects",
+        json={"name": "Demo", "repositories": [{"repo_url": "https://github.com/acme/demo"}]},
+    )
     assert response.status_code == 201, response.text
     body = response.json()
-    for removed in ("runner_token", "runner_token_prefix", "runner_online", "runners", "max_parallel"):
+    for removed in (
+        "runner_token", "runner_token_prefix", "runner_online", "runners", "max_parallel",
+        "repo_url", "default_branch", "worktree_setup_command", "adr_dir",
+    ):
         assert removed not in body
 
 
 def test_rejects_non_github_repo(client: TestClient) -> None:
-    response = client.post("/api/v1/projects", json={"name": "x", "repo_url": "https://gitlab.com/a/b"})
+    response = client.post(
+        "/api/v1/projects",
+        json={"name": "x", "repositories": [{"repo_url": "https://gitlab.com/a/b"}]},
+    )
     assert response.status_code == 422
 
 
 def test_accepts_ssh_github_url(client: TestClient) -> None:
-    make_project(client, repo_url="git@github.com:acme/demo.git")
+    project = make_project(client, repo_url="git@github.com:acme/demo.git")
+    assert project["repositories"][0]["repo_url"] == "https://github.com/acme/demo"
+    assert project["repositories"][0]["repo_slug"] == "acme/demo"
 
 
 def test_list_get_and_update_project(client: TestClient) -> None:
@@ -30,11 +41,14 @@ def test_list_get_and_update_project(client: TestClient) -> None:
     assert [p["id"] for p in listed] == [project["id"]]
     assert "runner_token" not in listed[0]
 
-    response = client.patch(f"/api/v1/projects/{project['id']}", json={"name": "Renamed", "default_branch": "develop"})
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"name": "Renamed"})
     assert response.status_code == 200
     fetched = client.get(f"/api/v1/projects/{project['id']}").json()
     assert fetched["name"] == "Renamed"
-    assert fetched["default_branch"] == "develop"
+    assert fetched["repositories"][0]["default_branch"] == "main"
+    # The repository fields moved to the link: PATCH /projects no longer accepts them.
+    refused = client.patch(f"/api/v1/projects/{project['id']}", json={"default_branch": "develop"})
+    assert refused.status_code == 422
 
 
 def test_update_trims_project_name(client: TestClient) -> None:
@@ -66,15 +80,18 @@ def test_update_keeps_multiline_description(client: TestClient) -> None:
     assert response.json()["description"] == "linha 1\nlinha 2"
 
 
-def test_updating_name_and_description_keeps_repo_and_branch(client: TestClient) -> None:
-    project = make_project(client, repo_url="git@github.com:acme/demo.git")
+def test_updating_name_and_description_keeps_repositories(client: TestClient) -> None:
+    project = make_project(client, repo_url="git@github.com:acme/demo.git", default_branch="develop")
     updated = client.patch(f"/api/v1/projects/{project['id']}", json={"name": "A", "description": "B"}).json()
-    for key in ("repo_url", "default_branch"):
-        assert updated[key] == project[key]
+    for key in ("id", "repo_url", "repo_slug", "default_branch"):
+        assert updated["repositories"][0][key] == project["repositories"][0][key]
 
 
 def test_create_normalizes_name_and_description(client: TestClient) -> None:
-    blank_name = client.post("/api/v1/projects", json={"name": "   ", "repo_url": "https://github.com/a/b"})
+    blank_name = client.post(
+        "/api/v1/projects",
+        json={"name": "   ", "repositories": [{"repo_url": "https://github.com/a/b"}]},
+    )
     assert blank_name.status_code == 422
     assert make_project(client, name=" Demo ", description="  ")["description"] is None
     assert make_project(client, name=" Demo ")["name"] == "Demo"
@@ -344,10 +361,10 @@ def test_agent_used_by_discover_cannot_be_deleted(client: TestClient) -> None:
 def test_project_exposes_setup_command_without_max_parallel(client: TestClient) -> None:
     project = make_project(client)
     assert "max_parallel" not in project
-    assert project["worktree_setup_command"] is None
+    assert project["repositories"][0]["worktree_setup_command"] is None
     fetched = client.get(f"/api/v1/projects/{project['id']}").json()
     assert "max_parallel" not in fetched
-    assert fetched["worktree_setup_command"] is None
+    assert fetched["repositories"][0]["worktree_setup_command"] is None
 
 
 def test_update_rejects_max_parallel(client: TestClient) -> None:
@@ -359,11 +376,12 @@ def test_update_rejects_max_parallel(client: TestClient) -> None:
 
 def test_update_sets_and_clears_setup_command(client: TestClient) -> None:
     project = make_project(client)
-    url = f"/api/v1/projects/{project['id']}"
+    repository = project["repositories"][0]
+    url = f"/api/v1/projects/{project['id']}/repositories/{repository['id']}"
     assert client.patch(url, json={"worktree_setup_command": "uv sync && npm ci"}).json()[
         "worktree_setup_command"
     ] == "uv sync && npm ci"
-    assert client.patch(url, json={"name": "Other"}).json()["worktree_setup_command"] == "uv sync && npm ci"
+    assert client.patch(url, json={"default_branch": "develop"}).json()["worktree_setup_command"] == "uv sync && npm ci"
     assert client.patch(url, json={"worktree_setup_command": "   "}).json()["worktree_setup_command"] is None
     client.patch(url, json={"worktree_setup_command": "make"})
     assert client.patch(url, json={"worktree_setup_command": None}).json()["worktree_setup_command"] is None
@@ -371,7 +389,8 @@ def test_update_sets_and_clears_setup_command(client: TestClient) -> None:
 
 def test_update_rejects_setup_command_over_2000_chars(client: TestClient) -> None:
     project = make_project(client)
-    url = f"/api/v1/projects/{project['id']}"
+    repository = project["repositories"][0]
+    url = f"/api/v1/projects/{project['id']}/repositories/{repository['id']}"
     assert client.patch(url, json={"worktree_setup_command": "x" * 2000}).status_code == 200
     assert client.patch(url, json={"worktree_setup_command": "x" * 2001}).status_code == 422
 
@@ -379,8 +398,10 @@ def test_update_rejects_setup_command_over_2000_chars(client: TestClient) -> Non
 def test_adr_dir_defaults_and_is_editable(client: TestClient) -> None:
     """Feature 029: the directory of the epics' ADRs in the repository."""
     project = make_project(client)
-    assert project["adr_dir"] == "docs/adr"
-    response = client.patch(f"/api/v1/projects/{project['id']}", json={"adr_dir": "/architecture/decisions/"})
+    assert project["repositories"][0]["adr_dir"] == "docs/adr"
+    repository = project["repositories"][0]
+    url = f"/api/v1/projects/{project['id']}/repositories/{repository['id']}"
+    response = client.patch(url, json={"adr_dir": "/architecture/decisions/"})
     assert response.status_code == 200, response.text
     assert response.json()["adr_dir"] == "architecture/decisions"
 
@@ -388,7 +409,9 @@ def test_adr_dir_defaults_and_is_editable(client: TestClient) -> None:
 @pytest.mark.parametrize("value", [None, "", "../outside", "docs/../../x", "~/adr", "docs//adr"])
 def test_adr_dir_must_be_a_relative_directory(client: TestClient, value: str | None) -> None:
     project = make_project(client)
-    response = client.patch(f"/api/v1/projects/{project['id']}", json={"adr_dir": value})
+    repository = project["repositories"][0]
+    url = f"/api/v1/projects/{project['id']}/repositories/{repository['id']}"
+    response = client.patch(url, json={"adr_dir": value})
     assert response.status_code == 422
 
 
@@ -431,24 +454,38 @@ def test_project_pipeline_accepts_global_agents(client: TestClient) -> None:
     ]
 
 
-def test_public_project_create_contract_is_unchanged(client: TestClient) -> None:
-    """Adding /projects/from-template does not change POST /projects or the public ProjectCreate (D5)."""
-    from app.schemas.project import ProjectCreate, ProjectRead
+def test_public_project_create_contract_lists_repositories(client: TestClient) -> None:
+    """D2: ProjectCreate requires repositories and ProjectRead exposes only the list (no legacy mirrors)."""
+    from app.schemas.project import ProjectCreate, ProjectRead, ProjectRepositoryCreate
 
-    assert set(ProjectCreate.model_fields) == {"name", "repo_url", "description", "default_branch"}
-    assert set(ProjectCreate.model_json_schema()["required"]) == {"name", "repo_url"}
+    assert set(ProjectCreate.model_fields) == {"name", "repositories", "description"}
+    assert set(ProjectCreate.model_json_schema()["required"]) == {"name", "repositories"}
+    assert set(ProjectRepositoryCreate.model_fields) == {
+        "repo_url", "alias", "default_branch", "worktree_setup_command", "adr_dir"
+    }
 
     missing = client.post("/api/v1/projects", json={"name": "Demo"})
     assert missing.status_code == 422
+    empty = client.post("/api/v1/projects", json={"name": "Demo", "repositories": []})
+    assert empty.status_code == 422
+    legacy = client.post("/api/v1/projects", json={"name": "Demo", "repo_url": "https://github.com/acme/demo"})
+    assert legacy.status_code == 422
 
-    created = client.post("/api/v1/projects", json={"name": "Demo", "repo_url": "https://github.com/acme/demo"})
+    created = client.post(
+        "/api/v1/projects",
+        json={"name": "Demo", "repositories": [{"repo_url": "https://github.com/acme/demo"}]},
+    )
     assert created.status_code == 201, created.text
     assert set(created.json()) == set(ProjectRead.model_fields)
-    assert created.json()["repo_url"] == "https://github.com/acme/demo"
+    assert created.json()["repositories"][0]["repo_url"] == "https://github.com/acme/demo"
 
     # The instantiation-only fields are not accepted by the public endpoint.
     refused = client.post(
         "/api/v1/projects",
-        json={"name": "Demo", "repo_url": "https://github.com/acme/demo", "template_name": "em branco"},
+        json={
+            "name": "Demo",
+            "repositories": [{"repo_url": "https://github.com/acme/demo"}],
+            "template_name": "em branco",
+        },
     )
     assert refused.status_code == 422

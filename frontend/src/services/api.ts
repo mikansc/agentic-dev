@@ -70,8 +70,14 @@ import type {
   MachineClone,
   Project,
   ProjectClones,
+  ProjectCreate,
+  ProjectRepository,
+  ProjectRepositoryInput,
+  ProjectRepositoryUpdate,
   ProjectFromTemplateCreate,
   ProjectFromTemplateResult,
+  ProjectRepositoryFromTemplateCreate,
+  ProjectRepositoryFromTemplateResult,
   RepoTemplate,
   RepoTemplateCreate,
   RepoTemplateUpdate,
@@ -80,7 +86,7 @@ import type {
   RunnerUpdate,
   PipelineStep,
   ProjectUpdate,
-  RepositoryAccess,
+  RepositoryAccessResult,
   RestartPreview,
   SlotQueue,
   StructuredOutputTestResult,
@@ -165,6 +171,7 @@ export interface BoardCreate {
   name: string;
   prefix: string;
   description: string | null;
+  default_repository_id?: string | null;
 }
 
 /** PATCH /boards/{id}: only what changes; `is_default` only accepts true. */
@@ -172,6 +179,7 @@ export interface BoardUpdate {
   name?: string;
   description?: string | null;
   is_default?: true;
+  default_repository_id?: string | null;
 }
 
 /** The user has no usable GitHub authorization: they must sign in with GitHub again (409). */
@@ -220,15 +228,29 @@ export const api = {
   /** Creates a repository from a template and registers its project in one request (RF-06, D5). */
   createProjectFromTemplate: (body: ProjectFromTemplateCreate) =>
     data<ProjectFromTemplateResult>(http.post('/projects/from-template', body)),
+  /** Creates a repository from a template and links it to an existing project (RF-03, D16). */
+  createProjectRepositoryFromTemplate: (projectId: string, body: ProjectRepositoryFromTemplateCreate) =>
+    data<ProjectRepositoryFromTemplateResult>(http.post(`/projects/${projectId}/repositories/from-template`, body)),
   getRepositoryAccess: (projectId: string) =>
-    data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
-  listGitHubLabels: (projectId: string, signal?: AbortSignal) =>
-    data<GitHubLabelList>(http.get(`/projects/${projectId}/github/labels`, { signal })),
+    data<RepositoryAccessResult>(http.get(`/projects/${projectId}/repository-access`)),
+  listGitHubLabels: (projectId: string, repositoryId?: string, signal?: AbortSignal) =>
+    data<GitHubLabelList>(
+      http.get(`/projects/${projectId}/github/labels`, {
+        params: repositoryId ? { repository_id: repositoryId } : undefined,
+        signal,
+      }),
+    ),
   // Repeated `labels` params, as FastAPI reads lists.
-  listGitHubIssues: (projectId: string, page: number, filters: GitHubIssueFilters, signal?: AbortSignal) =>
+  listGitHubIssues: (
+    projectId: string,
+    page: number,
+    filters: GitHubIssueFilters,
+    repositoryId?: string,
+    signal?: AbortSignal,
+  ) =>
     data<GitHubIssuePage>(
       http.get(`/projects/${projectId}/github/issues`, {
-        params: { page, ...filters },
+        params: { page, ...(repositoryId ? { repository_id: repositoryId } : {}), ...filters },
         paramsSerializer: { indexes: null },
         signal,
       }),
@@ -275,23 +297,55 @@ export const api = {
   rescanRunner: (id: string) => data<RunnerMachine>(http.post(`/runners/${id}/rescan`)),
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
-  createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>
-    data<Project>(http.post('/projects', body)),
+  createProject: (body: ProjectCreate) => data<Project>(http.post('/projects', body)),
   updateProject: (id: string, body: ProjectUpdate) => data<Project>(http.patch(`/projects/${id}`, body)),
+  listProjectRepositories: (projectId: string, options?: { includeUnlinked?: boolean }) =>
+    data<ProjectRepository[]>(
+      http.get(`/projects/${projectId}/repositories`, {
+        params: options?.includeUnlinked ? { include_unlinked: true } : undefined,
+      }),
+    ),
+  addProjectRepository: (projectId: string, body: ProjectRepositoryInput) =>
+    data<ProjectRepository>(http.post(`/projects/${projectId}/repositories`, body)),
+  updateProjectRepository: (projectId: string, repositoryId: string, body: ProjectRepositoryUpdate) =>
+    data<ProjectRepository>(http.patch(`/projects/${projectId}/repositories/${repositoryId}`, body)),
+  unlinkProjectRepository: (projectId: string, repositoryId: string) =>
+    http.delete(`/projects/${projectId}/repositories/${repositoryId}`).then(() => undefined),
 
   getSlotQueue: (id: string) => data<SlotQueue>(http.get(`/projects/${id}/slot-queue`)),
   /** The project's clone on each of the current user's machines (epic 3a00a718, D12). */
   getProjectClones: (id: string) =>
     data<ProjectClones>(http.get(`/projects/${id}/clones`)).then((r) => r.machines),
+  /** Project clones grouped by repository link, with fallback `machines` (D5, D13). */
+  getProjectClonesGrouped: (id: string) => data<ProjectClones>(http.get(`/projects/${id}/clones`)),
   /** "Clonar": starts the clone on the machine right away; a second click returns the same request. */
   cloneProject: (id: string, runnerId: string) => data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}`)),
+  /** "Clonar" for a specific repository link (D13). */
+  cloneRepository: (projectId: string, repositoryId: string, runnerId: string) =>
+    data<MachineClone>(http.post(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}`)),
   /** "Verificar agora": the machine scans its root now, so a clone made by hand is recognized (RF-26). */
   rescanMachine: (id: string, runnerId: string) =>
     data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}/rescan`)),
+  /** "Verificar agora" for a specific repository link (D13). */
+  rescanRepositoryMachine: (projectId: string, repositoryId: string, runnerId: string) =>
+    data<MachineClone>(http.post(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}/rescan`)),
   /** Deletes the project's clone on the machine; `force` is confirmed with the repository name (D2, D3). */
   deleteClone: (projectId: string, runnerId: string, force = false, confirmName?: string) =>
     data<MachineClone>(
       http.delete(`/projects/${projectId}/clones/${runnerId}`, {
+        data: force ? { force: true, confirm_name: confirmName } : undefined,
+      }),
+    ),
+  /** Deletes a specific repository link's clone on the machine (D13). */
+  deleteRepositoryClone: (
+    projectId: string,
+    repositoryId: string,
+    runnerId: string,
+    force = false,
+    confirmName?: string,
+  ) =>
+    data<MachineClone>(
+      http.delete(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}`, {
         data: force ? { force: true, confirm_name: confirmName } : undefined,
       }),
     ),

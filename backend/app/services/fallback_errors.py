@@ -1,6 +1,6 @@
 """Pure conservative two-phase fallback failure classifier mirrored from the Runner (RF-11, RF-12, D3).
 
-Used by the control plane to evaluate pre-v16 Runner failures (where only `error` and `output` are
+Used by the control plane to evaluate pre-v17 Runner failures (where only `error` and `output` are
 available without `stderr`) using the exact same exclusion and allowlist tables as
 `runner/agentic_runner/fallback.py`.
 """
@@ -317,7 +317,7 @@ class FallbackTrigger:
     summary_pt_br: str
 
 
-# Pre-v16/executor `AgentFailed` message wrapping the agent's free-form output:
+# Pre-v17/executor `AgentFailed` message wrapping the agent's free-form output:
 # `Agent '<name>' reported an error: <parser.output[:500]>`. The suffix is untrusted prose (e.g. agy's
 # `response`) and must not feed the allowlist, unless it starts with the Claude CLI `API Error` marker.
 _AGENT_REPORTED_ERROR_RE = re.compile(r"\AAgent '[^\n]*?' reported an error:")
@@ -461,7 +461,7 @@ def classify_failure_text(
     return subtype_trigger or pattern_trigger
 
 
-def classify_pre_v16_failure(
+def classify_pre_v17_failure(
     *,
     error: str | None = None,
     output: str | None = None,
@@ -471,7 +471,7 @@ def classify_pre_v16_failure(
     cancelled: bool = False,
     connection_lost: bool = False,
 ) -> FallbackTrigger | None:
-    """Evaluate a pre-v16 `AGENT_RUN_FINISHED` failure payload without `stderr`.
+    """Evaluate a pre-v17 `AGENT_RUN_FINISHED` failure payload without `stderr`.
 
     Free-form `output` is intentionally excluded from allowlist matching (mirroring the Runner's
     `classify_failure`) so prose, code, or markdown citing HTTP codes cannot trigger false-positive
@@ -489,7 +489,7 @@ def classify_pre_v16_failure(
     )
 
 
-# Why a pre-v16 runner's step could not try its fallback (D2, RF-14): set by the cloud on `fallback_info.error`.
+# Why a pre-v17 runner's step could not try its fallback (D2, RF-14): set by the cloud on `fallback_info.error`.
 OUTDATED_RUNNER_DETAIL = (
     "não executado: o Runner desta máquina está desatualizado e não suporta modelo de fallback. "
     "Atualize o agentic-runner."

@@ -273,7 +273,7 @@ async def attach_agent_env(session: AsyncSession, specs: list[StepSpec], *, incl
 
     The step's own profile failing to decrypt raises (the dispatch fails). The fallback's never does: its spec
     gets `profile_unavailable` and the step only fails on it if the primary fails for an eligible reason (D2).
-    `include_fallback=False` (pre-v16 runners, which never run the fallback) leaves the fallback without a token.
+    `include_fallback=False` (pre-v17 runners, which never run the fallback) leaves the fallback without a token.
     """
     envs = await agent_envs_for_specs(session, specs)
     for spec in specs:

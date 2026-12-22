@@ -1,6 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor } from '@testing-library/react';
-import { AxiosError, type AxiosResponse } from 'axios';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeProject } from '../../test/factories';
@@ -20,19 +19,14 @@ const nameInput = () => screen.getByRole('textbox', { name: 'Nome' });
 const descriptionInput = () => screen.getByRole('textbox', { name: 'Descrição' });
 const saveButton = () => screen.getByRole('button', { name: /Salvar/ });
 const discardButton = () => screen.getByRole('button', { name: 'Descartar alterações' });
-const setupInput = () => screen.getByRole('textbox', { name: 'Comando de setup da cópia de trabalho' });
-const adrInput = () => screen.getByRole('textbox', { name: 'Diretório de ADRs' });
-
-function validationError(field: string, msg: string): AxiosError {
-  return new AxiosError('Unprocessable', 'ERR_BAD_REQUEST', undefined, undefined, {
-    status: 422,
-    data: { detail: [{ loc: ['body', field], msg }] },
-  } as AxiosResponse);
-}
 
 describe('ProjectSettingsForm', () => {
-  // The machine rows (epic 3a00a718) have their own tests in ProjectMachines.test.tsx.
-  beforeEach(() => vi.spyOn(api, 'getProjectClones').mockResolvedValue([]));
+  // The machine and repository rows have their own tests in ProjectMachines.test.tsx and
+  // ProjectRepositories.test.tsx.
+  beforeEach(() => {
+    vi.spyOn(api, 'getProjectClones').mockResolvedValue([]);
+    vi.spyOn(api, 'getProjectClonesGrouped').mockResolvedValue({ machines: [], repositories: [] });
+  });
   afterEach(() => vi.restoreAllMocks());
 
   it('starts with the project values and nothing to save', () => {
@@ -103,20 +97,6 @@ describe('ProjectSettingsForm', () => {
     expect(discardButton()).toBeDisabled();
   });
 
-  it('shows the repository read-only, with a link to its web page in a new tab', async () => {
-    const { user } = setup(makeProject({ repo_url: 'git@github.com:acme/demo.git' }));
-    const repo = screen.getByRole('textbox', { name: 'Repositório' });
-    expect(repo).toHaveAttribute('readonly');
-    expect(repo).toHaveValue('git@github.com:acme/demo.git');
-    await user.type(repo, 'x');
-    expect(repo).toHaveValue('git@github.com:acme/demo.git');
-
-    const link = screen.getByRole('link', { name: 'Abrir repositório em nova aba' });
-    expect(link).toHaveAttribute('href', 'https://github.com/acme/demo');
-    expect(link).toHaveAttribute('target', '_blank');
-    expect(link.getAttribute('rel')).toContain('noopener');
-  });
-
   it('keeps the typed values and shows the error when saving fails', async () => {
     vi.spyOn(api, 'updateProject').mockRejectedValue(new Error('Falha de rede'));
     const { user } = setup();
@@ -130,69 +110,10 @@ describe('ProjectSettingsForm', () => {
     expect(saveButton()).toBeEnabled();
   });
 
-  describe('Execução no runner (feature 028)', () => {
-    it('shows the saved setup command with its help', () => {
-      setup(makeProject({ worktree_setup_command: 'npm ci' }));
-      expect(screen.getByRole('heading', { name: 'Execução no runner' })).toBeInTheDocument();
-      expect(setupInput()).toHaveValue('npm ci');
-      expect(setupInput()).toHaveAttribute('maxlength', '2000');
-      expect(setupInput()).toHaveAttribute('placeholder', 'npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .');
-      expect(setupInput()).toHaveAccessibleDescription(/Executado dentro de cada cópia nova, antes dos agentes/);
-    });
-
-    it('sends the ADR directory in the same PATCH and shows a 422 next to it (feature 029)', async () => {
-      const update = vi
-        .spyOn(api, 'updateProject')
-        .mockRejectedValueOnce(validationError('adr_dir', 'Diretório inválido'))
-        .mockImplementation(async (id, body) => makeProject({ id, adr_dir: body.adr_dir }));
-      const { user } = setup(makeProject({ adr_dir: 'docs/adr' }));
-
-      expect(adrInput()).toHaveValue('docs/adr');
-      await user.clear(adrInput());
-      await user.type(adrInput(), '../fora');
-      await user.click(saveButton());
-      await waitFor(() => expect(adrInput()).toHaveAccessibleDescription(/Diretório inválido/));
-
-      await user.clear(adrInput());
-      await user.type(adrInput(), 'architecture/adr');
-      await user.click(saveButton());
-      expect(update).toHaveBeenLastCalledWith('p1', { name: 'Demo', description: null, adr_dir: 'architecture/adr' });
-      expect(await screen.findByText('Alterações salvas')).toBeInTheDocument();
-    });
-
-    it('requires an ADR directory', async () => {
-      const { user } = setup();
-      await user.clear(adrInput());
-      expect(adrInput()).toHaveAccessibleDescription(/Informe o diretório/);
-      expect(saveButton()).toBeDisabled();
-    });
-
-    it('sends the setup command in the same PATCH, and a cleared one as null', async () => {
-      const update = vi
-        .spyOn(api, 'updateProject')
-        .mockImplementation(async (id, body) => makeProject({ id, worktree_setup_command: body.worktree_setup_command ?? null }));
-      const { user } = setup(makeProject({ worktree_setup_command: 'make deps' }));
-
-      await user.clear(setupInput());
-      await user.type(setupInput(), 'npm ci');
-      await user.click(saveButton());
-      expect(update).toHaveBeenLastCalledWith('p1', { name: 'Demo', description: null, worktree_setup_command: 'npm ci' });
-
-      await screen.findByText('Alterações salvas');
-      await user.clear(setupInput());
-      await user.click(saveButton());
-      expect(update).toHaveBeenLastCalledWith('p1', { name: 'Demo', description: null, worktree_setup_command: null });
-    });
-
-    it('shows a 422 on the setup command next to the field', async () => {
-      vi.spyOn(api, 'updateProject').mockRejectedValue(validationError('worktree_setup_command', 'Comando longo demais'));
-      const { user } = setup();
-
-      await user.type(setupInput(), 'x');
-      await user.click(saveButton());
-
-      await waitFor(() => expect(setupInput()).toHaveAttribute('aria-invalid', 'true'));
-      expect(setupInput()).toHaveAccessibleDescription(/Comando longo demais/);
-    });
+  it('renders the Repositórios section below the general settings', () => {
+    setup();
+    expect(screen.getByRole('heading', { name: 'Repositórios', level: 3 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Adicionar repositório' })).toBeInTheDocument();
+    expect(screen.getByText('acme/demo')).toBeInTheDocument();
   });
 });

@@ -170,7 +170,7 @@ def _finish_step(ws: Any, dispatch: dict[str, Any], **extra: Any) -> None:
 def test_fallback_keeps_single_run_and_records_usage_per_attempt_with_harness_pricing(client: TestClient) -> None:
     project = make_project(client)
     primary, fallback = _setup_agent_with_fallback(client, project)
-    token = issue_token(client, name="v16")["token"]
+    token = issue_token(client, name="v17")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
         card, dispatch = _dispatch_card(client, project, ws)
@@ -257,7 +257,7 @@ def test_fallback_unknown_reason_code_is_dropped_and_cancelled_before_start_reco
 ) -> None:
     project = make_project(client)
     primary, fallback = _setup_agent_with_fallback(client, project)
-    token = issue_token(client, name="v16")["token"]
+    token = issue_token(client, name="v17")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
         card, dispatch = _dispatch_card(client, project, ws)
@@ -302,7 +302,7 @@ def test_fallback_unknown_reason_code_is_dropped_and_cancelled_before_start_reco
 def test_fallback_logs_endpoint_redacts_truncates_and_enforces_card_scope(client: TestClient) -> None:
     project = make_project(client)
     primary, fallback = _setup_agent_with_fallback(client, project)
-    token = issue_token(client, name="v16")["token"]
+    token = issue_token(client, name="v17")["token"]
     oversized = ("A" * MAX_FALLBACK_PRIMARY_LOG_BYTES) + "\nsk-ant-api03-secretvalue1234567890\nTAIL_MARKER\n"
 
     with client.websocket_connect("/ws/runners") as ws:
@@ -373,7 +373,7 @@ def test_outdated_runner_sets_primary_usage_record_id_and_has_no_fallback_logs(c
 def test_list_runs_does_not_load_fallback_primary_logs(client: TestClient) -> None:
     project = make_project(client)
     primary, fallback = _setup_agent_with_fallback(client, project)
-    token = issue_token(client, name="v16")["token"]
+    token = issue_token(client, name="v17")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
         card, dispatch = _dispatch_card(client, project, ws)
@@ -405,7 +405,7 @@ def test_invalid_handoff_records_failed_usage_status_for_waste(client: TestClien
     """R3: when an invalid `<handoff>` downgrades `run.status` to failed, `usage_records.run_status` matches."""
     project = make_project(client)
     primary, fallback = _setup_agent_with_fallback(client, project)
-    token = issue_token(client, name="v16")["token"]
+    token = issue_token(client, name="v17")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
         card_fb, dispatch_fb = _dispatch_card(client, project, ws, title="Fallback invalid handoff")
@@ -498,7 +498,7 @@ def test_fallback_without_primary_attempt_does_not_alias_primary_usage_record_id
         fallback_model_id=fallback["id"],
     )
     set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
-    token = issue_token(client, name="v16")["token"]
+    token = issue_token(client, name="v17")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
         card, dispatch = _dispatch_card(client, project, ws)
@@ -564,7 +564,7 @@ def test_fallback_disambiguates_same_identifier_by_harness_pricing(client: TestC
         fallback_model_id=fallback["id"],
     )
     set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
-    token = issue_token(client, name="v16")["token"]
+    token = issue_token(client, name="v17")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
         card, dispatch = _dispatch_card(client, project, ws)
@@ -612,7 +612,7 @@ def test_failed_fallback_records_both_attempts_as_failed_waste(client: TestClien
     """R5: when the fallback also fails, both attempt 1 and attempt 2 are recorded failed and count as waste."""
     project = make_project(client)
     primary, fallback = _setup_agent_with_fallback(client, project)
-    token = issue_token(client, name="v16")["token"]
+    token = issue_token(client, name="v17")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
         card, dispatch = _dispatch_card(client, project, ws)

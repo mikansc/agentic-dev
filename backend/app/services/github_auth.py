@@ -43,10 +43,21 @@ async def delete(session: AsyncSession, user_id: uuid.UUID) -> None:
     await session.execute(sql_delete(GitHubAuthorization).where(GitHubAuthorization.user_id == user_id))
 
 
-async def _forget(session: AsyncSession, user_id: uuid.UUID) -> GitHubAuthorizationRequiredError:
+async def has_authorization(session: AsyncSession, user_id: uuid.UUID) -> bool:
+    """Whether the user has a stored GitHub authorization; serialized under `_locks[user_id]`."""
+    async with _locks[user_id]:
+        return await session.get(GitHubAuthorization, user_id) is not None
+
+
+async def _forget_locked(session: AsyncSession, user_id: uuid.UUID) -> GitHubAuthorizationRequiredError:
     await delete(session, user_id)
     await session.commit()
     return GitHubAuthorizationRequiredError("Sign in with GitHub again to access repositories")
+
+
+async def _forget(session: AsyncSession, user_id: uuid.UUID) -> GitHubAuthorizationRequiredError:
+    async with _locks[user_id]:
+        return await _forget_locked(session, user_id)
 
 
 async def get_access_token(session: AsyncSession, user_id: uuid.UUID) -> str:
@@ -61,11 +72,11 @@ async def get_access_token(session: AsyncSession, user_id: uuid.UUID) -> str:
             return crypto.decrypt(row.access_token_enc)
         refresh_token = crypto.decrypt(row.refresh_token_enc)
         if not refresh_token or as_utc(row.refresh_expires_at) <= now:
-            raise await _forget(session, user_id)
+            raise await _forget_locked(session, user_id)
         try:
             tokens = await get_github_client().refresh(refresh_token)
         except GitHubAuthError:
-            raise await _forget(session, user_id) from None
+            raise await _forget_locked(session, user_id) from None
         await save(session, user_id, tokens)
         await session.commit()
         return tokens.access_token

@@ -9,10 +9,12 @@ from app.schemas.github import GitHubRepositoryRead
 from app.schemas.project import (
     MAX_DEFAULT_BRANCH,
     ProjectRead,
+    ProjectRepositoryRead,
     _normalize_description,
     _validate_adr_dir,
     normalize_name,
 )
+from app.schemas.project import validate_default_branch as validate_default_branch
 
 BUILTIN_TEMPLATE_VARIABLES: frozenset[str] = frozenset(
     {"repo_name", "owner", "project_name", "description", "default_branch"}
@@ -30,16 +32,6 @@ MAX_FILE_BYTES = 256 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024
 
 TemplateParameterType = Literal["string", "boolean", "select"]
-
-
-def validate_default_branch(value: str) -> str:
-    """Normalizes a default branch and refuses names GitHub would reject; public for provisioning (D11)."""
-    value = value.strip()
-    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
-        raise ValueError("default_branch must not be blank or contain whitespace/control characters")
-    if len(value) > MAX_DEFAULT_BRANCH:
-        raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")
-    return value
 
 
 def _validate_template_name(value: str) -> str:
@@ -289,8 +281,8 @@ class ProjectDefaultsOverride(BaseModel):
         return self
 
 
-class ProjectFromTemplateCreate(BaseModel):
-    """Instantiation of one template as a new repository and project (RF-06, D5)."""
+class _TemplateInstantiationBase(BaseModel):
+    """Shared template instantiation fields for new projects or existing project repositories."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -298,7 +290,6 @@ class ProjectFromTemplateCreate(BaseModel):
     template_name: str | None = Field(default=None, min_length=1, max_length=200)
     owner: str | None = None
     repo_name: str = Field(min_length=1, max_length=MAX_REPO_NAME)
-    project_name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
     gitignore_template: str | None = Field(default=None, max_length=MAX_CATALOG_KEY)
     license_template: str | None = Field(default=None, max_length=MAX_CATALOG_KEY)
@@ -311,15 +302,35 @@ class ProjectFromTemplateCreate(BaseModel):
     _check_gitignore = field_validator("gitignore_template")(_validate_optional_key)
     _check_license = field_validator("license_template")(_validate_optional_key)
 
+    @field_validator("template_name")
+    @classmethod
+    def _check_template_name(cls, value: str | None) -> str | None:
+        return None if value is None else normalize_name(value)
+
+
+class ProjectFromTemplateCreate(_TemplateInstantiationBase):
+    """Instantiation of one template as a new repository and project (RF-06, D5)."""
+
+    project_name: str | None = Field(default=None, min_length=1, max_length=200)
+
     @field_validator("project_name")
     @classmethod
     def _check_project_name(cls, value: str | None) -> str | None:
         return None if value is None else normalize_name(value)
 
-    @field_validator("template_name")
+
+class ProjectRepositoryFromTemplateCreate(_TemplateInstantiationBase):
+    """Instantiation of one template as a new repository linked to an existing project (RF-03, D16)."""
+
+    alias: str | None = Field(default=None, max_length=200)
+
+    @field_validator("alias")
     @classmethod
-    def _check_template_name(cls, value: str | None) -> str | None:
-        return None if value is None else normalize_name(value)
+    def _check_alias(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
 
 
 class ProvisioningWarningRead(BaseModel):
@@ -333,4 +344,10 @@ class ProvisioningWarningRead(BaseModel):
 class ProjectFromTemplateRead(BaseModel):
     project: ProjectRead
     repository: GitHubRepositoryRead
+    warnings: list[ProvisioningWarningRead]
+
+
+class ProjectRepositoryFromTemplateRead(BaseModel):
+    repository: ProjectRepositoryRead
+    github: GitHubRepositoryRead
     warnings: list[ProvisioningWarningRead]

@@ -22,10 +22,10 @@
 - **Quando** digita a ideia em `IdeaComposer` e aciona **Iniciar refinamento**,
 - **Então** o sistema valida `require_dispatch_access` e `check_discover_ready`, grava `DiscoverIdea` (`kind = "product"`, `status = "refining"`), a 1ª mensagem e o 1º turno `chat`, despacha `DISCOVER_DISPATCH` e redireciona para `/projects/:id/discover/:ideaId`.
 
-### CA02 - Importação de issues abertas do GitHub com busca e labels
+### CA02 - Importação de issues abertas do GitHub com seletor de repositório, busca e labels
 - **Dado** instalação do GitHub App com permissão `Issues: Read`,
-- **Quando** o usuário abre **Importar ideias**, escolhe **Issues do GitHub** (`IssuesSourceScreen`), busca por título (até 128 chars, debounce 400ms), filtra por até 10 labels ou pagina resultados e seleciona **Importar** em uma issue,
-- **Então** `formatIssueIdea` preenche `IdeaComposer` com título, número/link e corpo da issue (sem importar comentários) para revisão e início do refinamento.
+- **Quando** o usuário abre **Importar ideias**, escolhe **Issues do GitHub** (`IssuesSourceScreen`), seleciona o repositório (pré-preenchido com 1 vínculo ativo; obrigatório com >1; trocar de repositório limpa labels e filtros), busca por título (até 128 chars, debounce 400ms), filtra por até 10 labels ou pagina resultados e seleciona **Importar** em uma issue,
+- **Então** `formatIssueIdea` preenche `IdeaComposer` com título, `owner/repo#N`, link e corpo opcional da issue (sem importar comentários) para revisão e início do refinamento.
 
 ### CA03 - Runner online sem clone local (espera explícita por clone)
 - **Dado** usuário com Runner compatível online, porém sem clone local do projeto,
@@ -41,6 +41,7 @@
 - **CB01 - Permissão `Issues: Read` ausente no GitHub App (`403 github_issues_permission_missing`):** O modal informa de forma clara a permissão pendente na instalação sem travar a criação manual de ideias.
 - **CB02 - Rate limit da Search API (`503 github_unavailable`):** Informa indisponibilidade e oferece **Tentar de novo**.
 - **CB03 - Agente de Discover ausente (`409 discover_agent_missing`):** Impede gravação órfã e orienta configurar em **Propriedades → Pipelines**.
+- **CB04 - Repositório obrigatório ou desvinculado em issues/labels:** Omitir `repository_id` em projeto multi-repositório responde `422 repository_required`; informar vínculo desvinculado responde `409 repository_unlinked`.
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Criação manual/MCP, modal de importação com sonda de labels e busca sanitizada, validação prévia de prontidão e fluxo `waiting_clone`.

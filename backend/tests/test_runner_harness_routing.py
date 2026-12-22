@@ -138,7 +138,14 @@ def test_v10_registration_persists_cli_harnesses_and_rescan_updates_and_drains_q
         assert sync_runner(ws) == [
             {
                 "type": "RUNNER_RESCAN",
-                "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+                "projects": [],
+                "repositories": [
+                    {
+                        "project_id": project["id"],
+                        "repository_id": project["repositories"][0]["id"],
+                        "repo_url": project["repo_url"],
+                    }
+                ],
             }
         ]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["claude"]})
@@ -162,7 +169,14 @@ def test_v10_registration_persists_cli_harnesses_and_rescan_updates_and_drains_q
         assert sync_runner(ws) == [
             {
                 "type": "RUNNER_RESCAN",
-                "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+                "projects": [],
+                "repositories": [
+                    {
+                        "project_id": project["id"],
+                        "repository_id": project["repositories"][0]["id"],
+                        "repo_url": project["repo_url"],
+                    }
+                ],
             }
         ]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["agy", "claude"]})
@@ -227,7 +241,14 @@ def test_rescan_adding_harness_drains_queued_card_via_periodic_or_rescan_repos(c
         assert sync_runner(ws) == [
             {
                 "type": "RUNNER_RESCAN",
-                "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+                "projects": [],
+                "repositories": [
+                    {
+                        "project_id": project["id"],
+                        "repository_id": project["repositories"][0]["id"],
+                        "repo_url": project["repo_url"],
+                    }
+                ],
             }
         ]
         ws.send_json({"type": "RUNNER_REPOS", "repos": [slug], "harnesses": ["agy"]})
@@ -535,7 +556,7 @@ def test_play_fails_fast_and_clears_the_mark_when_its_harness_is_missing(client:
     assert chain["isolated_step_index"] is None
 
 
-# ---------- epic f80aaa16, D2: fallback harness and pre-v16 runners ----------
+# ---------- epic f80aaa16, D2: fallback harness and pre-v17 runners ----------
 
 ELIGIBLE_ERROR = "Agent 'Dev' reported an error: API Error: 529 overloaded_error"
 
@@ -586,7 +607,7 @@ def test_fallback_harness_is_not_required_to_start_the_card(client: TestClient) 
 
 
 @pytest.mark.parametrize("protocol_version", [14, 15])
-def test_pre_v16_runner_starts_the_card_and_reports_outdated_only_on_eligible_failure(
+def test_pre_v17_runner_starts_the_card_and_reports_outdated_only_on_eligible_failure(
     client: TestClient, protocol_version: int
 ) -> None:
     project = make_project(client)
@@ -630,7 +651,7 @@ def test_pre_v16_runner_starts_the_card_and_reports_outdated_only_on_eligible_fa
         ),
     ],
 )
-def test_pre_v16_runner_non_eligible_failure_keeps_the_primary_error(
+def test_pre_v17_runner_non_eligible_failure_keeps_the_primary_error(
     client: TestClient, error: str, extra: dict[str, Any]
 ) -> None:
     project = make_project(client)
@@ -688,8 +709,8 @@ def test_v16_runner_failure_is_never_marked_outdated_and_its_fallback_report_is_
     assert retry["steps"][0]["harness"] == "claude" and retry["steps"][0]["fallback"]["harness"] == "agy"
 
 
-@pytest.mark.parametrize(("protocol_version", "expected"), [(14, False), (15, False), (16, True)])
-def test_supports_fallback_starts_at_protocol_16(protocol_version: int, expected: bool) -> None:
+@pytest.mark.parametrize(("protocol_version", "expected"), [(14, False), (15, False), (16, False), (17, True)])
+def test_supports_fallback_starts_at_protocol_17(protocol_version: int, expected: bool) -> None:
     from app.services.connection_manager import RunnerConnection
 
     conn = RunnerConnection(

@@ -14,6 +14,7 @@ type EventType = ServerEvent['type'];
 const PROJECT = 'p1';
 const EPIC = 'e1';
 const BOARD = 'b1';
+const REPOSITORY = 'repo1';
 const card = makeCard({ project_id: PROJECT, epic_id: EPIC, board_id: BOARD });
 const machine = { runner_id: 'r1', online: true } as MachineClone;
 const confirmation = { request_id: 'rq1', project_id: PROJECT } as CloneConfirmation;
@@ -37,6 +38,8 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   auditEvents: [0],
   projects: null,
   project: [PROJECT],
+  projectRepositories: [PROJECT],
+  projectAllRepositories: [PROJECT],
   pipeline: [PROJECT],
   board: [PROJECT, BOARD],
   archivedCards: [PROJECT],
@@ -63,8 +66,8 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   idea: ['i1'],
   notes: null,
   notesList: [{}],
-  githubIssues: [PROJECT, {}],
-  githubLabels: [PROJECT],
+  githubIssues: [PROJECT, REPOSITORY, {}],
+  githubLabels: [PROJECT, REPOSITORY],
   usageSummary: [{}],
   agentCalls: [PROJECT, {}],
   agentCall: [PROJECT, 'call1'],
@@ -72,6 +75,7 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   usageAgents: [PROJECT],
   slotQueue: [PROJECT],
   projectClones: [PROJECT],
+  projectClonesGrouped: [PROJECT],
   pendingClone: [PROJECT],
 };
 
@@ -84,6 +88,7 @@ const seedData: Partial<Record<KeyName, unknown>> = {
   // Differs from the event's items: setQueryData keeps the old reference of structurally equal data.
   slotQueue: { items: [{ card_id: 'queued' }] },
   projectClones: [machine],
+  projectClonesGrouped: { machines: [machine], repositories: [] },
   pendingClone: confirmation,
 };
 
@@ -114,6 +119,7 @@ const sampleEvents: { [T in EventType]: Extract<ServerEvent, { type: T }> } = {
   },
   DISCOVER_UPDATED: { type: 'DISCOVER_UPDATED', idea_id: 'i1' },
   DISCOVER_LOG: { type: 'DISCOVER_LOG', idea_id: 'i1', turn_id: 't1', chunk: 'x' },
+  PROJECT_UPDATED: { type: 'PROJECT_UPDATED', project_id: PROJECT },
   PONG: { type: 'PONG' },
 };
 

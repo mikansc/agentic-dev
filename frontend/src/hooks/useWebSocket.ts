@@ -9,6 +9,7 @@ import type {
   Epic,
   MachineClone,
   NoteListParams,
+  ProjectClones,
   ServerEvent,
   SlotQueue,
   TaskCard,
@@ -40,6 +41,8 @@ export const queryKeys = {
   auditEvents: (offset: number) => ['auditEvents', offset] as const,
   projects: ['projects'] as const,
   project: (id: string) => ['project', id] as const,
+  projectRepositories: (projectId: string) => ['projectRepositories', projectId] as const,
+  projectAllRepositories: (projectId: string) => ['projectRepositories', projectId, 'all'] as const,
   pipeline: (id: string) => ['pipeline', id] as const,
   /** Cards of one board of the project, optionally of one epic only (features 026 and 029). */
   board: (projectId: string, boardId: string, epicId?: string) => ['board', projectId, boardId, epicId ?? 'all'] as const,
@@ -74,8 +77,9 @@ export const queryKeys = {
   idea: (ideaId: string) => ['idea', ideaId] as const,
   notes: ['notes'] as const,
   notesList: (filters: Omit<NoteListParams, 'offset'> = {}) => ['notes', filters] as const,
-  githubIssues: (projectId: string, filters: object) => ['githubIssues', projectId, filters] as const,
-  githubLabels: (projectId: string) => ['githubLabels', projectId] as const,
+  githubIssues: (projectId: string, repositoryId: string, filters: object) =>
+    ['githubIssues', projectId, repositoryId, filters] as const,
+  githubLabels: (projectId: string, repositoryId: string) => ['githubLabels', projectId, repositoryId] as const,
   usageSummary: (query: object) => ['usage', 'summary', query] as const,
   agentCalls: (projectId: string, query: object) => ['usage', 'calls', projectId, query] as const,
   agentCall: (projectId: string, callId: string) => ['usage', 'call', projectId, callId] as const,
@@ -84,6 +88,7 @@ export const queryKeys = {
   slotQueue: (projectId: string) => ['slotQueue', projectId] as const,
   /** The project's clone on each of the user's machines (epic 3a00a718, D12). */
   projectClones: (projectId: string) => ['projectClones', projectId] as const,
+  projectClonesGrouped: (projectId: string) => ['projectClones', projectId, 'grouped'] as const,
   /** The clone a card asked for, waiting for the current user's confirmation (D9, D12). */
   pendingClone: (projectId: string) => ['pendingClone', projectId] as const,
 };
@@ -126,8 +131,10 @@ export const queryKeyInvalidationMatrix = {
   },
   users: { sources: ['user'], events: {}, reason: OWN_MUTATIONS },
   auditEvents: { sources: ['auditEvent'], events: {}, reason: 'append-only log read on demand' },
-  projects: { sources: ['project'], events: {}, reason: OWN_MUTATIONS },
-  project: { sources: ['project'], events: {}, reason: OWN_MUTATIONS },
+  projects: { sources: ['project'], events: { PROJECT_UPDATED: 'invalidate' } },
+  project: { sources: ['project'], events: { PROJECT_UPDATED: 'invalidate' } },
+  projectRepositories: { sources: ['project', 'projectRepository'], events: { PROJECT_UPDATED: 'invalidate' } },
+  projectAllRepositories: { sources: ['project', 'projectRepository'], events: { PROJECT_UPDATED: 'invalidate' } },
   pipeline: { sources: ['project', 'agent'], events: { AGENTS_CHANGED: 'invalidate' } },
   board: {
     sources: ['card', 'epic'],
@@ -193,6 +200,10 @@ export const queryKeyInvalidationMatrix = {
   usageAgents: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
   slotQueue: { sources: ['slotQueue'], events: { SLOT_QUEUE: 'set' } },
   projectClones: { sources: ['runner', 'clone'], events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'set' } },
+  projectClonesGrouped: {
+    sources: ['runner', 'clone', 'projectRepository'],
+    events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'set' },
+  },
   pendingClone: { sources: ['cloneRequest', 'runner'], events: { RUNNER_STATUS: 'invalidate', CLONE_REQUEST_STATE: 'set' } },
 } satisfies Record<keyof typeof queryKeys, QueryKeyInvalidation>;
 
@@ -232,14 +243,53 @@ function invalidateEpicDerived(client: QueryClient, projectId: string, epicId: s
 }
 
 /** Replaces the machine's row of the project's clones (D11); refetches when the row is not cached. */
-export function applyCloneState(client: QueryClient, projectId: string, machine: MachineClone): void {
+export function applyCloneState(
+  client: QueryClient,
+  projectId: string,
+  machine: MachineClone,
+  repositoryId?: string | null,
+): void {
   const key = queryKeys.projectClones(projectId);
   const rows = client.getQueryData<MachineClone[]>(key);
-  if (!rows?.some((m) => m.runner_id === machine.runner_id)) {
-    void client.invalidateQueries({ queryKey: key });
-    return;
+  if (rows !== undefined) {
+    if (!rows.some((m) => m.runner_id === machine.runner_id)) {
+      void client.invalidateQueries({ queryKey: key });
+    } else {
+      client.setQueryData<MachineClone[]>(key, rows.map((m) => (m.runner_id === machine.runner_id ? machine : m)));
+    }
   }
-  client.setQueryData<MachineClone[]>(key, rows.map((m) => (m.runner_id === machine.runner_id ? machine : m)));
+
+  const groupedKey = queryKeys.projectClonesGrouped(projectId);
+  const grouped = client.getQueryData<ProjectClones>(groupedKey);
+  if (grouped !== undefined) {
+    // Without the repository, a row cannot be told apart among several repositories: refetch instead of
+    // overwriting every repository's row of the machine (R8).
+    if (!repositoryId && (grouped.repositories?.length ?? 0) > 1) {
+      void client.invalidateQueries({ queryKey: groupedKey });
+      return;
+    }
+    const repoMatches = (grouped.repositories ?? []).filter((r) => !repositoryId || r.repository_id === repositoryId);
+    const hasMachine =
+      grouped.machines.some((m) => m.runner_id === machine.runner_id) ||
+      repoMatches.some((r) => r.machines.some((m) => m.runner_id === machine.runner_id));
+    if (!hasMachine) {
+      void client.invalidateQueries({ queryKey: groupedKey });
+      return;
+    }
+    client.setQueryData<ProjectClones>(groupedKey, {
+      machines: grouped.machines.map((m) => (m.runner_id === machine.runner_id ? machine : m)),
+      repositories: grouped.repositories?.map((repo) =>
+        !repositoryId || repo.repository_id === repositoryId
+          ? {
+              ...repo,
+              machines: repo.machines.map((m) => (m.runner_id === machine.runner_id ? machine : m)),
+            }
+          : repo,
+      ),
+    });
+  } else if (rows === undefined) {
+    void client.invalidateQueries({ queryKey: key });
+  }
 }
 
 /**
@@ -264,7 +314,13 @@ export function applyCloneRequestState(client: QueryClient, event: CloneRequestS
     return;
   }
   const cached = client.getQueryData<CloneConfirmation | null>(key);
-  if (cached?.request_id === event.request_id) client.setQueryData<CloneConfirmation | null>(key, null);
+  if (
+    cached &&
+    (cached.request_id === event.request_id ||
+      (event.batch_id && (cached.batch_id === event.batch_id || cached.request_id === event.batch_id)))
+  ) {
+    client.setQueryData<CloneConfirmation | null>(key, null);
+  }
 }
 
 /** Applies one server event to the React Query cache (and the live log store). */
@@ -404,12 +460,20 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: ['pendingClone'] });
       break;
     case 'CLONE_STATE':
-      applyCloneState(client, event.project_id, event.machine);
+      // The row belongs to one repository: the event's, else the machine row's own (R8).
+      applyCloneState(client, event.project_id, event.machine, event.repository_id ?? event.machine.repository_id);
       // The machine's total size, activity and project list follow the clone (D5, D6).
       applyRunnerEvent(client, event);
       break;
     case 'CLONE_REQUEST_STATE':
       applyCloneRequestState(client, event);
+      break;
+    case 'PROJECT_UPDATED':
+      // The project or one of its repository links changed (epic 1e9a218d, D2).
+      void client.invalidateQueries({ queryKey: queryKeys.project(event.project_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.projects });
+      void client.invalidateQueries({ queryKey: queryKeys.projectRepositories(event.project_id) });
+      void client.invalidateQueries({ queryKey: ['repositoryAccess', event.project_id] });
       break;
     case 'PONG':
       break;

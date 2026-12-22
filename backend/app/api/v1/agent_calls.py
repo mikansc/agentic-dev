@@ -28,6 +28,7 @@ async def list_agent_calls(
     stage_key: str | None = None,
     status: RunStatus = None,
     state: States = None,
+    repository_id: str | None = None,
     sort: CallSort = "cost",
     order: SortOrder = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -37,7 +38,7 @@ async def list_agent_calls(
     await projects_service.get_project(session, project_id)
     return await service.list_calls(
         session, project_id, date_from=date_from, date_to=to, tz_name=tz, agent=agent, stage_kind=stage_kind,
-        stage_key=stage_key, statuses=status, states=state, sort=sort, order=order, limit=limit, offset=offset,
+        stage_key=stage_key, statuses=status, states=state, repository_id=repository_id, sort=sort, order=order, limit=limit, offset=offset,
     )
 
 

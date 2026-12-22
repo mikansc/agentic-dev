@@ -3,7 +3,9 @@ import { Download, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { applyCloneState, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { primaryDefaultBranch, primaryRepoUrl } from '../../services/projectRepositories';
 import {
+  Badge,
   Button,
   DividedSection,
   EmptyState,
@@ -19,7 +21,7 @@ import {
   Stack,
   Text,
 } from '../ui';
-import type { MachineClone, Project } from '../../types/api';
+import type { MachineClone, Project, RepositoryClones } from '../../types/api';
 import { removalReasonText } from '../../utils/clone';
 import { formatBytes } from '../../utils/formatBytes';
 import { DeleteCloneModal } from './DeleteCloneModal';
@@ -112,37 +114,64 @@ export function repoNameFromUrl(repoUrl: string): string | null {
   return name || null;
 }
 
-function expectedRepoName(project: Project, machine: MachineClone): string | null {
-  return machine.repo_name ?? repoNameFromPath(machine.path) ?? repoNameFromUrl(project.repo_url);
+function expectedRepoName(project: Project, machine: MachineClone, repoUrl?: string | null): string | null {
+  const fallbackUrl = repoUrl ?? primaryRepoUrl(project);
+  return machine.repo_name ?? repoNameFromPath(machine.path) ?? (fallbackUrl ? repoNameFromUrl(fallbackUrl) : null);
 }
 
-/** One "Verificar agora" per online machine when the screen opens (D5), never again for the same machine. */
-function useRescanOnOpen(projectId: string, machines: MachineClone[] | undefined): void {
+/**
+ * One "Verificar agora" per online machine when the screen opens (D5), never again for the same machine. The
+ * machine's rescan covers every repository of the project, so a project with N repositories costs one scan per
+ * machine, not N (R3); the per-repository rescan stays on the row's "Verificar agora" button.
+ */
+function useRescanOnOpen(
+  projectId: string,
+  repositories: RepositoryClones[] | undefined,
+  machines: MachineClone[] | undefined,
+): void {
   const requested = useRef(new Set<string>());
   useEffect(() => {
     requested.current.clear();
   }, [projectId]);
   useEffect(() => {
-    for (const machine of machines ?? []) {
+    const rows = repositories && repositories.length > 0 ? repositories.flatMap((repo) => repo.machines) : (machines ?? []);
+    for (const machine of rows) {
       if (!machine.online || requested.current.has(machine.runner_id)) continue;
       requested.current.add(machine.runner_id);
       void api.rescanMachine(projectId, machine.runner_id).catch(() => undefined);
     }
-  }, [projectId, machines]);
+  }, [projectId, repositories, machines]);
 }
 
-function MachineRow({ project, machine }: { project: Project; machine: MachineClone }) {
+function MachineRow({
+  project,
+  machine,
+  repository,
+}: {
+  project: Project;
+  machine: MachineClone;
+  repository?: RepositoryClones;
+}) {
   const queryClient = useQueryClient();
   const [deleting, setDeleting] = useState(false);
+  const repositoryId = repository?.repository_id;
   const clone = useMutation({
-    mutationFn: () => api.cloneProject(project.id, machine.runner_id),
-    onSuccess: (row) => applyCloneState(queryClient, project.id, row),
+    mutationFn: () =>
+      repositoryId
+        ? api.cloneRepository(project.id, repositoryId, machine.runner_id)
+        : api.cloneProject(project.id, machine.runner_id),
+    onSuccess: (row) => applyCloneState(queryClient, project.id, row, repositoryId),
   });
   // The machine answers with RUNNER_REPOS: a clone made by hand reaches the row as CLONE_STATE (RF-26, RF-27).
-  const rescan = useMutation({ mutationFn: () => api.rescanMachine(project.id, machine.runner_id) });
+  const rescan = useMutation({
+    mutationFn: () =>
+      repositoryId
+        ? api.rescanRepositoryMachine(project.id, repositoryId, machine.runner_id)
+        : api.rescanMachine(project.id, machine.runner_id),
+  });
   const cloning = isActive(machine);
   const failed = !machine.cloned && !cloning && machine.clone?.status === 'failed' ? machine.clone.message : null;
-  const warnings = checkoutWarnings(machine, project.default_branch);
+  const warnings = checkoutWarnings(machine, repository?.default_branch ?? primaryDefaultBranch(project));
   const removal = removalWarning(machine);
   const size = cloneSizeText(machine);
   return (
@@ -204,9 +233,10 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
         <DeleteCloneModal
           target={{
             projectId: project.id,
+            repositoryId,
             runnerId: machine.runner_id,
             runnerName: machine.runner_name,
-            repoName: expectedRepoName(project, machine),
+            repoName: expectedRepoName(project, machine, repository?.repo_url),
             path: machine.path,
           }}
           onClose={() => setDeleting(false)}
@@ -217,33 +247,66 @@ function MachineRow({ project, machine }: { project: Project; machine: MachineCl
 }
 
 /**
- * One row per machine of the current user (epic 3a00a718, D12): `<root>/<repo>`, status, progress, total size
- * with worktrees and the checkout warnings. Opening the screen rescans every online machine (epic 2866c246, D5).
+ * Clones grouped by repository link (or flat `machines` fallback), showing `<root>/<repo>`, status, progress,
+ * total size with worktrees and checkout warnings. Opening the screen rescans every online machine (D5).
  * "Clonar" appears only on an online machine without the clone, never to reclone (RF-10, RF-11); "Verificar agora"
  * works with or without a clone (D5), and "Excluir clone" only when the machine supports the deletion (D1, D7).
  */
 export function ProjectMachines({ project }: { project: Project }) {
-  const machines = useQuery({
-    queryKey: queryKeys.projectClones(project.id),
-    queryFn: () => api.getProjectClones(project.id),
+  const clonesQuery = useQuery({
+    queryKey: queryKeys.projectClonesGrouped(project.id),
+    queryFn: () => api.getProjectClonesGrouped(project.id),
   });
-  useRescanOnOpen(project.id, machines.data);
+  const repositories = clonesQuery.data?.repositories ?? [];
+  const flatMachines = clonesQuery.data?.machines ?? [];
+  useRescanOnOpen(project.id, repositories, flatMachines);
+
+  const hasMachines =
+    repositories.some((repo) => repo.machines.length > 0) || flatMachines.length > 0;
+
   return (
     <DividedSection $maxWidth={640} aria-label="Máquinas">
       <SectionHeader title="Máquinas" level={3} />
-      {machines.error && <ErrorText role="alert">{errorMessage(machines.error)}</ErrorText>}
-      {machines.data?.length === 0 && (
+      {clonesQuery.error && <ErrorText role="alert">{errorMessage(clonesQuery.error)}</ErrorText>}
+      {clonesQuery.data && !hasMachines && (
         <EmptyState
           title="Nenhuma máquina sua conectou ainda."
           description="Instale e inicie o runner para clonar o projeto."
         />
       )}
-      {machines.data && machines.data.length > 0 && (
-        <PlainList $gap={2}>
-          {machines.data.map((machine) => (
-            <MachineRow key={machine.runner_id} project={project} machine={machine} />
+      {repositories.length > 0 ? (
+        <Stack $gap={4}>
+          {repositories.map((repo) => (
+            <Stack key={repo.repository_id} $gap={2} aria-label={`Máquinas de ${repo.label}`}>
+              <Row $gap={2} $align="center">
+                <Text as="strong" $size="base" $weight={600}>
+                  {repo.label}
+                </Text>
+                {repo.repo_name && <Badge $mono $size="sm">{repo.repo_name}</Badge>}
+              </Row>
+              {repo.machines.length > 0 && (
+                <PlainList $gap={2}>
+                  {repo.machines.map((machine) => (
+                    <MachineRow
+                      key={`${repo.repository_id}:${machine.runner_id}`}
+                      project={project}
+                      machine={machine}
+                      repository={repo}
+                    />
+                  ))}
+                </PlainList>
+              )}
+            </Stack>
           ))}
-        </PlainList>
+        </Stack>
+      ) : (
+        flatMachines.length > 0 && (
+          <PlainList $gap={2}>
+            {flatMachines.map((machine) => (
+              <MachineRow key={machine.runner_id} project={project} machine={machine} />
+            ))}
+          </PlainList>
+        )
       )}
     </DividedSection>
   );

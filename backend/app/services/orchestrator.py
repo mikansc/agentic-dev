@@ -52,6 +52,7 @@ from app.models import (
     PipelineScope,
     PipelineStep,
     Project,
+    ProjectRepository,
     TaskCard,
     TechDecision,
     UsageRecord,
@@ -91,15 +92,17 @@ from app.services import card_chain
 from app.services import clones as clone_service
 from app.services.card_chain import ACTIVE_RUN_CARD_STATUSES
 from app.services import discover as discover_service
-from app.services import epic_execution
+from app.services import epic_execution, epic_repositories
 from app.services import fallback_errors
 from app.services import handoffs as handoff_service
+from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services import provider_profiles as provider_profile_service
 from app.services import runners as runner_service
 from app.services import usage as usage_service
 from app.services.connection_manager import (
     JOB_CLAIM_PROTOCOL_VERSION,
+    MULTI_REPO_PROTOCOL_VERSION,
     ActiveJob,
     ConnectionManager,
     RunnerConnection,
@@ -279,7 +282,7 @@ def _derive_run_outcome(
 
 def _run_snapshot(spec: StepSpec) -> dict[str, Any]:
     """The agent snapshot persisted on a run. The fallback goes along (without `agent_env`) only when dispatched,
-    so the end of a run from a pre-v16 runner knows the step had one (D2)."""
+    so the end of a run from a pre-v17 runner knows the step had one (D2)."""
     snapshot = spec.model_dump(
         mode="json",
         include={"name", "model", "harness", "prompt", "skills", "command", "can_write", "effort", "version"},
@@ -303,7 +306,7 @@ def _reason_code(value: str | None) -> fallback_errors.FallbackReasonCode | None
 
 
 def _fallback_info(run: AgentRun, msg: AgentRunFinished, *, logs_available: bool, logs_truncated: bool) -> dict[str, Any]:
-    """`fallback_info` of a run whose v16 runner reported a fallback (D2/D5): what the fallback did and why the
+    """`fallback_info` of a run whose v17 runner reported a fallback (D2/D5): what the fallback did and why the
     primary failed. The primary's call id is added once recorded; its logs live in `fallback_primary_logs`."""
     assert msg.fallback is not None
     primary = msg.primary_attempt
@@ -400,7 +403,7 @@ async def _record_run_usage(session: AsyncSession, run: AgentRun, msg: AgentRunF
 
 
 def _outdated_runner_fallback(conn: RunnerConnection, run: AgentRun, msg: AgentRunFinished) -> dict[str, Any] | None:
-    """`fallback_info` of a failed step whose fallback a pre-v16 runner could not run (D2, RF-14), or None.
+    """`fallback_info` of a failed step whose fallback a pre-v17 runner could not run (D2, RF-14), or None.
 
     Only when the step was dispatched with a fallback and the primary failed for an eligible reason: the
     conservative classifier runs on `error` only, never on a declared error verdict, a permission denial or
@@ -408,7 +411,7 @@ def _outdated_runner_fallback(conn: RunnerConnection, run: AgentRun, msg: AgentR
     fallback = (run.agent_snapshot or {}).get("fallback")
     if msg.status != "failed" or conn.supports_fallback or msg.fallback is not None or not isinstance(fallback, dict):
         return None
-    trigger = fallback_errors.classify_pre_v16_failure(
+    trigger = fallback_errors.classify_pre_v17_failure(
         error=msg.error,
         output=msg.output,
         outcome=msg.outcome,
@@ -717,19 +720,29 @@ class Orchestrator:
                             )
                         touched.add(item.project_id)
                         continue
+                    # A card runs in its target repository: only a machine with that clone can take it (R1).
+                    target, by_repo = (
+                        (item.project_id, False)
+                        if isinstance(item, Epic)
+                        else await self._dispatch_target(session, item)
+                    )
                     if isinstance(item, TaskCard) and item.status == CardStatus.QUEUED:
-                        # A queued card waits for a machine of the owner; one online without the project's
-                        # clone makes it wait for the clone instead, through the same dispatch (D1, RF-02).
-                        if self.connections.needs_clone(owner_id, item.project_id, harnesses=harnesses):
+                        # A queued card waits for a machine of the owner; one online without the target
+                        # repository's clone makes it wait for the clone instead, through the same dispatch (D1, RF-02).
+                        if self.connections.needs_clone(
+                            owner_id, target, harnesses=harnesses, repository=by_repo
+                        ):
                             await self.trigger_column(
                                 session, item, inherit_slot=True, retry=auto_resume, origin="manual"
                             )
                             continue
-                        if not self.connections.has_runner_for(owner_id, item.project_id, harnesses=harnesses):
+                        if not self.connections.has_runner_for(
+                            owner_id, target, harnesses=harnesses, repository=by_repo
+                        ):
                             continue
                     if (
                         self.connections.pick_runner(
-                            owner_id, item.project_id, any_machine=epic_job, harnesses=harnesses
+                            owner_id, target, any_machine=epic_job, harnesses=harnesses, repository=by_repo
                         )
                         is None
                     ):
@@ -749,7 +762,10 @@ class Orchestrator:
                 leftover: list[TaskCard] = []
                 for card in await self._owner_cards(session, owner_id, (CardStatus.QUEUED,)):
                     card_harnesses = await self._card_required_harnesses(session, card)
-                    if self.connections.has_runner_for(owner_id, card.project_id, harnesses=card_harnesses):
+                    card_target, card_by_repo = await self._dispatch_target(session, card)
+                    if self.connections.has_runner_for(
+                        owner_id, card_target, harnesses=card_harnesses, repository=card_by_repo
+                    ):
                         leftover.append(card)
                 for card in leftover:
                     card.status = CardStatus.WAITING_SLOT
@@ -768,19 +784,24 @@ class Orchestrator:
         """Tells every online runner of the project to remove these job worktrees (FR-036). Runners that
         are offline clean up through WORKTREE_SYNC when they reconnect (research R2)."""
         runners = self.connections.runners_for(project_id)
+        async with db.session() as session:
+            repos = await repository_service.active_repositories(session, project_id)
+        repo_ids = [r.id for r in repos] or [project_id]
         for kind, item_id in items:
-            message = WorktreeRelease(project_id=project_id, kind=kind, id=item_id)
-            for runner in runners:
-                await self.connections.send_to_runner(runner, message)
+            for repo_id in repo_ids:
+                message = WorktreeRelease(project_id=project_id, repository_id=repo_id, kind=kind, id=item_id)
+                for runner in runners:
+                    await self.connections.send_to_runner(runner, message)
 
     async def release_worktree(self, project_id: uuid.UUID, kind: WorktreeKind, item_id: uuid.UUID) -> None:
         await self.release_worktrees(project_id, [(kind, item_id)])
 
     async def send_worktree_sync(self, conn: RunnerConnection, project_ids: Iterable[uuid.UUID] | None = None) -> None:
-        """Sent right after RUNNER_REGISTERED, one per served project (v8): the ids whose worktrees the
-        runner keeps (research R2). `project_ids` narrows it to projects a RUNNER_REPOS just added."""
+        """Sent right after RUNNER_REGISTERED, one per served project/repository (v8/v16): the ids whose
+        worktrees the runner keeps (research R2). `project_ids` narrows it to projects a RUNNER_REPOS just added."""
         for project_id in sorted(conn.projects if project_ids is None else project_ids):
             async with db.session() as session:
+                repos = await repository_service.active_repositories(session, project_id)
                 cards = await session.scalars(
                     select(TaskCard.id)
                     .outerjoin(Epic, Epic.id == TaskCard.epic_id)
@@ -792,9 +813,13 @@ class Orchestrator:
                     select(Epic.id).where(Epic.project_id == project_id, Epic.archived_at.is_(None)).order_by(Epic.id)
                 )
                 epic_ids = list(epics)
-            await self.connections.send_to_runner(
-                conn, WorktreeSync(project_id=project_id, cards=card_ids, epics=epic_ids)
-            )
+            repo_ids = [r.id for r in repos] if repos else [project_id]
+            for repo_id in repo_ids:
+                if conn.repositories and repo_id not in conn.repositories and project_id not in conn.projects:
+                    continue
+                await self.connections.send_to_runner(
+                    conn, WorktreeSync(project_id=project_id, repository_id=repo_id, cards=card_ids, epics=epic_ids)
+                )
 
     # ---------- card transitions ----------
 
@@ -1103,13 +1128,16 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_card(card)
                 return
-            if self.connections.needs_clone(owner_id, card.project_id, harnesses=harnesses):
+            # The job runs in the target repository (`_send_card_job`): a machine with only another
+            # repository of the project cannot take it (R1).
+            target, by_repo = await self._dispatch_target(session, card)
+            if self.connections.needs_clone(owner_id, target, harnesses=harnesses, repository=by_repo):
                 await self._wait_for_clone(session, card, owner_id, start_index, required_harnesses=harnesses)
                 return
-            if not self.connections.has_runner_for(owner_id, card.project_id, harnesses=harnesses):
+            if not self.connections.has_runner_for(owner_id, target, harnesses=harnesses, repository=by_repo):
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
                 return
-            runner = self.connections.pick_runner(owner_id, card.project_id, harnesses=harnesses)
+            runner = self.connections.pick_runner(owner_id, target, harnesses=harnesses, repository=by_repo)
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_card=card.id)
             ):
@@ -1131,8 +1159,19 @@ class Orchestrator:
             )
 
     @staticmethod
+    async def _card_feature_branch(session: AsyncSession, card: TaskCard, epic: Epic | None) -> str | None:
+        """The epic's feature branch in the card's repository, when that repository has it (D13); None for a
+        card outside an epic, or of a repository the epic did not prepare (it starts from the base branch)."""
+        if epic is None or not epic.feature_branch or card.type == CardType.EPIC:
+            return None
+        repository = await Orchestrator._card_repository(session, card)
+        row = await epic_repositories.row_of(session, epic.id, repository.id)
+        return epic.feature_branch if row is not None and row.has_branch else None
+
+    @staticmethod
     async def _merges_into_feature(session: AsyncSession, card: TaskCard) -> bool:
-        """Epic cards with a feature branch merge their PR into it on reaching the final column (R9)."""
+        """Epic cards whose repository has the feature branch merge their PR into it on reaching the final
+        column (R9, D13)."""
         if (
             card.column != FINAL_KEY
             or card.epic_id is None
@@ -1141,11 +1180,14 @@ class Orchestrator:
         ):
             return False
         epic = await session.get(Epic, card.epic_id)
-        return epic is not None and bool(epic.feature_branch)
+        return await Orchestrator._card_feature_branch(session, card, epic) is not None
 
     @staticmethod
-    async def _dispatch_epic(session: AsyncSession, card: TaskCard, epic: Epic | None) -> DispatchEpic | None:
-        """The epic the card's prompt cites, with the decisions the card implements."""
+    async def _dispatch_epic(
+        session: AsyncSession, card: TaskCard, epic: Epic | None, feature_branch: str | None
+    ) -> DispatchEpic | None:
+        """The epic the card's prompt cites, with the decisions the card implements, and the feature branch and
+        PR body of the card's repository (None when it has no feature branch, D13)."""
         if epic is None:
             return None
         decisions = (
@@ -1163,13 +1205,39 @@ class Orchestrator:
         return DispatchEpic(
             id=epic.id,
             title=epic.title,
-            feature_branch=epic.feature_branch,
-            feature_pr_body=await epic_execution.feature_pr_body(session, epic),
+            feature_branch=feature_branch,
+            feature_pr_body=(
+                await epic_execution.feature_pr_body(session, epic, await Orchestrator._card_repository(session, card))
+                if feature_branch
+                else None
+            ),
             decisions=[
                 DispatchDecision(key=d.key, title=next(v.title for v in d.versions if v.version == d.current_version))
                 for d in decisions
             ],
         )
+
+    @staticmethod
+    async def _card_repository(session: AsyncSession, card: TaskCard) -> ProjectRepository:
+        """The repository link a card job runs in: the card's own link, falling back to the project's
+        first active link only when the card has none (D7)."""
+        if card.repository_id is not None:
+            repo = card.repository or await session.get(ProjectRepository, card.repository_id)
+            if repo is not None:
+                return repo
+        return await repository_service.first_active(session, card.project_id)
+
+    @staticmethod
+    async def _dispatch_target(session: AsyncSession, card: TaskCard) -> tuple[uuid.UUID, bool]:
+        """The repository a card job runs in, and whether it is a repository link: the card's own link
+        (`_send_card_job`). The machine is chosen by this clone, not by any clone of the project (R1, D7).
+        A project without active links falls back to its own id, served by any clone of it."""
+        if card.repository_id is not None:
+            return card.repository_id, True
+        try:
+            return (await repository_service.first_active(session, card.project_id)).id, True
+        except NotFoundError:
+            return card.project_id, False
 
     async def _enqueue_card(self, session: AsyncSession, card: TaskCard, status: CardStatus, start_index: int) -> None:
         """The card waits for a runner (`queued`), a clone (`waiting_clone`) or a slot (`waiting_slot`) at the
@@ -1190,12 +1258,16 @@ class Orchestrator:
         *,
         required_harnesses: Iterable[str] = (),
     ) -> None:
-        """The requester has a machine online but none with the project's clone (D1): the card waits in
-        `waiting_clone`, with no timeout (RF-03, RF-04), on the owner's single request of the project, opened
-        here awaiting the confirmation when there is none (D4, RF-21). The requester's tabs show the modal (D9)."""
+        """The requester has a machine online but none with the repository's clone (D1, D5)."""
         await self._enqueue_card(session, card, CardStatus.WAITING_CLONE, start_index)
+        repo = await self._card_repository(session, card)
         request, created = await clone_service.open_for_dispatch(
-            session, owner_id, card.project_id, self.connections, required_harnesses=required_harnesses
+            session,
+            owner_id,
+            card.project_id,
+            self.connections,
+            required_harnesses=required_harnesses,
+            repository_ids=[repo.id],
         )
         if request is None:
             return
@@ -1207,10 +1279,13 @@ class Orchestrator:
             await clone_service.notify_request(owner_id, request.id, required_harnesses=required_harnesses)
 
     @staticmethod
-    def _forget_served(conn: RunnerConnection, project_id: uuid.UUID) -> None:
+    async def _forget_served(session: AsyncSession, conn: RunnerConnection, project_id: uuid.UUID) -> None:
         """D6: a job found the clone gone, even if its RUNNER_REPOS has not been processed yet. Forgetting it
-        here stops a dispatch loop on the same machine before the clone is back."""
+        here stops a dispatch loop on the same machine before the clone is back. The machine is chosen by the
+        target repository's clone (R1), so the project's repositories are forgotten along with the project."""
+        repo_ids = {r.id for r in await repository_service.active_repositories(session, project_id)}
         conn.projects = conn.projects - {project_id}
+        conn.repositories = conn.repositories - repo_ids
 
     async def _return_card_to_clone_wait(self, session: AsyncSession, card: TaskCard) -> None:
         """A card job failed with `clone_missing` before any agent ran (D6): not a definitive failure. The card
@@ -1223,7 +1298,8 @@ class Orchestrator:
             await self._enqueue_card(session, card, CardStatus.QUEUED, 0)
             return
         harnesses = await self._card_required_harnesses(session, card)
-        if self.connections.needs_clone(owner_id, card.project_id, harnesses=harnesses):
+        target, by_repo = await self._dispatch_target(session, card)
+        if self.connections.needs_clone(owner_id, target, harnesses=harnesses, repository=by_repo):
             await self._wait_for_clone(session, card, owner_id, 0, required_harnesses=harnesses)
             return
         await self._enqueue_card(session, card, CardStatus.QUEUED, 0)
@@ -1259,25 +1335,75 @@ class Orchestrator:
             project_id, len(cards), len(epics), owner_id,
         )
 
-    async def fail_waiting_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID, error: str) -> None:
+    async def fail_waiting_clone(
+        self,
+        owner_id: uuid.UUID,
+        project_id: uuid.UUID,
+        error: str,
+        *,
+        repository_ids: Iterable[uuid.UUID] | None = None,
+        batch: bool = False,
+    ) -> None:
         """The clone the owner's items waited on was refused (RF-08) or failed for good (RF-20): they fail with
-        `error`, and the normal retry dispatches them again, which opens a new request."""
+        `error`, and the normal retry dispatches them again, which opens a new request.
+
+        With `repository_ids` (the repositories whose requests ended), only the items that waited on them fail
+        (R2). A card, an epic job outside a multi-repository generation and a single-repository project's turn
+        need their target repository's clone: they fail when it is among the ended ones and no other request of
+        it is active. A multi-repository discover turn or card generation needs every clone: it fails when a
+        batch item ended (`batch`), or when a single request of one of its repositories ended while no batch is
+        active (`open_for_dispatch` then hands it that request). Items waiting on another repository, or on a
+        batch still active, keep waiting."""
         async with db.session() as session:
             cards = await self._waiting_clone(session, owner_id, project_id)
             epics = await self._waiting_clone_epics(session, owner_id, project_id)
+            fail_turns = True
+            if repository_ids is not None:
+                ended = frozenset(repository_ids)
+                repo_ids = [r.id for r in await repository_service.active_repositories(session, project_id)]
+                multi_repo = len(repo_ids) > 1
+                target = repo_ids[0] if repo_ids else None
+                single_target = (
+                    target in ended
+                    and await clone_service.owner_request(session, owner_id, project_id, repository_id=target)
+                    is None
+                )
+                multi_target = batch or (
+                    bool(ended & frozenset(repo_ids))
+                    and await clone_service.owner_batch_request(session, owner_id, project_id) is None
+                )
+
+                def waits_on_it(multi_repo_job: bool) -> bool:
+                    return multi_target if multi_repo_job else single_target
+
+                async def epic_waits_on_it(epic: Epic) -> bool:
+                    # A repository's preparation waits only on that repository's clone (D12).
+                    targets, multi_repo_job = await self._epic_target(session, epic)
+                    if multi_repo_job or not targets or targets[0] == target:
+                        return waits_on_it(multi_repo_job)
+                    return (
+                        targets[0] in ended
+                        and await clone_service.owner_request(session, owner_id, project_id, repository_id=targets[0])
+                        is None
+                    )
+
+                cards = cards if waits_on_it(False) else []
+                epics = [epic for epic in epics if await epic_waits_on_it(epic)]
+                fail_turns = waits_on_it(multi_repo)
             for card in cards:
                 card.status = CardStatus.FAILED
                 card.last_error = error
                 card.current_job_id = None
                 _clear_pending_execution(card)
             for epic in epics:
-                epic_execution.fail_queued_job(epic, error)
+                await epic_execution.fail_queued_job(session, epic, error)
             await session.commit()
             for card in cards:
                 await self.broadcast_card(card)
             for epic in epics:
                 await self.broadcast_epic(epic)
-        await self.fail_waiting_discover_turns(owner_id, project_id, error)
+        if fail_turns:
+            await self.fail_waiting_discover_turns(owner_id, project_id, error)
         logger.info(
             "Clone of project %s ended without a clone: %d waiting card(s) and %d epic job(s) of %s failed",
             project_id, len(cards), len(epics), owner_id,
@@ -1381,27 +1507,36 @@ class Orchestrator:
                 project_id, len(turn_ids), owner_id,
             )
 
-    async def _fail_cards_after_lost_clone(self, owner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+    async def _fail_cards_after_lost_clone(
+        self, owner_id: uuid.UUID, project_id: uuid.UUID, repository_id: uuid.UUID
+    ) -> None:
         """The cards waiting for the clone the machine took with it become `runner_disconnected`
-        (RF-24, CA-14). Only when no other active request of the project remains: with one, the clone can
-        still arrive and the cards keep waiting (D19). The retry of such a card passes through the clone
-        detection again and opens a new request (D10)."""
+        (RF-24, CA-14). Cards wait for their target repository's clone (R1): a lost clone of another
+        repository of the project leaves them waiting (R9). Only when no other active request of that
+        repository remains: with one, the clone can still arrive and the cards keep waiting (D19). The retry of
+        such a card passes through the clone detection again and opens a new request (D10)."""
         async with db.session() as session:
-            if await clone_service.owner_request(session, owner_id, project_id) is not None:
-                waiting = await self._waiting_clone(session, owner_id, project_id)
+            all_waiting = await self._waiting_clone(session, owner_id, project_id)
+            cards: list[TaskCard] = []
+            for card in all_waiting:
+                target, _ = await self._dispatch_target(session, card)
+                if target == repository_id:
+                    cards.append(card)
+            if not cards:
+                return
+            other = await clone_service.owner_request(session, owner_id, project_id, repository_id=repository_id)
+            if other is not None:
                 logger.info(
                     "Project %s has another active clone request: %d waiting card(s) keep waiting",
-                    project_id, len(waiting),
+                    project_id, len(cards),
                 )
                 return
-            cards = await self._waiting_clone(session, owner_id, project_id)
             for card in cards:
                 self._mark_runner_disconnected(card, clone_service.RUNNER_LOST_MESSAGE)
                 card.queued_at = None
-            if cards:
-                await session.commit()
-                for card in cards:
-                    await self.broadcast_card(card)
+            await session.commit()
+            for card in cards:
+                await self.broadcast_card(card)
         logger.info(
             "Clone of project %s lost with its machine: %d waiting card(s) fail as runner_disconnected",
             project_id, len(cards),
@@ -1427,7 +1562,7 @@ class Orchestrator:
         try:
             # Resolved at every send, before the card changes state: the token only lives in this message (D4).
             # A fallback whose profile cannot be decrypted only marks `profile_unavailable` (D2, RF-14).
-            # Pre-v16 runners never run the fallback: its spec still travels (outdated_runner), its token does not.
+            # Pre-v17 runners never run the fallback: its spec still travels (outdated_runner), its token does not.
             await provider_profile_service.attach_agent_env(
                 session, specs, include_fallback=runner.supports_fallback
             )
@@ -1476,13 +1611,15 @@ class Orchestrator:
         await self._broadcast_runs(card.project_id, runs)
         await self._log_effort_ignored_card(session, card, job_id, count=len(ignored))
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
-        feature_branch = epic.feature_branch if epic is not None else None
+        feature_branch = await self._card_feature_branch(session, card, epic)
         actions = list(COLUMN_ACTIONS.get(card.column, []))
         if not isolated and await self._merges_into_feature(session, card):
             actions.append("merge_pull_request")
+        repository = await self._card_repository(session, card)
         message = JobDispatch(
             project_id=project.id,
-            repo_url=project.repo_url,
+            repository_id=repository.id,
+            repo_url=repository.repo_url,
             task_id=card.id,
             job_id=job_id,
             epic_id=card.epic_id,
@@ -1490,20 +1627,26 @@ class Orchestrator:
             column_name=column.name if column is not None else None,
             board_name=card.board.name,
             branch_name=card.branch_name,
-            # Cards of an epic with a feature branch start from it and their PRs target it (R8).
-            base_branch=feature_branch or project.default_branch,
+            # Cards whose repository has the epic's feature branch start from it and their PRs target it (R8, D13);
+            # the others start from their repository's base branch.
+            base_branch=feature_branch or repository.default_branch,
             title=card.title,
             description=card.description,
             github_issue_number=card.github_issue_number,
             steps=specs,
             actions=actions,
-            epic=await self._dispatch_epic(session, card, epic),
+            epic=await self._dispatch_epic(session, card, epic, feature_branch),
             previous_output=previous_output,
             produce_handoff=produce_handoff,
             handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
-            setup_command=project.worktree_setup_command,
+            setup_command=repository.worktree_setup_command,
         )
-        runner.active_jobs[job_id] = ActiveJob(JobKind.CARD, card.id, project_id=project.id)
+        runner.active_jobs[job_id] = ActiveJob(
+            JobKind.CARD,
+            card.id,
+            project_id=project.id,
+            repository_ids=frozenset({repository.id}),
+        )
         if not await self.connections.send_to_runner(runner, message):
             runner.active_jobs.pop(job_id, None)
             self._mark_runner_disconnected(card, "Failed to reach runner")
@@ -2277,10 +2420,14 @@ class Orchestrator:
             # A request waiting for the confirmation of the user cannot be confirmed on it anymore (D8, D22).
             cancelled = await clone_service.cancel_awaiting(session, conn.runner_id)
         for request in [*lost_clones, *cancelled]:
-            await clone_service.notify_state(conn.owner_id, request.project_id, conn.runner_id)
+            await clone_service.notify_state(
+                conn.owner_id, request.project_id, conn.runner_id, repository_id=request.repository_id
+            )
             await clone_service.notify_request(conn.owner_id, request.id)
-        for project_id in sorted({request.project_id for request in lost_clones}):
-            await self._fail_cards_after_lost_clone(conn.owner_id, project_id)
+        for project_id, repository_id in sorted(
+            {(request.project_id, request.repository_id) for request in lost_clones}, key=str
+        ):
+            await self._fail_cards_after_lost_clone(conn.owner_id, project_id, repository_id)
         cancelled_projects = sorted({request.project_id for request in cancelled})
         for project_id in cancelled_projects:
             await self.requeue_waiting_clone(conn.owner_id, project_id)
@@ -2463,7 +2610,7 @@ class Orchestrator:
                 run.fallback_primary_logs = logs
                 run.fallback_info = _fallback_info(run, msg, logs_available=logs is not None, logs_truncated=truncated)
             elif (outdated := _outdated_runner_fallback(conn, run, msg)) is not None:
-                # A pre-v16 runner cannot run the fallback: the step fails with both reasons (D2, RF-14).
+                # A pre-v17 runner cannot run the fallback: the step fails with both reasons (D2, RF-14).
                 run.fallback_info = outdated
                 run.error = fallback_errors.compose_failure(
                     msg.error, fallback_errors.fallback_label(outdated), outdated["error"]
@@ -2597,7 +2744,7 @@ class Orchestrator:
 
     @staticmethod
     async def _outdated_fallback_error(session: AsyncSession, job_id: uuid.UUID | None) -> str | None:
-        """The composed error of the job's step whose fallback a pre-v16 runner could not run (D2), if any:
+        """The composed error of the job's step whose fallback a pre-v17 runner could not run (D2), if any:
         the runner's JOB_FINISHED only carries the primary's reason."""
         if job_id is None:
             return None
@@ -2642,7 +2789,7 @@ class Orchestrator:
                 if card.status != CardStatus.RUNNING or (msg.job_id is not None and msg.job_id != card.current_job_id):
                     logger.info("Ignoring stale clone_missing JOB_FINISHED for card %s", card.id)
                     return
-                self._forget_served(conn, card.project_id)
+                await self._forget_served(session, conn, card.project_id)
                 await self._return_card_to_clone_wait(session, card)
                 return
             if not conn.serves(card.project_id):
@@ -2650,8 +2797,9 @@ class Orchestrator:
             if card.status != CardStatus.RUNNING or (msg.job_id is not None and msg.job_id != card.current_job_id):
                 logger.info("Ignoring stale JOB_FINISHED for card %s", card.id)
                 return
-            # The machine ran a job of this project: /runners/me shows it as the project's last activity (D7).
-            await runner_service.touch_last_used(session, conn.runner_id, card.project_id)
+            # The machine ran a job of this repository: /runners/me shows it as the last activity (D7).
+            repo = await self._card_repository(session, card)
+            await runner_service.touch_last_used(session, conn.runner_id, repo.id)
             card.current_job_id = None
             card.current_runner_id = None
             card.current_runner_protocol_version = None
@@ -2828,10 +2976,12 @@ class Orchestrator:
         """The card's PR conflicts with its epic's feature branch: back to the last agent column before the
         final one, with the pending item in its handoff, and that column runs (R9)."""
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
-        branch = epic.feature_branch if epic is not None and epic.feature_branch else "da feature"
+        # The feature branch of the card's repository, the one its PR targets (D13).
+        branch = await self._card_feature_branch(session, card, epic) or "da feature"
+        label = (await self._card_repository(session, card)).label
         target = await epic_execution.merge_conflict_column(session, card)
         card.merge_conflict_at = utcnow()
-        card.last_error = error or f"Conflito ao mergear na feature branch {branch}"
+        card.last_error = error or f"Conflito ao mergear na feature branch {branch} de {label}"
         if target is None:
             card.status = CardStatus.FAILED
             _clear_pending_execution(card)
@@ -2839,7 +2989,7 @@ class Orchestrator:
             await self.broadcast_card(card)
             return
         handoff = await handoff_service.create_version(
-            session, card, FINAL_KEY, epic_execution.conflict_handoff(branch), origin=HandoffOrigin.AGENT
+            session, card, FINAL_KEY, epic_execution.conflict_handoff(branch, label), origin=HandoffOrigin.AGENT
         )
         await handoff_service.broadcast(handoff)
         card.status = CardStatus.IDLE
@@ -2883,7 +3033,7 @@ class Orchestrator:
                     step = await epic_execution.card_generation_step(session, epic.project_id)
                 except DiscoverAgentMissingError as exc:
                     # Leaves the queue as a failed preparation that "Tentar de novo" can repeat.
-                    epic_execution.fail_queued_job(epic, exc.detail)
+                    await epic_execution.fail_queued_job(session, epic, exc.detail)
                     await session.commit()
                     await self.broadcast_epic(epic)
                     return
@@ -2893,20 +3043,51 @@ class Orchestrator:
                 owner_id, harnesses
             ):
                 missing = self.connections.missing_harnesses(owner_id, harnesses)
-                epic_execution.fail_queued_job(epic, missing_harness_error(missing))
+                await epic_execution.fail_queued_job(session, epic, missing_harness_error(missing))
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
-            if self.connections.needs_clone(owner_id, epic.project_id, harnesses=harnesses):
-                # The approver has a machine online but none with the project's clone (D1): the job waits
-                # for the clone instead of running on a machine that cannot run it (D2, RF-02, RF-03).
-                await self._wait_epic_for_clone(session, epic, owner_id, required_harnesses=harnesses)
+            repo_ids, is_multi_repo_gen = await self._epic_target(session, epic)
+            min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
+            if is_multi_repo_gen and self.connections.has_outdated_only(
+                owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
+            ):
+                await epic_execution.fail_queued_job(
+                    session,
+                    epic,
+                    "Atualize o Local Runner para a versão mais recente (protocolo v16) para gerar cards em projetos multi-repositório.",
+                )
+                await session.commit()
+                await self.broadcast_epic(epic)
                 return
-            if not self.connections.has_runner_for(owner_id, epic.project_id, any_machine=True, harnesses=harnesses):
+            # Outside a multi-repository generation the job runs in one repository: the one being prepared (D12),
+            # or the generation's (R1).
+            target: uuid.UUID | list[uuid.UUID] = (
+                repo_ids if is_multi_repo_gen else repo_ids[0] if repo_ids else epic.project_id
+            )
+            by_repo = bool(repo_ids) and not is_multi_repo_gen
+            if self.connections.needs_clone(
+                owner_id, target, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
+            ):
+                # The approver has a machine online but none with the required clone(s) (D1, D5).
+                await self._wait_epic_for_clone(
+                    session,
+                    epic,
+                    owner_id,
+                    required_harnesses=harnesses,
+                    repository_ids=repo_ids or None,
+                    min_protocol=min_protocol,
+                )
+                return
+            if not self.connections.has_runner_for(
+                owner_id, target, any_machine=True, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
+            ):
                 # Nobody who asked for it has a machine online: the job waits for one (D17).
                 await self.broadcast_epic(epic)
                 return
-            runner = self.connections.pick_runner(owner_id, epic.project_id, any_machine=True, harnesses=harnesses)
+            runner = self.connections.pick_runner(
+                owner_id, target, any_machine=True, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
+            )
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
             ):
@@ -2918,7 +3099,7 @@ class Orchestrator:
                 try:
                     await provider_profile_service.attach_agent_env(session, specs)
                 except ProviderProfileUnavailableError as exc:
-                    epic_execution.fail_queued_job(epic, exc.detail)
+                    await epic_execution.fail_queued_job(session, epic, exc.detail)
                     await session.commit()
                     await self.broadcast_epic(epic)
                     return
@@ -2931,6 +3112,7 @@ class Orchestrator:
             epic.job_id = job_id
             epic.job_queued_at = None
             epic.waiting_clone_at = None
+            await epic_execution.mark_dispatched(session, epic)
             session.add_all(runs)
             await session.commit()
             await self._broadcast_runs(epic.project_id, runs)
@@ -2940,14 +3122,35 @@ class Orchestrator:
                     epic.project_id,
                     EpicLogEvent(epic_id=epic.id, stream=LogStream.SYSTEM, chunk=f"{EFFORT_IGNORED_MESSAGE}\n"),
                 )
-            runner.active_jobs[job_id] = ActiveJob(JobKind.EPIC, project_id=epic.project_id)
+            # A preparation uses its repository's clone; the generation, the affected repositories' (D8, D14).
+            used = repo_ids
+            runner.active_jobs[job_id] = ActiveJob(
+                JobKind.EPIC,
+                project_id=epic.project_id,
+                repository_ids=frozenset(used or [epic.project_id]),
+            )
             if not await self.connections.send_to_runner(runner, message):
                 runner.active_jobs.pop(job_id, None)
                 await self._close_runs(session, job_id, "Failed to reach runner")
                 epic.job_id = None
                 epic.job_queued_at = utcnow()
+                await epic_execution.mark_requeued(session, epic)
                 await session.commit()
         await self.broadcast_epic(epic)
+
+    @staticmethod
+    async def _epic_target(session: AsyncSession, epic: Epic) -> tuple[list[uuid.UUID], bool]:
+        """The repositories whose clones the epic's job needs, and whether it is a multi-repository generation:
+        every affected repository for a generation that affects more than one (D8, D12); otherwise the job's
+        repository, the one being prepared for a prepare/update_adrs job, or the only affected one for a
+        generation, which keeps running on v14/v15 runners."""
+        if not await repository_service.active_repositories(session, epic.project_id):
+            return [], False
+        if epic.job_action == epic_execution.GENERATE_CARDS:
+            repo_ids = [link.id for link in await epic_execution.generation_repositories(session, epic)]
+            if len(repo_ids) > 1:
+                return repo_ids, True
+        return [(await epic_execution.job_repository(session, epic)).id], False
 
     async def _wait_epic_for_clone(
         self,
@@ -2956,16 +3159,21 @@ class Orchestrator:
         owner_id: uuid.UUID,
         *,
         required_harnesses: Iterable[str] = (),
+        repository_ids: Iterable[uuid.UUID] | None = None,
+        min_protocol: int | None = None,
     ) -> None:
-        """The approver's machine online has no clone of the project (D1): the epic's job waits in
-        `waiting_clone`, with no timeout (RF-03, RF-04), on the owner's single request of the project,
-        opened here awaiting the confirmation when there is none (D4, RF-21). The owner's tabs show the
-        modal (D9)."""
+        """The approver's machine online has no clone of the required repository(ies) (D1, D5)."""
         epic.waiting_clone_at = utcnow()
         await session.commit()
         await self.broadcast_epic(epic)
         request, created = await clone_service.open_for_dispatch(
-            session, owner_id, epic.project_id, self.connections, required_harnesses=required_harnesses
+            session,
+            owner_id,
+            epic.project_id,
+            self.connections,
+            required_harnesses=required_harnesses,
+            repository_ids=repository_ids,
+            min_protocol=min_protocol,
         )
         if request is None:
             return
@@ -2982,12 +3190,29 @@ class Orchestrator:
         epic.job_id = None
         if epic.job_action in epic_execution.SLOT_ACTIONS:
             epic.job_queued_at = utcnow()
+        await epic_execution.mark_requeued(session, epic)
         owner_id = epic.requested_by_id
         harnesses = await self._epic_required_harnesses(session, epic)
+        repo_ids, multi_repo_gen = await self._epic_target(session, epic)
+        target: uuid.UUID | list[uuid.UUID] = (
+            repo_ids if multi_repo_gen else repo_ids[0] if repo_ids else epic.project_id
+        )
+        min_protocol = MULTI_REPO_PROTOCOL_VERSION if multi_repo_gen else None
         if owner_id is not None and self.connections.needs_clone(
-            owner_id, epic.project_id, harnesses=harnesses
+            owner_id,
+            target,
+            harnesses=harnesses,
+            min_protocol=min_protocol,
+            repository=bool(repo_ids) and not multi_repo_gen,
         ):
-            await self._wait_epic_for_clone(session, epic, owner_id, required_harnesses=harnesses)
+            await self._wait_epic_for_clone(
+                session,
+                epic,
+                owner_id,
+                required_harnesses=harnesses,
+                repository_ids=repo_ids or None,
+                min_protocol=min_protocol,
+            )
             return
         await session.commit()
         await self.broadcast_epic(epic)
@@ -3006,13 +3231,14 @@ class Orchestrator:
             elif msg.status == "failed" and msg.error_code == "clone_missing":
                 # D6: the job never reached the agents because the clone is gone. Not a failure of the epic:
                 # it waits for a clone again, and the owner's tabs show the confirmation.
-                self._forget_served(conn, epic.project_id)
+                await self._forget_served(session, conn, epic.project_id)
                 await self._return_epic_to_clone_wait(session, epic)
             elif not conn.serves(epic.project_id):
                 logger.info("Ignoring stale EPIC_FINISHED for epic %s", msg.epic_id)
             else:
-                # The machine ran a job of this project: /runners/me shows it as the last activity (D7).
-                await runner_service.touch_last_used(session, conn.runner_id, epic.project_id)
+                # The machine ran a job of this repository: /runners/me shows it as the last activity (D7).
+                repo = await epic_execution.job_repository(session, epic)
+                await runner_service.touch_last_used(session, conn.runner_id, repo.id)
                 cards = await epic_execution.on_epic_finished(session, epic, msg)
                 await session.commit()
                 await self.broadcast_epic(epic)
@@ -3079,11 +3305,42 @@ class Orchestrator:
             await self._fail_discover_job(session, turn.job_id, missing_harness_error(missing), broadcast=False)
             await self._broadcast_idea_state(session, idea)
             return False
-        if owner_id is not None and self.connections.needs_clone(owner_id, idea.project_id, harnesses=harnesses):
-            await self._wait_discover_for_clone(session, idea, turn, owner_id, required_harnesses=harnesses)
+        active_repos = await repository_service.active_repositories(session, idea.project_id)
+        repo_ids = [r.id for r in active_repos]
+        is_multi_repo = len(repo_ids) > 1
+        min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo else None
+        if owner_id is not None and is_multi_repo and self.connections.has_outdated_only(
+            owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
+        ):
+            await self._fail_discover_job(
+                session,
+                turn.job_id,
+                "Atualize o Local Runner para a versão mais recente (protocolo v16) para executar planejamento multi-repositório.",
+                broadcast=False,
+            )
+            await self._broadcast_idea_state(session, idea)
+            return False
+        target: uuid.UUID | list[uuid.UUID] = repo_ids if is_multi_repo else idea.project_id
+        if owner_id is not None and self.connections.needs_clone(
+            owner_id, target, harnesses=harnesses, min_protocol=min_protocol
+        ):
+            await self._wait_discover_for_clone(
+                session,
+                idea,
+                turn,
+                owner_id,
+                required_harnesses=harnesses,
+                repository_ids=repo_ids,
+                min_protocol=min_protocol,
+            )
             return False
         runner = self.connections.pick_runner(
-            turn.requested_by_id, idea.project_id, slots=False, any_machine=True, harnesses=harnesses
+            turn.requested_by_id,
+            target,
+            slots=False,
+            any_machine=True,
+            harnesses=harnesses,
+            min_protocol=min_protocol,
         )
         project = await session.get(Project, idea.project_id)
         assert project is not None
@@ -3101,9 +3358,11 @@ class Orchestrator:
             await self._fail_discover_job(session, turn.job_id, exc.detail, broadcast=False)
             await self._broadcast_idea_state(session, idea)
             return False
+        repository = active_repos[0] if active_repos else await repository_service.first_active(session, project.id)
         message = DiscoverDispatch(
             project_id=project.id,
-            repo_url=project.repo_url,
+            repository_id=repository.id,
+            repo_url=repository.repo_url,
             job_id=turn.job_id,
             idea_id=idea.id,
             turn_id=turn.id,
@@ -3111,15 +3370,20 @@ class Orchestrator:
             conversation_kind=idea.kind.value,
             context=await self._technical_context(session, idea),
             project_name=project.name,
-            base_branch=project.default_branch,
+            base_branch=repository.default_branch,
             session_id=turn.resumed_session_id,
             message=discover_service.turn_content(turn, trigger),
             transcript=render_transcript(earlier),
             step=step,
+            repositories=await repository_service.dispatch_repositories(session, project.id),
         )
         sent = False
         if runner is not None:
-            runner.active_jobs[turn.job_id] = ActiveJob(JobKind.DISCOVER, project_id=project.id)
+            runner.active_jobs[turn.job_id] = ActiveJob(
+                JobKind.DISCOVER,
+                project_id=project.id,
+                repository_ids=frozenset(repo_ids or [project.id]),
+            )
             sent = await self.connections.send_to_runner(runner, message)
             if not sent:
                 runner.active_jobs.pop(turn.job_id, None)
@@ -3145,16 +3409,21 @@ class Orchestrator:
         owner_id: uuid.UUID,
         *,
         required_harnesses: Iterable[str] = (),
+        repository_ids: Iterable[uuid.UUID] | None = None,
+        min_protocol: int | None = None,
     ) -> None:
-        """The requester's machines online have no clone of the project (D1): the turn stays persisted in
-        `waiting_clone`, with no timeout (RF-03, RF-04), still the idea's active turn, and goes on once the
-        clone is in place (D2, D7). The owner's single request of the project is opened awaiting the
-        confirmation when there is none (D4, RF-21), and their tabs show the modal (D9)."""
+        """The requester's machines online lack one or more clones of the project (D1, D5)."""
         turn.status = DiscoverTurnStatus.WAITING_CLONE
         await session.commit()
         await self._broadcast_idea_state(session, idea)
         request, created = await clone_service.open_for_dispatch(
-            session, owner_id, idea.project_id, self.connections, required_harnesses=required_harnesses
+            session,
+            owner_id,
+            idea.project_id,
+            self.connections,
+            required_harnesses=required_harnesses,
+            repository_ids=repository_ids,
+            min_protocol=min_protocol,
         )
         if request is None:
             return
@@ -3179,7 +3448,19 @@ class Orchestrator:
             await self._broadcast_conversation(session, idea)
             return
         harnesses = required_harnesses([self._discover_step(turn)])
-        await self._wait_discover_for_clone(session, idea, turn, owner_id, required_harnesses=harnesses)
+        # A multi-repository turn waits for the batch of every active repository again (D4, D5), not only
+        # for the first one.
+        repo_ids = [r.id for r in await repository_service.active_repositories(session, idea.project_id)]
+        multi = len(repo_ids) > 1
+        await self._wait_discover_for_clone(
+            session,
+            idea,
+            turn,
+            owner_id,
+            required_harnesses=harnesses,
+            repository_ids=repo_ids if multi else None,
+            min_protocol=MULTI_REPO_PROTOCOL_VERSION if multi else None,
+        )
 
     async def _technical_context(self, session: AsyncSession, idea: DiscoverIdea) -> dict[str, Any]:
         """The PRD and decisions a technical turn works on (feature 029); empty for product ideas."""
@@ -3250,13 +3531,14 @@ class Orchestrator:
             if msg.status == "failed" and msg.error_code == "clone_missing":
                 # D6: the turn never reached the agent because the clone is gone. It waits for a clone again
                 # and stays the idea's active turn, exactly as a dispatch without a clone would.
-                self._forget_served(conn, idea.project_id)
+                await self._forget_served(session, conn, idea.project_id)
                 await self._return_discover_to_clone_wait(session, idea, turn)
                 return
             if not conn.serves(idea.project_id):
                 return
-            # The machine ran a turn of this project: /runners/me shows it as the last activity (D7).
-            await runner_service.touch_last_used(session, conn.runner_id, idea.project_id)
+            # The machine ran a turn of this repository: /runners/me shows it as the last activity (D7).
+            repo = await repository_service.first_active(session, idea.project_id)
+            await runner_service.touch_last_used(session, conn.runner_id, repo.id)
             status = {
                 "success": DiscoverTurnStatus.SUCCEEDED,
                 "failed": DiscoverTurnStatus.FAILED,

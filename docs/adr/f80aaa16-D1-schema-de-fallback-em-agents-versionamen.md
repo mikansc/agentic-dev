@@ -4,7 +4,7 @@
 A tabela `agents` (`backend/app/models/agent.py`) referencia apenas um modelo principal (`model_id`, `FK -> model_catalog.id`, `ondelete="RESTRICT"`) e um esforço opcional (`effort`). O PRD exige configurar opcionalmente um único modelo de fallback (de qualquer harness CLI do Catálogo de Modelos, inclusive diferente do principal) com esforço próprio opcional, retrocompatível com agentes existentes (`RNF-01`), sem novas permissões (`RNF-02`), incompatível com `command` customizado (`RF-03`), distinto do principal quando este estiver explícito (`RF-04`), versionado em alterações diretas (`RF-05`) e preservado em duplicação/promoção (`RF-06`).
 
 ## Decisão
-1. Criar a migração `0049_agent_fallback.py` (sobre `0048_card_archived_index.py`) usando `batch_alter_table("agents")` para adicionar:
+1. Criar a migração `0055_agent_fallback.py` (sobre `0054_usage_repository.py`) usando `batch_alter_table("agents")` para adicionar:
    - `fallback_model_id`: `Uuid`, nullable, indexada, `ForeignKey("model_catalog.id", ondelete="RESTRICT")`;
    - `fallback_effort`: `String(20)`, nullable.
 2. Explicitar `foreign_keys` nos relacionamentos `Agent.model` e `Agent.fallback_model` (ambos `lazy="joined"`) e incluir `"fallback_model_id"` e `"fallback_effort"` em `EXECUTION_FIELDS`.

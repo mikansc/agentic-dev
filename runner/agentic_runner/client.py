@@ -22,7 +22,7 @@ from agentic_runner.cloner import Cloner
 from agentic_runner.deleter import CloneDeleter
 from agentic_runner.executor import Executor
 from agentic_runner.harnesses import detect_available_harnesses
-from agentic_runner.ids import canonical_project_id
+from agentic_runner.ids import canonical_repository_id
 from agentic_runner.repo_stats import SizeMeter
 
 logger = logging.getLogger(__name__)
@@ -42,9 +42,11 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 #      the backend raises its minimum to 14 and refuses older runners (close 4426);
 # v15: RUNNER_REGISTER carries `session_id` and `active_jobs`, the jobs this process still has in flight;
 #      the cloud keeps them for a reconnect grace instead of failing the card on a short disconnect;
-# v16: optional `fallback` in a card StepSpec, tried once in the same slot and job when the primary fails for
+# v16: `repository_id` in repository-scoped messages (JOB_DISPATCH, EPIC_DISPATCH, CLONE_*, REPO_STATS,
+#      RUNNER_RESCAN, WORKTREE_SYNC, WORKTREE_RELEASE), keying clones, worktrees, locks and sizes by repository;
+# v17: optional `fallback` in a card StepSpec, tried once in the same slot and job when the primary fails for
 #      an eligible reason, and optional `fallback`/`primary_attempt` in AGENT_RUN_FINISHED, epic f80aaa16, D2.
-PROTOCOL_VERSION = 16
+PROTOCOL_VERSION = 17
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
@@ -325,62 +327,63 @@ class RunnerClient:
             await self.send(payload)
             logger.info("Repositories under %s: %s", self.root_dir, ", ".join(current) or "none")
 
-    async def _measure_rescanned_projects(self, projects: Any) -> None:
-        """Measures each project the cloud asked for in RUNNER_RESCAN (v11, D5), in the background.
+    async def _measure_rescanned_projects(self, entries: Any) -> None:
+        """Measures each repository the cloud asked for in RUNNER_RESCAN (v11/v16, D5), in the background.
 
-        A project whose clone is missing, is not a clone or points to another repository gets CLONE_MISSING
+        A repository whose clone is missing, is not a clone or points to another remote gets CLONE_MISSING
         instead, so the cloud can show it as unusable; a malformed entry is ignored without failing the
         session, since the RUNNER_REPOS above already carried what the root has.
 
-        The project id is canonicalized before the measurement or CLONE_MISSING (R3): an alias in another case
-        is the same project, so the cancel of a CLONE_DELETE reaches its measurement and the cloud sees one
-        id. A non-UUID id is ignored with a warning, like any other malformed entry."""
-        if not isinstance(projects, list):
+        The repository id is canonicalized before the measurement or CLONE_MISSING (R3): an alias in another
+        case is the same repository, so the cancel of a CLONE_DELETE reaches its measurement and the cloud sees
+        one id. A non-UUID id is ignored with a warning, like any other malformed entry."""
+        if not isinstance(entries, list):
             return
-        for project in projects:
-            if not isinstance(project, dict):
+        for entry in entries:
+            if not isinstance(entry, dict):
                 continue
-            raw_project_id = project.get("project_id")
-            project_id = str(raw_project_id or "")
-            repo_url = str(project.get("repo_url") or "")
-            if not project_id or not repo_url:
+            raw_repo_id = entry.get("repository_id") or entry.get("project_id")
+            repository_id = str(raw_repo_id or "")
+            repo_url = str(entry.get("repo_url") or "")
+            if not repository_id or not repo_url:
                 continue
             try:
-                project_id = canonical_project_id(project_id)
+                repository_id = canonical_repository_id(repository_id)
             except ValueError:
-                logger.warning("Ignoring RUNNER_RESCAN project with invalid project_id %r", raw_project_id)
+                logger.warning("Ignoring RUNNER_RESCAN entry with invalid repository_id %r", raw_repo_id)
                 continue
             location = await repos.locate_clone(self.root_dir, repo_url)
             if location.usable:
                 assert location.path is not None  # a usable clone always has its folder
-                self.sizes.request(project_id, location.path)
+                self.sizes.request(repository_id, location.path)
                 continue
-            await self.send(
-                {
-                    "type": "CLONE_MISSING",
-                    "project_id": project_id,
-                    "repo_url": repo_url,
-                    "reason": location.reason,
-                    "path": str(location.path) if location.path is not None else None,
-                }
-            )
+            payload: dict[str, Any] = {
+                "type": "CLONE_MISSING",
+                "repository_id": repository_id,
+                "repo_url": repo_url,
+                "reason": location.reason,
+                "path": str(location.path) if location.path is not None else None,
+            }
+            if entry.get("project_id"):
+                payload["project_id"] = str(entry["project_id"])
+            await self.send(payload)
             logger.warning(
-                "Clone of project %s unusable on %s: %s", project_id, self.root_dir, location.reason
+                "Clone of repository %s unusable on %s: %s", repository_id, self.root_dir, location.reason
             )
 
-    async def _cloned(self, project_id: str, path: Path) -> None:
+    async def _cloned(self, repository_id: str, path: Path) -> None:
         """A clone is in place: the cloud learns of it right away (RF-15), then of its size (D13)."""
         await self.report_repos()
-        self.sizes.request(project_id, path)
+        self.sizes.request(repository_id, path)
 
-    async def _clone_missing(self, project_id: str, repo_url: str, reason: str, path: Path | None) -> None:
-        """A job found the project's clone gone or unusable (v11, D1, D6): the fresh RUNNER_REPOS goes first, so
-        the cloud forgets the served project, then CLONE_MISSING classifies why."""
+    async def _clone_missing(self, repository_id: str, repo_url: str, reason: str, path: Path | None) -> None:
+        """A job found the repository's clone gone or unusable (v11/v16, D1, D6): the fresh RUNNER_REPOS goes
+        first, so the cloud forgets the served repository, then CLONE_MISSING classifies why."""
         await self.report_repos(always=True)
         await self.send(
             {
                 "type": "CLONE_MISSING",
-                "project_id": project_id,
+                "repository_id": repository_id,
                 "repo_url": repo_url or None,
                 "reason": reason,
                 "path": str(path) if path is not None else None,
@@ -399,40 +402,56 @@ class RunnerClient:
             self.on_status(f"discover turn received: idea {message.get('idea_id')}")
             self.executor.submit(message)
         elif kind == "CLONE_REQUEST":
-            self.on_status(f"clone requested: project {message.get('project_id')}")
+            self.on_status(f"clone requested: repository {message.get('repository_id') or message.get('project_id')}")
             self.cloner.submit(message)
         elif kind == "CLONE_DELETE":
-            # v11 (D1, D4): the correlated answer goes after the fresh RUNNER_REPOS, so the cloud stops
-            # serving the project before it learns the deletion is done.
-            self.on_status(f"clone deletion requested: project {message.get('project_id')}")
+            # v11/v16 (D1, D4): the correlated answer goes after the fresh RUNNER_REPOS, so the cloud stops
+            # serving the repository before it learns the deletion is done.
+            self.on_status(
+                f"clone deletion requested: repository {message.get('repository_id') or message.get('project_id')}"
+            )
             result = await self.deleter.delete(message)
             await self.report_repos()
             await self.send(result)
         elif kind == "RUNNER_RESCAN":
             # "Verificar agora" (RF-26): the root is read on demand; a clone made by hand is reported here
-            # because there is no periodic scan (epic 2866c246, D5). The projects in the message are measured
-            # in the background, and one whose clone is unusable is reported as CLONE_MISSING (v11).
+            # because there is no periodic scan (epic 2866c246, D5). The repositories in the message are measured
+            # in the background, and one whose clone is unusable is reported as CLONE_MISSING (v11/v16).
             self.on_status("rescan requested")
             await self.report_repos(always=True)
-            await self._measure_rescanned_projects(message.get("projects"))
+            await self._measure_rescanned_projects(message.get("repositories") or message.get("projects"))
         elif kind == "JOB_CANCEL":
             self.executor.cancel(message.get("job_id"))
             self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")
-        elif kind in ("WORKTREE_RELEASE", "WORKTREE_SYNC") and not message.get("project_id"):
-            logger.warning("Ignoring %s without project_id", kind)
+        elif kind in ("WORKTREE_RELEASE", "WORKTREE_SYNC") and not (
+            message.get("repository_id") or message.get("project_id")
+        ):
+            logger.warning("Ignoring %s without repository_id", kind)
         elif kind == "RUNNER_CONFIG":
             await self._apply_max_parallel(message)
             logger.info("max_parallel is now %d", self.executor.slots.limit)
             self.on_status(f"max_parallel: {self.executor.slots.limit}")
         elif kind == "WORKTREE_RELEASE":
             # Background task: waiting for the worktree's job must not block the message loop (FR-038).
+            target_id = str(message.get("repository_id") or message["project_id"])
+            ws_project_id = str(message.get("project_id") or target_id)
             self.executor.release_worktree(
-                str(message["project_id"]), str(message.get("kind")), str(message.get("id") or "")
+                target_id,
+                str(message.get("kind")),
+                str(message.get("id") or ""),
+                workspace_project_id=ws_project_id,
             )
         elif kind == "WORKTREE_SYNC":
             cards, epics = message.get("cards"), message.get("epics")
             if isinstance(cards, list) and isinstance(epics, list):
-                self.executor.sync_worktrees(str(message["project_id"]), [str(c) for c in cards], [str(e) for e in epics])
+                target_id = str(message.get("repository_id") or message["project_id"])
+                ws_project_id = str(message.get("project_id") or target_id)
+                self.executor.sync_worktrees(
+                    target_id,
+                    [str(c) for c in cards],
+                    [str(e) for e in epics],
+                    workspace_project_id=ws_project_id,
+                )
             else:  # a malformed list would remove every worktree
                 logger.warning("Ignoring WORKTREE_SYNC without card and epic lists")
         elif kind == "ERROR":

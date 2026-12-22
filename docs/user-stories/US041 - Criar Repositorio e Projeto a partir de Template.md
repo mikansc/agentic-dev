@@ -4,13 +4,13 @@
 - **ID:** US041
 - **Épico / Domínio:** Portfólio, Projetos, Pipelines e Agentes
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`/templates`, aba **Criar projeto**; atalho **Criar a partir de um template** no `ProjectForm`), API REST (`GET /api/v1/github/owners`, `GET /api/v1/github/repo-options`, `POST /api/v1/projects/from-template`), MCP (`list_repo_templates`, `create_project_from_template`)
+- **Superfícies:** Interface Web (`/templates`, aba **Criar projeto** com seletor **Destino: Novo projeto | Projeto existente**; atalho **Criar a partir de um template** no `ProjectForm`), API REST (`GET /api/v1/github/owners`, `GET /api/v1/github/repo-options`, `POST /api/v1/projects/from-template`, `POST /api/v1/projects/{project_id}/repositories/from-template`), MCP (`list_repo_templates`, `create_project_from_template`)
 - **Casos de Uso Relacionados:** [UC039](../use-cases/UC039%20-%20Criar%20Projeto%20e%20Repositorio%20a%20partir%20de%20Template.md), [UC011](../use-cases/UC011%20-%20Criar%20Projeto%20Vinculado%20ao%20GitHub.md)
 
 ## 2. História de Usuário
 > **Como** membro ou administrador da plataforma,
-> **Quero** criar um repositório privado no GitHub e o projeto correspondente em uma única operação a partir de um template, escolhendo o dono (minha conta pessoal ou uma organização) e preenchendo os parâmetros declarados,
-> **Para que** o projeto nasça com a estrutura de arquivos, branch, diretório de ADRs e comando de setup padronizados, sem criar o repositório manualmente e sem perder o trabalho quando uma etapa parcial falhar.
+> **Quero** criar um repositório privado no GitHub a partir de um template e escolher como destino um projeto novo ou um projeto existente (com rótulo opcional), escolhendo o dono (minha conta pessoal ou uma organização) e preenchendo os parâmetros declarados,
+> **Para que** cada repositório nasça com a estrutura de arquivos, branch, diretório de ADRs e comando de setup padronizados, sem criar o repositório manualmente, sem corromper o projeto existente em caso de falha e sem perder o trabalho quando uma etapa parcial falhar.
 
 ## 3. Contexto e Motivação
 - O fluxo elimina a criação manual do repositório e do projeto em duas etapas, reaproveitando o catálogo global e aplicando os arquivos em um único commit atômico via Git Data API (D4, D5).
@@ -40,15 +40,20 @@
 
 ### CA05 - Criar por template via MCP
 - **Dado** um assistente conectado com token `write`,
-- **Quando** chama `list_repo_templates` e depois `create_project_from_template` com `repo_name`, `template` (nome ou UUID) e parâmetros,
-- **Então** a tool reutiliza `POST /api/v1/projects/from-template`, devolve `project`, `repository`, `warnings` e `runner_setup`, sem expor o PAT pessoal do GitHub.
+- **Quando** chama `list_repo_templates` e depois `create_project_from_template` com `repo_name`, `template` (nome ou UUID) e parâmetros (opcionalmente informando `project_id` e `alias` para um projeto existente),
+- **Então** sem `project_id` a tool reutiliza `POST /api/v1/projects/from-template` e devolve `{project, repository, warnings, runner_setup}`; com `project_id`, reutiliza `POST /api/v1/projects/{project_id}/repositories/from-template` e devolve `{repository, github, warnings}`, sem expor o PAT pessoal do GitHub.
+
+### CA06 - Criar e vincular repositório por template em projeto existente
+- **Dado** um projeto já cadastrado (com um ou mais vínculos ativos),
+- **Quando** o usuário seleciona **Destino: Projeto existente** em `/templates`, escolhe o projeto, informa o nome do repositório e opcionalmente **Rótulo** (`alias`), e aciona **Criar e vincular repositório**,
+- **Então** o backend cria o repositório privado no GitHub, aplica os arquivos do template (interpolando `{{project_name}}` com o nome do projeto existente), vincula apenas esse repositório ao projeto herdando `project_defaults` somente no novo vínculo, preserva intactos os vínculos anteriores e os metadados do projeto, publica `PROJECT_UPDATED`, e redireciona para `/projects/{id}/settings` (ou exibe **Repositório criado e vinculado com avisos** quando houver avisos não fatais).
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** O repositório é sempre privado e o template é resolvido por `template_id` **ou** `template_name` (nunca ambos); omitido, usa o embutido `"em branco"`.
 - **RN02:** Dono pessoal (owner omitido ou igual ao login) usa PAT e exige `409 github_pat_required` quando ausente; organização usa o token do GitHub App e exige as permissões de Administração e Conteúdo (`403 github_app_permission_missing`).
-- **RN03:** Os arquivos do template são gravados em um único commit atômico; nome de repositório, owner e parâmetros são validados antes de qualquer chamada ao GitHub.
-- **RN04:** O projeto herda `default_branch`, `worktree_setup_command` e `adr_dir` dos `project_defaults` do template, com override opcional no payload; `worktree_setup_command` e `adr_dir` não aceitam `null` explícito.
-- **RN05:** O projeto é persistido quando a falha após a criação do repositório vira `warning` (`template_files_commit_failed`, `branch_rename_failed` ou `github_app_access_missing`), sem rollback do repositório remoto; exceção: `403 github_app_permission_missing` no commit dos arquivos aborta sem criar o projeto, desfaz a transação e remove o repositório em best-effort.
+- **RN03:** Os arquivos do template são gravados em um único commit atômico; nome de repositório, owner, parâmetros, projeto alvo (`404 not_found`), rótulo (`409 duplicate_alias`) e slug ativo (`409 duplicate_repository`) são pré-validados antes de chamar o GitHub.
+- **RN04:** O novo vínculo em `project_repositories` herda `default_branch`, `worktree_setup_command` e `adr_dir` dos `project_defaults` do template, com override opcional no payload; `default_branch` e `adr_dir` não aceitam `null` explícito, enquanto `worktree_setup_command` aceita `null`. No destino a projeto existente, os padrões valem apenas para o novo vínculo.
+- **RN05:** O projeto e o vínculo são persistidos quando a falha após a criação do repositório vira `warning` (`template_files_commit_failed`, `branch_rename_failed` ou `github_app_access_missing`), sem rollback do repositório remoto; exceção: `403 github_app_permission_missing` no commit dos arquivos ou qualquer falha antes do commit do vínculo desfaz a transação, mantém o projeto existente intacto e remove o repositório em best-effort (reportando `repository_leftover` se o `DELETE` falhar).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - PAT ausente ou recusado:** sem PAT configurado, a criação retorna `409 github_pat_required`; um PAT armazenado que o GitHub recusa não produz `422 github_pat_invalid` neste fluxo: a chamada ao GitHub falha e a criação é abortada sem registros (o GitHub 403 vira `403 github_pat_permission_missing`; um 401 de token inválido/revogado não é mapeado e retorna erro interno `500`). Em ambos os casos, a correção é refazer o cadastro em `/settings/tokens#github-pat` (UC040).
@@ -59,5 +64,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Criação ponta a ponta na conta pessoal e em organização, commit atômico do template, branch/ADR/setup herdados, avisos parciais visíveis, conflito `repo_already_exists` tratado e tools MCP funcionais.
-- **Referências no Código:** `backend/app/api/v1/projects.py`, `backend/app/api/v1/github.py`, `backend/app/services/project_templates.py`, `backend/app/services/repo_provisioning.py`, `backend/app/services/repo_templates.py`, `backend/app/schemas/repo_template.py`, `frontend/src/pages/TemplatesPage.tsx`, `frontend/src/components/templates/TemplateCreateForm.tsx`, `frontend/src/components/templates/OwnerSelector.tsx`, `frontend/src/components/templates/CreationWarnings.tsx`, `frontend/src/components/templates/ExistingRepositoryConflict.tsx`, `frontend/src/components/projects/ProjectForm.tsx`, `mcp-server/agentic_mcp/tools/templates.py`.
-- **Specs e ADRs Associados:** `docs/adr/449a84ee-D3-endpoint-unificado-de-donos-get-api-v1-g.md`, `docs/adr/449a84ee-D4-commit-atomico-dos-arquivos-via-git-data.md`, `docs/adr/449a84ee-D5-contrato-rest-de-templates-instanciacao.md`, `docs/adr/449a84ee-D6-pagina-dedicada-templates-com-editor-hib.md`, `docs/adr/449a84ee-D7-novas-tools-mcp-list-repo-templates-e-cr.md`.
+- **Referências no Código:** `backend/app/api/v1/projects.py`, `backend/app/api/v1/github.py`, `backend/app/services/project_templates.py`, `backend/app/services/project_repositories.py`, `backend/app/services/repo_provisioning.py`, `backend/app/services/repo_templates.py`, `backend/app/schemas/repo_template.py`, `frontend/src/pages/TemplatesPage.tsx`, `frontend/src/components/templates/TemplateCreateForm.tsx`, `frontend/src/components/templates/DestinationSelector.tsx`, `frontend/src/components/templates/OwnerSelector.tsx`, `frontend/src/components/templates/CreationWarnings.tsx`, `frontend/src/components/templates/ExistingRepositoryConflict.tsx`, `frontend/src/components/projects/ProjectForm.tsx`, `mcp-server/agentic_mcp/tools/templates.py`.
+- **Specs e ADRs Associados:** `docs/adr/1e9a218d-D16-templates-com-destino-projeto-novo-ou-ex.md`, `docs/adr/1e9a218d-D21-diagnosticos-com-codigos-de-erro-e-repos.md`, `docs/adr/449a84ee-D3-endpoint-unificado-de-donos-get-api-v1-g.md`, `docs/adr/449a84ee-D4-commit-atomico-dos-arquivos-via-git-data.md`, `docs/adr/449a84ee-D5-contrato-rest-de-templates-instanciacao.md`, `docs/adr/449a84ee-D6-pagina-dedicada-templates-com-editor-hib.md`, `docs/adr/449a84ee-D7-novas-tools-mcp-list-repo-templates-e-cr.md`.

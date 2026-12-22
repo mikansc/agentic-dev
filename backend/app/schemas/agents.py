@@ -170,7 +170,7 @@ class StepRead(BaseModel):
 
 
 class FallbackSpec(BaseModel):
-    """The agent's fallback model as dispatched with a card step (protocol v16, epic f80aaa16, D2).
+    """The agent's fallback model as dispatched with a card step (protocol v17, epic f80aaa16, D2).
 
     The runner tries it once, in the same slot and job, only when the primary attempt fails for an eligible
     reason (D3). `profile_unavailable` marks a fallback whose provider profile could not be decrypted at send
@@ -213,7 +213,7 @@ class StepSpec(BaseModel):
     # Provider credentials resolved at send time (perfis de provedor, D4): never part of the persisted
     # `agent_snapshot` (`Agent.snapshot()` does not carry it), hidden from repr and omitted from the wire when unset.
     agent_env: dict[str, str] | None = Field(default=None, repr=False)
-    # Protocol v16 (epic f80aaa16, D2): only card jobs carry it (`step_specs(..., include_fallback=True)` in
+    # Protocol v17 (epic f80aaa16, D2): only card jobs carry it (`step_specs(..., include_fallback=True)` in
     # `_send_card_job`); epic, discover and card generation steps never do. Omitted from the wire when unset.
     fallback: FallbackSpec | None = None
 

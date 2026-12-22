@@ -9,6 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.models.enums import DecisionReviewState, TechRoundKind
 
 
+class DecisionRepositoryRead(BaseModel):
+    id: uuid.UUID
+    label: str
+    unlinked: bool = False
+
+
 class TechDecisionVersionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -17,6 +23,7 @@ class TechDecisionVersionRead(BaseModel):
     title: str
     description: str
     requirement_refs: list[str]
+    repositories: list[DecisionRepositoryRead] = Field(default_factory=list)
     cross_cutting: bool
     tradeoffs: str
     impacts: str

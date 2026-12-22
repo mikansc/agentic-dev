@@ -10,7 +10,7 @@ No schema atual:
 O PRD exige simultaneamente: passo único na cadeia (`RF-17`, `RF-18`), logs e consumo da tentativa falha consultáveis nos detalhes do passo (`RF-17`), e contabilização normal das duas tentativas no painel de **Consumo** por modelo mantendo **Desperdício** na tentativa falha sem qualquer marcação especial de fallback (`RF-19`).
 
 ## Decisão
-1. **Migração `0049_agent_fallback.py`:**
+1. **Migração `0055_agent_fallback.py`:**
    - Em `agent_runs`: adicionar `fallback_info` (`JSONType`, nullable) e `fallback_primary_logs` (`Text`, nullable; mapeada como `deferred` no ORM para nunca trafegar em listagens de runs/chain/relatórios).
    - Em `usage_records`: adicionar `attempt_index` (`Integer`, `nullable=False`, `server_default="1"`), remover `uq_usage_records_agent_run_id` e criar `UniqueConstraint("agent_run_id", "attempt_index", name="uq_usage_records_agent_run_attempt")`. No `downgrade`, desvincular (`SET agent_run_id = NULL`) linhas com `attempt_index > 1` antes de restaurar a unicidade antiga para preservar o histórico de consumo.
 2. **Gravação de dois `UsageRecord` independentes (`backend/app/services/usage.py`, `orchestrator.py`):**

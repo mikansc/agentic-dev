@@ -57,7 +57,7 @@ export function RunnerOfflineBanner({ projectId, boardId, epicId }: Props) {
   // then lets these cards go on, and the banner goes away with their CARD_UPDATED (RF-27).
   const rescan = useMutation({
     mutationFn: () =>
-      Promise.all((runners ?? []).filter((r) => r.online).map((r) => api.rescanMachine(projectId, r.id))),
+      Promise.all((runners ?? []).filter((r) => r.online).map((r) => api.rescanRunner(r.id))),
   });
   // Waits for the runner list: unknown is not offline.
   if (!runners) return null;

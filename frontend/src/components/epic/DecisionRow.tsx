@@ -21,6 +21,7 @@ import {
 } from '../ui';
 import type { TechDecision, TechDecisionVersion, TechRound } from '../../types/api';
 import { DecisionDiff } from './DecisionDiff';
+import { RepositoryChips } from './RepositoryChips';
 
 const DecisionCard = styled(InsetCard)`
   scroll-margin-top: 80px;
@@ -61,6 +62,7 @@ function VersionHistory({ projectId, epicId, decision }: { projectId: string; ep
           <strong>
             v{v.version} · {v.title}
           </strong>{' '}
+          <RepositoryChips repositories={v.repositories} />{' '}
           <Muted>{new Date(v.created_at).toLocaleString('pt-BR')}</Muted>
           <Markdown>{v.description}</Markdown>
         </li>
@@ -106,6 +108,7 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
         </Text>
         <strong>{current.title}</strong>
         <RequirementChips version={current} />
+        <RepositoryChips repositories={current.repositories} />
         {changedOutside && <Badge $tone="warning" $variant="outline">alterada nesta rodada</Badge>}
         {!changedOutside && changedInLast && <Badge $tone="primary" $variant="outline">revisada nesta rodada</Badge>}
         {decision.review_state === 'review' && <Badge $tone="warning" $variant="outline">em revisão</Badge>}

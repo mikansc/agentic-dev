@@ -48,6 +48,11 @@ class KanbanBoard(UUIDPrimaryKey, Timestamps, Base):
     next_card_number: Mapped[int] = mapped_column(Integer, default=1)
     # Bumped on every save of the columns; PUT /columns must send the current value.
     columns_version: Mapped[int] = mapped_column(Integer, default=0)
+    # Repository a new card of the board targets when the request names none (D7); an active link of the
+    # project, cleared when that link is unlinked.
+    default_repository_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("project_repositories.id", ondelete="SET NULL"), nullable=True, default=None
+    )
 
     project: Mapped["Project"] = relationship(back_populates="boards")
     columns: Mapped[list["BoardColumn"]] = relationship(

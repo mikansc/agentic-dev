@@ -17,7 +17,7 @@ beforeEach(() => {
   user = setupUser();
   vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
   vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
-  vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+  vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
   vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
   vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
   vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);

@@ -288,7 +288,7 @@ describe('MoveCardDialog + ProjectLayout / CardDrawer integration (D11, D13)', (
   function spyDrawerApis() {
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
     vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
-    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
     vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
     vi.spyOn(api, 'listBoards').mockResolvedValue([defaultB, docsB]);
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());

@@ -22,14 +22,7 @@ from agentic_mcp.tools._common import (
     tool,
 )
 
-PROJECT_FIELDS = (
-    "id",
-    "name",
-    "description",
-    "repo_url",
-    "default_branch",
-    "worktree_setup_command",
-)
+PROJECT_FIELDS = ("id", "name", "description", "repositories")
 MODEL_FIELDS = ("id", "title", "identifier", "harness", "instructor_mode", "available_efforts")
 # Scalar fields of a run's fallback (backend FallbackInfo, epic f80aaa16 D5/D10): no usage and no primary logs,
 # which stay in the UI (GET /cards/{card_id}/runs/{run_id}/fallback-logs).
@@ -123,8 +116,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista os projetos do Agentic Dev (id, nome, descrição, repositório, branch padrão e comando de preparo das "
-            "worktrees). Comece por aqui para descobrir o project_id usado nas outras operações."
+            "Lista os projetos do Agentic Dev com id, nome, descrição e repositórios vinculados (cada um com URL, "
+            "rótulo, branch base, comando de preparo das worktrees e diretório de ADRs). Comece por aqui para descobrir "
+            "o project_id usado nas outras operações."
         ),
     )
     async def list_projects(limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
@@ -135,13 +129,26 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Detalhes de um projeto: nome, descrição, repositório GitHub, branch padrão e comando de preparo das "
-            "worktrees."
+            "Detalhes de um projeto: nome, descrição e a lista de repositórios vinculados, cada um com URL, rótulo, "
+            "branch base, comando de preparo das worktrees e diretório de ADRs."
         ),
     )
     async def get_project(project_id: ProjectId) -> dict[str, Any]:
         result: dict[str, Any] = await client.get(f"/projects/{project_id}")
         return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Lista os repositórios ativos vinculados ao projeto, em ordem de exibição: URL, slug, rótulo (alias ou "
+            "dono/repositório), branch base, comando de preparo das worktrees e diretório de ADRs."
+        ),
+    )
+    async def list_project_repositories(
+        project_id: ProjectId, limit: Limit = None, offset: Offset = 0
+    ) -> dict[str, Any]:
+        return paginate(await client.get(f"/projects/{project_id}/repositories"), limit, offset)
 
     @tool(
         mcp,

@@ -366,7 +366,7 @@ def test_card_step_carries_the_fallback_with_its_own_agent_env_never_stored(
 
 
 @pytest.mark.parametrize("protocol_version", [14, 15])
-def test_pre_v16_runner_receives_the_fallback_spec_without_its_token(
+def test_pre_v17_runner_receives_the_fallback_spec_without_its_token(
     client: TestClient, caplog: pytest.LogCaptureFixture, protocol_version: int
 ) -> None:
     """Least privilege: a runner that never runs the fallback never receives its credential."""

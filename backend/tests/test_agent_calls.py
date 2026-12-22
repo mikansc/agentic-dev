@@ -35,6 +35,7 @@ def add_call(
     status: str = "success",
     state: str = "complete",
     with_steps: bool = False,
+    repository_id: str | None = None,
 ) -> str:
     call_id = uuid.uuid4()
 
@@ -43,6 +44,7 @@ def add_call(
             id=call_id,
             agent_run_id=uuid.uuid4(),
             project_id=uuid.UUID(project_id),
+            repository_id=uuid.UUID(repository_id) if repository_id else None,
             source="card",
             agent_id=uuid.UUID(agent_id) if agent_id else None,
             agent_name=name,
@@ -207,3 +209,17 @@ def test_any_signed_in_user_can_read(client: TestClient, login_as: Login, projec
     member, _ = login_as(role="member")
     assert ids(calls(member, project["id"])) == [call]
     assert member.get(f"/api/v1/projects/{project['id']}/agent-calls/{call}").status_code == 200
+
+
+def test_filters_by_repository_or_project_level(client: TestClient, project: dict[str, Any]) -> None:
+    repository = project["repositories"][0]["id"]
+    card = add_call(project["id"], at=day(5), repository_id=repository)
+    planning = add_call(project["id"], at=day(5), stage=("discover", "discover", "Discover"))
+
+    page = calls(client, project["id"], repository_id=repository)
+    assert ids(page) == [card]
+    assert page["items"][0]["repository_id"] == repository
+    assert ids(calls(client, project["id"], repository_id="none")) == [planning]
+    assert sorted(ids(calls(client, project["id"]))) == sorted([card, planning])
+    bad = client.get(f"/api/v1/projects/{project['id']}/agent-calls", params={**PARAMS, "repository_id": "x"})
+    assert bad.status_code == 422

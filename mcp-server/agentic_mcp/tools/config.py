@@ -6,7 +6,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, AgentId, BoardRef, ColumnParam, ProjectId, tool
+from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, AgentId, BoardRef, ColumnParam, ProjectId, RepositoryId, tool
 from agentic_mcp.tools.boards import resolve_board
 
 CONFIRM_DELETE = "confirme com confirm=true após verificar com o usuário"
@@ -28,6 +28,22 @@ class Step(BaseModel):
     agent_id: str = Field(description="ID (UUID) de um agente do catálogo do projeto (list_agents).")
     chain_previous: bool = Field(
         default=False, description="true para o agente receber a resposta do passo anterior (não vale no primeiro)."
+    )
+
+
+class ProjectRepositoryInput(BaseModel):
+    """One GitHub repository linked to the project."""
+
+    repo_url: str = Field(description="URL do repositório GitHub (https://github.com/<dono>/<repo>).")
+    alias: str | None = Field(
+        default=None, description="Rótulo curto único do vínculo (ex.: api); omitido, usa dono/repositório."
+    )
+    default_branch: str = Field(default="main", description="Branch base dos épicos e cards deste repositório.")
+    worktree_setup_command: str | None = Field(
+        default=None, description="Comando executado dentro de cada worktree nova, antes dos agentes."
+    )
+    adr_dir: str = Field(
+        default="docs/adr", description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas."
     )
 
 
@@ -72,55 +88,129 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cria um projeto ligado a um repositório GitHub, com o quadro e as colunas padrão. O MCP não cria token de "
-            "runner: o campo runner_setup explica como gerar um na interface."
+            "Cria um projeto com um ou mais repositórios GitHub vinculados, o quadro e as colunas padrão. Cada item de "
+            "repositories aceita repo_url, alias, default_branch, worktree_setup_command e adr_dir; o acesso do usuário "
+            "a cada repositório é validado no GitHub. O MCP não cria token de runner: o campo runner_setup explica como "
+            "gerar um na interface."
         ),
     )
     async def create_project(
         name: Annotated[str, Field(description="Nome do projeto (1 a 200 caracteres).")],
-        repo_url: Annotated[str, Field(description="URL do repositório GitHub (https://github.com/<dono>/<repo>).")],
+        repositories: Annotated[
+            list[ProjectRepositoryInput],
+            Field(description="Vínculos de repositório GitHub do projeto (ao menos um, sem repositórios repetidos)."),
+        ],
         description: Annotated[str | None, Field(description="Descrição do projeto.")] = None,
-        default_branch: Annotated[str, Field(description="Branch base dos épicos e cards (padrão main).")] = "main",
     ) -> dict[str, Any]:
-        project: dict[str, Any] = await client.post(
-            "/projects",
-            json={"name": name, "repo_url": repo_url, "description": description, "default_branch": default_branch},
-        )
+        body: dict[str, Any] = {
+            "name": name,
+            "description": description,
+            "repositories": [repository.model_dump(exclude_none=True) for repository in repositories],
+        }
+        project: dict[str, Any] = await client.post("/projects", json=body)
         return {**project, "runner_setup": RUNNER_SETUP}
 
     @tool(
         mcp,
         annotations=WRITE,
         description=(
-            "Altera nome, descrição, repositório, branch padrão ou comando de preparo das worktrees de um projeto; só "
-            "os campos enviados mudam."
+            "Altera o nome ou a descrição de um projeto; só os campos enviados mudam. Para editar os repositórios "
+            "vinculados, use add_project_repository, update_project_repository e unlink_project_repository."
         ),
     )
     async def update_project(
         project_id: ProjectId,
         name: Annotated[str | None, Field(description="Novo nome.")] = None,
         description: Annotated[str | None, Field(description="Nova descrição (texto vazio remove).")] = None,
-        repo_url: Annotated[str | None, Field(description="Nova URL do repositório GitHub.")] = None,
-        default_branch: Annotated[str | None, Field(description="Nova branch padrão.")] = None,
+    ) -> dict[str, Any]:
+        body = {key: value for key, value in {"name": name, "description": description}.items() if value is not None}
+        result: dict[str, Any] = await client.patch(f"/projects/{project_id}", json=body)
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Adiciona um repositório GitHub ao projeto, validando o acesso do usuário no GitHub. Adicionar de novo um "
+            "repositório já desvinculado reativa o mesmo vínculo e preserva o histórico."
+        ),
+    )
+    async def add_project_repository(
+        project_id: ProjectId,
+        repo_url: Annotated[str, Field(description="URL do repositório GitHub (https://github.com/<dono>/<repo>).")],
+        alias: Annotated[
+            str | None, Field(description="Rótulo curto único do vínculo (ex.: api); omitido, usa dono/repositório.")
+        ] = None,
+        default_branch: Annotated[str, Field(description="Branch base dos épicos e cards deste repositório.")] = "main",
         worktree_setup_command: Annotated[
             str | None,
-            Field(description="Comando executado dentro de cada worktree nova, antes dos agentes (texto vazio remove)."),
+            Field(description="Comando executado dentro de cada worktree nova, antes dos agentes; texto vazio remove."),
+        ] = None,
+        adr_dir: Annotated[
+            str,
+            Field(description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas (relativo, sem '..')."),
+        ] = "docs/adr",
+    ) -> dict[str, Any]:
+        repository = ProjectRepositoryInput(
+            repo_url=repo_url,
+            alias=alias,
+            default_branch=default_branch,
+            worktree_setup_command=worktree_setup_command,
+            adr_dir=adr_dir,
+        )
+        result: dict[str, Any] = await client.post(
+            f"/projects/{project_id}/repositories", json=repository.model_dump(exclude_none=True)
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Altera o alias, a branch base, o comando de preparo das worktrees ou o diretório de ADRs de um vínculo de "
+            "repositório; só os campos enviados mudam e a URL do repositório é imutável. Texto vazio em alias ou "
+            "worktree_setup_command remove o valor."
+        ),
+    )
+    async def update_project_repository(
+        project_id: ProjectId,
+        repository_id: RepositoryId,
+        alias: Annotated[
+            str | None, Field(description="Novo rótulo curto único do vínculo; texto vazio remove o alias.")
+        ] = None,
+        default_branch: Annotated[str | None, Field(description="Nova branch base dos épicos e cards.")] = None,
+        worktree_setup_command: Annotated[
+            str | None,
+            Field(description="Novo comando executado dentro de cada worktree nova; texto vazio remove."),
         ] = None,
         adr_dir: Annotated[
             str | None,
-            Field(description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas (relativo, sem '..')."),
+            Field(description="Novo diretório de ADRs do repositório (relativo, sem '..')."),
         ] = None,
     ) -> dict[str, Any]:
-        body = {
-            "name": name,
-            "description": description,
-            "repo_url": repo_url,
+        fields = {
+            "alias": alias,
             "default_branch": default_branch,
             "worktree_setup_command": worktree_setup_command,
             "adr_dir": adr_dir,
         }
-        result: dict[str, Any] = await client.patch(f"/projects/{project_id}", json=body)
+        body = {key: value for key, value in fields.items() if value is not None}
+        result: dict[str, Any] = await client.patch(
+            f"/projects/{project_id}/repositories/{repository_id}", json=body
+        )
         return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Desvincula um repositório do projeto. O vínculo fica somente leitura e preserva histórico e uso; a "
+            "resposta lista blockers (cards e épicos abertos) que impedem a operação, assim como o último vínculo "
+            "ativo. Para reativar, adicione de novo o mesmo repositório com add_project_repository."
+        ),
+    )
+    async def unlink_project_repository(project_id: ProjectId, repository_id: RepositoryId) -> None:
+        await client.delete(f"/projects/{project_id}/repositories/{repository_id}")
 
     # ---------- agents ----------
 

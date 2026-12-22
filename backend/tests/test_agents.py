@@ -387,6 +387,7 @@ def test_promote_local_agent_to_global_and_reject_demotion(client: TestClient) -
         card = TaskCard(
             project_id=uuid.UUID(proj_a["id"]),
             board_id=uuid.UUID(board_row["id"]),
+            repository_id=uuid.UUID(proj_a["repositories"][0]["id"]),
             number=1,
             column="doing",
             position=0,

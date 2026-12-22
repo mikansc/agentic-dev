@@ -9,8 +9,8 @@
 On downgrade, rows with `attempt_index > 1` are unlinked (`agent_run_id = NULL`) before restoring
 `uq_usage_records_agent_run_id` so consumption history is preserved.
 
-Revision ID: 0049
-Revises: 0048
+Revision ID: 0055
+Revises: 0054
 Create Date: 2026-12-21
 """
 
@@ -20,8 +20,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0049"
-down_revision: str | None = "0048"
+revision: str = "0055"
+down_revision: str | None = "0054"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -19,7 +19,7 @@ em execução terminam com `runner_disconnected` e os passos pendentes ficam `sk
 reexecutado (ou retomado automaticamente ao reconectar), mas o trabalho do agente já feito é perdido. Se o
 job for reivindicado dentro da janela, o card continua `RUNNING` e as runs seguem intactas.
 
-Um passo que já estava no modelo de fallback (protocolo v16, épico f80aaa16) segue a mesma regra: dentro da
+Um passo que já estava no modelo de fallback (protocolo v17, épico f80aaa16) segue a mesma regra: dentro da
 janela, o runner conclui o fallback no mesmo `job_id` e o resultado chega pelo job reivindicado
 (`backend/tests/test_runner_reconnect_grace.py`); fora dela, a retomada automática recomeça a cadeia do passo
 0 pelo modelo principal, sem guardar estado do fallback (`backend/tests/test_runner_auto_resume.py`).

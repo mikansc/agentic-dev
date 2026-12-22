@@ -250,6 +250,22 @@ def test_malformed_keys_are_left_for_the_backend() -> None:
     assert [d.key for d in envelope.decisions] == [None, "D2"]
 
 
+def test_decision_repositories_field() -> None:
+    omitted = parse_envelope(decisions_envelope(decision()), TECH_CLOSE)
+    assert isinstance(omitted, DecisionsEnvelope)
+    assert omitted.decisions[0].repositories is None
+
+    empty = parse_envelope(decisions_envelope(decision(repositories=[])), TECH_CLOSE)
+    assert isinstance(empty, DecisionsEnvelope)
+    assert empty.decisions[0].repositories == []
+
+    filled = parse_envelope(
+        decisions_envelope(decision(repositories=["  api ", "acme/web", "   ", "mobile/"])), TECH_CLOSE
+    )
+    assert isinstance(filled, DecisionsEnvelope)
+    assert filled.decisions[0].repositories == ["api", "acme/web", "mobile/"]
+
+
 # ---------- card generation (feature 029, US4) ----------
 
 
@@ -258,9 +274,18 @@ def card(**overrides: Any) -> dict[str, Any]:
 
 
 def test_cards_envelope_is_parsed() -> None:
-    envelope = parse_cards_envelope("Pronto:\n```json\n" + json.dumps({"type": "cards", "cards": [card()]}) + "\n```")
+    envelope = parse_cards_envelope(
+        "Pronto:\n```json\n" + json.dumps({"type": "cards", "cards": [card(repository=" API ")]}) + "\n```"
+    )
     assert isinstance(envelope, CardsEnvelope)
     assert envelope.cards[0].decision_keys == ["D2"] and envelope.cards[0].requirement_refs == ["RF-07"]
+    assert envelope.cards[0].repository == "API"
+
+
+def test_cards_envelope_normalizes_blank_repository_to_none() -> None:
+    envelope = parse_cards_envelope(json.dumps({"type": "cards", "cards": [card(repository="   ")]}))
+    assert isinstance(envelope, CardsEnvelope)
+    assert envelope.cards[0].repository is None
 
 
 @pytest.mark.parametrize(
@@ -349,7 +374,7 @@ async def test_normalize_envelopes_short_circuit_blank_and_plain_chat_without_ll
     monkeypatch.setattr(structured_output, "acompletion", fail_if_called)
 
     async with db.session() as session:
-        project = Project(name="NormDemo", repo_url="https://github.com/acme/norm")
+        project = Project(name="NormDemo")
         session.add(project)
         await session.commit()
 
@@ -400,7 +425,7 @@ async def test_normalize_envelopes_agent_fallback_and_failed_usage_status(
     reset_database(database_url)
 
     async with db.session() as session:
-        project = Project(name="FallbackDemo", repo_url="https://github.com/acme/fallback")
+        project = Project(name="FallbackDemo")
         profile = ProviderProfile(
             name="AgentAnthropicProfile",
             provider=ProviderKind.ANTHROPIC,

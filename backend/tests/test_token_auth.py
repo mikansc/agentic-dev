@@ -112,7 +112,7 @@ def test_runner_token_is_refused_on_rest(client: TestClient) -> None:
 
     for response in (
         client.get("/api/v1/projects", headers=bearer(token)),
-        client.post("/api/v1/projects", json={"name": "Nope", "repo_url": "https://github.com/acme/nope"}, headers=bearer(token)),
+        client.post("/api/v1/projects", json={"name": "Nope", "repositories": [{"repo_url": "https://github.com/acme/nope"}]}, headers=bearer(token)),
     ):
         assert response.status_code == 403
         assert response.json() == {
@@ -124,7 +124,7 @@ def test_runner_token_is_refused_on_rest(client: TestClient) -> None:
 def test_write_token_can_write(client: TestClient) -> None:
     _, token = issue(scope="write")
     response = client.post(
-        "/api/v1/projects", json={"name": "Via token", "repo_url": "https://github.com/acme/x"}, headers=bearer(token)
+        "/api/v1/projects", json={"name": "Via token", "repositories": [{"repo_url": "https://github.com/acme/x"}]}, headers=bearer(token)
     )
     assert response.status_code == 201
 

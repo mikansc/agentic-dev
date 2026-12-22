@@ -6,6 +6,7 @@ import { useOpenProject } from '../../hooks/useOpenProject';
 import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { repositorySummaryLabel } from '../../services/projectRepositories';
 import { down } from '../../styles/theme';
 import { normalize } from '../../utils/text';
 import {
@@ -87,11 +88,17 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
             <thead>
               <tr>
                 <Th scope="col">Nome</Th>
-                <Th scope="col">Repositório</Th>
+                <Th scope="col">Repositórios</Th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((project) => (
+              {filtered.map((project) => {
+                const repoUrl = repositorySummaryLabel(project) ?? '';
+                const repoTitle =
+                  project.repositories.length > 1
+                    ? project.repositories.map((r) => r.label).join(', ')
+                    : repoUrl;
+                return (
                 <tr
                   key={project.id}
                   aria-current={project.id === currentId ? 'true' : undefined}
@@ -116,13 +123,14 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
                       </Badge>
                     )}
                   </Td>
-                  <Td title={project.repo_url}>
+                  <Td title={repoTitle}>
                     <Text as="div" $mono $tone="muted" $truncate>
-                      {project.repo_url}
+                      {repoUrl}
                     </Text>
                   </Td>
                 </tr>
-              ))}
+                );
+              })}
               {filtered.length === 0 && (
                 <tr>
                   <Td colSpan={2}>

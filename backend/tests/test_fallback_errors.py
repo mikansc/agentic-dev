@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from app.services.fallback_errors import MAX_SUMMARY_CHARS, classify_failure_text, classify_pre_v16_failure
+from app.services.fallback_errors import MAX_SUMMARY_CHARS, classify_failure_text, classify_pre_v17_failure
 
 SHARED_FIXTURE = Path(__file__).resolve().parents[2] / "contracts" / "fallback-cases.json"
 SHARED_CASES: list[dict[str, Any]] = json.loads(SHARED_FIXTURE.read_text(encoding="utf-8"))
@@ -37,17 +37,17 @@ def test_shared_fallback_cases(case: dict[str, Any]) -> None:
         assert len(trigger.summary_pt_br) <= MAX_SUMMARY_CHARS
 
 
-def test_pre_v16_failure_classification_and_exclusions() -> None:
-    eligible = classify_pre_v16_failure(error="HTTP 429 Too Many Requests", output="")
+def test_pre_v17_failure_classification_and_exclusions() -> None:
+    eligible = classify_pre_v17_failure(error="HTTP 429 Too Many Requests", output="")
     assert eligible is not None
     assert eligible.reason_code == "quota_or_rate_limit"
 
-    assert classify_pre_v16_failure(error="HTTP 429 Too Many Requests", outcome="error") is None
-    assert classify_pre_v16_failure(error="HTTP 503 Service Unavailable", permission_denied=True) is None
-    assert classify_pre_v16_failure(error="rate_limit_error", format_error=True) is None
-    assert classify_pre_v16_failure(error="overloaded_error", cancelled=True) is None
-    assert classify_pre_v16_failure(error="model_not_found", connection_lost=True) is None
-    assert classify_pre_v16_failure(error="Agent exited with code 1", output="generic failure") is None
+    assert classify_pre_v17_failure(error="HTTP 429 Too Many Requests", outcome="error") is None
+    assert classify_pre_v17_failure(error="HTTP 503 Service Unavailable", permission_denied=True) is None
+    assert classify_pre_v17_failure(error="rate_limit_error", format_error=True) is None
+    assert classify_pre_v17_failure(error="overloaded_error", cancelled=True) is None
+    assert classify_pre_v17_failure(error="model_not_found", connection_lost=True) is None
+    assert classify_pre_v17_failure(error="Agent exited with code 1", output="generic failure") is None
 
 
 @pytest.mark.parametrize(
@@ -59,8 +59,8 @@ def test_pre_v16_failure_classification_and_exclusions() -> None:
         "Explained billing error handling and overloaded retries in README.",
     ],
 )
-def test_pre_v16_ignores_free_form_output_for_generic_errors(output: str) -> None:
-    assert classify_pre_v16_failure(error="Agent exited with code 1", output=output) is None
+def test_pre_v17_ignores_free_form_output_for_generic_errors(output: str) -> None:
+    assert classify_pre_v17_failure(error="Agent exited with code 1", output=output) is None
 
 
 @pytest.mark.parametrize(
@@ -72,13 +72,13 @@ def test_pre_v16_ignores_free_form_output_for_generic_errors(output: str) -> Non
         "A API do servico ficou overloaded nos testes locais.",
     ],
 )
-def test_pre_v16_ignores_agent_prose_in_reported_error_message(prose: str) -> None:
+def test_pre_v17_ignores_agent_prose_in_reported_error_message(prose: str) -> None:
     # Real Runner format (executor.py `AgentFailed`): the suffix is the agent's free-form output.
-    assert classify_pre_v16_failure(error=f"Agent 'dev' reported an error: {prose}") is None
+    assert classify_pre_v17_failure(error=f"Agent 'dev' reported an error: {prose}") is None
 
 
-def test_pre_v16_keeps_cli_api_error_in_reported_error_message() -> None:
-    trigger = classify_pre_v16_failure(
+def test_pre_v17_keeps_cli_api_error_in_reported_error_message() -> None:
+    trigger = classify_pre_v17_failure(
         error="Agent 'dev' reported an error: API Error: 429 rate_limit_error: Too Many Requests"
     )
     assert trigger is not None
@@ -87,7 +87,7 @@ def test_pre_v16_keeps_cli_api_error_in_reported_error_message() -> None:
 
 def test_summary_redacts_secret_like_tokens_and_truncates() -> None:
     api_key = "sk-ant-api03-1234567890abcdef1234567890"
-    trigger = classify_pre_v16_failure(
+    trigger = classify_pre_v17_failure(
         error=f"HTTP 401 Unauthorized using {api_key} " + ("z" * 400),
     )
     assert trigger is not None
@@ -101,7 +101,7 @@ def test_summary_redacts_google_keys_headers_query_and_url_creds() -> None:
     google_key = "AIzaSyD1234567890abcdefghijklmnopqrstuv"
     bearer = "eyJhbGciOiJIUzI1NiJ9.payload.sig"
     basic = "dXNlcjpwYXNz"
-    trigger = classify_pre_v16_failure(
+    trigger = classify_pre_v17_failure(
         error=(
             f"HTTP 401 Unauthorized {google_key} Authorization: Bearer {bearer} "
             f"Authorization: Basic {basic} https://user:s3cr3t@host/v1?key=k1&api_key=k2&access_token=t1&token=t2"

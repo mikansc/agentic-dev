@@ -334,7 +334,7 @@ def test_archiving_saves_the_report_snapshot(client: TestClient) -> None:
     _archive(client, project_id, epic["id"])
     snapshot = _snapshot(epic["id"])
     assert snapshot is not None
-    assert (snapshot["schema_version"], snapshot["backfilled"]) == (2, False)
+    assert (snapshot["schema_version"], snapshot["backfilled"]) == (3, False)
     assert datetime.fromisoformat(snapshot["generated_at"])
     assert snapshot["report"] == client.get(f"{_base(project_id, epic['id'])}/report").json()
     assert snapshot["report"]["archive"]["reason"] == REASON
@@ -373,6 +373,43 @@ def test_snapshot_survives_board_project_and_agent_changes(client: TestClient) -
     assert after == before
     assert after["project"]["name"] == "Demo"
     assert after["prd"] == "PRD of Auth"
+
+
+def test_snapshot_freezes_the_repository_labels_after_alias_change_and_unlink(client: TestClient) -> None:
+    from tests.test_usage_summary import add_record
+
+    project = make_project(
+        client,
+        repositories=[
+            {"repo_url": "https://github.com/acme/api", "alias": "api"},
+            {"repo_url": "https://github.com/acme/web", "alias": "web"},
+        ],
+    )
+    api, web = (repo["id"] for repo in project["repositories"])
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "Auth"}).json()
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "W1", "repository_id": web}).json()
+    _set_card(card["id"], is_archived=True)
+    add_record(project["id"], None, at=datetime(2026, 10, 1), cost="1.0", epic_id=epic["id"], repository_id=web)
+    assert _archive(client, project["id"], epic["id"]).status_code == 200
+    report_url = f"{_base(project['id'], epic['id'])}/report"
+    before = client.get(report_url).json()
+    assert [(r["label"], r["unlinked"], r["usage"]["cost_usd"]) for r in before["repositories"]] == [("web", False, 1.0)]
+
+    base = f"/api/v1/projects/{project['id']}/repositories"
+    assert client.patch(f"{base}/{web}", json={"alias": "frontend"}).status_code == 200
+    response = client.delete(f"{base}/{web}")
+    assert response.status_code == 204, response.text
+
+    after = client.get(report_url).json()
+    assert after == before
+    assert after["cards"][0]["repository"]["label"] == "web"
+    # The live report of the same data would show the new state.
+    async def live(session: AsyncSession) -> list[tuple[str, bool]]:
+        report = await epic_report_service.build_report(session, uuid.UUID(epic["id"]))
+        return [(r.label, r.unlinked) for r in report.repositories]
+
+    assert run_db(live) == [("frontend", True)]
+    assert api
 
 
 def test_deleting_an_archived_epic_removes_its_snapshot(client: TestClient) -> None:

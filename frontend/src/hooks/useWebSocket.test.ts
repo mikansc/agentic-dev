@@ -5,7 +5,7 @@ import type { Epic, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { discoverLogStore, MAX_DISCOVER_LOG_LINES } from './useDiscoverLog';
 import { applyRunnerEvent, applyServerEvent, queryKeys } from './useWebSocket';
-import type { MachineClone } from '../types/api';
+import type { MachineClone, ProjectClones } from '../types/api';
 
 function machine(overrides: Partial<MachineClone> = {}): MachineClone {
   return {
@@ -120,6 +120,23 @@ describe('applyServerEvent', () => {
     ]);
   });
 
+  it('refreshes the project, the project list, repositories and the repository access on PROJECT_UPDATED', () => {
+    const client = new QueryClient();
+    const keys = [
+      queryKeys.project('p1'),
+      queryKeys.projects,
+      queryKeys.projectRepositories('p1'),
+      queryKeys.projectAllRepositories('p1'),
+      queryKeys.projectAllRepositories('p2'),
+      ['repositoryAccess', 'p1'],
+      ['repositoryAccess', 'p2'],
+    ];
+    for (const key of keys) client.setQueryData(key, {});
+    applyServerEvent(client, 'p1', { type: 'PROJECT_UPDATED', project_id: 'p1' });
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+    expect(keys.map(stale)).toEqual([true, true, true, true, false, true, false]);
+  });
+
   it('refetches the user\'s runners on RUNNER_STATUS', () => {
     const client = new QueryClient();
     client.setQueryData(queryKeys.myRunners, []);
@@ -139,6 +156,45 @@ describe('applyServerEvent', () => {
     });
     expect(client.getQueryState(queryKeys.myRunners)?.isInvalidated).toBe(true);
     expect(client.getQueryData<MachineClone[]>(queryKeys.projectClones('p1'))?.[0]?.size_bytes).toBe(2048);
+  });
+
+  it('applies CLONE_STATE to the row of its own repository only (R8)', () => {
+    const client = new QueryClient();
+    const repo = (id: string, row: MachineClone) => ({
+      repository_id: id,
+      label: id,
+      repo_url: `https://github.com/acme/${id}`,
+      repo_name: id,
+      default_branch: 'main',
+      machines: [row],
+    });
+    client.setQueryData<ProjectClones>(queryKeys.projectClonesGrouped('p1'), {
+      machines: [],
+      repositories: [
+        repo('api', machine({ repository_id: 'api', size_bytes: 1 })),
+        repo('web', machine({ repository_id: 'web', size_bytes: 2 })),
+      ],
+    });
+    // The repository comes in the machine row, as the backend's row always carries it.
+    applyServerEvent(client, 'p1', {
+      type: 'CLONE_STATE',
+      project_id: 'p1',
+      runner_id: 'r1',
+      machine: machine({ repository_id: 'web', size_bytes: 4096 }),
+    });
+    const grouped = client.getQueryData<ProjectClones>(queryKeys.projectClonesGrouped('p1'));
+    expect(grouped?.repositories?.map((r) => r.machines[0]?.size_bytes)).toEqual([1, 4096]);
+
+    // Without any repository, the rows of several repositories are refetched, never all overwritten.
+    applyServerEvent(client, 'p1', {
+      type: 'CLONE_STATE',
+      project_id: 'p1',
+      runner_id: 'r1',
+      machine: machine({ size_bytes: 8 }),
+    });
+    const after = client.getQueryData<ProjectClones>(queryKeys.projectClonesGrouped('p1'));
+    expect(after?.repositories?.map((r) => r.machines[0]?.size_bytes)).toEqual([1, 4096]);
+    expect(client.getQueryState(queryKeys.projectClonesGrouped('p1'))?.isInvalidated).toBe(true);
   });
 
   it('applies the runner-only socket events to the machines, including CLONE_STATE (D7)', () => {

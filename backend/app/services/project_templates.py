@@ -7,26 +7,32 @@ caller sent an instantiation request, not a lookup, and a 404 would blame the wr
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import asdict
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.models import RepoTemplate
+from app.models import Project, ProjectRepository, RepoTemplate
 from app.schemas.github import GitHubRepositoryRead
+from app.schemas.project import ProjectCreate, ProjectRepositoryCreate
 from app.schemas.repo_template import (
     ProjectDefaultsOverride,
     ProjectFromTemplateCreate,
     ProjectFromTemplateRead,
+    ProjectRepositoryFromTemplateCreate,
+    ProjectRepositoryFromTemplateRead,
     ProvisioningWarningRead,
     TemplateDefinition,
     TemplateProjectDefaults,
+    _TemplateInstantiationBase,
 )
-from app.services import projects, repo_provisioning, repo_templates
+from app.services import github_pat, project_repositories, projects, repo_provisioning, repo_templates
 from app.services.errors import NotFoundError, ValidationFailed
+from app.services.github_client import GitHubRepo
 
 
-async def _resolve_template(session: AsyncSession, data: ProjectFromTemplateCreate) -> RepoTemplate:
+async def _resolve_template(session: AsyncSession, data: _TemplateInstantiationBase) -> RepoTemplate:
     if data.template_id is not None and data.template_name is not None:
         raise ValidationFailed(
             "Send either template_id or template_name, not both",
@@ -76,6 +82,23 @@ async def instantiate_project(
         parameter_values=data.parameters,
     )
 
+    async def register_project(register_session: AsyncSession, repository: GitHubRepo) -> Project:
+        return await projects.create_project(
+            register_session,
+            ProjectCreate(
+                name=project_name,
+                description=data.description,
+                repositories=[
+                    ProjectRepositoryCreate(
+                        repo_url=repository.html_url,
+                        default_branch=repository.default_branch,
+                    )
+                ],
+            ),
+            worktree_setup_command=rendered.project_defaults.worktree_setup_command,
+            adr_dir=rendered.project_defaults.adr_dir,
+        )
+
     result = await repo_provisioning.provision_repository(
         session,
         user,
@@ -89,9 +112,81 @@ async def instantiate_project(
             gitignore_template=data.gitignore_template,
             license_template=data.license_template,
         ),
+        register=register_project,
     )
     return ProjectFromTemplateRead(
-        project=await projects.to_read(session, result.project),
+        project=await projects.to_read(session, result.registered),
         repository=GitHubRepositoryRead(**asdict(result.repository)),
+        warnings=[ProvisioningWarningRead(**warning.as_dict()) for warning in result.warnings],
+    )
+
+
+async def instantiate_project_repository(
+    session: AsyncSession,
+    user: CurrentUser,
+    project_id: uuid.UUID,
+    data: ProjectRepositoryFromTemplateCreate,
+) -> ProjectRepositoryFromTemplateRead:
+    """Creates a GitHub repository from a template and links it to an existing project (RF-03, D16)."""
+    project = await projects.get_project(session, project_id)
+    template = await _resolve_template(session, data)
+    definition = TemplateDefinition.model_validate(template.definition)
+    owner = data.owner or user.github_login
+    if owner is None:
+        owner = (await github_pat.read(session, user.id)).github_login
+    defaults = _merge_defaults(definition.project_defaults, data.project_defaults)
+
+    rendered = repo_templates.render_template(
+        definition,
+        repo_name=data.repo_name,
+        owner=owner,
+        project_name=project.name,
+        description=data.description,
+        project_defaults=defaults,
+        parameter_values=data.parameters,
+    )
+
+    await project_repositories.ensure_alias_available(session, project_id, data.alias)
+    if owner is not None:
+        repo_slug = f"{owner}/{data.repo_name}"
+        await project_repositories.ensure_repository_not_active(
+            session,
+            project_id,
+            repo_slug,
+            f"https://github.com/{repo_slug}",
+        )
+
+    async def register_link(register_session: AsyncSession, repository: GitHubRepo) -> ProjectRepository:
+        current_project = await projects.get_project(register_session, project_id)
+        return await project_repositories.add_repository(
+            register_session,
+            current_project,
+            ProjectRepositoryCreate(
+                repo_url=repository.html_url,
+                alias=data.alias,
+                default_branch=repository.default_branch,
+                worktree_setup_command=rendered.project_defaults.worktree_setup_command,
+                adr_dir=rendered.project_defaults.adr_dir,
+            ),
+        )
+
+    result = await repo_provisioning.provision_repository(
+        session,
+        user,
+        repo_provisioning.ProvisionRequest(
+            repo_name=data.repo_name,
+            project_name=None,
+            owner=data.owner,
+            description=data.description,
+            files=rendered.files,
+            project_defaults=rendered.project_defaults,
+            gitignore_template=data.gitignore_template,
+            license_template=data.license_template,
+        ),
+        register=register_link,
+    )
+    return ProjectRepositoryFromTemplateRead(
+        repository=await project_repositories.to_read(result.registered),
+        github=GitHubRepositoryRead(**asdict(result.repository)),
         warnings=[ProvisioningWarningRead(**warning.as_dict()) for warning in result.warnings],
     )

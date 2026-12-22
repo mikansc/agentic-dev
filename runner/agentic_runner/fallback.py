@@ -306,7 +306,7 @@ class FallbackTrigger:
     summary_pt_br: str
 
 
-# Pre-v16/executor `AgentFailed` message wrapping the agent's free-form output:
+# Pre-v17/executor `AgentFailed` message wrapping the agent's free-form output:
 # `Agent '<name>' reported an error: <parser.output[:500]>`. The suffix is untrusted prose (e.g. agy's
 # `response`) and must not feed the allowlist, unless it starts with the Claude CLI `API Error` marker.
 _AGENT_REPORTED_ERROR_RE = re.compile(r"\AAgent '[^\n]*?' reported an error:")
