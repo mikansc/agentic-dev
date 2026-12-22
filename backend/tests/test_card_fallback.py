@@ -399,3 +399,73 @@ def test_list_runs_does_not_load_fallback_primary_logs(client: TestClient) -> No
 
     unloaded = run_db(check_deferred)
     assert "fallback_primary_logs" in unloaded
+
+
+def test_invalid_handoff_records_failed_usage_status_for_waste(client: TestClient) -> None:
+    """R3: when an invalid `<handoff>` downgrades `run.status` to failed, `usage_records.run_status` matches."""
+    project = make_project(client)
+    primary, fallback = _setup_agent_with_fallback(client, project)
+    token = issue_token(client, name="v16")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        card_fb, dispatch_fb = _dispatch_card(client, project, ws, title="Fallback invalid handoff")
+        _finish_step(
+            ws,
+            dispatch_fb,
+            status="success",
+            handoff={"summary": "missing required fields"},
+            usage=_usage_payload(fallback["identifier"], input_tokens=500, output_tokens=100),
+            fallback={
+                "status": "success",
+                "model": fallback["identifier"],
+                "title": fallback["title"],
+                "harness": "agy",
+                "effort": "low",
+            },
+            primary_attempt={
+                "model": primary["identifier"],
+                "harness": "claude",
+                "error": "rate limit exceeded",
+                "reason_code": "quota_or_rate_limit",
+                "usage": _usage_payload(primary["identifier"], input_tokens=400, output_tokens=100),
+            },
+        )
+        card_plain, dispatch_plain = _dispatch_card(client, project, ws, title="Plain invalid handoff")
+        _finish_step(
+            ws,
+            dispatch_plain,
+            status="success",
+            handoff={"summary": "missing required fields"},
+            usage=_usage_payload(primary["identifier"], input_tokens=300, output_tokens=50),
+        )
+
+    [run_fb] = client.get(f"/api/v1/cards/{card_fb['id']}/runs").json()
+    [run_plain] = client.get(f"/api/v1/cards/{card_plain['id']}/runs").json()
+    assert run_fb["status"] == "failed"
+    assert run_plain["status"] == "failed"
+
+    def fetch_usages(run_id: str) -> list[UsageRecord]:
+        async def _q(session: AsyncSession) -> list[UsageRecord]:
+            return list(
+                (
+                    await session.scalars(
+                        select(UsageRecord)
+                        .where(UsageRecord.agent_run_id == uuid.UUID(run_id))
+                        .order_by(UsageRecord.attempt_index)
+                    )
+                ).all()
+            )
+
+        return run_db(_q)
+
+    fb_records = fetch_usages(run_fb["id"])
+    assert [(r.attempt_index, r.run_status) for r in fb_records] == [(1, "failed"), (2, "failed")]
+
+    plain_records = fetch_usages(run_plain["id"])
+    assert [(r.attempt_index, r.run_status) for r in plain_records] == [(1, "failed")]
+
+    groups = client.get(f"/api/v1/projects/{project['id']}/agent-call-groups")
+    assert groups.status_code == 200, groups.text
+    [group] = groups.json()["items"]
+    waste = next(s for s in group["signals"] if s["key"] == "waste")
+    assert waste["value"] == 1.0

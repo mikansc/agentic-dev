@@ -344,8 +344,9 @@ async def _record_run_usage(session: AsyncSession, run: AgentRun, msg: AgentRunF
     like any failed call; the fallback, when it ran, is attempt 2 with the step's final status, priced on the
     fallback's harness. `fallback_info.primary_usage_record_id` points to attempt 1."""
     primary = msg.primary_attempt
+    final_status = run.status.value
     if msg.fallback is None or primary is None:
-        first = await usage_service.record_usage_safely(session, run=run, run_status=msg.status, usage=msg.usage)
+        first = await usage_service.record_usage_safely(session, run=run, run_status=final_status, usage=msg.usage)
     else:
         first = await usage_service.record_usage_safely(
             session,
@@ -360,7 +361,7 @@ async def _record_run_usage(session: AsyncSession, run: AgentRun, msg: AgentRunF
             await usage_service.record_usage_safely(
                 session,
                 run=run,
-                run_status=msg.status,
+                run_status=final_status,
                 usage=msg.usage,
                 attempt_index=2,
                 harness_override=msg.fallback.harness,
