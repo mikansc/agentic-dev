@@ -27,8 +27,8 @@ import {
   supportsEfforts,
   supportsStructuredOutput,
   titleError,
+  changeImpact,
   deleteImpact,
-  usageRoleLabel,
   usageSummary,
   type ModelForm,
 } from './modelRules';
@@ -495,18 +495,28 @@ describe('harness, instructor_mode, settings conflicts and probe formatting', ()
   });
 });
 
-describe('deleteImpact and usageRoleLabel', () => {
+describe('deleteImpact and changeImpact', () => {
   const primary = makeModelUsage({ agent_id: 'a1', role: 'primary' });
   const fallback = makeModelUsage({ agent_id: 'a2', role: 'fallback' });
 
   it('says primary agents go back to the default model', () => {
     expect(deleteImpact([primary])).toBe('eles voltam ao modelo padrão e têm a versão incrementada');
-    expect(usageRoleLabel([primary])).toBe('como modelo principal');
+    expect(changeImpact([primary], 'claude-sonnet-5')).toBe(
+      'Os agentes que usam este modelo como modelo principal passam a usar o identificador claude-sonnet-5 ' +
+        'nas próximas execuções e têm a versão incrementada.',
+    );
   });
 
   it('says fallback agents lose their fallback, never that they go back to the default model', () => {
     expect(deleteImpact([fallback])).toBe('eles ficam sem modelo de fallback e têm a versão incrementada');
-    expect(usageRoleLabel([fallback])).toBe('como modelo de fallback');
+    expect(changeImpact([fallback], 'claude-sonnet-5')).toBe(
+      'Os agentes que usam este modelo como modelo de fallback passam a usar o identificador claude-sonnet-5 ' +
+        'quando o fallback for acionado e têm a versão incrementada.',
+    );
+    expect(changeImpact([fallback], null)).toBe(
+      'Os agentes que usam este modelo como modelo de fallback passam a executar com o novo perfil de provedor ' +
+        'quando o fallback for acionado e têm a versão incrementada.',
+    );
   });
 
   it('describes both effects when the model plays both roles', () => {
@@ -514,6 +524,10 @@ describe('deleteImpact and usageRoleLabel', () => {
       'quem o usa como modelo principal volta ao modelo padrão, quem o usa como fallback fica sem modelo de fallback, ' +
         'e todos têm a versão incrementada',
     );
-    expect(usageRoleLabel([fallback, primary])).toBe('como modelo principal ou de fallback');
+    expect(changeImpact([fallback, primary], 'claude-sonnet-5')).toBe(
+      'Quem usa este modelo como modelo principal passa a usar o identificador claude-sonnet-5 nas próximas execuções, ' +
+        'quem o usa como fallback passa a usar o identificador claude-sonnet-5 quando o fallback for acionado, ' +
+        'e todos têm a versão incrementada.',
+    );
   });
 });

@@ -38,9 +38,10 @@ describe('ModelImpactDialog', () => {
     expect(
       screen.getByText(
         'Os agentes que usam este modelo como modelo de fallback passam a usar o identificador claude-sonnet-5 ' +
-          'nas próximas execuções e têm a versão incrementada.',
+          'quando o fallback for acionado e têm a versão incrementada.',
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/nas próximas execuções/)).not.toBeInTheDocument();
   });
 
   it('names both roles for a new provider profile when the model is primary for some and fallback for others', () => {
@@ -55,8 +56,9 @@ describe('ModelImpactDialog', () => {
     expect(screen.getByRole('dialog', { name: 'Alterar o perfil de provedor de "Sonnet"' })).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Os agentes que usam este modelo como modelo principal ou de fallback passam a executar com o novo perfil ' +
-          'de provedor nas próximas execuções e têm a versão incrementada.',
+        'Quem usa este modelo como modelo principal passa a executar com o novo perfil de provedor nas próximas ' +
+          'execuções, quem o usa como fallback passa a executar com o novo perfil de provedor quando o fallback for ' +
+          'acionado, e todos têm a versão incrementada.',
       ),
     ).toBeInTheDocument();
   });

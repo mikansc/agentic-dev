@@ -337,11 +337,32 @@ export function deleteImpact(usages: CatalogModelUsage[]): string {
   return 'eles voltam ao modelo padrão e têm a versão incrementada';
 }
 
-/** The role the agents give the model, for the impact of a new identifier or profile. */
-export function usageRoleLabel(usages: CatalogModelUsage[]): string {
+/**
+ * What a new identifier (or provider profile, when `identifier` is null) does to the agents: primary links use it in
+ * the next runs, fallback links only when the fallback is triggered.
+ */
+export function changeImpact(usages: CatalogModelUsage[], identifier: string | null): string {
   const { primary, fallback } = usageRoles(usages);
-  if (primary && fallback) return 'como modelo principal ou de fallback';
-  return fallback ? 'como modelo de fallback' : 'como modelo principal';
+  const effect = (verb: string) =>
+    identifier === null
+      ? `${verb} a executar com o novo perfil de provedor`
+      : `${verb} a usar o identificador ${identifier}`;
+  if (primary && fallback) {
+    return (
+      `Quem usa este modelo como modelo principal ${effect('passa')} nas próximas execuções, ` +
+      `quem o usa como fallback ${effect('passa')} quando o fallback for acionado, e todos têm a versão incrementada.`
+    );
+  }
+  if (fallback) {
+    return (
+      `Os agentes que usam este modelo como modelo de fallback ${effect('passam')} quando o fallback for acionado ` +
+      'e têm a versão incrementada.'
+    );
+  }
+  return (
+    `Os agentes que usam este modelo como modelo principal ${effect('passam')} nas próximas execuções ` +
+    'e têm a versão incrementada.'
+  );
 }
 
 export function formatStructuredOutputProbe(result: StructuredOutputTestResult): string {
