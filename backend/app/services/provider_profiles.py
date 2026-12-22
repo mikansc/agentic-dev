@@ -219,20 +219,23 @@ async def agent_envs(session: AsyncSession, identifiers: Iterable[str | None]) -
     return envs
 
 
-async def agent_envs_for_specs(
-    session: AsyncSession, specs: Iterable[StepSpec]
-) -> dict[tuple[str, str], dict[str, str]]:
-    """Resolves `agent_env` keyed by `(harness, identifier)` using each harness's declared `env_mapping`."""
-    wanted_pairs: set[tuple[str, str]] = set()
-    for step in specs:
-        if not step.model:
-            continue
-        harness = step.harness or ModelHarness.CLAUDE.value
-        meta = HARNESS_REGISTRY.get(harness)
-        if meta is not None and meta.env_mapping:
-            wanted_pairs.add((harness, step.model))
+def _env_pair(harness: str | None, model: str | None) -> tuple[str, str] | None:
+    """The `(harness, identifier)` whose profile may give `agent_env`, or None when the harness maps no env."""
+    if not model:
+        return None
+    harness = harness or ModelHarness.CLAUDE.value
+    meta = HARNESS_REGISTRY.get(harness)
+    if meta is None or not meta.env_mapping:
+        return None
+    return harness, model
+
+
+async def _profile_rows(
+    session: AsyncSession, wanted_pairs: set[tuple[str, str]]
+) -> list[tuple[str, str, Mapping[str, str], str | None, str]]:
+    """`(harness, identifier, env_mapping, base_url, token_encrypted)` of each wanted pair linked to a profile."""
     if not wanted_pairs:
-        return {}
+        return []
     rows = await session.execute(
         select(
             ModelCatalogEntry.harness,
@@ -245,17 +248,33 @@ async def agent_envs_for_specs(
             or_(*(and_(ModelCatalogEntry.harness == h, ModelCatalogEntry.identifier == i) for h, i in sorted(wanted_pairs)))
         )
     )
-    envs: dict[tuple[str, str], dict[str, str]] = {}
+    found: list[tuple[str, str, Mapping[str, str], str | None, str]] = []
     for harness, identifier, base_url, token_encrypted in rows.all():
         meta = HARNESS_REGISTRY.get(harness)
         if meta is None or not meta.env_mapping:
             continue
-        envs[(harness, identifier)] = _build_harness_env(meta.env_mapping, base_url, token_encrypted)
-    return envs
+        found.append((harness, identifier, meta.env_mapping, base_url, token_encrypted))
+    return found
 
 
-async def attach_agent_env(session: AsyncSession, specs: list[StepSpec]) -> None:
-    """Sets `agent_env` on the specs whose `(harness, model)` has a provider profile; the others stay without it."""
+async def agent_envs_for_specs(
+    session: AsyncSession, specs: Iterable[StepSpec]
+) -> dict[tuple[str, str], dict[str, str]]:
+    """Resolves `agent_env` keyed by `(harness, identifier)` using each harness's declared `env_mapping`."""
+    wanted_pairs = {pair for step in specs if (pair := _env_pair(step.harness, step.model)) is not None}
+    return {
+        (harness, identifier): _build_harness_env(env_mapping, base_url, token_encrypted)
+        for harness, identifier, env_mapping, base_url, token_encrypted in await _profile_rows(session, wanted_pairs)
+    }
+
+
+async def attach_agent_env(session: AsyncSession, specs: list[StepSpec], *, include_fallback: bool = True) -> None:
+    """Sets `agent_env` on the specs whose `(harness, model)` has a provider profile; the others stay without it.
+
+    The step's own profile failing to decrypt raises (the dispatch fails). The fallback's never does: its spec
+    gets `profile_unavailable` and the step only fails on it if the primary fails for an eligible reason (D2).
+    `include_fallback=False` (pre-v16 runners, which never run the fallback) leaves the fallback without a token.
+    """
     envs = await agent_envs_for_specs(session, specs)
     for spec in specs:
         if not spec.model:
@@ -263,3 +282,25 @@ async def attach_agent_env(session: AsyncSession, specs: list[StepSpec]) -> None
         key = (spec.harness or ModelHarness.CLAUDE.value, spec.model)
         if key in envs:
             spec.agent_env = envs[key]
+    if include_fallback:
+        await _attach_fallback_env(session, specs)
+
+
+async def _attach_fallback_env(session: AsyncSession, specs: list[StepSpec]) -> None:
+    fallbacks = [spec.fallback for spec in specs if spec.fallback is not None]
+    wanted_pairs = {pair for fb in fallbacks if (pair := _env_pair(fb.harness, fb.model)) is not None}
+    envs: dict[tuple[str, str], dict[str, str] | None] = {}
+    for harness, identifier, env_mapping, base_url, token_encrypted in await _profile_rows(session, wanted_pairs):
+        try:
+            envs[(harness, identifier)] = _build_harness_env(env_mapping, base_url, token_encrypted)
+        except ProviderProfileUnavailableError:
+            envs[(harness, identifier)] = None
+    for fb in fallbacks:
+        key = (fb.harness or ModelHarness.CLAUDE.value, fb.model)
+        if key not in envs:
+            continue
+        env = envs[key]
+        if env is None:
+            fb.profile_unavailable = True
+        else:
+            fb.agent_env = env

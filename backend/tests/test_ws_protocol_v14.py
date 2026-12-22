@@ -23,10 +23,11 @@ def _finished(**extra: object) -> dict[str, object]:
     }
 
 
-def test_protocol_is_15_and_the_minimum_stays_14() -> None:
+def test_protocol_is_16_and_the_minimum_stays_14() -> None:
     # Feature 039: a runner below 14 would ignore an error verdict, silently advancing a rejected PR (FR-027).
-    # v15 is additive (session_id/active_jobs), so v14 runners remain accepted with the old behavior.
-    assert RUNNER_PROTOCOL_VERSION == 15
+    # v15 (session_id/active_jobs) and v16 (fallback, epic f80aaa16) are additive, so v14 runners remain
+    # accepted with the old behavior.
+    assert RUNNER_PROTOCOL_VERSION == 16
     assert MIN_RUNNER_PROTOCOL_VERSION == 14
 
 

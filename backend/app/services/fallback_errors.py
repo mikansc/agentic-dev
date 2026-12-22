@@ -6,9 +6,9 @@ available without `stderr`) using the exact same exclusion and allowlist tables 
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 FallbackReasonCode = Literal[
     "quota_or_rate_limit",
@@ -487,3 +487,24 @@ def classify_pre_v16_failure(
         cancelled=cancelled,
         connection_lost=connection_lost,
     )
+
+
+# Why a pre-v16 runner's step could not try its fallback (D2, RF-14): set by the cloud on `fallback_info.error`.
+OUTDATED_RUNNER_DETAIL = (
+    "não executado: o Runner desta máquina está desatualizado e não suporta modelo de fallback. "
+    "Atualize o agentic-runner."
+)
+
+
+def fallback_label(info: Mapping[str, Any]) -> str:
+    """How a failure message names the fallback model: its catalog title, else its identifier."""
+    return str(info.get("title") or info.get("model") or "fallback")
+
+
+def compose_failure(primary_error: str | None, label: str, fallback_error: str | None) -> str:
+    """The step error when the primary and its fallback both failed: both reasons, primary first (RF-15, D4).
+
+    Mirrors `compose_failure` of the runner (`agentic_runner/fallback.py`); both inputs are already redacted."""
+    primary = (primary_error or "Agent job failed").strip()
+    detail = (fallback_error or "falhou").strip()
+    return f"Modelo principal: {primary}\nModelo de fallback ({label}): {detail}"

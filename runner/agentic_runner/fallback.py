@@ -15,9 +15,9 @@ Anything that does not explicitly match Phase 2 returns `None` (not eligible).
 
 import asyncio
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from agentic_runner.harnesses.base import OutputParser, redact_text
 
@@ -427,6 +427,21 @@ def classify_failure_text(
             return pattern_trigger
         return subtype_trigger
     return subtype_trigger or pattern_trigger
+
+
+def fallback_label(fallback: Mapping[str, Any]) -> str:
+    """How a failure message names the fallback model: its catalog title, else its identifier."""
+    return str(fallback.get("title") or fallback.get("model") or "fallback")
+
+
+def compose_failure(primary_error: str | None, label: str, fallback_error: str | None) -> str:
+    """The step error when the primary and its fallback both failed: both reasons, primary first (RF-15, D4).
+
+    Mirrored by `compose_failure` of the backend (`app/services/fallback_errors.py`); both inputs are already
+    redacted."""
+    primary = (primary_error or "Agent job failed").strip()
+    detail = (fallback_error or "falhou").strip()
+    return f"Modelo principal: {primary}\nModelo de fallback ({label}): {detail}"
 
 
 def _extract_matching_line(parts: Sequence[str], pattern: re.Pattern[str]) -> str | None:

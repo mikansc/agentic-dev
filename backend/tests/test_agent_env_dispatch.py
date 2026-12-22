@@ -292,3 +292,164 @@ def test_play_with_an_undecryptable_profile_fails_and_clears_the_mark(client: Te
     assert stored["last_error"].startswith(GENERIC)
     chain = client.get(f"/api/v1/cards/{card['id']}/chain").json()
     assert chain["isolated_step_index"] is None
+
+
+# ---------- epic f80aaa16, D2: the fallback model at dispatch ----------
+
+FALLBACK_SENTINEL = "sk-fallback-9b1d2c3e"
+
+
+def make_fallback_model(identifier: str = "glm-4.5-air", token: str = FALLBACK_SENTINEL) -> uuid.UUID:
+    async def work(session: AsyncSession) -> uuid.UUID:
+        read = await profiles.create_profile(
+            session, ProviderProfileCreate(name=f"Fallback {identifier}", base_url=BASE_URL, token=token)
+        )
+        model = ModelCatalogEntry(title="GLM Air", identifier=identifier, provider_profile_id=read.id)
+        session.add(model)
+        await session.commit()
+        return model.id
+
+    return run_db(work)
+
+
+def break_fallback_token(identifier: str = "glm-4.5-air") -> None:
+    async def work(session: AsyncSession) -> None:
+        profile_id = await session.scalar(
+            select(ModelCatalogEntry.provider_profile_id).where(ModelCatalogEntry.identifier == identifier)
+        )
+        await session.execute(
+            update(ProviderProfile).where(ProviderProfile.id == profile_id).values(token_encrypted="not-a-fernet-token")
+        )
+        await session.commit()
+
+    run_db(work)
+
+
+def doing_card_with_fallback(client: TestClient, project: dict[str, Any], model_id: uuid.UUID) -> dict[str, Any]:
+    agent = make_agent(
+        client, project["id"], name="Dev", model_id=str(model_id), fallback_model_id=str(make_fallback_model())
+    )
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    response = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Fix login"})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_card_step_carries_the_fallback_with_its_own_agent_env_never_stored(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    project = make_project(client)
+    card = doing_card_with_fallback(client, project, make_model())
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        sync_runner(runner)
+
+    [step] = dispatch["steps"]
+    assert step["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == SENTINEL
+    assert step["fallback"] == {
+        "model": "glm-4.5-air",
+        "title": "GLM Air",
+        "harness": "claude",
+        "effort": None,
+        "profile_unavailable": False,
+        "agent_env": {"ANTHROPIC_BASE_URL": BASE_URL, "ANTHROPIC_AUTH_TOKEN": FALLBACK_SENTINEL},
+    }
+    [run] = stored_runs()
+    assert run.agent_snapshot["fallback"]["model"] == "glm-4.5-air"
+    assert "agent_env" not in run.agent_snapshot["fallback"]
+    assert FALLBACK_SENTINEL not in json.dumps(run.agent_snapshot)
+    assert FALLBACK_SENTINEL not in caplog.text
+    assert FALLBACK_SENTINEL not in client.get(f"/api/v1/cards/{card['id']}/runs").text
+
+
+@pytest.mark.parametrize("protocol_version", [14, 15])
+def test_pre_v16_runner_receives_the_fallback_spec_without_its_token(
+    client: TestClient, caplog: pytest.LogCaptureFixture, protocol_version: int
+) -> None:
+    """Least privilege: a runner that never runs the fallback never receives its credential."""
+    caplog.set_level(logging.DEBUG)
+    project = make_project(client)
+    card = doing_card_with_fallback(client, project, make_model())
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"], protocol_version=protocol_version)
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        sync_runner(runner)
+
+    [step] = dispatch["steps"]
+    assert step["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == SENTINEL
+    assert step["fallback"]["model"] == "glm-4.5-air"
+    assert "agent_env" not in step["fallback"]
+    assert FALLBACK_SENTINEL not in json.dumps(dispatch)
+    [run] = stored_runs()
+    assert run.agent_snapshot["fallback"]["model"] == "glm-4.5-air"
+
+
+def test_undecryptable_fallback_profile_marks_it_unavailable_and_still_starts_the_card(client: TestClient) -> None:
+    project = make_project(client)
+    card = doing_card_with_fallback(client, project, make_model())
+    break_fallback_token()
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        sync_runner(runner)
+
+    assert dispatch["type"] == "JOB_DISPATCH"
+    [step] = dispatch["steps"]
+    assert step["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == SENTINEL
+    assert step["fallback"]["profile_unavailable"] is True and "agent_env" not in step["fallback"]
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "running"
+
+
+def test_discover_and_card_generation_never_carry_the_fallback(client: TestClient) -> None:
+    """RF-08: only card jobs carry `fallback`, even when every agent of the project has one."""
+    project = make_project(client)
+    model_id = make_model()
+    fallback_id = make_fallback_model()
+
+    async def work(session: AsyncSession) -> None:
+        await session.execute(
+            update(Agent)
+            .where(Agent.project_id == uuid.UUID(project["id"]))
+            .values(model_id=model_id, fallback_model_id=fallback_id)
+        )
+        await session.commit()
+
+    run_db(work)
+    with runner_online(client, project) as runner:
+        make_idea(client, project["id"], "Exportar relatórios")
+        discover = runner.receive_json()
+    assert discover["type"] == "DISCOVER_DISPATCH" and "fallback" not in discover["step"]
+
+    other = make_project(client)
+
+    async def other_work(session: AsyncSession) -> None:
+        await session.execute(
+            update(Agent)
+            .where(Agent.project_id == uuid.UUID(other["id"]))
+            .values(model_id=model_id, fallback_model_id=fallback_id)
+        )
+        await session.commit()
+
+    run_db(other_work)
+    with runner_online(client, other) as runner:
+        _, _, prepare = refine_and_approve(client, other, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+    assert generate["action"] == "generate_cards"
+    assert all("fallback" not in step for step in generate["steps"])
+    assert FALLBACK_SENTINEL not in json.dumps(generate)
+
+
+def test_step_spec_omits_the_fallback_from_the_wire_when_unset_and_hides_its_token() -> None:
+    from app.schemas.agents import FallbackSpec
+
+    spec = StepSpec(step_index=0, agent_id=uuid.uuid4(), version=1, name="Dev", prompt="p")
+    assert "fallback" not in spec.model_dump(mode="json")
+    spec.fallback = FallbackSpec(model="glm-4.5-air", agent_env={"ANTHROPIC_AUTH_TOKEN": FALLBACK_SENTINEL})
+    assert spec.model_dump(mode="json")["fallback"]["agent_env"] == {"ANTHROPIC_AUTH_TOKEN": FALLBACK_SENTINEL}
+    assert FALLBACK_SENTINEL not in repr(spec)
+    assert "agent_env" not in FallbackSpec(model="m").model_dump(mode="json")

@@ -38,8 +38,13 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # optional `session_id` and `active_jobs` to RUNNER_REGISTER: a reconnecting machine claims the card jobs
 # it still has in flight, so a short disconnect or a backend restart does not fail the card. Both fields are
 # additive and ignored by v14 runners, which keep failing their jobs immediately; the minimum stays 14.
+# v16 adds the optional `fallback` of a card StepSpec and the optional `fallback`/`primary_attempt` of
+# AGENT_RUN_FINISHED (epic f80aaa16, D2): a v16 runner retries an eligible failure once with the fallback
+# model, in the same slot and job. v14/v15 runners ignore the key and keep running cards normally; when
+# their primary fails for an eligible reason, the cloud reports the fallback as `outdated_runner`. The
+# minimum stays 14 (RF-14).
 MIN_RUNNER_PROTOCOL_VERSION = 14
-RUNNER_PROTOCOL_VERSION = 15
+RUNNER_PROTOCOL_VERSION = 16
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
@@ -276,6 +281,46 @@ class AgentRunFinished(_Msg):
     # declared verdict stopped the chain; `status`/`error` carry the same failure. Absent when no block.
     outcome: Literal["success", "error"] | None = None
     outcome_reason: str | None = None
+    # v16 (epic f80aaa16, D2/D4): only when the primary failed for an eligible reason and the step had a
+    # fallback. `fallback` tells what happened to the single fallback attempt; `primary_attempt` describes the
+    # failed primary. `usage` above is then the fallback attempt's, `primary_attempt.usage` the primary's.
+    fallback: "FallbackReport | None" = None
+    primary_attempt: "PrimaryAttemptReport | None" = None
+
+
+FallbackStatus = Literal[
+    "success", "failed", "cancelled", "unavailable_harness", "profile_unavailable", "outdated_runner"
+]
+
+
+class FallbackReport(BaseModel):
+    """The fallback attempt of a step (v16, D2): `success`/`failed`/`cancelled` once it ran; `unavailable_harness`
+    or `profile_unavailable` when it could not start; `outdated_runner` is set by the cloud for runners below v16."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    status: FallbackStatus
+    model: str | None = None
+    title: str | None = None
+    harness: str | None = None
+    effort: str | None = None
+    error: str | None = None
+
+
+class PrimaryAttemptReport(BaseModel):
+    """The primary attempt that failed for an eligible reason (v16, D2/D3)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    model: str | None = None
+    harness: str | None = None
+    error: str | None = None
+    reason_code: str | None = None
+    reason_summary: str | None = None
+    usage: RunUsage | None = None
+
+
+AgentRunFinished.model_rebuild()
 
 
 CloneOutcome = Literal["success", "failed"]

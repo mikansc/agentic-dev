@@ -1,6 +1,6 @@
 [project]
 name = "agentic-runner"
-version = "0.10.0"
+version = "0.11.0"
 description = "Local Runner daemon for the Agentic Development Platform (reverse WebSocket connection)"
 requires-python = ">=3.12"
 dependencies = [

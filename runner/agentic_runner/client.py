@@ -41,8 +41,10 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v14: optional `outcome`/`outcome_reason` in AGENT_RUN_FINISHED for the agent verdict block, feature 039;
 #      the backend raises its minimum to 14 and refuses older runners (close 4426);
 # v15: RUNNER_REGISTER carries `session_id` and `active_jobs`, the jobs this process still has in flight;
-#      the cloud keeps them for a reconnect grace instead of failing the card on a short disconnect.
-PROTOCOL_VERSION = 15
+#      the cloud keeps them for a reconnect grace instead of failing the card on a short disconnect;
+# v16: optional `fallback` in a card StepSpec, tried once in the same slot and job when the primary fails for
+#      an eligible reason, and optional `fallback`/`primary_attempt` in AGENT_RUN_FINISHED, epic f80aaa16, D2.
+PROTOCOL_VERSION = 16
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
