@@ -69,6 +69,8 @@ export interface SelectStyleProps {
   $size?: SelectSize;
   /** Ocupa toda a largura disponível. Padrão: largura automática. */
   $fullWidth?: boolean;
+  /** Garante o alvo de toque (`theme.touchTarget`) como altura mínima em telas até `sm`. Padrão: desligado. */
+  $touchTarget?: boolean;
 }
 
 /**
@@ -78,6 +80,8 @@ export interface SelectStyleProps {
  * Mantém o `<select>` nativo para preservar teclado, mobile e leitores de
  * tela. O foco usa `Blueprint Cobalt`; `$size="sm"` compacta o controle e
  * `$fullWidth` estica para 100% da coluna.
+ * `$touchTarget` aplica `min-height` de `theme.touchTarget` em `down('sm')`, sem
+ * afetar os seletores que não o pedem.
  */
 export const Select = styled.select<SelectStyleProps>`
   ${fieldStyles};
@@ -93,6 +97,13 @@ export const Select = styled.select<SelectStyleProps>`
       : css`
           font-size: ${theme.fontSize.base};
         `}
+  ${({ $touchTarget, theme }) =>
+    $touchTarget &&
+    css`
+      ${down('sm')} {
+        min-height: ${theme.touchTarget};
+      }
+    `}
 `;
 
 /** Props de `SearchInput`; o valor pode ser controlado ou não controlado. */

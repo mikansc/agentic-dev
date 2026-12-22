@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import hooksRule from '../../../.agents/rules/frontend-hooks.md?raw';
 import { makeCard, makeEpic, makeRun } from '../test/factories';
 import type { CloneConfirmation, MachineClone, ServerEvent } from '../types/api';
-import { applyServerEvent, queryKeyInvalidationMatrix, queryKeys, type CacheEffect } from './useWebSocket';
+import { applyServerEvent, queryKeyInvalidationMatrix, queryKeyPrefixes, queryKeys, type CacheEffect } from './useWebSocket';
 
 type Factories = typeof queryKeys;
 type KeyName = keyof Factories;
@@ -77,6 +77,9 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   projectClones: [PROJECT],
   projectClonesGrouped: [PROJECT],
   pendingClone: [PROJECT],
+  repositoryAccess: [PROJECT],
+  githubRepositories: null,
+  restartPreview: ['i1', 'm1'],
 };
 
 /** Cached data some events rewrite in place (`set`); the other keys hold an opaque marker. */
@@ -191,5 +194,16 @@ describe('queryKeys invalidation contract (issue #431)', () => {
     const expected = Object.fromEntries(keyNames.map((name) => [name, declared(name)[type] ?? null]));
     const observed = Object.fromEntries(keyNames.map((name) => [name, observedEffect(client, name, seeds.get(name))]));
     expect(observed).toEqual(expected);
+  });
+
+  it('keeps every queryKeyPrefixes entry a leading slice of its factory key (issue #448)', () => {
+    const prefixes = Object.entries(queryKeyPrefixes).map(([name, prefix]) => {
+      const value = typeof prefix === 'function' ? (prefix as (...a: unknown[]) => readonly unknown[])(PROJECT) : prefix;
+      return { name, value, key: keyOf(name as KeyName) };
+    });
+
+    const unmatched = prefixes.filter(({ value, key }) => JSON.stringify(key.slice(0, value.length)) !== JSON.stringify(value));
+    expect(unmatched.map(({ name }) => name)).toEqual([]);
+    expect(prefixes.map(({ name }) => name).sort()).toEqual(['agentCallGroups', 'auditEvents', 'board', 'cardByKey']);
   });
 });

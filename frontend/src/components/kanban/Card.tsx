@@ -19,6 +19,10 @@ export const CardBox = styled(InsetCard).attrs({
   $padding: 3,
 })<{ $dragging?: boolean }>`
   cursor: grab;
+  /* A long press must lift the card, not open the system menu or select/magnify its text (touch drag, D3). */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   opacity: ${({ $dragging }) => ($dragging ? 0.4 : 1)};
   &:hover { border-color: ${({ theme }) => theme.colors.primary}; }
 `;

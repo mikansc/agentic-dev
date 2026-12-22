@@ -20,6 +20,7 @@ Aplicam-se a todo código em `frontend/src/`.
 - O owned tree de um `radiogroup` contém apenas `radio`, e o de um `listbox` contém apenas `option`: dicas e mensagens ficam fora do grupo e são associadas via `aria-describedby`; links auxiliares ficam fora do grupo.
 - Seletores com foco interno usam roving `tabIndex` com setas, `Home` e `End` (pulando opções desabilitadas); listboxes em padrão combobox mantêm o foco no campo e expõem o ativo via `aria-activedescendant`.
 - Usar `role="radiogroup"`, `role="listbox"`, `role="radio"` ou `role="option"` escrito à mão fora de `components/ui/` é bloqueado pelo lint.
+- `aria-label`/`aria-labelledby` em `div`, `span`, `Row`, `Stack`, `InsetCard` ou `Panel as="div"`/`as="span"` (papel implícito `generic`, onde o nome acessível é proibido pela WAI-ARIA) exige um `role` semântico (ex.: `role="group"`) ou um `as` semântico (ex.: `as="section"`); sem isso o lint bloqueia.
 
 ## Módulos públicos de `frontend/src/components/ui/index.ts`
 O barrel público expõe os 19 módulos abaixo:
@@ -36,10 +37,11 @@ Sempre consuma o tema via `theme` (ou props de `styled-components` tipadas com `
 - `theme.space(n)` (múltiplos de `4px`)
 - `theme.fontSize`, `theme.font`
 - `theme.radii`, `theme.shadow`, `theme.transition`, `theme.zIndex`, `theme.chart`
+- `theme.touchTarget` (`44px`): altura mínima de alvos de toque; use-o via a prop `$touchTarget` do `Select`, que o aplica em `down('sm')`.
 - `theme.breakpoints` (`xs: 520`, `sm: 640`, `md: 720`, `lg: 900`, `xl: 1100`) e os helpers `down(breakpoint)` / `up(breakpoint)` para `@media`.
 
 ## Gates determinísticos do ESLint (`frontend/eslint.config.js`)
-As 11 regras abaixo rodam em `npm run lint` com baseline zero:
+As 12 regras abaixo rodam em `npm run lint` com baseline zero:
 1. `design-system/no-ui-name-collision`: proíbe declarar fora de `components/ui/` componentes com o mesmo nome dos primitivos de `ui/`.
 2. `design-system/no-disallowed-css-effects`: bloqueia efeitos CSS não permitidos fora de `components/ui/`.
 3. `design-system/no-redundant-styled`: proíbe `styled-components` redundantes fora de `components/ui/` (e arquivos de teste).
@@ -51,3 +53,4 @@ As 11 regras abaixo rodam em `npm run lint` com baseline zero:
 9. `design-system/no-raw-aria-selection-role`: proíbe escrever à mão `role="radiogroup"`, `role="listbox"`, `role="radio"` ou `role="option"` fora de `components/ui/` (e de arquivos de teste).
 10. `hooks/no-identity-dep-reset`: bloqueia efeitos que resetam estado local dependendo de objeto/array/referência instável (ver [frontend-hooks.md](./frontend-hooks.md)).
 11. `hooks/no-router-setter-in-timer-effect`: bloqueia efeitos com `setTimeout`/`setInterval` que dependem de setters instáveis de `useSearchParams`/`useNavigate` (ver [frontend-hooks.md](./frontend-hooks.md)).
+12. `design-system/no-aria-label-on-generic`: proíbe `aria-label`/`aria-labelledby` em `div`, `span`, `Row`, `Stack`, `InsetCard` e `Panel as="div"`/`as="span"` sem `role` semântico (diferente de `generic`/`presentation`/`none`) nem `as` semântico, fora de `components/ui/` e de arquivos de teste.

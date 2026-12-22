@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Lock, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, isGitHubAuthorizationRequired } from '../../services/api';
 import type { GitHubRepository } from '../../types/api';
 import { GitHubReauthorize } from '../auth/GitHubReauthorize';
@@ -29,7 +30,7 @@ interface Props {
 /** Repositories the user can access through the GitHub App; there is no free-text URL (FR-027). */
 export function RepoPicker({ value, onChange, multiple = true }: Props) {
   const [filter, setFilter] = useState('');
-  const repos = useQuery({ queryKey: ['githubRepositories'], queryFn: api.listGitHubRepositories, retry: false });
+  const repos = useQuery({ queryKey: queryKeys.githubRepositories, queryFn: api.listGitHubRepositories, retry: false });
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     return (repos.data?.repositories ?? []).filter((repo) => repo.full_name.toLowerCase().includes(needle));
@@ -83,7 +84,7 @@ export function RepoPicker({ value, onChange, multiple = true }: Props) {
   return (
     <>
       {value.length > 0 && (
-        <Row $gap={1.5} aria-label="Repositórios selecionados">
+        <Row $gap={1.5} role="group" aria-label="Repositórios selecionados">
           {value.map((repo) => (
             <Badge
               key={repo.full_name}

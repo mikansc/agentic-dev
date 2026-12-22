@@ -3554,8 +3554,14 @@ class Orchestrator:
                 session_id=msg.session_id,
                 session_reset=msg.session_reset,
             )
+            # The turn's final status, not `msg.status`: `finish_turn` may have failed a reported success (#467).
             await usage_service.record_usage_safely(
-                session, turn=turn, project_id=idea.project_id, idea_kind=idea.kind, run_status=msg.status, usage=msg.usage
+                session,
+                turn=turn,
+                project_id=idea.project_id,
+                idea_kind=idea.kind,
+                run_status=usage_service.turn_run_status(turn),
+                usage=msg.usage,
             )
             await session.commit()
             await self._broadcast_conversation(session, idea)

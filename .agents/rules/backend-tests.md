@@ -43,6 +43,7 @@ outros testes do mesmo worker, de forma intermitente.
 ## Regressão
 - **Verificação negativa:** todo teste adicionado ou alterado para travar uma correção de bug DEVE ser validado
   removendo-se localmente a correção e confirmando que o teste falha; registre a verificação no PR.
+- **(gate)** `record_usage`/`record_usage_safely` em `backend/app` DEVEM receber em `run_status` o status persistido do run ou do turno (`run.status.value`, `usage_service.turn_run_status(turn)`), nunca `msg.status` (nem um alias dele): o `finish_*` pode rebaixar o que o runner reportou. Uma chamada nova com `msg.status` quebra `test_usage_is_recorded_with_the_persisted_status` em `backend/tests/test_conventions.py`.
 
 ## Datas locais e fusos
 - Toda rota/parser com `from`/`to`/`tz` DEVE usar a conversão de dias locais de `backend/app/services/local_days.py` e ter teste de datas extremas devolvendo 422 (nunca 500).

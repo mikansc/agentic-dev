@@ -971,6 +971,25 @@ def test_restart_keeps_the_turns_and_their_usage(client: TestClient) -> None:
     assert run_db(totals) == (2, 0.5)
 
 
+def test_usage_of_a_turn_failed_by_the_backend_records_the_turn_status(client: TestClient) -> None:
+    """Issue #467: the runner says success, but an empty reply fails the turn in finish_turn; the call is
+    recorded with the turn's final status, so it counts as waste."""
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Exportar")
+        sync_runner(runner)
+        turn_id = idea["active_turn"]["id"]
+        finish_discover_turn(client, idea, "   ", runner=runner, status="success")
+
+    async def recorded_status(session: AsyncSession) -> str | None:
+        return await session.scalar(
+            select(UsageRecord.run_status).where(UsageRecord.discover_turn_id == uuid.UUID(turn_id))
+        )
+
+    assert stored_turn(turn_id).status.value == "failed"
+    assert run_db(recorded_status) == "failed"
+
+
 def test_restart_rejects_what_is_not_an_active_agent_reply(client: TestClient) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:
