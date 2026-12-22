@@ -582,6 +582,51 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(document.title).toBe('Templates · Agentic Dev'));
   });
 
+  // Regression (#473): the app tree has no ToastProvider outside project routes, and the manage tab
+  // calls useToast. renderApp mounts the real tree without the helper's provider.
+  it('opens the manage templates tab on the global templates page', async () => {
+    await renderApp('/templates');
+    await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
+    expect(await screen.findByRole('tab', { name: 'Gerenciar templates', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('list', { name: 'Templates cadastrados' })).toBeInTheDocument();
+  });
+
+  it('shows the deleted-template toast on the global templates page', async () => {
+    const custom = makeRepoTemplate({ id: 't-service', name: 'serviço HTTP', is_builtin: false });
+    vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate(), custom]);
+    vi.spyOn(api, 'deleteRepoTemplate').mockResolvedValue(undefined);
+    await renderApp('/templates');
+    await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir serviço HTTP' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Excluir template' });
+    await user.click(within(dialog).getByRole('button', { name: 'Excluir' }));
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Template excluído.');
+  });
+
+  // Review R1: the app-level provider must not carry a project's toast into another project.
+  it('clears the toast of a project when switching to another project', async () => {
+    vi.spyOn(api, 'getCardByKey').mockRejectedValue(notFound());
+    await renderApp('/projects/p1/board?card=DEV-404');
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Card não encontrado');
+    await user.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+    const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
+    await user.click(await within(modal).findByRole('button', { name: 'Beta' }));
+    await waitFor(() => expect(location()).toBe('/projects/p2/board'));
+    expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
+    expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
+  });
+
+  it('keeps the toast while navigating inside the same project', async () => {
+    vi.spyOn(api, 'getCardByKey').mockRejectedValue(notFound());
+    await renderApp('/projects/p1/board?card=DEV-404');
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Card não encontrado');
+    const sections = await screen.findByRole('navigation', { name: 'Seções do projeto' });
+    await user.click(within(sections).getByRole('link', { name: 'Épicos' }));
+    await waitFor(() => expect(location()).toBe('/projects/p1/epics'));
+    expect(screen.getByTestId('toast')).toHaveTextContent('Card não encontrado');
+  });
+
   it('reaches the templates page from the shell navigation', async () => {
     await renderApp('/');
     await user.click(await screen.findByRole('link', { name: 'Templates' }));
