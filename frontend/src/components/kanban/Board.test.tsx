@@ -1,4 +1,13 @@
-import { KeyboardSensor, type DragEndEvent, type DragStartEvent, type SensorDescriptor } from '@dnd-kit/core';
+import {
+  KeyboardSensor,
+  pointerWithin,
+  rectIntersection,
+  type AutoScrollOptions,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragStartEvent,
+  type SensorDescriptor,
+} from '@dnd-kit/core';
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -24,6 +33,8 @@ beforeEach(() => {
 // move flow that starts a drag can be driven from the test.
 const dnd = vi.hoisted(() => ({
   sensors: undefined as SensorDescriptor<object>[] | undefined,
+  collisionDetection: undefined as CollisionDetection | undefined,
+  autoScroll: undefined as boolean | AutoScrollOptions | undefined,
   onDragStart: undefined as ((event: DragStartEvent) => void) | undefined,
   onDragEnd: undefined as ((event: DragEndEvent) => void) | undefined,
 }));
@@ -35,15 +46,21 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
   const DndContext = ({
     children,
     sensors,
+    collisionDetection,
+    autoScroll,
     onDragStart,
     onDragEnd,
   }: {
     children: ReactNode;
     sensors?: SensorDescriptor<object>[];
+    collisionDetection?: CollisionDetection;
+    autoScroll?: boolean | AutoScrollOptions;
     onDragStart?: (event: DragStartEvent) => void;
     onDragEnd?: (event: DragEndEvent) => void;
   }) => {
     dnd.sensors = sensors;
+    dnd.collisionDetection = collisionDetection;
+    dnd.autoScroll = autoScroll;
     dnd.onDragStart = onDragStart;
     dnd.onDragEnd = onDragEnd;
     return <>{children}</>;
@@ -181,6 +198,86 @@ describe('Board', () => {
     const overlay = screen.getByTestId('drag-overlay');
     expect(within(overlay).getByText('Corrigir login')).toBeInTheDocument();
     expect(within(overlay).getByLabelText('Tipo: Bug')).toHaveAttribute('data-type', 'bug');
+  });
+
+  describe('collision and auto-scroll by activation (D2)', () => {
+    const card = makeCard({ id: 'card-1', title: 'Corrigir login' });
+
+    async function renderIdleBoard() {
+      vi.spyOn(api, 'getBoard').mockResolvedValue([card]);
+      vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+      vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+      renderWithProviders(<Board projectId="p1" boardId="b1" onOpenCard={() => {}} />);
+      await screen.findByText('Corrigir login');
+    }
+
+    function startDrag(activatorEvent: unknown) {
+      act(() =>
+        dnd.onDragStart?.({ active: { data: { current: { card } } }, activatorEvent } as unknown as DragStartEvent),
+      );
+    }
+
+    /** The card box inside the overlay (an `article`), not the overlay wrapper. */
+    function overlayCard(): HTMLElement {
+      return within(screen.getByTestId('drag-overlay')).getByText('Corrigir login').closest('article') as HTMLElement;
+    }
+
+    it('keeps the rectangle collision and the stock auto-scroll before any drag', async () => {
+      await renderIdleBoard();
+
+      expect(dnd.collisionDetection).toBe(rectIntersection);
+      expect(dnd.autoScroll).toBe(true);
+    });
+
+    it('a touch drag reads the column under the finger and scrolls with the tuned auto-scroll', async () => {
+      await renderIdleBoard();
+
+      startDrag({ touches: [] });
+
+      expect(dnd.collisionDetection).toBe(pointerWithin);
+      expect(dnd.autoScroll).toEqual({ threshold: { x: 0.25, y: 0.2 }, acceleration: 5 });
+    });
+
+    it.each([
+      ['mouse', { pointerType: 'mouse', clientX: 1, clientY: 1 }],
+      ['keyboard', { key: ' ', code: 'Space' }],
+    ])('a %s drag keeps the rectangle collision and the stock auto-scroll', async (_name, activatorEvent) => {
+      await renderIdleBoard();
+
+      startDrag(activatorEvent);
+
+      expect(dnd.collisionDetection).toBe(rectIntersection);
+      expect(dnd.autoScroll).toBe(true);
+    });
+
+    it('a touch drag lifts the overlay card with the theme shadow and the primary border', async () => {
+      await renderIdleBoard();
+
+      startDrag({ touches: [] });
+
+      const lifted = overlayCard();
+      expect(lifted).toHaveStyle({ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)', borderColor: '#6c8cff' });
+    });
+
+    it('a mouse drag keeps the overlay card without shadow or primary border', async () => {
+      await renderIdleBoard();
+
+      startDrag({ pointerType: 'mouse', clientX: 1, clientY: 1 });
+
+      const plain = overlayCard();
+      expect(plain).not.toHaveStyle({ boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)' });
+      expect(plain).not.toHaveStyle({ borderColor: '#6c8cff' });
+    });
+
+    it('goes back to the stock behaviour once a touch drag ends', async () => {
+      await renderIdleBoard();
+      startDrag({ touches: [] });
+
+      act(() => dnd.onDragEnd?.({ active: { data: { current: { card } } }, over: null } as unknown as DragEndEvent));
+
+      expect(dnd.collisionDetection).toBe(rectIntersection);
+      expect(dnd.autoScroll).toBe(true);
+    });
   });
 
   it('shows the project-wide slot queue position of waiting cards (feature 028)', async () => {

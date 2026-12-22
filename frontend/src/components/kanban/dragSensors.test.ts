@@ -1,13 +1,17 @@
+import type { ClientRect, CollisionDetection } from '@dnd-kit/core';
 import type { PointerEvent, TouchEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  collisionDetectionFor,
   isNoDragTarget,
+  isTouchActivation,
   isTouchPointer,
   LongPressTouchSensor,
   NO_DRAG_TARGET_SELECTOR,
   NonTouchPointerSensor,
   pointerSensorOptions,
   shouldActivateTouchDrag,
+  touchAutoScrollOptions,
   touchSensorOptions,
 } from './dragSensors';
 
@@ -159,5 +163,74 @@ describe('shouldActivateTouchDrag', () => {
     expect(shouldActivateTouchDrag({ touches: { length: 1 } as TouchList, target: element('<button></button>') })).toBe(
       false,
     );
+  });
+});
+
+describe('isTouchActivation', () => {
+  it('is true for an event that carries touches', () => {
+    expect(isTouchActivation({ touches: [] } as unknown as Event)).toBe(true);
+  });
+
+  it.each([
+    ['mouse/pointer', { pointerType: 'mouse', clientX: 1 }],
+    ['pen', { pointerType: 'pen' }],
+    ['keyboard', { key: ' ', code: 'Space' }],
+  ])('is false for a %s event', (_name, event) => {
+    expect(isTouchActivation(event as unknown as Event)).toBe(false);
+  });
+
+  it('is false without an activator event', () => {
+    expect(isTouchActivation(null)).toBe(false);
+    expect(isTouchActivation(undefined)).toBe(false);
+  });
+});
+
+describe('collisionDetectionFor', () => {
+  function rect(left: number, right: number): ClientRect {
+    return { left, right, top: 0, bottom: 400, width: right - left, height: 400 };
+  }
+
+  /** Two columns 100 px wide with a 20 px gap between them (x 100..120). */
+  const droppableRects = new Map([
+    ['todo', rect(0, 100)],
+    ['doing', rect(120, 220)],
+  ]);
+  const droppableContainers = ['todo', 'doing'].map((id) => ({ id })) as unknown as Parameters<CollisionDetection>[0]['droppableContainers'];
+
+  function overIds(touch: boolean, collisionRect: ClientRect, x: number): string[] {
+    const args = {
+      active: { id: 'card' },
+      collisionRect,
+      droppableRects,
+      droppableContainers,
+      pointerCoordinates: { x, y: 50 },
+    } as unknown as Parameters<CollisionDetection>[0];
+    return collisionDetectionFor(touch)(args).map((collision) => String(collision.id));
+  }
+
+  it('touch: the column under the finger wins, even when the card body sits mostly over another column', () => {
+    expect(overIds(true, rect(0, 90), 150)).toEqual(['doing']);
+  });
+
+  it('mouse and keyboard: the column the card overlaps most wins, wherever the pointer is', () => {
+    expect(overIds(false, rect(0, 90), 150)).toEqual(['todo']);
+  });
+
+  it('touch: releasing in the gap between columns has no target, with no fallback to the overlap', () => {
+    expect(overIds(true, rect(80, 140), 110)).toEqual([]);
+  });
+
+  it('mouse and keyboard: the same gap still resolves to a column through the rectangle overlap', () => {
+    expect(overIds(false, rect(80, 140), 110)).not.toEqual([]);
+  });
+
+  it('touch: a finger outside every column has no target', () => {
+    expect(overIds(true, rect(0, 90), 500)).toEqual([]);
+  });
+});
+
+describe('touchAutoScrollOptions', () => {
+  it('uses a wider edge zone and a gentler speed than the stock auto-scroll', () => {
+    expect(touchAutoScrollOptions).toEqual({ threshold: { x: 0.25, y: 0.2 }, acceleration: 5 });
   });
 });

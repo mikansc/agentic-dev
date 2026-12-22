@@ -1,5 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { fireEvent, screen } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
+import { ThemeProvider, ServerStyleSheet } from 'styled-components';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
@@ -8,7 +10,7 @@ import { ProjectContext } from '../layout/ProjectContext';
 import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject , makeProjectRepository} from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardType } from '../../types/api';
-import { Card, CardContent } from './Card';
+import { Card, CardBox, CardContent } from './Card';
 import { shouldActivateTouchDrag } from './dragSensors';
 
 let user: ReturnType<typeof setupUser>;
@@ -23,6 +25,28 @@ afterEach(() => vi.restoreAllMocks());
 function client(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
 }
+
+describe('CardBox', () => {
+  /** Styles emitted for a card box; jsdom drops the `-webkit-*` declarations from computed styles. */
+  function cssOfCardBox(): string {
+    const sheet = new ServerStyleSheet();
+    try {
+      renderToString(sheet.collectStyles(<ThemeProvider theme={theme}><CardBox>cartão</CardBox></ThemeProvider>));
+      return sheet.getStyleTags();
+    } finally {
+      sheet.seal();
+    }
+  }
+
+  it('blocks text selection, magnifier and the system callout so a long press can lift the card (D3)', () => {
+    const css = cssOfCardBox();
+
+    // The unprefixed declaration, not the tail of `-webkit-user-select`.
+    expect(css).toMatch(/[{;]user-select:none/);
+    expect(css).toContain('-webkit-user-select:none');
+    expect(css).toContain('-webkit-touch-callout:none');
+  });
+});
 
 describe('CardContent', () => {
   it('shows the epic icon with an accessible tooltip instead of the native title', async () => {

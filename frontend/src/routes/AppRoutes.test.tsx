@@ -52,6 +52,8 @@ vi.mock('@dnd-kit/core', () => {
     useSensor: () => ({}),
     useSensors: () => [],
     closestCenter: () => [],
+    pointerWithin: () => [],
+    rectIntersection: () => [],
     useDraggable: () => ({ attributes: {}, listeners: {}, setNodeRef: () => {}, transform: null, isDragging: false }),
     useDroppable: () => ({ setNodeRef: () => {}, isOver: false }),
   };

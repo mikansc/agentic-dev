@@ -22,7 +22,15 @@ import { useShell, type CommandAction } from '../layout/ShellContext';
 import { BatchActionBar } from './BatchActionBar';
 import { CardBox, CardContent } from './Card';
 import { Column } from './Column';
-import { LongPressTouchSensor, NonTouchPointerSensor, pointerSensorOptions, touchSensorOptions } from './dragSensors';
+import {
+  collisionDetectionFor,
+  isTouchActivation,
+  LongPressTouchSensor,
+  NonTouchPointerSensor,
+  pointerSensorOptions,
+  touchAutoScrollOptions,
+  touchSensorOptions,
+} from './dragSensors';
 import { InterruptMoveDialog } from './InterruptMoveDialog';
 import { useCardMove } from './useCardMove';
 
@@ -58,7 +66,9 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
   const pipeline = useBoardPipeline(boardId);
   // The slot queue is project-wide: a card shows its position among every waiting item (research R24).
   const { positionOfCard } = useSlotQueue(projectId);
-  const [active, setActive] = useState<TaskCard | null>(null);
+  // `touch` is read while rendering (collision, auto-scroll and the lifted overlay), so it lives in state, not a ref (D11).
+  const [active, setActive] = useState<{ card: TaskCard; touch: boolean } | null>(null);
+  const touch = active?.touch ?? false;
   const [error, setError] = useState<string | null>(null);
   const [batchPending, setBatchPending] = useState(false);
   const [batchNotice, setBatchNotice] = useState<string | null>(null);
@@ -87,7 +97,8 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
   const cardMove = useCardMove({ onError: setError });
 
   const onDragStart = (event: DragStartEvent) => {
-    setActive((event.active.data.current as { card: TaskCard } | undefined)?.card ?? null);
+    const card = (event.active.data.current as { card: TaskCard } | undefined)?.card;
+    setActive(card ? { card, touch: isTouchActivation(event.activatorEvent) } : null);
   };
 
   const onDragEnd = (event: DragEndEvent) => {
@@ -177,7 +188,14 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
           targetSelectRef={targetColumnRef}
         />
       )}
-      <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActive(null)}>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={collisionDetectionFor(touch)}
+        autoScroll={touch ? touchAutoScrollOptions : true}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onDragCancel={() => setActive(null)}
+      >
         <Columns>
           {(columns.data?.columns ?? []).map((column) => (
             <Column
@@ -193,8 +211,8 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
         </Columns>
         <DragOverlay>
           {active && (
-            <DragOverlayCard>
-              <CardContent card={active} queuePosition={positionOfCard(active.id)} />
+            <DragOverlayCard $lifted={active.touch}>
+              <CardContent card={active.card} queuePosition={positionOfCard(active.card.id)} />
             </DragOverlayCard>
           )}
         </DragOverlay>
