@@ -23,6 +23,7 @@ from tests.conftest import (
     FAKE_JWT_HEADER,
     FAKE_URL_CREDENTIALS,
     FAKE_URL_PASSWORD,
+    OPENAI_PROJECT_KEY_PREFIX,
 )
 
 
@@ -431,7 +432,7 @@ def test_merge_usage_with_steps_on_one_side_only_and_cap() -> None:
 
 def test_error_metadata_capture_and_secret_redaction() -> None:
     secret_value = "my-custom-provider-token-12345"
-    api_key = "sk-proj-1234567890abcdef1234567890"
+    api_key = OPENAI_PROJECT_KEY_PREFIX + "1234567890abcdef1234567890"
     parser = AgentOutputParser(REPO)
     feed(
         parser,

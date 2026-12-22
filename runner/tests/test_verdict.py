@@ -16,9 +16,18 @@ from agentic_runner.verdict import (
     extract_verdict,
     redact_secret_like,
 )
-from tests.conftest import FAKE_JWT
+from tests.conftest import (
+    FAKE_AWS_KEY,
+    FAKE_BASIC_AUTH,
+    FAKE_GITHUB_TOKEN,
+    FAKE_GOOGLE_KEY,
+    FAKE_JWT,
+    credential_url,
+)
 
-CASES: list[dict[str, Any]] = json.loads((Path(__file__).parent / "fixtures" / "verdict_cases.json").read_text())
+# The fixture names credential-shaped values by placeholder (#474); they are filled in at load time.
+_CASES_TEXT = (Path(__file__).parent / "fixtures" / "verdict_cases.json").read_text()
+CASES: list[dict[str, Any]] = json.loads(_CASES_TEXT.replace("<FAKE_GITHUB_TOKEN>", FAKE_GITHUB_TOKEN))
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
@@ -73,23 +82,23 @@ def test_long_reason_is_truncated_and_secret_redacted() -> None:
 
 
 def test_redact_secret_like_covers_common_tokens() -> None:
-    text = "ghp_0123456789abcdefghijklmnopqrstuvwx and AKIAABCDEFGHIJKLMNOP and agd_pat_abcdef123"
+    text = f"{FAKE_GITHUB_TOKEN} and {FAKE_AWS_KEY} and agd_pat_abcdef123"
     redacted = redact_secret_like(text)
-    assert "ghp_0123456789abcdefghijklmnopqrstuvwx" not in redacted
-    assert "AKIAABCDEFGHIJKLMNOP" not in redacted
+    assert FAKE_GITHUB_TOKEN not in redacted
+    assert FAKE_AWS_KEY not in redacted
     assert "agd_pat_abcdef123" not in redacted
     assert redacted.count("***") == 3
 
 
 def test_redact_secret_like_covers_google_keys_headers_query_and_url_creds() -> None:
-    google_key = "AIzaSyD1234567890abcdefghijklmnopqrstuv"
+    google_key = FAKE_GOOGLE_KEY
     bearer = FAKE_JWT
-    basic = "dXNlcjpwYXNz"
+    basic = FAKE_BASIC_AUTH
     text = (
         f"key={google_key} "
         f"Authorization: Bearer {bearer} "
         f"Authorization: Basic {basic} "
-        "https://user:s3cr3tpass@example.com/v1/models?key=qkey1&api_key=qkey2&access_token=qtok1&token=qtok2"
+        + credential_url("s3cr3tpass", "example.com/v1/models?key=qkey1&api_key=qkey2&access_token=qtok1&token=qtok2")
     )
     redacted = redact_secret_like(text)
     for leaked in (google_key, bearer, basic, "user:s3cr3tpass", "s3cr3tpass", "qkey1", "qkey2", "qtok1", "qtok2"):
@@ -104,4 +113,5 @@ def test_url_cred_regex_matches_bounded_scheme_and_avoids_quadratic_backtracking
     from agentic_runner.verdict import _URL_CRED_RE
 
     assert _URL_CRED_RE.pattern == r"\b([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)([^/\s:@]+:[^/\s@]+)@"
-    assert redact_secret_like("a" * 5000 + "://user:pass@example.com") == "a" * 5000 + "://user:pass@example.com"
+    schemeless = "a" * 5000 + credential_url("pass", "example.com", scheme="")
+    assert redact_secret_like(schemeless) == schemeless

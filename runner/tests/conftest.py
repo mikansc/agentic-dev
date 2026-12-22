@@ -47,12 +47,29 @@ REMOTE = "remote.git"
 # of a real credential sits in the repo (secret scanners flag those); each value equals the literal it replaced.
 FAKE_JWT_HEADER = base64.urlsafe_b64encode(b'{"alg":"HS256"}').decode().rstrip("=")
 FAKE_JWT = f"{FAKE_JWT_HEADER}.payload.sig"
-FAKE_ANTHROPIC_KEY_PREFIX = "sk-" + "ant-api03-"
+ANTHROPIC_PREFIX = "sk-" + "ant-"
+FAKE_ANTHROPIC_KEY_PREFIX = ANTHROPIC_PREFIX + "api03-"
 FAKE_ANTHROPIC_KEY_SUFFIX = "1234567890abcdef1234567890"
 FAKE_ANTHROPIC_KEY = FAKE_ANTHROPIC_KEY_PREFIX + FAKE_ANTHROPIC_KEY_SUFFIX
+OPENAI_PROJECT_KEY_PREFIX = "sk-" + "proj-"
+GOOGLE_KEY_PREFIX = "AI" + "za"
+FAKE_GOOGLE_KEY = GOOGLE_KEY_PREFIX + "SyD1234567890abcdefghijklmnopqrstuv"
+GITHUB_TOKEN_PREFIX = "gh" + "p_"
+FAKE_GITHUB_TOKEN = GITHUB_TOKEN_PREFIX + "0123456789abcdefghijklmnopqrstuvwx"
+AWS_KEY_PREFIX = "AK" + "IA"
+FAKE_AWS_KEY = AWS_KEY_PREFIX + "ABCDEFGHIJKLMNOP"
+SLACK_BOT_TOKEN_PREFIX = "xo" + "xb-"
+FAKE_BASIC_AUTH = base64.b64encode(b"user:pass").decode()
 FAKE_URL_USER = "user"
 FAKE_URL_PASSWORD = "s3cr3t"
 FAKE_URL_CREDENTIALS = f"{FAKE_URL_USER}:{FAKE_URL_PASSWORD}"
+
+
+def credential_url(password: str, rest: str, *, scheme: str = "https", user: str = FAKE_URL_USER) -> str:
+    """A URL carrying `user` and `password` as inline credentials before `rest` (host and path).
+
+    Built at runtime so no URL with inline credentials sits in the repo."""
+    return f"{scheme}://{user}:{password}" + "@" + rest
 
 
 @pytest.fixture
