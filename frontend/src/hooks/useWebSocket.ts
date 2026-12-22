@@ -130,8 +130,10 @@ export const queryKeyInvalidationMatrix = {
   },
   users: { sources: ['user'], events: {}, reason: OWN_MUTATIONS },
   auditEvents: { sources: ['auditEvent'], events: {}, reason: 'append-only log read on demand' },
-  projects: { sources: ['project'], events: {}, reason: OWN_MUTATIONS },
-  project: { sources: ['project'], events: {}, reason: OWN_MUTATIONS },
+  projects: { sources: ['project'], events: { PROJECT_UPDATED: 'invalidate' } },
+  project: { sources: ['project'], events: { PROJECT_UPDATED: 'invalidate' } },
+  projectRepositories: { sources: ['project', 'projectRepository'], events: { PROJECT_UPDATED: 'invalidate' } },
+  projectAllRepositories: { sources: ['project', 'projectRepository'], events: { PROJECT_UPDATED: 'invalidate' } },
   pipeline: { sources: ['project', 'agent'], events: { AGENTS_CHANGED: 'invalidate' } },
   board: {
     sources: ['card', 'epic'],
@@ -196,6 +198,10 @@ export const queryKeyInvalidationMatrix = {
   usageAgents: { sources: ['agentCall'], events: {}, reason: 'usage report read on demand, no WebSocket event' },
   slotQueue: { sources: ['slotQueue'], events: { SLOT_QUEUE: 'set' } },
   projectClones: { sources: ['runner', 'clone'], events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'set' } },
+  projectClonesGrouped: {
+    sources: ['runner', 'clone', 'projectRepository'],
+    events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'set' },
+  },
   pendingClone: { sources: ['cloneRequest', 'runner'], events: { RUNNER_STATUS: 'invalidate', CLONE_REQUEST_STATE: 'set' } },
 } satisfies Record<keyof typeof queryKeys, QueryKeyInvalidation>;
 
