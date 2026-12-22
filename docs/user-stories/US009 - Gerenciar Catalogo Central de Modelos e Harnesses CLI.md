@@ -24,12 +24,12 @@
 ### CA02 - Edição atômica com propagação aos agentes vinculados e ajuste de esforço
 - **Dado** um modelo já usado por agentes em projetos,
 - **Quando** o administrador edita título, identificador, preços ou `available_efforts` (mantendo `harness` imutável) via `PATCH /api/v1/models/{model_id}`,
-- **Então** apenas mudanças de `identifier` ou `provider_profile_id` abrem diálogo de impacto; ao remover níveis de `available_efforts`, o backend limpa `agents.effort = NULL` dos agentes afetados na mesma transação **sem incrementar `Agent.version`**, retorna `adjusted_agents` (exibido em aviso no modal antes de fechar), atualiza `agents.model` legado quando aplicável e transmite `AGENTS_CHANGED` via WebSocket para os projetos afetados.
+- **Então** apenas mudanças de `identifier` ou `provider_profile_id` abrem diálogo de impacto (listando agentes principais e de fallback, estes com o sufixo `(fallback)`) e incrementam `Agent.version` de todos os agentes vinculados como principal ou fallback; ao remover níveis de `available_efforts`, o backend limpa `agents.effort = NULL` (vínculo principal) e `agents.fallback_effort = NULL` (vínculo de fallback) incompatíveis na mesma transação **sem incrementar `Agent.version`**, retorna `adjusted_agents` (agentes ajustados) (exibido em aviso no modal antes de fechar), atualiza `agents.model` legado quando aplicável e transmite `AGENTS_CHANGED` via WebSocket para os projetos afetados.
 
 ### CA03 - Exclusão segura com confirmação explícita quando em uso
 - **Dado** um modelo em uso por agentes ou configurado em `AppSettings.structured_output_model_id`,
 - **Quando** o administrador solicita exclusão,
-- **Então** `GET /models/{id}/usage` e `DELETE` (`409 model_in_use`) exigem confirmação digitando o título exato (`confirm_title`); ao confirmar, `agents.model_id` e `agents.effort` voltam a `NULL` (com `version + 1`), `AppSettings` é limpo se aplicável e os projetos recebem `AGENTS_CHANGED`.
+- **Então** `GET /models/{id}/usage` e `DELETE` (`409 model_in_use`) listam os vínculos com `role` (`"primary"` ou `"fallback"`, agentes globais sob **Globais**) e exigem confirmação digitando o título exato (`confirm_title`); ao confirmar, vínculos principais limpam `agents.model_id` e `agents.effort` (modelo padrão), vínculos de fallback limpam `agents.fallback_model_id` e `agents.fallback_effort`, cada agente afetado recebe `version + 1`, `AppSettings` é limpo se aplicável e os projetos recebem `AGENTS_CHANGED`.
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** O `harness` é imutável após a criação do modelo.

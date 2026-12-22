@@ -140,7 +140,7 @@ export interface CatalogModel extends ModelRef {
   output_price_per_mtok: string | null;
   usage_count: number;
   used_in_settings?: boolean;
-  /** Agents whose effort was cleared by the edit that returned this entry (D4). */
+  /** Agents whose effort or fallback effort was cleared by the edit that returned this entry (D4). */
   adjusted_agents?: number;
   created_at: string;
   updated_at: string;
@@ -187,12 +187,16 @@ export interface ProviderProfileModelRef {
   identifier: string;
 }
 
-/** One agent linked to a catalog model. */
+/** How an agent uses a catalog model: as its main model or as its fallback (epic f80aaa16, D6). */
+export type CatalogModelUsageRole = 'primary' | 'fallback';
+
+/** One link of an agent to a model; an agent with the model in both roles comes as two entries. */
 export interface CatalogModelUsage {
   project_id: string | null;
   project_name: string | null;
   agent_id: string;
   agent_name: string;
+  role: CatalogModelUsageRole;
 }
 
 export interface AgentInput {
