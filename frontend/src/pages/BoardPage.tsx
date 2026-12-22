@@ -13,6 +13,7 @@ import { useProjectContext } from '../components/layout/ProjectContext';
 import { useShell } from '../components/layout/ShellContext';
 import { Badge, Button, ErrorText, LoadingState, Muted, Notice, Row } from '../components/ui';
 import { boardByPrefix, defaultBoard, useBoards } from '../hooks/useBoards';
+import { useCurrentUsername } from '../hooks/useCurrentUsername';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { boardPath, epicBoardPath, SECTION_LABELS } from '../routes/paths';
@@ -57,6 +58,7 @@ export function BoardPage() {
     if (left) setMoved(true);
   }, [left]);
   const boards = useBoards(project.id);
+  const { username, ready: userReady } = useCurrentUsername();
   useDocumentTitle(SECTION_LABELS.board, project.name);
 
   const requested = params.get('board');
@@ -75,7 +77,7 @@ export function BoardPage() {
   // it (e.g. the sidebar link), never when going back in history. Derived from the location alone, so the board
   // stays restored until the URL carries it (the router commits navigations in a transition).
   const restoring = !requested && (!left || navigationType === 'PUSH');
-  const savedId = restoring ? readLastBoardId(project.id) : null;
+  const savedId = restoring && userReady ? readLastBoardId(username, project.id) : null;
   const restored = savedId ? boards.data?.find((b) => b.id === savedId && !b.is_default) : undefined;
   const board = fromQuery ?? restored ?? defaultBoard(boards.data);
   const unknown = !!requested && !!boards.data && !fromQuery;
@@ -97,8 +99,8 @@ export function BoardPage() {
   const restoredPrefix = restored?.prefix;
   const savedBoardId = board && !board.is_default ? board.id : null;
   useEffect(() => {
-    if (!boardId || !boardPrefix) return;
-    writeLastBoardId(project.id, savedBoardId);
+    if (!userReady || !boardId || !boardPrefix) return;
+    writeLastBoardId(username, project.id, savedBoardId);
     if (!restoredPrefix) return;
     setParams(
       (prev) => {
@@ -108,7 +110,7 @@ export function BoardPage() {
       },
       { replace: true },
     );
-  }, [project.id, boardId, boardPrefix, savedBoardId, restoredPrefix, setParams]);
+  }, [userReady, username, project.id, boardId, boardPrefix, savedBoardId, restoredPrefix, setParams]);
 
   useEffect(() => {
     if (!unknown) return;
@@ -123,7 +125,8 @@ export function BoardPage() {
     );
   }, [unknown, setParams]);
 
-  if (boards.isLoading) return <LoadingState label="Carregando quadros…" />;
+  // The saved board is per user: wait for /me so the restoration reads the right key.
+  if (boards.isLoading || !userReady) return <LoadingState label="Carregando quadros…" />;
   if (boards.error) return <ErrorText>{errorMessage(boards.error)}</ErrorText>;
   if (!board) return <ErrorText>O projeto não tem quadro padrão.</ErrorText>;
 
@@ -142,7 +145,7 @@ export function BoardPage() {
           onChange={(next) => {
             setNotFound(false);
             // Saved before navigating: choosing the default is a PUSH without ?board=, which must not restore.
-            writeLastBoardId(project.id, next.is_default ? null : next.id);
+            writeLastBoardId(username, project.id, next.is_default ? null : next.id);
             // A new history entry per switch; the default board keeps the canonical URL, without the query.
             const prefix = next.is_default ? null : next.prefix;
             void navigate(epicId ? epicBoardPath(project.id, epicId, prefix) : boardPath(project.id, prefix));
