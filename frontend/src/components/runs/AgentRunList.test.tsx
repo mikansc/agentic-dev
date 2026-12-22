@@ -437,8 +437,15 @@ describe('AgentRunList', () => {
       expect(screen.getByText('Logs da tentativa principal não estão disponíveis.')).toBeInTheDocument();
     });
 
-    it('shows an error message when loading fallback logs fails', async () => {
-      vi.spyOn(api, 'getCardRunFallbackLogs').mockRejectedValue(new Error('Falha ao ler logs'));
+    it('shows an accessible alert with retry when loading fallback logs fails', async () => {
+      let resolveRetry!: (value: { logs: string; truncated: boolean }) => void;
+      const retryPromise = new Promise<{ logs: string; truncated: boolean }>((resolve) => {
+        resolveRetry = resolve;
+      });
+      const spy = vi
+        .spyOn(api, 'getCardRunFallbackLogs')
+        .mockRejectedValueOnce(new Error('Falha ao ler logs'))
+        .mockReturnValueOnce(retryPromise);
       const run = makeRun({
         id: 'run-err',
         card_id: 'card-1',
@@ -448,7 +455,18 @@ describe('AgentRunList', () => {
       renderWithProviders(<AgentRunList runs={[run]} />);
 
       await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
-      expect(await screen.findByText('Falha ao ler logs')).toBeInTheDocument();
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Falha ao ler logs');
+
+      const retry = within(alert).getByRole('button', { name: 'Tentar novamente' });
+      await user.click(retry);
+      expect(await screen.findByText('Carregando logs da tentativa principal…')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(spy).toHaveBeenLastCalledWith('card-1', 'run-err');
+
+      act(() => resolveRetry({ logs: 'STDERR: recovered', truncated: false }));
+      expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('STDERR: recovered');
     });
 
     it('sums both attempts in CardUsageTotal when fallback ran its own distinct call', () => {

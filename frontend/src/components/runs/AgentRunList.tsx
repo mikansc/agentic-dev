@@ -204,7 +204,20 @@ function PrimaryAttemptLogs({ cardId, runId }: { cardId: string; runId: string }
     staleTime: Infinity,
   });
   if (logs.isLoading) return <Muted>Carregando logs da tentativa principal…</Muted>;
-  if (logs.isError) return <ErrorText>{errorMessage(logs.error)}</ErrorText>;
+  if (logs.isError) {
+    return (
+      <Notice
+        $tone="danger"
+        action={
+          <Button type="button" $size="sm" onClick={() => void logs.refetch()} disabled={logs.isFetching}>
+            Tentar novamente
+          </Button>
+        }
+      >
+        {errorMessage(logs.error)}
+      </Notice>
+    );
+  }
   if (!logs.data) return null;
   return (
     <Stack $gap={1}>
