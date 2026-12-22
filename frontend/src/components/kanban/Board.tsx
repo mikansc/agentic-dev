@@ -2,7 +2,6 @@ import {
   DndContext,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -23,6 +22,7 @@ import { useShell, type CommandAction } from '../layout/ShellContext';
 import { BatchActionBar } from './BatchActionBar';
 import { CardBox, CardContent } from './Card';
 import { Column } from './Column';
+import { LongPressTouchSensor, NonTouchPointerSensor, pointerSensorOptions, touchSensorOptions } from './dragSensors';
 import { InterruptMoveDialog } from './InterruptMoveDialog';
 import { useCardMove } from './useCardMove';
 
@@ -70,7 +70,8 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
   const { registerCommands } = useShell();
   const targetColumnRef = useRef<HTMLSelectElement>(null);
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(NonTouchPointerSensor, pointerSensorOptions),
+    useSensor(LongPressTouchSensor, touchSensorOptions),
     useSensor(KeyboardSensor),
   );
 

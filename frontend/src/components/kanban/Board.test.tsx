@@ -1,4 +1,4 @@
-import type { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
+import { KeyboardSensor, type DragEndEvent, type DragStartEvent, type SensorDescriptor } from '@dnd-kit/core';
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -10,6 +10,7 @@ import { makeBoard, makeBoardColumns, makeCard, makeMe } from '../../test/factor
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from './Board';
+import { LongPressTouchSensor, NonTouchPointerSensor } from './dragSensors';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -22,6 +23,7 @@ beforeEach(() => {
 // The drag itself needs layout APIs jsdom does not implement: capture the DndContext callback instead, so the
 // move flow that starts a drag can be driven from the test.
 const dnd = vi.hoisted(() => ({
+  sensors: undefined as SensorDescriptor<object>[] | undefined,
   onDragStart: undefined as ((event: DragStartEvent) => void) | undefined,
   onDragEnd: undefined as ((event: DragEndEvent) => void) | undefined,
 }));
@@ -32,13 +34,16 @@ vi.mock('@dnd-kit/core', async (importOriginal) => {
   const mod = (actual as { default?: typeof actual }).default ?? actual;
   const DndContext = ({
     children,
+    sensors,
     onDragStart,
     onDragEnd,
   }: {
     children: ReactNode;
+    sensors?: SensorDescriptor<object>[];
     onDragStart?: (event: DragStartEvent) => void;
     onDragEnd?: (event: DragEndEvent) => void;
   }) => {
+    dnd.sensors = sensors;
     dnd.onDragStart = onDragStart;
     dnd.onDragEnd = onDragEnd;
     return <>{children}</>;
@@ -371,6 +376,43 @@ describe('Board', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(within(screen.getByTestId('column-backlog')).getByText('Épico Auth')).toBeInTheDocument();
     expect(within(screen.getByTestId('column-production')).queryByText('Épico Auth')).not.toBeInTheDocument();
+  });
+
+  it('drags with the mouse after 5 px, with a 500 ms / 8 px long press for touch, and keeps the keyboard (RF-01, D1)', async () => {
+    renderBoard({ b1: [makeCard({ id: 'a', title: 'Model' })] }, 'b1');
+    await screen.findByText('Model');
+
+    expect(dnd.sensors?.map(({ sensor }) => sensor)).toEqual([NonTouchPointerSensor, LongPressTouchSensor, KeyboardSensor]);
+    expect(dnd.sensors?.map(({ options }) => options)).toEqual([
+      { activationConstraint: { distance: 5 } },
+      { activationConstraint: { delay: 500, tolerance: 8 } },
+      {},
+    ]);
+  });
+
+  it('moves only the dragged card when others are selected (RF-08)', async () => {
+    const dragged = makeCard({ id: 'dragged', title: 'Arrastado', column: 'todo' });
+    const other = makeCard({ id: 'other', title: 'Selecionado', column: 'todo', position: 1 });
+    vi.spyOn(api, 'getBoard').mockResolvedValue([dragged, other]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    const move = vi.spyOn(api, 'moveCard').mockResolvedValue(makeCard({ ...dragged, column: 'doing' }));
+
+    renderWithProviders(<Board projectId="p1" boardId="b2" onOpenCard={() => {}} />);
+    await screen.findByText('Arrastado');
+    await user.click(screen.getByRole('button', { name: 'Selecionar cards' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Selecionar Arrastado' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Selecionar Selecionado' }));
+
+    act(() =>
+      dnd.onDragEnd?.({
+        active: { data: { current: { card: dragged } } },
+        over: { id: 'doing' },
+      } as unknown as DragEndEvent),
+    );
+
+    await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+    expect(move).toHaveBeenCalledWith('dragged', 'doing', { force: false });
   });
 
   it('excludes epic cards from Executar seleção and warns when none are eligible (D3, D13, D14)', async () => {
