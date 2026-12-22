@@ -17,6 +17,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { boardPath, epicBoardPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
+import { readLastBoardId, writeLastBoardId } from '../services/preferences';
 import { down } from '../styles/theme';
 
 export const BOARD_NOT_FOUND = 'Quadro não encontrado; exibindo o padrão';
@@ -36,12 +37,14 @@ const HeaderRow = styled(Row).attrs({ $justify: 'space-between', $gap: 3 })`
 /**
  * The project's Kanban. Which board shows comes from `?board=PREFIX` (feature 026, R13): without it, the
  * default board; an unknown prefix falls back to the default, drops the query (replace) and says so.
- * `?epic=<id>` shows only the cards of that epic (feature 029), with a chip that removes the filter.
+ * Without it the last non-default board seen in the project (localStorage) is restored into the URL. The board
+ * shown is always the one saved. `?epic=<id>` shows only the cards of that epic (feature 029), with a chip that removes the filter.
  */
 export function BoardPage() {
   const { project, openCard } = useProjectContext();
   const [creating, setCreating] = useState(false);
   const [notFound, setNotFound] = useState(false);
+  const [settledFor, setSettledFor] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const boards = useBoards(project.id);
@@ -59,7 +62,12 @@ export function BoardPage() {
   // The filtered epic may have left the active list; getEpic still gives its title (D5).
   const epicTitle = epicId ? listed.find((item) => item.id === epicId)?.title ?? epic.data?.title ?? '…' : 'Todos';
   const fromQuery = boardByPrefix(boards.data, requested);
-  const board = fromQuery ?? defaultBoard(boards.data);
+  // Entering the Kanban of a project without ?board= restores the last non-default board seen there. It only
+  // happens once per project visit, so choosing the default board or going back never re-applies it.
+  const pending = settledFor !== project.id;
+  const savedId = pending && !requested ? readLastBoardId(project.id) : null;
+  const restored = savedId ? boards.data?.find((b) => b.id === savedId && !b.is_default) : undefined;
+  const board = fromQuery ?? restored ?? defaultBoard(boards.data);
   const unknown = !!requested && !!boards.data && !fromQuery;
 
   // Contribute a "Novo card" command to the command palette while a board is shown (feature 038, FR-005).
@@ -72,6 +80,28 @@ export function BoardPage() {
       { id: 'board-page:new-card', label: 'Novo card', hint: boardName, run: () => setCreating(true) },
     ]);
   }, [registerCommands, boardId, boardName]);
+
+  // The board shown is the selected board: keep it in localStorage (cleared for the default) and, when it came
+  // from storage, put it in the URL by replacing the entry, keeping the other params (epic, card).
+  const boardPrefix = board?.prefix;
+  const restoredPrefix = restored?.prefix;
+  const savedBoardId = board && !board.is_default ? board.id : null;
+  useEffect(() => {
+    if (!boardId || !boardPrefix) return;
+    writeLastBoardId(project.id, savedBoardId);
+    if (!pending) return;
+    setSettledFor(project.id);
+    if (restoredPrefix) {
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('board', restoredPrefix);
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [project.id, boardId, boardPrefix, savedBoardId, pending, restoredPrefix, setParams]);
 
   useEffect(() => {
     if (!unknown) return;

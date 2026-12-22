@@ -16,11 +16,13 @@ import { makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeEpic, makeE
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Board, TaskCard } from '../types/api';
 import { ProjectContext } from '../components/layout/ProjectContext';
+import { lastBoardKey } from '../services/preferences';
 import { BOARD_NOT_FOUND, BoardPage } from './BoardPage';
 
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  localStorage.clear();
   vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
   vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
@@ -155,6 +157,83 @@ describe('BoardPage', () => {
     await user.click(screen.getByRole('button', { name: 'Quadro' }));
     await user.click(await screen.findByRole('option', { name: /Kanban/ }));
     await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
+  });
+
+  describe('last board viewed (feature 446bafea)', () => {
+    it('saves the board of ?board= and restores it, replacing the URL, when the Kanban opens without a query', async () => {
+      const first = render('/projects/p1/board?board=SPEC');
+      expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
+      await waitFor(() => expect(localStorage.getItem('agentic:v1:last-board:p1')).toBe('b2'));
+      first.unmount();
+
+      render('/projects/p1/board');
+      expect(await screen.findByText('Escrever spec')).toBeInTheDocument();
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
+      expect(await screen.findByRole('button', { name: 'Quadro' })).toHaveTextContent('Speckit');
+    });
+
+    it('restores the saved board keeping the epic and card params', async () => {
+      localStorage.setItem(lastBoardKey('p1'), 'b2');
+      vi.spyOn(api, 'listEpics').mockResolvedValue([auth]);
+      vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'e1', title: auth.title }));
+      render('/projects/p1/board?epic=e1&card=SPEC-1');
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', '?epic=e1&card=SPEC-1&board=SPEC'));
+      expect(await screen.findByRole('button', { name: `Épico: ${auth.title}` })).toBeInTheDocument();
+    });
+
+    it('prefers a valid ?board= over the saved board, saving what is shown', async () => {
+      localStorage.setItem(lastBoardKey('p1'), 'b2');
+      render('/projects/p1/board?board=DE');
+      expect(await screen.findByText('Setup auth')).toBeInTheDocument();
+      expect(location()).toHaveAttribute('data-search', '?board=DE');
+      await waitFor(() => expect(localStorage.getItem('agentic:v1:last-board:p1')).toBeNull());
+    });
+
+    it('clears the saved board when the default board is chosen, and does not restore it again', async () => {
+      localStorage.setItem(lastBoardKey('p1'), 'b2');
+      render();
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
+      await user.click(await screen.findByRole('button', { name: 'Quadro' }));
+      await user.click(await screen.findByRole('option', { name: /Kanban/ }));
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
+      expect(await screen.findByText('Setup auth')).toBeInTheDocument();
+      expect(localStorage.getItem('agentic:v1:last-board:p1')).toBeNull();
+    });
+
+    it('saves the board chosen in the selector', async () => {
+      render();
+      await user.click(await screen.findByRole('button', { name: 'Quadro' }));
+      await user.click(await screen.findByRole('option', { name: /Speckit/ }));
+      await waitFor(() => expect(localStorage.getItem('agentic:v1:last-board:p1')).toBe('b2'));
+    });
+
+    it('drops a saved board that no longer exists and shows the default', async () => {
+      localStorage.setItem(lastBoardKey('p1'), 'gone');
+      render();
+      expect(await screen.findByText('Setup auth')).toBeInTheDocument();
+      expect(location()).toHaveAttribute('data-search', '');
+      await waitFor(() => expect(localStorage.getItem('agentic:v1:last-board:p1')).toBeNull());
+    });
+
+    it('keeps the unknown-prefix warning, shows the default and clears the saved board', async () => {
+      localStorage.setItem(lastBoardKey('p1'), 'b2');
+      render('/projects/p1/board?board=XYZ');
+      expect(await screen.findByText(BOARD_NOT_FOUND)).toBeInTheDocument();
+      expect(await screen.findByText('Setup auth')).toBeInTheDocument();
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
+      expect(localStorage.getItem('agentic:v1:last-board:p1')).toBeNull();
+    });
+
+    it('does not restore the saved board when going back inside the same Kanban visit', async () => {
+      renderWithBack();
+      await user.click(await screen.findByRole('button', { name: 'Quadro' }));
+      await user.click(await screen.findByRole('option', { name: /Speckit/ }));
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', '?board=SPEC'));
+      await user.click(screen.getByRole('button', { name: 'Voltar' }));
+      await waitFor(() => expect(location()).toHaveAttribute('data-search', ''));
+      expect(await screen.findByText('Setup auth')).toBeInTheDocument();
+      expect(location()).toHaveAttribute('data-search', '');
+    });
   });
 
   it('creates new cards on the board shown, offering the epic on any board (feature 029)', async () => {
