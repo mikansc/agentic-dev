@@ -22,6 +22,7 @@ import {
   type Idea,
   type IdeaContext,
   type IdeaFile,
+  type IdeaLink,
   type IdeaMessage,
   type IdeaTurn,
   type Me,
@@ -527,13 +528,27 @@ export function makeIdeaFile(overrides: Partial<IdeaFile> = {}): IdeaFile {
   };
 }
 
-/** The context of `files`, with the limits of the backend (5 files, 200 000 characters) in use. */
-export function makeIdeaContext(files: IdeaFile[] = []): IdeaContext {
+export function makeIdeaLink(overrides: Partial<IdeaLink> = {}): IdeaLink {
+  return {
+    id: 'l1',
+    url: 'https://exemplo.com/docs',
+    title: 'Documentação',
+    description: null,
+    created_by: { id: 'u1', email: 'ana@example.com', github_login: 'ana' },
+    created_at: '2026-10-28T10:00:00Z',
+    ...overrides,
+  };
+}
+
+/** The context of `files` and `links`, with the limits of the backend (5 files, 200 000 characters, 10 links). */
+export function makeIdeaContext(files: IdeaFile[] = [], links: IdeaLink[] = []): IdeaContext {
   return {
     files,
+    links,
     limits: {
       files: { used: files.length, max: 5 },
       chars: { used: files.reduce((sum, file) => sum + file.char_count, 0), max: 200_000 },
+      links: { used: links.length, max: 10 },
     },
   };
 }

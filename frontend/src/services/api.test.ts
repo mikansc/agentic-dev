@@ -296,3 +296,34 @@ describe('addIdeaFiles', () => {
     });
   });
 });
+
+describe('idea links', () => {
+  function capture() {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    return requests;
+  }
+
+  it('posts the address, title and description to the links of the idea', async () => {
+    const requests = capture();
+    await api.addIdeaLink('i1', { url: 'https://exemplo.com', title: 'Docs', description: 'Guia' });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/links$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      url: 'https://exemplo.com',
+      title: 'Docs',
+      description: 'Guia',
+    });
+  });
+
+  it('deletes the link by its id under the idea', async () => {
+    const requests = capture();
+    await api.removeIdeaLink('i1', 'l9');
+    expect(requests[0]?.method).toBe('delete');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/links\/l9$/);
+  });
+});

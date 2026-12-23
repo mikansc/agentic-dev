@@ -49,6 +49,7 @@ import type {
   IdeaConfirmed,
   IdeaFileInput,
   IdeaFilesAdded,
+  IdeaLinkInput,
   IdeaPage,
   IdeaStatus,
   DiscoverAnswer,
@@ -519,6 +520,10 @@ export const api = {
   /** Attaches Markdown files to an `awaiting` idea in one request; the ones refused come back in `rejected`. */
   addIdeaFiles: (ideaId: string, files: IdeaFileInput[]) =>
     data<IdeaFilesAdded>(http.post(`/ideas/${ideaId}/files`, { files })),
+  /** Attaches a reference link to an `awaiting` idea (201); the address is only stored, never opened. */
+  addIdeaLink: (ideaId: string, link: IdeaLinkInput) => data<Idea>(http.post(`/ideas/${ideaId}/links`, link)),
+  /** Removes a link of an `awaiting` idea; answers with the idea. */
+  removeIdeaLink: (ideaId: string, linkId: string) => data<Idea>(http.delete(`/ideas/${ideaId}/links/${linkId}`)),
   sendIdeaMessage: (ideaId: string, text: string) => data<Idea>(http.post(`/ideas/${ideaId}/messages`, { text })),
   answerIdeaQuestions: (ideaId: string, questionMessageId: string, answers: DiscoverAnswer[]) =>
     data<Idea>(http.post(`/ideas/${ideaId}/answers`, { question_message_id: questionMessageId, answers })),
