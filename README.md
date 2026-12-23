@@ -216,6 +216,13 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   ideia antes (`409 idea_changed`), a tela mantém o rascunho e mostra o texto atual. Depois que o refinamento
   começa o texto é fixo (`409 idea_already_started`) e passa a ser a primeira mensagem da conversa. Qualquer
   participante do projeto pode editar, e os outros navegadores veem a mudança sem recarregar.
+  A seção **Contexto** da barra lateral lista os arquivos anexados e, enquanto a ideia aguarda, deixa **Anexar
+  arquivos Markdown** (`.md`/`.markdown`, até 5 arquivos e 200 mil caracteres no total, com aviso de que o conteúdo vai
+  ao agente, fica visível ao projeto e não deve ter senhas): cada arquivo é validado sozinho (`POST /ideas/{id}/files`),
+  os válidos entram e os recusados voltam com o motivo (`file_format`, `file_empty`, `file_unreadable`,
+  `file_duplicate`, `idea_context_limit`). Depois que o refinamento começa a seção é só de consulta
+  (`409 idea_already_started`), e em telas estreitas ela é recolhível. Visualizar e excluir arquivo, links e o início do
+  refinamento ainda não existem nesta versão.
 - Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
   marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
   texto livre fica bloqueado.
