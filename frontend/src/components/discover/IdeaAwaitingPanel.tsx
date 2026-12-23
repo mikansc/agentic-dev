@@ -1,7 +1,7 @@
-import { Pencil } from 'lucide-react';
+import { Pencil, Play } from 'lucide-react';
 import type { Idea } from '../../types/api';
 import { Button, ErrorText, Label, Muted, Notice, Panel, Row, SectionHeader, Stack, Text, TextArea } from '../ui';
-import { MAX_IDEA_LENGTH } from './ideaState';
+import { MAX_IDEA_LENGTH, START_BLOCK_TEXT, type StartBlock } from './ideaState';
 import type { IdeaTextEdit } from './useIdeaTextEdit';
 
 interface Props {
@@ -9,7 +9,13 @@ interface Props {
   edit: IdeaTextEdit;
   /** The message of the last failed save, already worded by the page. */
   error?: string | null;
+  /** Opens the confirmation of **Iniciar refinamento**, the only way the agent is called. */
+  onStart: () => void;
+  /** Why the start is unavailable now, or null when it is available. */
+  startBlock?: StartBlock | null;
 }
+
+const START_BLOCK_ID = 'idea-panel-start-unavailable';
 
 /** What the idea's author registered, read-only: shown as it was written (line breaks kept). */
 function IdeaText({ children }: { children: string }) {
@@ -54,7 +60,7 @@ export function IdeaEditLostNotice({ idea, edit }: { idea: Idea; edit: IdeaTextE
  * The registered text of an idea that never reached the agent (`awaiting`, or discarded before starting), with
  * the inline edit and the next step. Once the refinement starts the text is the first message of the chat.
  */
-export function IdeaAwaitingPanel({ idea, edit, error }: Props) {
+export function IdeaAwaitingPanel({ idea, edit, error, onStart, startBlock = null }: Props) {
   const awaiting = idea.status === 'awaiting';
   const length = edit.draft.trim().length;
   const overLimit = length > MAX_IDEA_LENGTH;
@@ -129,9 +135,30 @@ export function IdeaAwaitingPanel({ idea, edit, error }: Props) {
       )}
       {awaiting && (
         <Notice $tone="warning" role="status" data-testid="awaiting-guidance">
-          Ideia registrada, aguardando refinamento: o agente ainda não foi acionado. Revise o texto e, quando estiver
-          pronto, inicie o refinamento para conversar com o agente; se não for seguir com ela, descarte a ideia.
+          Ideia registrada, aguardando refinamento: o agente ainda não foi acionado. Revise o texto e o contexto e,
+          quando estiver pronto, inicie o refinamento para conversar com o agente; se não for seguir com ela, descarte
+          a ideia.
         </Notice>
+      )}
+      {awaiting && (
+        <Stack $gap={2}>
+          <Row>
+            <Button
+              type="button"
+              $variant="primary"
+              onClick={onStart}
+              disabled={startBlock !== null}
+              aria-describedby={startBlock ? START_BLOCK_ID : undefined}
+            >
+              <Play size={14} aria-hidden /> Iniciar refinamento
+            </Button>
+          </Row>
+          {startBlock && (
+            <Muted id={START_BLOCK_ID} data-testid="start-unavailable">
+              {START_BLOCK_TEXT[startBlock]}
+            </Muted>
+          )}
+        </Stack>
       )}
     </Panel>
   );

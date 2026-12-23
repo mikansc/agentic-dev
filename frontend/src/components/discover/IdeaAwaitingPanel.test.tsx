@@ -7,6 +7,7 @@ import { makeIdea } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Idea } from '../../types/api';
 import { IdeaAwaitingPanel } from './IdeaAwaitingPanel';
+import type { StartBlock } from './ideaState';
 import { useIdeaTextEdit } from './useIdeaTextEdit';
 
 let user: ReturnType<typeof setupUser>;
@@ -29,13 +30,21 @@ const awaiting = (overrides: Partial<Idea> = {}) =>
     ...overrides,
   });
 
-function Harness({ initial }: { initial: Idea }) {
+function Harness({
+  initial,
+  onStart = () => {},
+  startBlock = null,
+}: {
+  initial: Idea;
+  onStart?: () => void;
+  startBlock?: StartBlock | null;
+}) {
   const [idea, setIdea] = useState(initial);
   pushIdea = setIdea;
   const edit = useIdeaTextEdit(idea.id, idea, setIdea);
   return (
     <>
-      <IdeaAwaitingPanel idea={idea} edit={edit} />
+      <IdeaAwaitingPanel idea={idea} edit={edit} onStart={onStart} startBlock={startBlock} />
       <output data-testid="lost-draft">{edit.lostDraft ?? 'none'}</output>
     </>
   );
@@ -73,6 +82,35 @@ describe('IdeaAwaitingPanel', () => {
     expect(screen.getByRole('button', { name: /editar/i })).toBeEnabled();
     expect(screen.getByTestId('awaiting-guidance')).toHaveTextContent(/aguardando refinamento/i);
     expect(screen.getByTestId('awaiting-guidance')).toHaveTextContent(/inicie o refinamento/i);
+  });
+
+  it('asks to start the refinement from the highlighted button', async () => {
+    const onStart = vi.fn();
+    renderWithProviders(<Harness initial={awaiting()} onStart={onStart} />);
+
+    await user.click(screen.getByRole('button', { name: 'Iniciar refinamento' }));
+
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['agent', /Configure um agente em Propriedades/],
+    ['editing', /Salve ou cancele a edição/],
+  ] as const)('holds the start with the guidance when blocked by %s', async (block, guidance) => {
+    const onStart = vi.fn();
+    renderWithProviders(<Harness initial={awaiting()} onStart={onStart} startBlock={block} />);
+
+    const start = screen.getByRole('button', { name: 'Iniciar refinamento' });
+    expect(start).toBeDisabled();
+    expect(start).toHaveAccessibleDescription(guidance);
+    await user.click(start);
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('has no start button for an idea discarded before it started', () => {
+    renderWithProviders(<Harness initial={awaiting({ status: 'discarded' })} />);
+
+    expect(screen.queryByRole('button', { name: 'Iniciar refinamento' })).not.toBeInTheDocument();
   });
 
   it('offers neither the edit nor the next step for an idea discarded before it started', () => {
