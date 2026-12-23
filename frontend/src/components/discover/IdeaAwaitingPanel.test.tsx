@@ -32,7 +32,7 @@ const awaiting = (overrides: Partial<Idea> = {}) =>
 function Harness({ initial }: { initial: Idea }) {
   const [idea, setIdea] = useState(initial);
   pushIdea = setIdea;
-  const edit = useIdeaTextEdit(idea, setIdea);
+  const edit = useIdeaTextEdit(idea.id, idea, setIdea);
   return (
     <>
       <IdeaAwaitingPanel idea={idea} edit={edit} />

@@ -21,6 +21,36 @@ function IdeaText({ children }: { children: string }) {
 }
 
 /**
+ * Shown where the panel was when the idea left `awaiting` during an edit (the refinement started, or someone
+ * discarded it): the text is read-only now, and the draft that was never saved stays readable.
+ */
+export function IdeaEditLostNotice({ idea, edit }: { idea: Idea; edit: IdeaTextEdit }) {
+  if (edit.lostDraft === null) return null;
+  const showDraft = edit.lostDraft.trim() !== '' && edit.lostDraft.trim() !== idea.initial_text;
+  return (
+    <Notice
+      $tone="warning"
+      role="status"
+      data-testid="idea-edit-lost"
+      onDismiss={edit.dismissLost}
+      dismissLabel="Dispensar aviso"
+    >
+      <Stack $gap={2}>
+        <span>
+          A ideia saiu de Aguardando refinamento enquanto você editava: o texto não pode mais ser alterado e o seu
+          rascunho não foi salvo.
+        </span>
+        {showDraft && (
+          <Text $whiteSpace="pre-wrap" $overflowWrap="anywhere" data-testid="idea-lost-draft">
+            {edit.lostDraft}
+          </Text>
+        )}
+      </Stack>
+    </Notice>
+  );
+}
+
+/**
  * The registered text of an idea that never reached the agent (`awaiting`, or discarded before starting), with
  * the inline edit and the next step. Once the refinement starts the text is the first message of the chat.
  */

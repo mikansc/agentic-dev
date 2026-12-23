@@ -14,7 +14,7 @@ type SaveResult = { kind: 'saved'; idea: Idea } | { kind: 'conflict'; latest: Id
  * when the edit began; a 409 `idea_changed` reads the idea again and either adopts the new revision without a
  * word (the text is still the one the draft started from) or keeps the draft and shows the text now stored.
  */
-export function useIdeaTextEdit(idea: Idea, apply: (next: Idea) => void) {
+export function useIdeaTextEdit(ideaId: string, idea: Idea | undefined, apply: (next: Idea) => void) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -35,10 +35,10 @@ export function useIdeaTextEdit(idea: Idea, apply: (next: Idea) => void) {
       let revision = base.revision;
       for (let silent = 0; ; silent += 1) {
         try {
-          return { kind: 'saved', idea: await api.updateIdeaText(idea.id, text, revision) };
+          return { kind: 'saved', idea: await api.updateIdeaText(ideaId, text, revision) };
         } catch (error) {
           if (errorCode(error) !== 'idea_changed') throw error;
-          const latest = await api.getIdea(idea.id);
+          const latest = await api.getIdea(ideaId);
           // One silent resend when only the revision moved (the text is still the one the draft started from).
           if (latest.status !== 'awaiting' || latest.initial_text !== base.text || silent >= 1) {
             return { kind: 'conflict', latest };
@@ -63,7 +63,7 @@ export function useIdeaTextEdit(idea: Idea, apply: (next: Idea) => void) {
       const code = errorCode(error);
       if (code && LOCKED_CODES.includes(code)) {
         lose(draft);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.idea(idea.id) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.idea(ideaId) });
       }
     },
   });
@@ -72,9 +72,10 @@ export function useIdeaTextEdit(idea: Idea, apply: (next: Idea) => void) {
   const leaveEditing = useEffectEvent(() => {
     if (editing) lose(draft);
   });
+  const status = idea?.status;
   useEffect(() => {
-    if (idea.status !== 'awaiting') leaveEditing();
-  }, [idea.status]);
+    if (status && status !== 'awaiting') leaveEditing();
+  }, [status]);
 
   return {
     editing,
@@ -85,6 +86,7 @@ export function useIdeaTextEdit(idea: Idea, apply: (next: Idea) => void) {
     saving: save.isPending,
     error: editing ? save.error : null,
     start: () => {
+      if (!idea) return;
       save.reset();
       setDraft(idea.initial_text);
       setBase({ revision: idea.context_revision, text: idea.initial_text });

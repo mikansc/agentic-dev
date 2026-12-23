@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate } from '../components/tokens/TokenList';
@@ -321,19 +321,110 @@ describe('IdeaChatPage', () => {
         ...overrides,
       });
 
-    it('shows the registered text, blocks the chat with the reason and offers only discarding', async () => {
+    it('shows the text highlighted, blocks the chat with the reason and keeps closing unavailable', async () => {
       renderPage(awaiting());
       expect(await screen.findByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
-      expect(screen.getByTestId('awaiting-banner')).toHaveTextContent(/agente ainda não foi acionado/i);
+      expect(screen.getByTestId('awaiting-guidance')).toHaveTextContent(/agente ainda não foi acionado/i);
+      expect(screen.getByTestId('awaiting-guidance')).toHaveTextContent(/inicie o refinamento/i);
       expect(within(card()).getByText('Aguardando refinamento')).toBeInTheDocument();
       expect(input()).toBeDisabled();
       expect(screen.getByTestId('chat-input-blocked')).toHaveTextContent(
         'Inicie o refinamento para conversar com o agente',
       );
       expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled();
-      expect(within(card()).queryByRole('button', { name: /fechar ideia/i })).not.toBeInTheDocument();
+      const close = within(card()).getByRole('button', { name: /fechar ideia/i });
+      expect(close).toBeDisabled();
+      expect(close).toHaveAccessibleDescription(/só fica disponível depois que o refinamento começa/i);
       expect(within(card()).getByRole('button', { name: /^descartar$/i })).toBeEnabled();
+      expect(screen.getByRole('button', { name: /editar/i })).toBeEnabled();
       expect(screen.queryByRole('log', { name: 'Conversa com o agente' })).not.toBeInTheDocument();
+    });
+
+    it('does not explain the closing of an idea already in refinement, and keeps it enabled', async () => {
+      renderPage(makeIdea());
+      await screen.findByText('Exportar relatórios em PDF');
+      expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeEnabled();
+      expect(screen.queryByTestId('close-unavailable')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+    });
+
+    it('edits the text, updating the title shown in the header and the list', async () => {
+      const update = vi.spyOn(api, 'updateIdeaText').mockResolvedValue(
+        awaiting({ initial_text: 'Importar planilhas', title: 'Importar planilhas', context_revision: 1 }),
+      );
+      const { container } = renderPage(awaiting({ title: 'Quero exportar' }));
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
+      await user.clear(box);
+      await user.click(box);
+      await user.paste('Importar planilhas');
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      expect(update).toHaveBeenCalledWith('i1', 'Importar planilhas', 0);
+      await waitFor(() => expect(screen.getByTestId('idea-initial-text')).toHaveTextContent('Importar planilhas'));
+      expect(within(container.querySelector('header')!).getByRole('heading', { name: 'Importar planilhas' })).toBeInTheDocument();
+    });
+
+    it('shows another participant\'s edit, text and title, without reloading', async () => {
+      const { client, container } = renderPage(awaiting({ title: 'Quero exportar' }));
+      expect(await screen.findByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
+      act(() => {
+        client.setQueryData(
+          ['idea', 'i1'],
+          awaiting({ initial_text: 'Texto novo da outra pessoa', title: 'Texto novo da outra pessoa', context_revision: 1 }),
+        );
+      });
+      expect(await screen.findByTestId('idea-initial-text')).toHaveTextContent('Texto novo da outra pessoa');
+      expect(within(container.querySelector('header')!).getByRole('heading', { name: 'Texto novo da outra pessoa' })).toBeInTheDocument();
+    });
+
+    it('turns to consultation with the draft when the save finds the refinement started', async () => {
+      vi.spyOn(api, 'updateIdeaText').mockRejectedValue(conflict('idea_already_started'));
+      const { client } = renderPage(awaiting());
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
+      await user.clear(box);
+      await user.click(box);
+      await user.paste('Meu rascunho');
+      // The server already moved on: the refetch the failed save asks for reads the started idea.
+      vi.spyOn(api, 'getIdea').mockResolvedValue(makeIdea({ initial_text: 'Quero exportar\nrelatórios em PDF' }));
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      const notice = await screen.findByTestId('idea-edit-lost');
+      expect(screen.getByTestId('idea-lost-draft')).toHaveTextContent('Meu rascunho');
+      expect(notice).toHaveTextContent(/não pode mais ser alterado/i);
+      await waitFor(() => expect(screen.queryByTestId('idea-initial-text')).not.toBeInTheDocument());
+      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+      expect(client.getQueryData<Idea>(['idea', 'i1'])?.status).toBe('refining');
+      await user.click(within(notice).getByRole('button', { name: 'Dispensar aviso' }));
+      expect(screen.queryByTestId('idea-edit-lost')).not.toBeInTheDocument();
+    });
+
+    it('turns to consultation when the update event brings the idea out of awaiting during the edit', async () => {
+      const { client } = renderPage(awaiting());
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
+      await user.clear(box);
+      await user.click(box);
+      await user.paste('Meu rascunho');
+      act(() => {
+        client.setQueryData(['idea', 'i1'], makeIdea({ initial_text: 'Quero exportar\nrelatórios em PDF' }));
+      });
+      expect(await screen.findByTestId('idea-edit-lost')).toBeInTheDocument();
+      expect(screen.getByTestId('idea-lost-draft')).toHaveTextContent('Meu rascunho');
+      expect(screen.queryByRole('textbox', { name: 'Texto da ideia' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the draft and shows the current text when another person changed it during the edit', async () => {
+      vi.spyOn(api, 'updateIdeaText').mockRejectedValue(conflict('idea_changed'));
+      renderPage(awaiting());
+      vi.spyOn(api, 'getIdea').mockResolvedValue(awaiting({ initial_text: 'Texto da outra pessoa', context_revision: 4 }));
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
+      await user.clear(box);
+      await user.click(box);
+      await user.paste('Meu rascunho');
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      expect(await screen.findByTestId('idea-conflict')).toHaveTextContent('Texto da outra pessoa');
+      expect(screen.getByRole('textbox', { name: 'Texto da ideia' })).toHaveValue('Meu rascunho');
     });
 
     it('does not offer the discard of a reopened product', async () => {
@@ -361,7 +452,8 @@ describe('IdeaChatPage', () => {
       renderPage(awaiting({ status: 'discarded', discarded_at: '2026-10-29T10:00:00Z' }));
       expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
       expect(screen.getByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
-      expect(screen.queryByTestId('awaiting-banner')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('awaiting-guidance')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('log', { name: 'Conversa com o agente' })).not.toBeInTheDocument();
     });
 
