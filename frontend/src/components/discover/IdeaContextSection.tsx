@@ -1,8 +1,9 @@
 import { Paperclip } from 'lucide-react';
-import { useId, useRef } from 'react';
+import { useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { maxWidthQuery } from '../../styles/theme';
-import type { Idea } from '../../types/api';
+import type { Idea, IdeaFile } from '../../types/api';
 import {
   Button,
   Disclosure,
@@ -15,6 +16,8 @@ import {
   Stack,
   Text,
 } from '../ui';
+import { IdeaFileActions } from './IdeaFileActions';
+import { IdeaFileViewerModal } from './IdeaFileViewerModal';
 import { formatBytes, formatCount } from './ideaContextFiles';
 import { useIdeaFileUpload } from './useIdeaFileUpload';
 
@@ -67,6 +70,7 @@ function ContextBody({ idea, onIdeaChange }: Props) {
   const upload = useIdeaFileUpload(idea, onIdeaChange);
   const input = useRef<HTMLInputElement>(null);
   const warningId = useId();
+  const [viewing, setViewing] = useState<IdeaFile | null>(null);
 
   return (
     <Stack $gap={3}>
@@ -92,6 +96,7 @@ function ContextBody({ idea, onIdeaChange }: Props) {
                     {file.name}
                   </Text>
                   <Muted $numeric>{formatBytes(file.byte_size)}</Muted>
+                  <IdeaFileActions file={file} onView={setViewing} />
                 </Row>
                 <Muted>
                   {formatCount(file.char_count)} caracteres
@@ -161,6 +166,12 @@ function ContextBody({ idea, onIdeaChange }: Props) {
           </>
         )}
       </Stack>
+      {/* In the body, not in the side card: the card scrolls and sits in a sticky panel, which would trap the overlay. */}
+      {viewing &&
+        createPortal(
+          <IdeaFileViewerModal ideaId={idea.id} file={viewing} onClose={() => setViewing(null)} />,
+          document.body,
+        )}
     </Stack>
   );
 }

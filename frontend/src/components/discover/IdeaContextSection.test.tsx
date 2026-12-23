@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { apiError } from '../../test/errors';
-import { makeIdea, makeIdeaContext, makeIdeaFile } from '../../test/factories';
+import { makeIdea, makeIdeaContext, makeIdeaFile, makeIdeaFileContent } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Idea, IdeaFileRejection } from '../../types/api';
 import { IdeaContextSection } from './IdeaContextSection';
@@ -280,7 +280,7 @@ describe('IdeaContextSection: ideas that are not awaiting', () => {
 
       const section = screen.getByTestId('idea-context');
       expect(within(section).getByText('requisitos.md')).toBeInTheDocument();
-      expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+      expect(within(section).queryByRole('button', { name: /Anexar/ })).not.toBeInTheDocument();
       expect(screen.queryByTestId('context-file-input')).not.toBeInTheDocument();
       expect(screen.queryByTestId('context-sensitive-warning')).not.toBeInTheDocument();
       expect(screen.queryByTestId('context-usage')).not.toBeInTheDocument();
@@ -302,6 +302,63 @@ describe('IdeaContextSection: ideas that are not awaiting', () => {
 
     expect(screen.queryByRole('button', { name: /Anexar arquivos/ })).not.toBeInTheDocument();
     expect(screen.getByText('Esta ideia não tem contexto anexado')).toBeInTheDocument();
+  });
+});
+
+describe('IdeaContextSection: viewing a file', () => {
+  const withOneFile = (overrides: Partial<Idea>) =>
+    makeIdea({ context: makeIdeaContext([makeIdeaFile({ id: 'f1', name: 'requisitos.md' })]), ...overrides });
+
+  it.each(['awaiting', 'refining', 'closed', 'discarded'] as const)(
+    'opens the file of a %s idea in a read-only modal',
+    async (status) => {
+      const get = vi.spyOn(api, 'getIdeaFile').mockResolvedValue(makeIdeaFileContent({ content: '# Requisitos do relatório' }));
+      renderWithProviders(<Harness initial={withOneFile({ status })} />);
+
+      await user.click(screen.getByRole('button', { name: 'Ações de requisitos.md' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Visualizar' }));
+
+      const dialog = screen.getByRole('dialog', { name: 'requisitos.md' });
+      expect(await within(dialog).findByRole('heading', { name: 'Requisitos do relatório' })).toBeInTheDocument();
+      expect(get).toHaveBeenCalledWith('i1', 'f1');
+      expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
+    },
+  );
+
+  it('closes with Esc and gives the focus back to the menu button that opened it', async () => {
+    vi.spyOn(api, 'getIdeaFile').mockResolvedValue(makeIdeaFileContent());
+    renderWithProviders(<Harness initial={withOneFile({ status: 'awaiting' })} />);
+    const trigger = screen.getByRole('button', { name: 'Ações de requisitos.md' });
+    await user.click(trigger);
+    await user.click(screen.getByRole('menuitem', { name: 'Visualizar' }));
+    await screen.findByRole('heading', { name: 'Notas' });
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('opens the viewer from the keyboard alone', async () => {
+    vi.spyOn(api, 'getIdeaFile').mockResolvedValue(makeIdeaFileContent());
+    renderWithProviders(<Harness initial={withOneFile({ status: 'refining' })} />);
+    screen.getByRole('button', { name: 'Ações de requisitos.md' }).focus();
+
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menuitem', { name: 'Visualizar' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    expect(screen.getByRole('dialog', { name: 'requisitos.md' })).toBeInTheDocument();
+  });
+
+  it('renders the viewer in the body, outside the side card that scrolls and is sticky', async () => {
+    vi.spyOn(api, 'getIdeaFile').mockResolvedValue(makeIdeaFileContent());
+    renderWithProviders(<Harness initial={withOneFile({ status: 'awaiting' })} />);
+
+    await user.click(screen.getByRole('button', { name: 'Ações de requisitos.md' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Visualizar' }));
+
+    expect(screen.getByTestId('idea-context')).not.toContainElement(screen.getByRole('dialog'));
   });
 });
 
