@@ -1,5 +1,6 @@
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { ReactNode } from 'react';
 import styled from 'styled-components';
 
 const Root = styled.div`
@@ -48,11 +49,56 @@ const Root = styled.div`
   hr { border: none; border-top: 1px solid ${({ theme }) => theme.colors.border}; margin: 1em 0; }
 `;
 
-/** Renders agent Markdown (GFM: tables, task lists) with the theme's typography. Raw HTML is never rendered. */
-export function Markdown({ children, className }: { children: string; className?: string }) {
+/** Só estes destinos viram link no conteúdo não confiável; qualquer outro (relativo, `data:`) fica como texto. */
+const SAFE_HREF = /^(https?:|mailto:)/i;
+
+const LINK_REL = 'noopener noreferrer nofollow';
+
+/** Link do conteúdo não confiável: nova aba, sem `opener`, sem `Referer` e sem sinal de reputação. */
+function UntrustedLink({ href, children }: { href?: string; children?: ReactNode }) {
+  if (href === undefined || !SAFE_HREF.test(href)) return <>{children}</>;
+  return (
+    <a href={href} target="_blank" rel={LINK_REL}>
+      {children}
+    </a>
+  );
+}
+
+/** A imagem nunca é carregada: vira o link para o seu endereço, com o texto alternativo (ou o endereço) como rótulo. */
+function UntrustedImage({ src, alt }: { src?: string | Blob; alt?: string }) {
+  const href = typeof src === 'string' ? src : undefined;
+  const label = alt?.trim() ? alt : (href ?? '');
+  return <UntrustedLink href={href}>{label}</UntrustedLink>;
+}
+
+const UNTRUSTED_COMPONENTS: Components = { a: UntrustedLink, img: UntrustedImage };
+
+/** `default` é o Markdown do agente; `untrusted` é o de um arquivo anexado por uma pessoa (links e imagens contidos). */
+export type MarkdownVariant = 'default' | 'untrusted';
+
+/**
+ * Renders Markdown (GFM: tables, task lists) with the theme's typography. Raw HTML is never rendered.
+ *
+ * `variant="untrusted"` serve ao conteúdo que veio de fora, como um arquivo anexado: além de descartar o
+ * HTML, nenhuma imagem é carregada (vira um link textual) e todo link abre em nova aba com
+ * `noopener noreferrer nofollow`. Destinos que não são `http(s):` nem `mailto:` ficam como texto.
+ */
+export function Markdown({
+  children,
+  className,
+  variant = 'default',
+}: {
+  children: string;
+  className?: string;
+  variant?: MarkdownVariant;
+}) {
   return (
     <Root className={className} data-testid="markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml
+        components={variant === 'untrusted' ? UNTRUSTED_COMPONENTS : undefined}
+      >
         {children}
       </ReactMarkdown>
     </Root>

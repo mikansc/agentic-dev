@@ -70,3 +70,66 @@ describe('Markdown', () => {
     expect(screen.getByRole('heading', { name: 'Título' })).toBeInTheDocument();
   });
 });
+
+describe('Markdown variant="untrusted"', () => {
+  function renderUntrusted(content: string) {
+    return render(
+      <ThemeProvider theme={theme}>
+        <Markdown variant="untrusted">{content}</Markdown>
+      </ThemeProvider>,
+    );
+  }
+
+  it('opens every link in a new tab without opener, referrer or reputation', () => {
+    renderUntrusted('[doc](https://exemplo.com/doc) e <https://exemplo.com/auto> e [mail](mailto:a@b.com)');
+
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(3);
+    for (const link of links) {
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+    }
+    expect(screen.getByRole('link', { name: 'doc' })).toHaveAttribute('href', 'https://exemplo.com/doc');
+  });
+
+  it('never loads an image: it becomes a text link with the alt text', () => {
+    renderUntrusted('![logo da empresa](https://rastreador.exemplo/pixel.png)');
+
+    expect(document.querySelector('img')).toBeNull();
+    const link = screen.getByRole('link', { name: 'logo da empresa' });
+    expect(link).toHaveAttribute('href', 'https://rastreador.exemplo/pixel.png');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+  });
+
+  it('labels an image without alt text with its address', () => {
+    renderUntrusted('![](https://rastreador.exemplo/pixel.png)');
+
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByRole('link', { name: 'https://rastreador.exemplo/pixel.png' })).toBeInTheDocument();
+  });
+
+  it('keeps raw HTML out: no script, no img tag, no iframe, text stays', () => {
+    renderUntrusted('<script>alert(1)</script><img src="https://x.test/a.png" onerror="alert(1)"><iframe src="https://x.test"></iframe>\n\n# Título');
+
+    expect(document.querySelector('script, img, iframe')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Título' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['javascript', '[clique](javascript:alert(1))'],
+    ['data', '[clique](data:text/html;base64,PHNjcmlwdD4=)'],
+    ['relative', '[clique](./outro.md)'],
+  ])('leaves a %s link as plain text, never as a link', (_kind, content) => {
+    renderUntrusted(content);
+
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByTestId('markdown')).toHaveTextContent('clique');
+  });
+
+  it('leaves the default variant untouched: images and links keep their usual rendering', () => {
+    renderMarkdown('![logo](https://x.test/a.png) [doc](https://x.test/doc)');
+
+    expect(screen.getByRole('img', { name: 'logo' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'doc' })).not.toHaveAttribute('target');
+  });
+});
