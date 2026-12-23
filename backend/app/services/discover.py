@@ -16,7 +16,7 @@ The orchestrator imports this module to finish turns, so this module reaches it 
 import logging
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select, update
@@ -28,6 +28,7 @@ from app.models import (
     Agent,
     DiscoverAuthor,
     DiscoverIdea,
+    DiscoverIdeaFile,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
@@ -42,15 +43,22 @@ from app.models import (
     PipelineScope,
     PipelineStep,
     UsageRecord,
+    User,
 )
-from app.models.discover import IDEA_TITLE_MAX
+from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_TITLE_MAX
 from app.models.mixins import utcnow
 from app.schemas.discover import (
     DiscoverAnswer,
     DiscoverQuestion,
+    ContextLimit,
+    ContextLimits,
     IdeaConfirm,
     IdeaConfirmed,
+    IdeaContextRead,
     IdeaDraft,
+    IdeaFileRead,
+    IdeaFileRejection,
+    IdeaFilesAdded,
     IdeaMessageRead,
     IdeaPage,
     IdeaRead,
@@ -58,7 +66,7 @@ from app.schemas.discover import (
     IdeaTurnRead,
     RestartPreview,
 )
-from app.services import discover_envelope
+from app.services import discover_context, discover_envelope
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.connection_manager import MULTI_REPO_PROTOCOL_VERSION, manager
@@ -72,6 +80,7 @@ from app.services.discover_envelope import (
     parse_envelope,
     render_answers,
 )
+from app.schemas.user import UserRef
 from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
@@ -624,6 +633,38 @@ async def _can_expose_retry(
     return True
 
 
+async def context_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaContextRead:
+    """The files of the idea's context, in the order they were attached, and how much of each limit they use.
+
+    Metadata only: `DiscoverIdeaFile.content` is deferred and raising, so it can never be loaded by accident (D2)."""
+    rows = (
+        await session.execute(
+            select(DiscoverIdeaFile, User)
+            .outerjoin(User, User.id == DiscoverIdeaFile.created_by_id)
+            .where(DiscoverIdeaFile.idea_id == idea_id)
+            .order_by(DiscoverIdeaFile.created_at, DiscoverIdeaFile.id)
+        )
+    ).all()
+    files = [
+        IdeaFileRead(
+            id=file.id,
+            name=file.name,
+            char_count=file.char_count,
+            byte_size=file.byte_size,
+            created_by=UserRef.model_validate(author) if author is not None else None,
+            created_at=file.created_at,
+        )
+        for file, author in rows
+    ]
+    return IdeaContextRead(
+        files=files,
+        limits=ContextLimits(
+            files=ContextLimit(used=len(files), max=IDEA_FILES_MAX),
+            chars=ContextLimit(used=sum(f.char_count for f in files), max=IDEA_CONTEXT_CHARS_MAX),
+        ),
+    )
+
+
 async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     """The idea with its ordered messages, active turn and draft (GET /ideas/{id})."""
     idea = await get_idea(session, idea_id)
@@ -641,6 +682,7 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
         discarded_at=idea.discarded_at,
         started_at=idea.started_at,
         context_revision=idea.context_revision,
+        context=await context_read(session, idea.id),
         retry_turn_id=latest.id if can_retry and latest is not None else None,
     )
 
@@ -866,6 +908,62 @@ async def update_idea_text(
     bump_revision(idea)
     idea.touch()
     return await _broadcast(session, idea)
+
+
+def check_context_editable(idea: DiscoverIdea) -> None:
+    """The context only changes while the idea is `awaiting` (D1): afterwards it is what the agent was given."""
+    check_product(idea)
+    if idea.status in (IdeaStatus.REFINING, IdeaStatus.CLOSED):
+        raise IdeaAlreadyStartedError("O refinamento já começou: o contexto da ideia não pode mais ser alterado")
+    if idea.status != IdeaStatus.AWAITING:
+        raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
+
+
+async def context_usage(session: AsyncSession, idea_id: uuid.UUID) -> discover_context.ContextUsage:
+    rows = (
+        await session.execute(
+            select(DiscoverIdeaFile.name_key, DiscoverIdeaFile.char_count).where(DiscoverIdeaFile.idea_id == idea_id)
+        )
+    ).all()
+    return discover_context.ContextUsage({key for key, _ in rows}, len(rows), sum(chars for _, chars in rows))
+
+
+async def add_idea_files(
+    session: AsyncSession, idea_id: uuid.UUID, files: list[tuple[str, str]], user_id: uuid.UUID | None = None
+) -> IdeaFilesAdded:
+    """Attaches the valid files of the batch to an `awaiting` idea and reports the others (D4, D5).
+
+    Each file is checked on its own, against the context as the files accepted before it left it; the idea
+    changes (one revision bump, one broadcast) only when at least one file was taken. Neither the name nor
+    the content of a file reaches the log."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    accepted, rejected = discover_context.validate_files(files, await context_usage(session, idea.id))
+    for refusal in rejected:
+        logger.info("discover.context_rejected idea=%s kind=file code=%s", idea.id, refusal.code)
+    rejections = [IdeaFileRejection(name=r.name, code=r.code, message=r.message) for r in rejected]
+    if not accepted:
+        return IdeaFilesAdded(idea=await get_idea_read(session, idea.id), rejected=rejections)
+    created = utcnow()
+    for file in accepted:
+        session.add(
+            DiscoverIdeaFile(
+                id=uuid.uuid4(),
+                idea_id=idea.id,
+                name=file.name,
+                name_key=file.name_key,
+                content=file.content,
+                char_count=file.char_count,
+                byte_size=file.byte_size,
+                created_by_id=user_id,
+                created_at=created,
+            )
+        )
+        # Strictly increasing, so the files keep the order of the batch.
+        created += timedelta(microseconds=1)
+    bump_revision(idea)
+    idea.touch()
+    return IdeaFilesAdded(idea=await _broadcast(session, idea), rejected=rejections)
 
 
 async def send_message(

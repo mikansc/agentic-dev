@@ -13,6 +13,8 @@ from app.schemas.discover import (
     IdeaConfirm,
     IdeaConfirmed,
     IdeaCreate,
+    IdeaFilesAdded,
+    IdeaFilesCreate,
     IdeaMessageCreate,
     IdeaPage,
     IdeaRead,
@@ -64,6 +66,15 @@ async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
 async def update_idea_text(idea_id: uuid.UUID, data: IdeaTextUpdate, session: SessionDep) -> IdeaRead:
     """Edits the text of an `awaiting` idea; any user may, and nothing is dispatched (D6)."""
     return await service.update_idea_text(session, idea_id, data.text, data.expected_revision)
+
+
+@router.post("/ideas/{idea_id}/files", response_model=IdeaFilesAdded)
+async def add_idea_files(
+    idea_id: uuid.UUID, data: IdeaFilesCreate, session: SessionDep, user: CurrentUserDep
+) -> IdeaFilesAdded:
+    """Attaches Markdown files to an `awaiting` idea; each one is checked on its own and the ones refused come
+    back in `rejected` (status 200 even when none was taken). Any user may attach (D3, D4)."""
+    return await service.add_idea_files(session, idea_id, [(f.name, f.content) for f in data.files], user.id)
 
 
 @router.post("/ideas/{idea_id}/messages", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
