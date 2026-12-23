@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
@@ -102,7 +102,7 @@ describe('DiscoverPage', () => {
     await user.type(screen.getByLabelText('Descreva sua ideia'), '  Exportar relatórios  ');
     await user.click(button);
     expect(create).toHaveBeenCalledWith('p1', 'Exportar relatórios');
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/new'));
   });
 
   it('informs where to link the discover agent without blocking the registration', async () => {
@@ -121,7 +121,7 @@ describe('DiscoverPage', () => {
     await user.type(await screen.findByLabelText('Descreva sua ideia'), 'Ideia');
     await user.click(screen.getByRole('button', { name: 'Registrar ideia' }));
     expect(create).toHaveBeenCalledWith('p1', 'Ideia');
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/new'));
   });
 
   it('explains the two steps next to the composer', async () => {
@@ -142,7 +142,8 @@ describe('DiscoverPage', () => {
     expect(button).toBeDisabled();
     expect(create).toHaveBeenCalledTimes(1);
     resolve(makeIdea({ id: 'new', status: 'awaiting' }));
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
+    // The location probe renders from the start: wait for its text, not for the element.
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/new'));
     expect(create).toHaveBeenCalledTimes(1);
   });
 
@@ -222,7 +223,7 @@ describe('DiscoverPage', () => {
     await user.type(composer(), ' revisado');
     await user.click(register());
     expect(create).toHaveBeenCalledWith('p1', `${HEADING}\n\nCorpo da issue revisado`);
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/new'));
   });
 
   it.each([
