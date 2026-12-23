@@ -12,6 +12,11 @@ interface Props {
 
 const ADDRESS_REQUIRED = 'Informe o endereço do link';
 const HTTP_URL = /^https?:\/\//i;
+// The request caps of the backend (`IDEA_LINK_*_PAYLOAD_MAX`): above them it answers a generic 422 in English
+// instead of `link_invalid` with its reason. They stay above the rules (2048, 120 and 300 characters, counted after
+// stripping), so the backend still judges the length and says why.
+const URL_PAYLOAD_MAX = 10_000;
+const TEXT_PAYLOAD_MAX = 5_000;
 
 const nameOf = (link: IdeaLink) => link.title ?? link.url;
 
@@ -144,16 +149,17 @@ function AddLinkForm({ adding, error, onAdd, onEdit }: FormProps) {
             inputMode="url"
             autoComplete="off"
             placeholder="https://"
+            maxLength={URL_PAYLOAD_MAX}
             aria-invalid={blank || undefined}
           />
         </Label>
         <Label>
           Título (opcional)
-          <Input value={title} onChange={change(setTitle)} autoComplete="off" />
+          <Input value={title} onChange={change(setTitle)} autoComplete="off" maxLength={TEXT_PAYLOAD_MAX} />
         </Label>
         <Label>
           Descrição (opcional)
-          <Input value={description} onChange={change(setDescription)} autoComplete="off" />
+          <Input value={description} onChange={change(setDescription)} autoComplete="off" maxLength={TEXT_PAYLOAD_MAX} />
         </Label>
         {(blank || error) && <ErrorText role="alert">{blank ? ADDRESS_REQUIRED : error}</ErrorText>}
         <Row>

@@ -154,6 +154,25 @@ describe('IdeaContextLinks: the links of an awaiting idea', () => {
     expect(within(links()).getByText('Nenhum link anexado ainda.')).toBeInTheDocument();
   });
 
+  it('cuts a pasted text at the request caps, so the backend answers link_invalid in Portuguese', async () => {
+    const add = vi.spyOn(api, 'addIdeaLink').mockRejectedValue(apiError(422, 'link_invalid', 'Grande demais'));
+    renderWithProviders(<Harness initial={awaiting()} />);
+
+    await user.click(field('Endereço'));
+    await user.paste(`https://exemplo.com/${'a'.repeat(10_100)}`);
+    await user.click(field('Título (opcional)'));
+    await user.paste('t'.repeat(5_100));
+    await user.click(field('Descrição (opcional)'));
+    await user.paste('d'.repeat(5_100));
+    await user.click(within(links()).getByRole('button', { name: 'Adicionar link' }));
+
+    expect(await within(links()).findByRole('alert')).toHaveTextContent('Grande demais');
+    const [, sent] = add.mock.calls[0] ?? [];
+    expect(sent?.url).toHaveLength(10_000);
+    expect(sent?.title).toHaveLength(5_000);
+    expect(sent?.description).toHaveLength(5_000);
+  });
+
   it('clears the refusal as soon as the person edits a field', async () => {
     vi.spyOn(api, 'addIdeaLink').mockRejectedValue(apiError(422, 'link_invalid', 'Endereço inválido'));
     renderWithProviders(<Harness initial={awaiting()} />);
