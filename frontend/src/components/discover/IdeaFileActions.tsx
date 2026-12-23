@@ -1,8 +1,8 @@
-import { Eye, MoreHorizontal } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { Eye, MoreHorizontal, Trash2 } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
 import styled from 'styled-components';
 import type { IdeaFile } from '../../types/api';
-import { Button, DropdownItem, DropdownMenu } from '../ui';
+import { Button, DropdownItem, DropdownMenu, Muted } from '../ui';
 
 const ActionsAnchor = styled.div`
   position: relative;
@@ -10,14 +10,22 @@ const ActionsAnchor = styled.div`
   flex-shrink: 0;
 `;
 
+const Reason = styled(Muted)`
+  padding: ${({ theme }) => `${theme.space(1)} ${theme.space(2.5)}`};
+`;
+
 interface Props {
   file: IdeaFile;
   onView: (file: IdeaFile) => void;
+  onDelete: (file: IdeaFile) => void;
+  /** Why the file can no longer be deleted; null while it can. */
+  deleteUnavailable: string | null;
 }
 
 /** The menu next to the name of a file of the context: what can be done with it. */
-export function IdeaFileActions({ file, onView }: Props) {
+export function IdeaFileActions({ file, onView, onDelete, deleteUnavailable }: Props) {
   const [open, setOpen] = useState(false);
+  const reasonId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
 
   return (
@@ -40,7 +48,7 @@ export function IdeaFileActions({ file, onView }: Props) {
         triggerRef={trigger}
         label={`Ações de ${file.name}`}
         align="right"
-        width={200}
+        width={260}
       >
         <DropdownItem
           onClick={() => {
@@ -52,6 +60,21 @@ export function IdeaFileActions({ file, onView }: Props) {
         >
           <Eye size={14} aria-hidden /> Visualizar
         </DropdownItem>
+        {/* Unavailable, not disabled: it stays reachable by the arrows, so the reason is read, never guessed. */}
+        <DropdownItem
+          $danger
+          aria-disabled={deleteUnavailable !== null ? true : undefined}
+          aria-describedby={deleteUnavailable !== null ? reasonId : undefined}
+          onClick={() => {
+            if (deleteUnavailable !== null) return;
+            trigger.current?.focus();
+            setOpen(false);
+            onDelete(file);
+          }}
+        >
+          <Trash2 size={14} aria-hidden /> Excluir
+        </DropdownItem>
+        {deleteUnavailable !== null && <Reason id={reasonId}>{deleteUnavailable}</Reason>}
       </DropdownMenu>
     </ActionsAnchor>
   );

@@ -362,6 +362,154 @@ describe('IdeaContextSection: viewing a file', () => {
   });
 });
 
+describe('IdeaContextSection: deleting a file', () => {
+  const two = makeIdeaContext([
+    makeIdeaFile({ id: 'f1', name: 'requisitos.md', char_count: 1000 }),
+    makeIdeaFile({ id: 'f2', name: 'glossario.md', char_count: 500 }),
+  ]);
+  const one = makeIdeaContext([makeIdeaFile({ id: 'f2', name: 'glossario.md', char_count: 500 })]);
+
+  async function pickDelete(name = 'requisitos.md') {
+    await user.click(screen.getByRole('button', { name: `Ações de ${name}` }));
+    await user.click(screen.getByRole('menuitem', { name: 'Excluir' }));
+  }
+
+  it('asks for confirmation, then removes the file, frees the room in the limits and focuses Anexar arquivos', async () => {
+    const base = awaiting({ context: two });
+    const del = vi.spyOn(api, 'deleteIdeaFile').mockResolvedValue({ ...base, context: one, context_revision: 2 });
+    renderWithProviders(<Harness initial={base} />);
+    expect(screen.getByTestId('context-usage')).toHaveTextContent('2 de 5 arquivos · 1.500 de 200.000 caracteres');
+
+    await pickDelete();
+
+    const dialog = screen.getByRole('dialog', { name: 'Excluir arquivo' });
+    expect(dialog).toHaveTextContent('Excluir requisitos.md do contexto?');
+    expect(del).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Excluir' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(del).toHaveBeenCalledWith(base.id, 'f1');
+    expect(screen.queryByText('requisitos.md')).not.toBeInTheDocument();
+    expect(screen.getByText('glossario.md')).toBeInTheDocument();
+    expect(screen.getByTestId('context-usage')).toHaveTextContent('1 de 5 arquivos · 500 de 200.000 caracteres');
+    expect(screen.getByRole('button', { name: /Anexar arquivos/ })).toHaveFocus();
+  });
+
+  it('keeps the file and gives the focus back to the menu button when the person cancels', async () => {
+    const del = vi.spyOn(api, 'deleteIdeaFile');
+    renderWithProviders(<Harness initial={awaiting({ context: two })} />);
+    const trigger = screen.getByRole('button', { name: 'Ações de requisitos.md' });
+
+    await pickDelete();
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(del).not.toHaveBeenCalled();
+    expect(screen.getByText('requisitos.md')).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('drops the cached content of the deleted file', async () => {
+    const base = awaiting({ context: two });
+    vi.spyOn(api, 'deleteIdeaFile').mockResolvedValue({ ...base, context: one });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.ideaFile(base.id, 'f1'), makeIdeaFileContent({ id: 'f1', content: 'conteudo-secreto' }));
+    renderWithProviders(<Harness initial={base} />, client);
+
+    await pickDelete();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Excluir' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(client.getQueryState(queryKeys.ideaFile(base.id, 'f1'))).toBeUndefined();
+  });
+
+  it('reloads the idea and says so when the file was already deleted (404)', async () => {
+    const base = awaiting({ context: two });
+    vi.spyOn(api, 'deleteIdeaFile').mockRejectedValue(apiError(404, 'not_found', 'Arquivo não encontrado'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.idea(base.id), base);
+    renderWithProviders(<Harness initial={base} />, client);
+
+    await pickDelete();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Excluir' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Este arquivo já tinha sido excluído por outra pessoa');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(client.getQueryState(queryKeys.idea(base.id))?.isInvalidated).toBe(true);
+  });
+
+  it('reloads the idea and explains it when the refinement started meanwhile (409)', async () => {
+    const base = awaiting({ context: two });
+    vi.spyOn(api, 'deleteIdeaFile').mockRejectedValue(apiError(409, 'idea_already_started', 'O refinamento já começou'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(queryKeys.idea(base.id), base);
+    renderWithProviders(<Harness initial={base} />, client);
+
+    await pickDelete();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Excluir' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('O refinamento já começou: o contexto da ideia não pode mais ser alterado.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(client.getQueryState(queryKeys.idea(base.id))?.isInvalidated).toBe(true);
+  });
+
+  it('keeps the dialog open with the error of another failure, to try again', async () => {
+    const base = awaiting({ context: two });
+    const del = vi
+      .spyOn(api, 'deleteIdeaFile')
+      .mockRejectedValueOnce(apiError(500, 'internal_error', 'Falha ao excluir'))
+      .mockResolvedValue({ ...base, context: one });
+    renderWithProviders(<Harness initial={base} />);
+
+    await pickDelete();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Excluir' }));
+
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Falha ao excluir');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Excluir' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(del).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['refining', 'O refinamento já começou: o contexto da ideia não pode mais ser alterado.'],
+    ['closed', 'O refinamento já começou: o contexto da ideia não pode mais ser alterado.'],
+    ['discarded', 'Esta ideia não está mais aguardando o refinamento: o contexto não pode ser alterado.'],
+  ] as const)('shows Excluir unavailable, with the reason, once a %s idea started', async (status, reason) => {
+    const del = vi.spyOn(api, 'deleteIdeaFile');
+    renderWithProviders(<Harness initial={makeIdea({ status, context: two })} />);
+
+    await user.click(screen.getByRole('button', { name: 'Ações de requisitos.md' }));
+    const item = screen.getByRole('menuitem', { name: 'Excluir' });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item).toHaveAccessibleDescription(reason);
+    expect(screen.getByRole('menu')).toHaveTextContent(reason);
+    await user.click(item);
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('reaches the unavailable Excluir with the arrow keys, so its reason can be read', async () => {
+    renderWithProviders(<Harness initial={makeIdea({ status: 'refining', context: two })} />);
+
+    await user.click(screen.getByRole('button', { name: 'Ações de requisitos.md' }));
+    expect(screen.getByRole('menuitem', { name: 'Visualizar' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+
+    expect(screen.getByRole('menuitem', { name: 'Excluir' })).toHaveFocus();
+  });
+
+  it('offers Excluir available while the idea awaits', async () => {
+    renderWithProviders(<Harness initial={awaiting({ context: two })} />);
+
+    await user.click(screen.getByRole('button', { name: 'Ações de requisitos.md' }));
+
+    const item = screen.getByRole('menuitem', { name: 'Excluir' });
+    expect(item).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByRole('menu')).not.toHaveTextContent('não pode mais ser alterado');
+  });
+});
+
 describe('IdeaContextSection: narrow screens', () => {
   beforeEach(stubNarrowWindow);
 

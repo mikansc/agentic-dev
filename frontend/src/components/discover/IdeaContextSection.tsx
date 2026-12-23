@@ -1,11 +1,12 @@
 import { Paperclip } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { maxWidthQuery } from '../../styles/theme';
 import type { Idea, IdeaFile } from '../../types/api';
 import {
   Button,
+  ConfirmDialog,
   Disclosure,
   ErrorText,
   Muted,
@@ -18,6 +19,7 @@ import {
 } from '../ui';
 import { IdeaFileActions } from './IdeaFileActions';
 import { IdeaFileViewerModal } from './IdeaFileViewerModal';
+import { deleteUnavailableText, useIdeaFileDelete } from './useIdeaFileDelete';
 import { formatBytes, formatCount } from './ideaContextFiles';
 import { useIdeaFileUpload } from './useIdeaFileUpload';
 
@@ -69,8 +71,21 @@ function ContextBody({ idea, onIdeaChange }: Props) {
   const awaiting = idea.status === 'awaiting';
   const upload = useIdeaFileUpload(idea, onIdeaChange);
   const input = useRef<HTMLInputElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
   const warningId = useId();
   const [viewing, setViewing] = useState<IdeaFile | null>(null);
+  const [deleting, setDeleting] = useState<IdeaFile | null>(null);
+  const del = useIdeaFileDelete(idea, onIdeaChange);
+  const deleteUnavailable = deleteUnavailableText(idea.status);
+  // After a delete the item that opened the dialog is gone: the focus goes to what the person does next here.
+  const focusAttach = useRef(false);
+
+  useEffect(() => {
+    if (deleting === null && focusAttach.current) {
+      focusAttach.current = false;
+      attachButton.current?.focus();
+    }
+  }, [deleting]);
 
   return (
     <Stack $gap={3}>
@@ -96,7 +111,15 @@ function ContextBody({ idea, onIdeaChange }: Props) {
                     {file.name}
                   </Text>
                   <Muted $numeric>{formatBytes(file.byte_size)}</Muted>
-                  <IdeaFileActions file={file} onView={setViewing} />
+                  <IdeaFileActions
+                    file={file}
+                    onView={setViewing}
+                    onDelete={(target) => {
+                      del.clearError();
+                      setDeleting(target);
+                    }}
+                    deleteUnavailable={deleteUnavailable}
+                  />
                 </Row>
                 <Muted>
                   {formatCount(file.char_count)} caracteres
@@ -108,6 +131,7 @@ function ContextBody({ idea, onIdeaChange }: Props) {
         ) : (
           <Muted>{awaiting ? 'Nenhum arquivo anexado ainda.' : EMPTY_CONTEXT}</Muted>
         )}
+        {del.error && deleting === null && <ErrorText role="alert">{del.error}</ErrorText>}
         {awaiting && (
           <>
             <Muted id={warningId} data-testid="context-sensitive-warning">
@@ -130,6 +154,7 @@ function ContextBody({ idea, onIdeaChange }: Props) {
             />
             <Row>
               <Button
+                ref={attachButton}
                 type="button"
                 onClick={() => input.current?.click()}
                 disabled={upload.attaching}
@@ -170,6 +195,25 @@ function ContextBody({ idea, onIdeaChange }: Props) {
       {viewing &&
         createPortal(
           <IdeaFileViewerModal ideaId={idea.id} file={viewing} onClose={() => setViewing(null)} />,
+          document.body,
+        )}
+      {deleting &&
+        createPortal(
+          <ConfirmDialog
+            title="Excluir arquivo"
+            message={`Excluir ${deleting.name} do contexto? O espaço que ele ocupa nos limites é liberado.`}
+            confirmLabel="Excluir"
+            danger
+            pending={del.removing}
+            error={del.error}
+            onConfirm={() =>
+              del.remove(deleting, () => {
+                focusAttach.current = true;
+                setDeleting(null);
+              })
+            }
+            onCancel={() => setDeleting(null)}
+          />,
           document.body,
         )}
     </Stack>
