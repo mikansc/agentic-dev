@@ -65,7 +65,7 @@ A edição do texto trata `idea_changed` (mostra o texto atual e mantém o rascu
 | `RestartDialog` | **Recomeçar daqui** abre o diálogo, que lê `restartPreview` e mostra o impacto exato (mensagens arquivadas, rascunho do PRD descartado, produto reaberto, rodadas e decisões revertidas) antes de **Recomeçar** (`restartIdea`). Os erros do servidor (incluindo `runner_offline` e `runner_outdated`) aparecem no diálogo; nada é arquivado se o recomeço for recusado. Só aparece com a ideia sem turno ativo. |
 | `IdeaHeader` / `IdeaSideCard` | O cabeçalho traz o título e o link "Ideias". O card lateral traz o status, as datas, o contexto e as ações: **Fechar ideia** (só em `refining`, sem turno ativo), **Revisar PRD** (com rascunho), **Descartar** (com `ConfirmDialog`, em `awaiting` e `refining`, e não numa ideia reaberta de um épico) e **Ver épico** (com `epic_id`). |
 | `PrdReview` (`IdeaReviewPage`) | Campos título e objetivo, abas "Editar"/"Visualizar" para o PRD, **Voltar ao chat** e **Criar épico**. Pré-preenchido com `idea.draft`. Sem rascunho, redireciona para o chat. |
-| `components/common/Markdown.tsx` | `react-markdown` + `remark-gfm`, sem HTML bruto, com tipografia do tema. |
+| `components/ui/markdown.tsx` | `react-markdown` + `remark-gfm`, sem HTML bruto, com tipografia do tema. |
 
 Os erros de ações da conversa usam o texto do código: `turn_in_progress`, `questions_pending`, `runner_offline`, `idea_not_refining`, `idea_not_started` ("Inicie o refinamento para conversar com o agente"), `idea_already_started`, `idea_changed`, `not_retryable`, `turn_not_running` e `answers_invalid`.
 
