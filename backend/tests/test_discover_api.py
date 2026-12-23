@@ -769,6 +769,127 @@ def test_discard_an_awaiting_idea(client: TestClient) -> None:
     assert client.post(f"/api/v1/ideas/{idea['id']}/discard").status_code == 409
 
 
+def edit(client: TestClient, idea: dict[str, Any], text: str, revision: int | None = None) -> Any:
+    """PATCH /ideas/{id}: `revision` defaults to the one the idea was read with."""
+    expected = idea["context_revision"] if revision is None else revision
+    return client.patch(f"/api/v1/ideas/{idea['id']}", json={"text": text, "expected_revision": expected})
+
+
+def test_edit_an_awaiting_idea_updates_text_title_and_revision(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Primeira linha\nDetalhe")
+    before = client.get(f"/api/v1/projects/{project['id']}/ideas").json()["items"][0]["updated_at"]
+
+    response = edit(client, idea, "  Segunda ideia\nOutro detalhe  ")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["initial_text"] == "Segunda ideia\nOutro detalhe"
+    assert body["title"] == "Segunda ideia"
+    assert body["context_revision"] == idea["context_revision"] + 1
+    assert body["updated_at"] > before
+    assert body["status"] == "awaiting" and body["messages"] == [] and body["active_turn"] is None
+    stored = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert (stored["initial_text"], stored["title"]) == ("Segunda ideia\nOutro detalhe", "Segunda ideia")
+
+
+def test_edit_with_the_same_text_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    idea = client.get(f"/api/v1/ideas/{register(client, project)['id']}").json()
+
+    response = edit(client, idea, idea["initial_text"])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["context_revision"] == idea["context_revision"]
+    assert response.json()["updated_at"] == idea["updated_at"]
+
+
+def test_edit_with_a_stale_revision_is_refused_and_logged(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Original")
+    assert edit(client, idea, "Alterada por outra pessoa").status_code == 200
+
+    with caplog.at_level("INFO", logger="app.services.discover"):
+        stale = edit(client, idea, "Minha versão")
+
+    assert stale.status_code == 409 and error_code(stale) == "idea_changed"
+    assert "discover.idea_changed" in caplog.text
+    current = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert current["initial_text"] == "Alterada por outra pessoa"
+    assert current["context_revision"] == idea["context_revision"] + 1
+
+
+def test_edit_after_the_refinement_started_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    started = make_idea(client, project["id"], "Em refinamento", dispatch=False)
+
+    response = edit(client, started, "Nova versão", started["context_revision"])
+
+    assert response.status_code == 409 and error_code(response) == "idea_already_started"
+    current = client.get(f"/api/v1/ideas/{started['id']}").json()
+    assert current["initial_text"] == "Em refinamento" and current["context_revision"] == started["context_revision"]
+
+
+def test_edit_a_discarded_idea_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    assert client.post(f"/api/v1/ideas/{idea['id']}/discard").status_code == 200
+
+    response = edit(client, idea, "Nova versão")
+
+    assert response.status_code == 409 and error_code(response) == "idea_not_refining"
+
+
+@pytest.mark.parametrize("text", ["", "   \n ", "x" * 20_001])
+def test_edit_rejects_blank_or_long_text(client: TestClient, text: str) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Original")
+
+    response = edit(client, idea, text)
+
+    assert response.status_code == 422
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["initial_text"] == "Original"
+
+
+def test_edit_accepts_the_longest_text_and_rejects_a_negative_revision(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+
+    assert edit(client, idea, "x" * 20_000).status_code == 200
+    assert edit(client, idea, "Outro", revision=-1).status_code == 422
+
+
+def test_edit_an_unknown_idea_is_404(client: TestClient) -> None:
+    response = client.patch(f"/api/v1/ideas/{uuid.uuid4()}", json={"text": "x", "expected_revision": 0})
+
+    assert response.status_code == 404
+
+
+def test_any_user_can_edit_and_the_project_sees_it_live(client: TestClient, login_as: Any) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    other, _ = login_as()
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        response = edit(other, idea, "Texto de outra pessoa")
+        update = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
+
+    assert response.status_code == 200, response.text
+    assert update["idea_id"] == idea["id"]
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["title"] == "Texto de outra pessoa"
+
+
+def test_editing_dispatches_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    with runner_online(client, project) as runner:
+        assert edit(client, idea, "Novo texto").status_code == 200
+        sent = dispatches(runner)
+    assert sent == [] and stored_turns(project["id"]) == 0
+
+
 def test_list_ideas_filters_the_awaiting_stage(client: TestClient) -> None:
     project = make_project(client)
     started = make_idea(client, project["id"], "Em refinamento", dispatch=False)

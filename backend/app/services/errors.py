@@ -392,6 +392,12 @@ class IdeaNotRefiningError(ConflictError):
     code = "idea_not_refining"
 
 
+class IdeaChangedError(ConflictError):
+    """The idea's text or context changed since the revision the caller read (D6): it must read it again."""
+
+    code = "idea_changed"
+
+
 class IdeaNotStartedError(ConflictError):
     """A conversation action on an idea still `awaiting`: the refinement has not started (D1)."""
 
@@ -399,7 +405,7 @@ class IdeaNotStartedError(ConflictError):
 
 
 class IdeaAlreadyStartedError(ConflictError):
-    """Starting an idea whose refinement already started; no route raises it yet (card of D7)."""
+    """Editing the text of an idea whose refinement already started: the text is fixed as its first message."""
 
     code = "idea_already_started"
 
