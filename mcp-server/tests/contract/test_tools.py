@@ -94,6 +94,7 @@ DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
     "delete_idea_file",
     "add_idea_link",
     "delete_idea_link",
+    "start_idea_refinement",
     "send_idea_message",
     "answer_idea_questions",
     "cancel_idea_turn",
@@ -888,6 +889,13 @@ DISCOVER_CALLS = [
         body={"url": "https://example.com/spec"},
     ),
     Call("delete_idea_link", {"idea_id": I, "link_id": "l1"}, "DELETE", f"/ideas/{I}/links/l1"),
+    Call(
+        "start_idea_refinement",
+        {"idea_id": I, "expected_revision": 4, "confirm": True},
+        "POST",
+        f"/ideas/{I}/start",
+        body={"expected_revision": 4},
+    ),
     Call("send_idea_message", {"idea_id": I, "text": "Só web"}, "POST", f"/ideas/{I}/messages", body={"text": "Só web"}),
     Call(
         "answer_idea_questions",
@@ -1285,8 +1293,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_78_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 78
+async def test_catalog_has_79_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 79
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -2039,6 +2047,40 @@ async def test_discard_idea_requires_confirmation(mcp: Client, mock_api: MockApi
     assert is_error
     assert text.startswith("validacao: descartar é definitivo; confirme com confirm=true após verificar com o usuário")
     assert mock_api.requests == []
+
+
+@pytest.mark.parametrize("confirm", [None, False])
+async def test_start_idea_refinement_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
+    arguments: dict[str, Any] = {"idea_id": I, "expected_revision": 2}
+    if confirm is not None:
+        arguments["confirm"] = confirm
+    is_error, text = await call(mcp, "start_idea_refinement", arguments)
+    assert is_error
+    assert text.startswith("validacao: iniciar aciona o agente; confirme com confirm=true")
+    assert mock_api.requests == []
+
+
+async def test_start_idea_refinement_requires_the_revision(mcp: Client, mock_api: MockApi) -> None:
+    schema = (await tools(mcp))["start_idea_refinement"].input_schema
+    assert set(schema["required"]) == {"idea_id", "expected_revision"}
+    is_error, _ = await call(mcp, "start_idea_refinement", {"idea_id": I, "confirm": True})
+    assert is_error
+    assert mock_api.requests == []
+
+
+async def test_start_idea_refinement_tells_the_assistant_to_present_the_summary_first(mcp: Client) -> None:
+    description = (await tools(mcp))["start_idea_refinement"].description or ""
+    assert "get_idea" in description and "ok explícito" in description and "confirm=true" in description
+    assert "idea_changed" in description and "de novo" in description
+    assert "active_turn" in description
+
+
+async def test_start_idea_refinement_refusals_pass_unchanged(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(f"POST /ideas/{I}/start", {"detail": "A ideia mudou", "code": "idea_changed"}, status=409)
+    is_error, text = await call(mcp, "start_idea_refinement", {"idea_id": I, "expected_revision": 1, "confirm": True})
+    assert is_error
+    assert text.startswith("conflito: A ideia mudou\n")
+    assert json.loads(text.partition("\n")[2])["code"] == "idea_changed"
 
 
 async def test_send_idea_message_with_pending_questions_is_a_conflict(mcp: Client, mock_api: MockApi) -> None:

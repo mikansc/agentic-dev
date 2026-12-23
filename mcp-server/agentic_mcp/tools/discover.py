@@ -16,6 +16,7 @@ from agentic_mcp.tools._common import DESTRUCTIVE, READ_ONLY, WRITE, BoardRef, L
 from agentic_mcp.tools.boards import BOARD_PREFIX, resolve_board_ref
 
 CONFIRM_DISCARD = "descartar é definitivo; confirme com confirm=true após verificar com o usuário"
+CONFIRM_START = "iniciar aciona o agente; confirme com confirm=true após o ok explícito do usuário sobre o resumo da ideia"
 POLL_HINT = "A resposta do agente é assíncrona: consulte get_idea até active_turn ficar nulo."
 
 IdeaId = Annotated[str, Field(description="ID (UUID) da ideia. Use list_ideas para descobrir.")]
@@ -194,6 +195,33 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     )
     async def delete_idea_link(idea_id: IdeaId, link_id: IdeaLinkId) -> dict[str, Any]:
         result: dict[str, Any] = await client.delete(f"/ideas/{idea_id}/links/{link_id}")
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Inicia o refinamento de uma ideia awaiting: dispara o primeiro turno do agente de discover no runner "
+            "de quem inicia, e é o único gatilho do agente. Antes, apresente ao usuário o resumo de get_idea (texto, "
+            "arquivos e links do contexto) e só chame com confirm=true depois do ok explícito dele; sem confirm=true "
+            "a chamada é recusada e nada é enviado. Passe a context_revision que esse resumo mostrou: se o texto ou "
+            "o contexto mudou, a resposta é conflito/idea_changed, e você deve ler get_idea e apresentar o resumo "
+            "de novo antes de tentar outra vez. Ideia já iniciada, fechada ou descartada é recusada, como na web; "
+            "sem runner online ou sem agente de discover, conflito/runner_offline ou conflito/discover_agent_missing. "
+            f"{POLL_HINT}"
+        ),
+    )
+    async def start_idea_refinement(
+        idea_id: IdeaId,
+        expected_revision: ExpectedRevision,
+        confirm: Annotated[
+            bool,
+            Field(description="Precisa ser true, depois de o usuário aprovar o resumo da ideia e pedir para iniciar."),
+        ] = False,
+    ) -> dict[str, Any]:
+        if not confirm:
+            raise ToolError("validacao", CONFIRM_START, detalhes={"campos": [{"campo": "confirm", "regra": "deve ser true"}]})
+        result: dict[str, Any] = await client.post(f"/ideas/{idea_id}/start", json={"expected_revision": expected_revision})
         return result
 
     @tool(
