@@ -10,9 +10,11 @@ from typing import Any
 
 from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
+    PROMPT_ARG_MAX_BYTES,
     OutputParser,
     StderrBuffer,
     binary_available,
+    prompt_via_stdin,
     record_error_details,
     redact_text,
     validate_effort,
@@ -435,6 +437,13 @@ class AgyAdapter:
             }
             args.extend(["--sandbox", "--settings", json.dumps(read_only_settings)])
 
+        if prompt_via_stdin(prompt):
+            # `agy -p` takes the prompt only as an argument (`-p -` is sent literally): fail before the exec.
+            raise ValueError(
+                f"o prompt tem {len(prompt.encode())} bytes, acima do limite de {PROMPT_ARG_MAX_BYTES} bytes que o "
+                "agy aceita como argumento de linha de comando; use o harness claude (que recebe o prompt por "
+                "stdin) ou reduza o contexto"
+            )
         args.extend(["-p", prompt])
         return shlex.join(args)
 

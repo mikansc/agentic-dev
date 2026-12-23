@@ -286,6 +286,10 @@ def test_render_prefers_explicit_command() -> None:
     assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "command": "make test", "can_write": True}, "p") == "make test"
     # A custom template without {tool_flags} gets no permission flags at all.
     assert render_command("mytool {prompt}", {"name": "a", "can_write": True}, "p") == "mytool p"
+    # R1 (PR 500): a prompt too large for argv stays out of the command; `claude -p` reads it from stdin.
+    big = "€" * 40_000
+    assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, big).rstrip().endswith(" --")
+    assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, big[:30_000]).endswith(f"-- {shlex.quote(big[:30_000])}")
 
 
 def test_model_flags_in_default_commands() -> None:
@@ -893,8 +897,11 @@ async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_pa
 FAKE_CLAUDE = r'''
 import json, os, sys
 args = sys.argv[1:]
+# Like `claude -p`: without a prompt argument after `--`, the prompt comes on stdin.
+prompt = args[args.index("--") + 1] if len(args) > args.index("--") + 1 else sys.stdin.read()
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as log:
-    log.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
+    log.write(json.dumps({"args": args, "cwd": os.getcwd(), "prompt": prompt,
+                          "env_prompt": os.environ.get("AGENTIC_PROMPT")}) + "\n")
 resume = args[args.index("--resume") + 1] if "--resume" in args else None
 usage = {"input_tokens": 10, "output_tokens": 20}
 if resume == "gone":
@@ -902,7 +909,6 @@ if resume == "gone":
         print(json.dumps({"type": "assistant", "message": {"id": "m0", "model": "m", "content": [], "usage": usage}}), flush=True)
     print("No conversation found with session ID: gone", file=sys.stderr)
     sys.exit(1)
-prompt = args[args.index("--") + 1]
 if "WRITE" in prompt:
     open("scribble.txt", "w").write("x")
     # Each repository of the workspace too: a new file and a changed tracked one (D4).
@@ -1152,8 +1158,7 @@ async def test_missing_session_retries_once_with_transcript(repo: Path, tmp_path
 
 
 def sent_prompt(call: dict[str, Any]) -> str:
-    args = call["args"]
-    return str(args[args.index("--") + 1])
+    return str(call["prompt"])
 
 
 async def test_new_session_with_history_sends_the_transcript(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1223,6 +1228,23 @@ async def test_a_lost_session_gives_the_idea_context_again_to_the_new_one(
     )
     first, second = fake.calls()
     assert IDEA_CONTEXT not in sent_prompt(first) and IDEA_CONTEXT in sent_prompt(second)
+
+
+async def test_a_new_session_with_an_idea_context_at_the_product_limit_still_starts_the_agent(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1 (PR 500): 200,000 characters of files (`IDEA_CONTEXT_CHARS_MAX`), here 3 bytes each in UTF-8, exceed the
+    exec limits (128 KiB per argument on Linux, 1 MiB of argv + env on macOS): the prompt goes on stdin instead."""
+    idea_context = "## Contexto da ideia\n\n" + "€" * 200_000
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(idea_context=idea_context))
+
+    finished = rec.of("DISCOVER_FINISHED")[-1]
+    assert finished["status"] == "success", finished["error"]
+    [call] = fake.calls()
+    assert idea_context in sent_prompt(call)
+    assert sum(len(arg.encode()) for arg in call["args"]) < 128 * 1024
+    assert call["env_prompt"] == ""
 
 
 async def test_known_session_does_not_resend_the_history(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

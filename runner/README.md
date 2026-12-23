@@ -175,9 +175,11 @@ falha pedindo a atualização do runner se o principal falhar por um desses moti
 A partir do protocolo 18, o runner aceita mensagens da nuvem de até 8 MiB (o padrão da biblioteca é 1 MiB) e insere o
 `idea_context` do `DISCOVER_DISPATCH` (os arquivos e os links da ideia) no prompt de toda sessão nova do Discover, antes
 do histórico da conversa; uma sessão retomada não o recebe de novo. Runners 14 a 17 seguem rodando ideias sem contexto, mas
-um turno de ideia com contexto é recusado com `runner_outdated` até a atualização. O prompt vai ao agente como argumento
-de linha de comando: um contexto muito grande pode esbarrar no limite de argumentos do sistema operacional (cerca de
-128 KiB num argumento único no Linux).
+um turno de ideia com contexto é recusado com `runner_outdated` até a atualização. Um prompt de até 100.000 bytes vai ao
+agente como argumento de linha de comando e em `AGENTIC_PROMPT`; acima disso (o limite do sistema é 128 KiB por argumento
+no Linux e 1 MiB de argumentos e ambiente no macOS), o `claude` o recebe por stdin, com o argumento do prompt omitido e
+`AGENTIC_PROMPT` vazio (um comando próprio lê o prompt do stdin). O `agy` não lê o prompt do stdin: o passo ou turno falha
+antes de iniciar o agente, pedindo o harness `claude` ou um contexto menor.
 
 ## Pasta do runner
 

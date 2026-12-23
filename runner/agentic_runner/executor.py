@@ -57,7 +57,7 @@ from agentic_runner.verdict import (
     extract_verdict,
     find_trailing_secret,
 )
-from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env
+from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env, prompt_via_stdin
 from agentic_runner.harnesses.claude import (
     AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
     AGENTIC_MCP_DENIED as AGENTIC_MCP_DENIED,
@@ -1295,6 +1295,9 @@ class Executor:
     ) -> OutputParser:
         adapter = _resolve_step_adapter(step)
         step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
+        # A prompt too large for argv/env (E2BIG on exec) reaches the agent on stdin, with `AGENTIC_PROMPT` empty;
+        # the harness left it out of the command (`claude -p` reads stdin, `agy` refuses it before the exec).
+        stdin_prompt = prompt_via_stdin(prompt)
         # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
             **step_env,
@@ -1302,7 +1305,7 @@ class Executor:
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
             "AGENTIC_AGENT_EFFORT": step.get("effort") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
-            "AGENTIC_PROMPT": prompt,
+            "AGENTIC_PROMPT": "" if stdin_prompt else prompt,
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") and not force_read_only else "0",
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
@@ -1355,7 +1358,14 @@ class Executor:
                     self._ensure_adapter_available(adapter)
                 except AgentFailed as exc:
                     raise AgentFailed(str(exc), parser) from exc
-        code = await run_streaming(command, cwd, on_output, env=env, unset_env=RUNNER_CONFIG_ENV)
+        code = await run_streaming(
+            command,
+            cwd,
+            on_output,
+            env=env,
+            unset_env=RUNNER_CONFIG_ENV,
+            stdin_text=prompt if stdin_prompt else None,
+        )
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:
