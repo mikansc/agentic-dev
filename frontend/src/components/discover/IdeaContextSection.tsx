@@ -212,7 +212,11 @@ function ContextBody({ idea, onIdeaChange }: Props) {
                 setDeleting(null);
               })
             }
-            onCancel={() => setDeleting(null)}
+            onCancel={() => {
+              // The alert outside the dialog is for a delete that settled (404/409), not for one the person dropped.
+              del.clearError();
+              setDeleting(null);
+            }}
           />,
           document.body,
         )}

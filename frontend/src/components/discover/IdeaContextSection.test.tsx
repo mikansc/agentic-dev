@@ -470,6 +470,22 @@ describe('IdeaContextSection: deleting a file', () => {
     expect(del).toHaveBeenCalledTimes(2);
   });
 
+  it('forgets the error of a failed delete when the person cancels it', async () => {
+    const base = awaiting({ context: two });
+    vi.spyOn(api, 'deleteIdeaFile').mockRejectedValue(apiError(500, 'internal_error', 'Falha ao excluir'));
+    renderWithProviders(<Harness initial={base} />);
+
+    await pickDelete();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Excluir' }));
+    expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('Falha ao excluir');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('Falha ao excluir')).not.toBeInTheDocument();
+    expect(screen.getByText('requisitos.md')).toBeInTheDocument();
+  });
+
   it.each([
     ['refining', 'O refinamento já começou: o contexto da ideia não pode mais ser alterado.'],
     ['closed', 'O refinamento já começou: o contexto da ideia não pode mais ser alterado.'],
