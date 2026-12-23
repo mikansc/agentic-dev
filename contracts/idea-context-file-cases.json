@@ -1,0 +1,893 @@
+[
+  {
+    "id": "md_valid",
+    "existing": [],
+    "files": [
+      {
+        "name": "notas.md",
+        "content": "# Notas\n\nTexto."
+      }
+    ],
+    "accepted": [
+      {
+        "name": "notas.md",
+        "char_count": 15
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "markdown_extension_any_case",
+    "existing": [],
+    "files": [
+      {
+        "name": "Guia.MARKDOWN",
+        "content": "Texto"
+      },
+      {
+        "name": "Outro.Md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "Guia.MARKDOWN",
+        "char_count": 5
+      },
+      {
+        "name": "Outro.Md",
+        "char_count": 5
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "three_valid_files",
+    "existing": [],
+    "files": [
+      {
+        "name": "a.md",
+        "content": "um"
+      },
+      {
+        "name": "b.markdown",
+        "content": "dois"
+      },
+      {
+        "name": "c.md",
+        "content": "três"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "a.md",
+        "char_count": 2
+      },
+      {
+        "name": "b.markdown",
+        "char_count": 4
+      },
+      {
+        "name": "c.md",
+        "char_count": 4
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "pdf_rejected_next_to_valid_md",
+    "existing": [],
+    "files": [
+      {
+        "name": "ok.md",
+        "content": "Texto"
+      },
+      {
+        "name": "manual.pdf",
+        "content": "%PDF-1.7"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "ok.md",
+        "char_count": 5
+      }
+    ],
+    "rejected": [
+      {
+        "name": "manual.pdf",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+      }
+    ]
+  },
+  {
+    "id": "no_extension",
+    "existing": [],
+    "files": [
+      {
+        "name": "README",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "README",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+      }
+    ]
+  },
+  {
+    "id": "txt_extension",
+    "existing": [],
+    "files": [
+      {
+        "name": "notas.txt",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "notas.txt",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+      }
+    ]
+  },
+  {
+    "id": "name_255_chars_is_accepted",
+    "existing": [],
+    "files": [
+      {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md",
+        "char_count": 5
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "name_256_chars_is_rejected",
+    "existing": [],
+    "files": [
+      {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+      }
+    ]
+  },
+  {
+    "id": "empty_content",
+    "existing": [],
+    "files": [
+      {
+        "name": "vazio.md",
+        "content": ""
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "vazio.md",
+        "code": "file_empty",
+        "message": "O arquivo está vazio"
+      }
+    ]
+  },
+  {
+    "id": "whitespace_only_content",
+    "existing": [],
+    "files": [
+      {
+        "name": "branco.md",
+        "content": " \t\n\r\f "
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "branco.md",
+        "code": "file_empty",
+        "message": "O arquivo está vazio"
+      }
+    ]
+  },
+  {
+    "id": "bom_only_content",
+    "existing": [],
+    "files": [
+      {
+        "name": "bom.md",
+        "content": "\ufeff"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "bom.md",
+        "code": "file_empty",
+        "message": "O arquivo está vazio"
+      }
+    ]
+  },
+  {
+    "id": "bom_is_removed_and_not_counted",
+    "existing": [],
+    "files": [
+      {
+        "name": "bom.md",
+        "content": "\ufeff# Título"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "bom.md",
+        "char_count": 8
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "nbsp_is_not_blank",
+    "existing": [],
+    "files": [
+      {
+        "name": "nbsp.md",
+        "content": "\u00a0"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "nbsp.md",
+        "char_count": 1
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "nul_byte_is_unreadable",
+    "existing": [],
+    "files": [
+      {
+        "name": "bin.md",
+        "content": "abc\u0000def"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "bin.md",
+        "code": "file_unreadable",
+        "message": "O arquivo não pôde ser lido como texto (UTF-8)"
+      }
+    ]
+  },
+  {
+    "id": "c0_control_is_unreadable",
+    "existing": [],
+    "files": [
+      {
+        "name": "ctl.md",
+        "content": "abc\u0007def"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "ctl.md",
+        "code": "file_unreadable",
+        "message": "O arquivo não pôde ser lido como texto (UTF-8)"
+      }
+    ]
+  },
+  {
+    "id": "c1_control_is_unreadable",
+    "existing": [],
+    "files": [
+      {
+        "name": "c1.md",
+        "content": "abc\u0085def"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "c1.md",
+        "code": "file_unreadable",
+        "message": "O arquivo não pôde ser lido como texto (UTF-8)"
+      }
+    ]
+  },
+  {
+    "id": "del_is_unreadable",
+    "existing": [],
+    "files": [
+      {
+        "name": "del.md",
+        "content": "abc\u007fdef"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "del.md",
+        "code": "file_unreadable",
+        "message": "O arquivo não pôde ser lido como texto (UTF-8)"
+      }
+    ]
+  },
+  {
+    "id": "isolated_surrogate_is_unreadable",
+    "existing": [],
+    "files": [
+      {
+        "name": "sur.md",
+        "content": "abc\ud800def"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "sur.md",
+        "code": "file_unreadable",
+        "message": "O arquivo não pôde ser lido como texto (UTF-8)"
+      }
+    ]
+  },
+  {
+    "id": "tab_lf_cr_ff_are_text",
+    "existing": [],
+    "files": [
+      {
+        "name": "ws.md",
+        "content": "a\tb\nc\r\nd\fe"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "ws.md",
+        "char_count": 10
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "emoji_counts_one_code_point",
+    "existing": [],
+    "files": [
+      {
+        "name": "emoji.md",
+        "content": "😀😀a"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "emoji.md",
+        "char_count": 3
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "accents_count_one_each",
+    "existing": [],
+    "files": [
+      {
+        "name": "acentos.md",
+        "content": "ação café"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "acentos.md",
+        "char_count": 9
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "duplicate_name_ignoring_case_in_context",
+    "existing": [
+      {
+        "name": "Notas.md",
+        "chars": 10
+      }
+    ],
+    "files": [
+      {
+        "name": "notas.MD",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "notas.MD",
+        "code": "file_duplicate",
+        "message": "Já existe um arquivo com esse nome no contexto, sem diferenciar maiúsculas de minúsculas"
+      }
+    ]
+  },
+  {
+    "id": "duplicate_name_in_the_same_batch",
+    "existing": [],
+    "files": [
+      {
+        "name": "a.md",
+        "content": "um"
+      },
+      {
+        "name": "A.MD",
+        "content": "dois"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "a.md",
+        "char_count": 2
+      }
+    ],
+    "rejected": [
+      {
+        "name": "A.MD",
+        "code": "file_duplicate",
+        "message": "Já existe um arquivo com esse nome no contexto, sem diferenciar maiúsculas de minúsculas"
+      }
+    ]
+  },
+  {
+    "id": "duplicate_with_sharp_s",
+    "existing": [
+      {
+        "name": "STRASSE.md",
+        "chars": 10
+      }
+    ],
+    "files": [
+      {
+        "name": "straße.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "straße.md",
+        "code": "file_duplicate",
+        "message": "Já existe um arquivo com esse nome no contexto, sem diferenciar maiúsculas de minúsculas"
+      }
+    ]
+  },
+  {
+    "id": "sixth_file_is_rejected",
+    "existing": [
+      {
+        "name": "e0.md",
+        "chars": 10
+      },
+      {
+        "name": "e1.md",
+        "chars": 10
+      },
+      {
+        "name": "e2.md",
+        "chars": 10
+      },
+      {
+        "name": "e3.md",
+        "chars": 10
+      },
+      {
+        "name": "e4.md",
+        "chars": 10
+      }
+    ],
+    "files": [
+      {
+        "name": "sexto.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "sexto.md",
+        "code": "idea_context_limit",
+        "message": "O contexto já tem 5 arquivos, o máximo: não cabe mais nenhum"
+      }
+    ]
+  },
+  {
+    "id": "fifth_file_is_accepted",
+    "existing": [
+      {
+        "name": "e0.md",
+        "chars": 10
+      },
+      {
+        "name": "e1.md",
+        "chars": 10
+      },
+      {
+        "name": "e2.md",
+        "chars": 10
+      },
+      {
+        "name": "e3.md",
+        "chars": 10
+      }
+    ],
+    "files": [
+      {
+        "name": "quinto.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "quinto.md",
+        "char_count": 5
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "batch_stops_at_five_files",
+    "existing": [
+      {
+        "name": "e0.md",
+        "chars": 10
+      },
+      {
+        "name": "e1.md",
+        "chars": 10
+      },
+      {
+        "name": "e2.md",
+        "chars": 10
+      }
+    ],
+    "files": [
+      {
+        "name": "a.md",
+        "content": "1"
+      },
+      {
+        "name": "b.md",
+        "content": "2"
+      },
+      {
+        "name": "c.md",
+        "content": "3"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "a.md",
+        "char_count": 1
+      },
+      {
+        "name": "b.md",
+        "char_count": 1
+      }
+    ],
+    "rejected": [
+      {
+        "name": "c.md",
+        "code": "idea_context_limit",
+        "message": "O contexto já tem 5 arquivos, o máximo: não cabe mais nenhum"
+      }
+    ]
+  },
+  {
+    "id": "exactly_200000_chars_fits",
+    "existing": [],
+    "files": [
+      {
+        "name": "cheio.md",
+        "repeat": {
+          "text": "a",
+          "times": 200000
+        }
+      }
+    ],
+    "accepted": [
+      {
+        "name": "cheio.md",
+        "char_count": 200000
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "200001_chars_do_not_fit",
+    "existing": [],
+    "files": [
+      {
+        "name": "grande.md",
+        "repeat": {
+          "text": "a",
+          "times": 200001
+        }
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "grande.md",
+        "code": "idea_context_limit",
+        "message": "O arquivo tem 200.001 caracteres e o contexto só comporta mais 200.000 (máximo de 200.000)"
+      }
+    ]
+  },
+  {
+    "id": "chars_left_is_reported",
+    "existing": [
+      {
+        "name": "e.md",
+        "chars": 150000
+      }
+    ],
+    "files": [
+      {
+        "name": "novo.md",
+        "repeat": {
+          "text": "a",
+          "times": 50001
+        }
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "novo.md",
+        "code": "idea_context_limit",
+        "message": "O arquivo tem 50.001 caracteres e o contexto só comporta mais 50.000 (máximo de 200.000)"
+      }
+    ]
+  },
+  {
+    "id": "file_fills_the_chars_left",
+    "existing": [
+      {
+        "name": "e.md",
+        "chars": 150000
+      }
+    ],
+    "files": [
+      {
+        "name": "novo.md",
+        "repeat": {
+          "text": "a",
+          "times": 50000
+        }
+      }
+    ],
+    "accepted": [
+      {
+        "name": "novo.md",
+        "char_count": 50000
+      }
+    ],
+    "rejected": []
+  },
+  {
+    "id": "accepted_files_of_the_batch_use_the_chars",
+    "existing": [],
+    "files": [
+      {
+        "name": "a.md",
+        "repeat": {
+          "text": "a",
+          "times": 120000
+        }
+      },
+      {
+        "name": "b.md",
+        "repeat": {
+          "text": "b",
+          "times": 90000
+        }
+      }
+    ],
+    "accepted": [
+      {
+        "name": "a.md",
+        "char_count": 120000
+      }
+    ],
+    "rejected": [
+      {
+        "name": "b.md",
+        "code": "idea_context_limit",
+        "message": "O arquivo tem 90.000 caracteres e o contexto só comporta mais 80.000 (máximo de 200.000)"
+      }
+    ]
+  },
+  {
+    "id": "context_full_reports_zero_left",
+    "existing": [
+      {
+        "name": "e.md",
+        "chars": 200000
+      }
+    ],
+    "files": [
+      {
+        "name": "novo.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "novo.md",
+        "code": "idea_context_limit",
+        "message": "O arquivo tem 5 caracteres e o contexto só comporta mais 0 (máximo de 200.000)"
+      }
+    ]
+  },
+  {
+    "id": "format_wins_over_empty",
+    "existing": [],
+    "files": [
+      {
+        "name": "vazio.pdf",
+        "content": ""
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "vazio.pdf",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+      }
+    ]
+  },
+  {
+    "id": "empty_wins_over_duplicate",
+    "existing": [
+      {
+        "name": "a.md",
+        "chars": 1
+      }
+    ],
+    "files": [
+      {
+        "name": "a.md",
+        "content": ""
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "a.md",
+        "code": "file_empty",
+        "message": "O arquivo está vazio"
+      }
+    ]
+  },
+  {
+    "id": "unreadable_wins_over_duplicate",
+    "existing": [
+      {
+        "name": "a.md",
+        "chars": 1
+      }
+    ],
+    "files": [
+      {
+        "name": "a.md",
+        "content": "x\u0000"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "a.md",
+        "code": "file_unreadable",
+        "message": "O arquivo não pôde ser lido como texto (UTF-8)"
+      }
+    ]
+  },
+  {
+    "id": "duplicate_wins_over_limit",
+    "existing": [
+      {
+        "name": "e0.md",
+        "chars": 10
+      },
+      {
+        "name": "e1.md",
+        "chars": 10
+      },
+      {
+        "name": "e2.md",
+        "chars": 10
+      },
+      {
+        "name": "e3.md",
+        "chars": 10
+      },
+      {
+        "name": "e4.md",
+        "chars": 10
+      }
+    ],
+    "files": [
+      {
+        "name": "E0.md",
+        "content": "x"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "E0.md",
+        "code": "file_duplicate",
+        "message": "Já existe um arquivo com esse nome no contexto, sem diferenciar maiúsculas de minúsculas"
+      }
+    ]
+  },
+  {
+    "id": "mixed_batch_keeps_the_order_of_each_list",
+    "existing": [],
+    "files": [
+      {
+        "name": "a.md",
+        "content": "um"
+      },
+      {
+        "name": "b.pdf",
+        "content": "x"
+      },
+      {
+        "name": "c.md",
+        "content": ""
+      },
+      {
+        "name": "d.markdown",
+        "content": "quatro"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "a.md",
+        "char_count": 2
+      },
+      {
+        "name": "d.markdown",
+        "char_count": 6
+      }
+    ],
+    "rejected": [
+      {
+        "name": "b.pdf",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+      },
+      {
+        "name": "c.md",
+        "code": "file_empty",
+        "message": "O arquivo está vazio"
+      }
+    ]
+  }
+]
