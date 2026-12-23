@@ -207,9 +207,16 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
 
 - Descreva a ideia e clique em **Registrar ideia**. Ela é criada em **Aguardando refinamento**, sem Runner,
   sem agente e sem clone, e a tela da ideia mostra o texto registrado com o chat bloqueado ("Inicie o
-  refinamento para conversar com o agente", `409 idea_not_started`). A ação que inicia o refinamento ainda não
-  existe nesta versão: as ideias já em refinamento seguem o fluxo abaixo, com "Pensando…" enquanto o agente
-  trabalha e **Interromper** para cancelar o turno. Uma ideia aguardando mostra o texto em destaque com a orientação do
+  refinamento para conversar com o agente", `409 idea_not_started`). **Iniciar refinamento** é o único gatilho do
+  agente: abre uma confirmação que resume o texto, os arquivos (nome e tamanho) e os links que o agente vai receber e
+  avisa que depois disso nada disso poderá ser alterado; ao confirmar (`POST /ideas/{id}/start` com
+  `expected_revision`, `202`) a ideia vai a **Em refinamento**, o texto vira a primeira mensagem e o agente começa
+  no Runner de quem iniciou, com "Pensando…" enquanto trabalha e **Interromper** para cancelar o turno. Sem agente de
+  Discover o botão fica indisponível, com a orientação; sem Runner online (`409 runner_offline`), com Runner antigo
+  (`409 runner_outdated`) ou sem acesso aos repositórios (`403 repo_access_denied`) o aviso aparece na confirmação e a
+  ideia segue aguardando, intacta; sem clone o turno espera o clone. Se o texto ou o contexto mudaram com a confirmação
+  aberta (`409 idea_changed`) o resumo é atualizado, e quem perdeu um início concorrente (`409 idea_already_started`)
+  vê o aviso e a ideia em modo consulta. Uma ideia aguardando mostra o texto em destaque com a orientação do
   próximo passo, deixa **Fechar ideia** indisponível (com a explicação) e pode ser **Descartada** com confirmação
   própria. **Editar** troca o texto e o título na própria tela, com contador de 20 mil caracteres, salvar e
   cancelar; a edição manda a revisão lida (`PATCH /ideas/{id}`, `expected_revision`) e, se outra pessoa alterou a
@@ -227,8 +234,7 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   só enquanto a ideia aguarda (`409 idea_already_started` depois). Endereço vazio, de outro protocolo, sem servidor, com
   usuário ou senha embutidos ou grande demais é recusado como `422 link_invalid`, o repetido (sem diferenciar maiúsculas no esquema e no servidor)
   como `422 link_duplicate` e o 11º como `409 idea_context_limit`, sempre com o motivo; cada link abre numa nova aba e o
-  produto nunca acessa a página. Visualizar e excluir arquivo, editar link e o início do refinamento ainda não existem
-  nesta versão.
+  produto nunca acessa a página. Editar link e a entrega do contexto ao agente ainda não existem nesta versão.
 - Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
   marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
   texto livre fica bloqueado.
