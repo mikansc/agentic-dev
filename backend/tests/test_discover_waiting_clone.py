@@ -10,7 +10,7 @@ from app.services.orchestrator import orchestrator
 from tests.conftest import machine_online, make_project, runner_online, sync_runner
 from tests.test_clone_confirmation_api import confirm, pending, refuse
 from tests.test_clone_result_resume import _cloned
-from tests.test_discover_api import create, dispatches, stored_turn
+from tests.test_discover_api import create, dispatches, register, start, stored_turn
 from tests.test_waiting_clone import clone_requests, no_clone_machine
 from tests.test_websocket_protocol import receive_until
 
@@ -162,3 +162,33 @@ def test_a_turn_whose_clone_vanished_goes_back_to_waiting_for_it(client: TestCli
         assert body["has_active_turn"] is True
         [request] = clone_requests(project)
         assert request.status == CloneStatus.AWAITING_CONFIRMATION
+
+
+def test_the_start_without_a_clone_waits_for_it_and_the_refinement_begins_when_the_clone_is_ready(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    with machine_online(client, no_clone_machine(client), "laptop", sync=False) as runner:
+        started = start(client, idea)
+        assert started.status_code == 202, started.text
+        body = started.json()
+        # The idea is already refining with its text as the first message; the agent waits for the clone (RF-26).
+        assert body["status"] == "refining" and [m["body"] for m in body["messages"]] == [idea["initial_text"]]
+        assert body["active_turn"]["status"] == "waiting_clone" and body["has_active_turn"] is True
+        assert sync_runner(runner) == []
+        [request] = clone_requests(project)
+        assert request.status == CloneStatus.AWAITING_CONFIRMATION
+        assert idea_body(client, idea)["active_turn"]["status"] == "waiting_clone"
+
+        request_body = pending(client, project)
+        assert request_body is not None and request_body["request_id"] == str(request.id)
+        assert confirm(client, project, request_body["request_id"]).status_code == 200
+        [clone] = sync_runner(runner)
+        assert clone["type"] == "CLONE_REQUEST"
+        sent = _cloned(runner, project, request_body["request_id"])
+        dispatched = [message for message in sent if message["type"] == "DISCOVER_DISPATCH"]
+        assert len(dispatched) == 1 and dispatched[0]["turn_id"] == body["active_turn"]["id"]
+        assert dispatched[0]["message"] == idea["initial_text"]
+
+    assert idea_body(client, idea)["active_turn"]["status"] == "running"

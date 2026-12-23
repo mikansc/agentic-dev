@@ -1213,6 +1213,70 @@ def test_a_failure_after_the_start_is_committed_takes_the_failed_turn_path_and_c
     assert [m["message"] for m in sent] == [idea["initial_text"]]
 
 
+# ---------- the refinement is the only trigger of the agent and freezes the idea (D7) ----------
+
+
+def test_only_the_start_triggers_the_agent_and_every_other_write_never_does(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(client)
+    triggered: list[str] = []
+    real = orchestrator.dispatch_discover_turn
+
+    async def spy(*args: Any, **kwargs: Any) -> bool:
+        triggered.append("dispatch")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "dispatch_discover_turn", spy)
+    with runner_online(client, project) as runner:
+        idea = register(client, project)
+        edited = edit(client, idea, "Texto novo").json()
+        files = client.post(
+            f"/api/v1/ideas/{idea['id']}/files", json={"files": [{"name": "a.md", "content": "# A"}]}
+        ).json()["idea"]
+        linked = client.post(f"/api/v1/ideas/{idea['id']}/links", json={"url": "https://example.com"}).json()
+        file_id = files["context"]["files"][0]["id"]
+        assert client.get(f"/api/v1/ideas/{idea['id']}/files/{file_id}").status_code == 200
+        assert client.delete(f"/api/v1/ideas/{idea['id']}/files/{file_id}").status_code == 200
+        removed = client.delete(f"/api/v1/ideas/{idea['id']}/links/{linked['context']['links'][0]['id']}").json()
+        assert edited["status"] == removed["status"] == "awaiting"
+        assert triggered == [] and dispatches(runner) == [] and stored_turns(project["id"]) == 0
+
+        assert start(client, removed).status_code == 202
+        assert triggered == ["dispatch"] and len(dispatches(runner)) == 1
+
+
+def test_after_the_start_every_write_to_the_text_and_the_context_is_refused_and_changes_nothing(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    base = f"/api/v1/ideas/{idea['id']}"
+    attached = client.post(f"{base}/files", json={"files": [{"name": "a.md", "content": "# A"}]}).json()["idea"]
+    linked = client.post(f"{base}/links", json={"url": "https://example.com"}).json()
+    file_id, link_id = linked["context"]["files"][0]["id"], linked["context"]["links"][0]["id"]
+    with runner_online(client, project):
+        started = start(client, linked).json()
+        before = client.get(base).json()
+        responses = [
+            edit(client, before, "Texto novo"),
+            client.post(f"{base}/files", json={"files": [{"name": "b.md", "content": "# B"}]}),
+            client.post(f"{base}/links", json={"url": "https://example.com/other"}),
+            client.delete(f"{base}/files/{file_id}"),
+            client.delete(f"{base}/links/{link_id}"),
+        ]
+
+    assert attached["context_revision"] < started["context_revision"] + 1
+    for response in responses:
+        assert response.status_code == 409, response.text
+        assert error_code(response) == "idea_already_started"
+    after = client.get(base).json()
+    assert after["initial_text"] == before["initial_text"]
+    assert after["context"] == before["context"] and after["context_revision"] == before["context_revision"]
+    assert [f["name"] for f in after["context"]["files"]] == ["a.md"]
+    assert [link["url"] for link in after["context"]["links"]] == ["https://example.com"]
+
+
 def test_list_ideas_filters_the_awaiting_stage(client: TestClient) -> None:
     project = make_project(client)
     started = make_idea(client, project["id"], "Em refinamento", dispatch=False)
