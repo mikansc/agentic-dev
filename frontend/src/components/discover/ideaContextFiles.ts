@@ -92,6 +92,11 @@ export function checkFileName(name: string): IdeaFileRejection | null {
   return null;
 }
 
+/** The refusal for a file whose bytes are not UTF-8 text: the file is never sent. */
+export function unreadableRejection(name: string): IdeaFileRejection {
+  return reject(name, CODE_UNREADABLE, UNREADABLE_MESSAGE);
+}
+
 /** Decodes UTF-8 strictly (BOM removed), or null when the bytes are not valid UTF-8. */
 export function decodeUtf8(buffer: ArrayBuffer): string | null {
   try {

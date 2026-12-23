@@ -1,0 +1,335 @@
+import { QueryClient } from '@tanstack/react-query';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../hooks/useWebSocket';
+import { api } from '../../services/api';
+import { apiError } from '../../test/errors';
+import { makeIdea, makeIdeaContext, makeIdeaFile } from '../../test/factories';
+import { renderWithProviders, setupUser } from '../../test/utils';
+import type { Idea, IdeaFileRejection } from '../../types/api';
+import { IdeaContextSection } from './IdeaContextSection';
+
+let user: ReturnType<typeof setupUser>;
+// The harness hands out its setter so a test can play the idea arriving from the server (the WebSocket refetch).
+let pushIdea: (next: Idea) => void;
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  // The picker filters by `accept`; a real one can be switched to "All files", which the pdf case plays.
+  user = setupUser({ applyAccept: false });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const awaiting = (overrides: Partial<Idea> = {}) =>
+  makeIdea({ status: 'awaiting', messages: [], started_at: null, ...overrides });
+
+function Harness({ initial }: { initial: Idea }) {
+  const [idea, setIdea] = useState(initial);
+  pushIdea = setIdea;
+  return <IdeaContextSection idea={idea} onIdeaChange={setIdea} />;
+}
+
+const md = (name: string, text: string) => new File([text], name, { type: 'text/markdown' });
+const fileInput = () => screen.getByTestId<HTMLInputElement>('context-file-input');
+
+/** The idea as the backend answers after taking `names` as files of 100 characters each. */
+function withFiles(base: Idea, names: string[]): Idea {
+  return {
+    ...base,
+    context_revision: base.context_revision + 1,
+    context: makeIdeaContext(
+      names.map((name, i) => makeIdeaFile({ id: `f${i}`, name, char_count: 100, byte_size: 1500 + i })),
+    ),
+  };
+}
+
+function stubNarrowWindow() {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 900px)',
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
+describe('IdeaContextSection: the files of an awaiting idea', () => {
+  it('lists the files with name, size and author, the usage, and warns before attaching', () => {
+    const context = makeIdeaContext([
+      makeIdeaFile({ id: 'f1', name: 'requisitos.md', char_count: 12345, byte_size: 13000 }),
+      makeIdeaFile({ id: 'f2', name: 'glossario.markdown', char_count: 700, byte_size: 800, created_by: null }),
+    ]);
+
+    renderWithProviders(<Harness initial={awaiting({ context })} />);
+
+    const section = screen.getByTestId('idea-context');
+    expect(within(section).getByRole('heading', { name: 'Contexto' })).toBeInTheDocument();
+    const list = within(section).getByRole('list', { name: 'Arquivos anexados' });
+    const [first, second] = within(list).getAllByRole('listitem');
+    expect(first).toHaveTextContent('requisitos.md');
+    expect(first).toHaveTextContent('13 KB');
+    expect(first).toHaveTextContent('12.345 caracteres · ana');
+    expect(second).toHaveTextContent('glossario.markdown');
+    expect(second).toHaveTextContent('800 B');
+    expect(second).not.toHaveTextContent('·');
+    expect(screen.getByTestId('context-usage')).toHaveTextContent('2 de 5 arquivos · 13.045 de 200.000 caracteres');
+    expect(screen.getByRole('progressbar', { name: 'Caracteres usados do contexto' })).toHaveAttribute(
+      'aria-valuenow',
+      '13045',
+    );
+    const attach = screen.getByRole('button', { name: /Anexar arquivos/ });
+    expect(attach).toHaveAccessibleDescription(/enviados ao agente.*visíveis a todas as pessoas do projeto.*senhas/);
+    expect(fileInput()).toHaveAttribute('accept', '.md,.markdown,text/markdown');
+    expect(fileInput()).toHaveAttribute('multiple');
+  });
+
+  it('says there is nothing attached yet, and still offers to attach', () => {
+    renderWithProviders(<Harness initial={awaiting()} />);
+
+    expect(screen.getByText('Nenhum arquivo anexado ainda.')).toBeInTheDocument();
+    expect(screen.queryByText('Esta ideia não tem contexto anexado')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Anexar arquivos/ })).toBeEnabled();
+  });
+
+  it('sends three valid files in one request and shows the idea the backend answered with', async () => {
+    const base = awaiting();
+    const added = withFiles(base, ['a.md', 'b.markdown', 'c.md']);
+    const add = vi.spyOn(api, 'addIdeaFiles').mockResolvedValue({ idea: added, rejected: [] });
+    renderWithProviders(<Harness initial={base} />);
+
+    await user.upload(fileInput(), [md('a.md', '# A'), md('b.markdown', 'Olá'), md('c.md', '😀')]);
+
+    await screen.findByText('c.md');
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(add).toHaveBeenCalledWith(base.id, [
+      { name: 'a.md', content: '# A' },
+      { name: 'b.markdown', content: 'Olá' },
+      { name: 'c.md', content: '😀' },
+    ]);
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      expect.stringContaining('a.md'),
+      expect.stringContaining('b.markdown'),
+      expect.stringContaining('c.md'),
+    ]);
+    expect(screen.getByTestId('context-usage')).toHaveTextContent('3 de 5 arquivos · 300 de 200.000 caracteres');
+    expect(screen.queryByTestId('context-rejected')).not.toBeInTheDocument();
+  });
+
+  it('sends the valid .md and refuses the .pdf with its reason, without reading it', async () => {
+    const base = awaiting();
+    const add = vi.spyOn(api, 'addIdeaFiles').mockResolvedValue({ idea: withFiles(base, ['ok.md']), rejected: [] });
+    const pdf = new File(['%PDF-1.7'], 'manual.pdf', { type: 'application/pdf' });
+    const read = vi.spyOn(pdf, 'arrayBuffer');
+    renderWithProviders(<Harness initial={base} />);
+
+    await user.upload(fileInput(), [md('ok.md', 'Texto'), pdf]);
+
+    const notice = await screen.findByTestId('context-rejected');
+    expect(notice).toHaveTextContent('manual.pdf');
+    expect(notice).toHaveTextContent('Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos');
+    expect(add).toHaveBeenCalledWith(base.id, [{ name: 'ok.md', content: 'Texto' }]);
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.getByText('ok.md')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['empty', md('vazio.md', ' \n\t'), 'O arquivo está vazio'],
+    [
+      'not UTF-8',
+      new File([new Uint8Array([0x23, 0xff, 0xfe, 0x41])], 'latin.md'),
+      'O arquivo não pôde ser lido como texto (UTF-8)',
+    ],
+    ['with control characters', md('bin.md', 'abc\u0000def'), 'O arquivo não pôde ser lido como texto (UTF-8)'],
+  ])('refuses a file that is %s without sending it, and leaves the idea as it was', async (_label, file, message) => {
+    const base = awaiting();
+    const add = vi.spyOn(api, 'addIdeaFiles');
+    renderWithProviders(<Harness initial={base} />);
+
+    await user.upload(fileInput(), file);
+
+    const notice = await screen.findByTestId('context-rejected');
+    expect(notice).toHaveTextContent(file.name);
+    expect(notice).toHaveTextContent(message);
+    expect(add).not.toHaveBeenCalled();
+    expect(screen.getByText('Nenhum arquivo anexado ainda.')).toBeInTheDocument();
+  });
+
+  it('refuses a repeated name, ignoring case, and tells how much still fits when the limits are hit', async () => {
+    const context = makeIdeaContext([makeIdeaFile({ name: 'Notas.md', char_count: 199_990 })]);
+    const add = vi.spyOn(api, 'addIdeaFiles');
+    renderWithProviders(<Harness initial={awaiting({ context })} />);
+
+    await user.upload(fileInput(), [md('notas.MD', 'x'), md('grande.md', 'x'.repeat(11))]);
+
+    const notice = await screen.findByTestId('context-rejected');
+    expect(notice).toHaveTextContent('Já existe um arquivo com esse nome no contexto');
+    expect(notice).toHaveTextContent(
+      'O arquivo tem 11 caracteres e o contexto só comporta mais 10 (máximo de 200.000)',
+    );
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('refuses the sixth file telling the context is full', async () => {
+    const context = makeIdeaContext(Array.from({ length: 5 }, (_, i) => makeIdeaFile({ id: `f${i}`, name: `f${i}.md` })));
+    vi.spyOn(api, 'addIdeaFiles');
+    renderWithProviders(<Harness initial={awaiting({ context })} />);
+
+    await user.upload(fileInput(), md('sexto.md', 'x'));
+
+    expect(await screen.findByTestId('context-rejected')).toHaveTextContent(
+      'O contexto já tem 5 arquivos, o máximo: não cabe mais nenhum',
+    );
+  });
+
+  it('joins the refusals of the browser and of the server, and keeps what the server took', async () => {
+    const base = awaiting();
+    const fromServer: IdeaFileRejection = { name: 'b.md', code: 'file_duplicate', message: 'Já existe (servidor)' };
+    vi.spyOn(api, 'addIdeaFiles').mockResolvedValue({ idea: withFiles(base, ['a.md']), rejected: [fromServer] });
+    renderWithProviders(<Harness initial={base} />);
+
+    await user.upload(fileInput(), [md('a.md', 'um'), md('b.md', 'dois'), md('c.txt', 'três')]);
+
+    const notice = await screen.findByTestId('context-rejected');
+    expect(within(notice).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      expect.stringContaining('c.txt'),
+      'b.md: Já existe (servidor)',
+    ]);
+    expect(screen.getByText('a.md')).toBeInTheDocument();
+  });
+
+  it('lets the refusals be dismissed', async () => {
+    renderWithProviders(<Harness initial={awaiting()} />);
+    await user.upload(fileInput(), md('notas.txt', 'x'));
+    await screen.findByTestId('context-rejected');
+
+    await user.click(screen.getByRole('button', { name: 'Dispensar aviso de arquivos recusados' }));
+
+    expect(screen.queryByTestId('context-rejected')).not.toBeInTheDocument();
+  });
+
+  it('blocks attaching while the files are being sent', async () => {
+    let finish: (value: Awaited<ReturnType<typeof api.addIdeaFiles>>) => void = () => undefined;
+    vi.spyOn(api, 'addIdeaFiles').mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const base = awaiting();
+    renderWithProviders(<Harness initial={base} />);
+
+    await user.upload(fileInput(), md('a.md', 'x'));
+
+    const busy = await screen.findByRole('button', { name: /Anexando/ });
+    expect(busy).toBeDisabled();
+    await act(async () => finish({ idea: withFiles(base, ['a.md']), rejected: [] }));
+    expect(screen.getByRole('button', { name: /Anexar arquivos/ })).toBeEnabled();
+  });
+
+  it('explains a 409 idea_already_started and reads the idea again so the section follows', async () => {
+    vi.spyOn(api, 'addIdeaFiles').mockRejectedValue(apiError(409, 'idea_already_started'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const base = awaiting();
+    renderWithProviders(<Harness initial={base} />, client);
+
+    await user.upload(fileInput(), md('a.md', 'x'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('O refinamento já começou');
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.idea(base.id) }));
+  });
+
+  it('follows the idea when another participant attaches a file', () => {
+    renderWithProviders(<Harness initial={awaiting()} />);
+    expect(screen.queryByText('a.md')).not.toBeInTheDocument();
+
+    act(() => pushIdea(withFiles(awaiting(), ['a.md'])));
+
+    expect(screen.getByText('a.md')).toBeInTheDocument();
+    expect(screen.getByTestId('context-usage')).toHaveTextContent('1 de 5 arquivos');
+  });
+});
+
+describe('IdeaContextSection: ideas that are not awaiting', () => {
+  it.each(['refining', 'closed', 'discarded'] as const)(
+    'shows the files of a %s idea for reading only: no action, warning or usage',
+    (status) => {
+      const context = makeIdeaContext([makeIdeaFile({ name: 'requisitos.md' })]);
+
+      renderWithProviders(<Harness initial={makeIdea({ status, context })} />);
+
+      const section = screen.getByTestId('idea-context');
+      expect(within(section).getByText('requisitos.md')).toBeInTheDocument();
+      expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('context-file-input')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('context-sensitive-warning')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('context-usage')).not.toBeInTheDocument();
+    },
+  );
+
+  it('says an old idea has no context attached', () => {
+    renderWithProviders(<Harness initial={makeIdea({ status: 'refining' })} />);
+
+    expect(screen.getByText('Esta ideia não tem contexto anexado')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Anexar/ })).not.toBeInTheDocument();
+  });
+
+  it('removes the action when the refinement starts while the page is open', () => {
+    renderWithProviders(<Harness initial={awaiting()} />);
+    expect(screen.getByRole('button', { name: /Anexar arquivos/ })).toBeInTheDocument();
+
+    act(() => pushIdea(makeIdea({ status: 'refining' })));
+
+    expect(screen.queryByRole('button', { name: /Anexar arquivos/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Esta ideia não tem contexto anexado')).toBeInTheDocument();
+  });
+});
+
+describe('IdeaContextSection: narrow screens', () => {
+  beforeEach(stubNarrowWindow);
+
+  it('folds into a disclosure that starts open while the idea awaits', () => {
+    const context = makeIdeaContext([makeIdeaFile({ name: 'a.md' })]);
+
+    renderWithProviders(<Harness initial={awaiting({ context })} />);
+
+    const section = screen.getByTestId('idea-context');
+    expect(section.tagName).toBe('DETAILS');
+    expect(section).toHaveAttribute('open');
+    expect(within(section).getByText('Contexto (1 arquivo)')).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: /Anexar arquivos/ })).toBeVisible();
+  });
+
+  it('starts closed once the refinement started, and closes when the idea leaves awaiting', () => {
+    const context = makeIdeaContext([makeIdeaFile({ name: 'a.md' }), makeIdeaFile({ id: 'f2', name: 'b.md' })]);
+    renderWithProviders(<Harness initial={awaiting({ context })} />);
+    expect(screen.getByTestId('idea-context')).toHaveAttribute('open');
+
+    act(() => pushIdea(makeIdea({ status: 'refining', context })));
+
+    const section = screen.getByTestId('idea-context');
+    expect(section).not.toHaveAttribute('open');
+    expect(within(section).getByText('Contexto (2 arquivos)')).toBeInTheDocument();
+  });
+
+  it('is reachable by Tab as the native <summary> of its <details>, which the browser toggles with Enter/Space', async () => {
+    renderWithProviders(<Harness initial={makeIdea({ status: 'refining' })} />);
+    const section = screen.getByTestId('idea-context');
+    const summary = within(section).getByText(/^Contexto/);
+
+    await user.tab();
+
+    expect(summary).toHaveFocus();
+    // jsdom does not run the browser's Enter/Space activation of a summary; the native element is what carries it.
+    expect(summary.tagName).toBe('SUMMARY');
+    expect(summary.parentElement).toBe(section);
+    expect(section).not.toHaveAttribute('open');
+    await user.click(summary);
+    expect(section).toHaveAttribute('open');
+  });
+
+  it('is a plain section, not a disclosure, on wide screens', () => {
+    vi.unstubAllGlobals();
+
+    renderWithProviders(<Harness initial={awaiting()} />);
+
+    expect(screen.getByTestId('idea-context').tagName).toBe('SECTION');
+  });
+});

@@ -5,6 +5,7 @@ import { epicPath, ideaReviewPath } from '../../routes/paths';
 import type { Idea } from '../../types/api';
 import { Button, ButtonLink, ConfirmDialog, DescriptionList, ErrorText, Muted, Panel, Row } from '../ui';
 import { formatDate } from '../tokens/TokenList';
+import { IdeaContextSection } from './IdeaContextSection';
 import { IdeaStatusBadge } from './IdeaStatusBadge';
 
 interface Props {
@@ -14,10 +15,12 @@ interface Props {
   onDiscard: () => Promise<unknown>;
   discarding?: boolean;
   discardError?: string | null;
+  /** Receives the idea the backend answered with after the context changed. */
+  onIdeaChange: (next: Idea) => void;
 }
 
 /**
- * Side card of the idea page: status, dates and the actions (close, review the PRD, discard, open the epic).
+ * Side card of the idea page: status, dates, the context (files) and the actions (close, review the PRD, discard, open the epic).
  * An idea awaiting its refinement can only be discarded: closing it explains why it is unavailable.
  */
 const SideCardPanel = styled(Panel)`
@@ -31,7 +34,7 @@ const SideCardPanel = styled(Panel)`
 
 const CLOSE_UNAVAILABLE_ID = 'idea-close-unavailable';
 
-export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, discardError }: Props) {
+export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, discardError, onIdeaChange }: Props) {
   const [confirming, setConfirming] = useState(false);
   const refining = idea.status === 'refining';
   const awaiting = idea.status === 'awaiting';
@@ -54,6 +57,7 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
             <time dateTime={idea.updated_at}>{formatDate(idea.updated_at)}</time>
           </dd>
         </DescriptionList>
+        <IdeaContextSection idea={idea} onIdeaChange={onIdeaChange} />
         {hasActions && (
           <Row $gap={2}>
             {refining && idea.draft && (

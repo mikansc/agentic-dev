@@ -186,6 +186,7 @@ export function IdeaChatPage() {
           onDiscard={() => discard.mutateAsync()}
           discarding={discard.isPending}
           discardError={discard.error ? actionError(discard.error) : null}
+          onIdeaChange={apply}
         />
         <ChatColumn>
           {prdReady && current.draft && refining && (
