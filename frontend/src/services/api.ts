@@ -518,6 +518,12 @@ export const api = {
   /** Edits the text of an `awaiting` idea; `expectedRevision` is the `context_revision` the editor read. */
   updateIdeaText: (ideaId: string, text: string, expectedRevision: number) =>
     data<Idea>(http.patch(`/ideas/${ideaId}`, { text, expected_revision: expectedRevision })),
+  /**
+   * Starts the refinement of an `awaiting` idea (202): the only trigger of the agent. `expectedRevision` is the
+   * `context_revision` the confirmation summarized; 409 `idea_changed` when the text or context moved since.
+   */
+  startIdeaRefinement: (ideaId: string, expectedRevision: number) =>
+    data<Idea>(http.post(`/ideas/${ideaId}/start`, { expected_revision: expectedRevision })),
   /** Attaches Markdown files to an `awaiting` idea in one request; the ones refused come back in `rejected`. */
   addIdeaFiles: (ideaId: string, files: IdeaFileInput[]) =>
     data<IdeaFilesAdded>(http.post(`/ideas/${ideaId}/files`, { files })),

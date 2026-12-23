@@ -908,6 +908,18 @@ def bump_revision(idea: DiscoverIdea) -> None:
     idea.context_revision += 1
 
 
+def check_revision(idea: DiscoverIdea, expected_revision: int) -> None:
+    """Refuses (`idea_changed`) a write that read the idea before its text or context changed (D6, D13)."""
+    if idea.context_revision != expected_revision:
+        logger.info(
+            "discover.idea_changed idea=%s expected_revision=%s current_revision=%s",
+            idea.id,
+            expected_revision,
+            idea.context_revision,
+        )
+        raise IdeaChangedError("A ideia foi alterada por outra pessoa: confira o texto atual")
+
+
 async def update_idea_text(
     session: AsyncSession, idea_id: uuid.UUID, text: str, expected_revision: int
 ) -> IdeaRead:
@@ -920,14 +932,7 @@ async def update_idea_text(
         raise IdeaAlreadyStartedError("O refinamento já começou: o texto da ideia não pode mais ser editado")
     if idea.status != IdeaStatus.AWAITING:
         raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
-    if idea.context_revision != expected_revision:
-        logger.info(
-            "discover.idea_changed idea=%s expected_revision=%s current_revision=%s",
-            idea.id,
-            expected_revision,
-            idea.context_revision,
-        )
-        raise IdeaChangedError("A ideia foi alterada por outra pessoa: confira o texto atual")
+    check_revision(idea, expected_revision)
     if text == idea.initial_text:
         return await get_idea_read(session, idea.id)
     idea.initial_text = text
@@ -1091,6 +1096,35 @@ async def delete_idea_file(session: AsyncSession, idea_id: uuid.UUID, file_id: u
     idea.touch()
     logger.info("discover.context_file_deleted idea=%s file=%s", idea.id, file_id)
     return await _broadcast(session, idea)
+
+
+async def start_refinement(
+    session: AsyncSession, idea_id: uuid.UUID, expected_revision: int, user_id: uuid.UUID | None = None
+) -> IdeaRead:
+    """Starts the refinement of an `awaiting` idea: the only way the agent is triggered (D7).
+
+    Under the idea's lock the guards run before any write, so a refusal leaves the idea `awaiting` and intact:
+    the stage, the revision the confirmation summarized, then the agent, the runner and the protocol. Afterwards
+    the idea is `refining`, its text is the user's first message and a chat turn runs on the runners of who
+    started it. The context is not touched: it stays what the confirmation showed. A failure after the commit
+    follows the failed-turn path (**Tentar novamente**), as any turn does."""
+    idea = await lock_idea(session, idea_id)
+    check_product(idea)
+    if idea.status in (IdeaStatus.REFINING, IdeaStatus.CLOSED):
+        raise IdeaAlreadyStartedError("O refinamento já começou: outra pessoa iniciou antes")
+    if idea.status != IdeaStatus.AWAITING:
+        raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
+    check_revision(idea, expected_revision)
+    step = await check_discover_ready(session, idea.project_id, idea.kind, requested_by=user_id)
+    idea.status = IdeaStatus.REFINING
+    idea.started_at = utcnow()
+    idea.started_by_id = user_id
+    message = await add_message(
+        session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=idea.initial_text
+    )
+    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
+    logger.info("discover.refinement_started idea=%s user=%s", idea.id, user_id)
+    return await _dispatch(session, idea, turn)
 
 
 async def send_message(

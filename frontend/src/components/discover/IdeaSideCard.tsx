@@ -1,4 +1,4 @@
-import { ExternalLink, FileCheck2, FileText, Trash2 } from 'lucide-react';
+import { ExternalLink, FileCheck2, FileText, Play, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import styled from 'styled-components';
 import { epicPath, ideaReviewPath } from '../../routes/paths';
@@ -6,6 +6,7 @@ import type { Idea } from '../../types/api';
 import { Button, ButtonLink, ConfirmDialog, DescriptionList, ErrorText, Muted, Panel, Row } from '../ui';
 import { formatDate } from '../tokens/TokenList';
 import { IdeaContextSection } from './IdeaContextSection';
+import { START_BLOCK_TEXT, type StartBlock } from './ideaState';
 import { IdeaStatusBadge } from './IdeaStatusBadge';
 
 interface Props {
@@ -17,11 +18,15 @@ interface Props {
   discardError?: string | null;
   /** Receives the idea the backend answered with after the context changed. */
   onIdeaChange: (next: Idea) => void;
+  /** Opens the confirmation of **Iniciar refinamento** (an `awaiting` idea only). */
+  onStart: () => void;
+  /** Why the start is unavailable now, or null when it is available. */
+  startBlock?: StartBlock | null;
 }
 
 /**
  * Side card of the idea page: status, dates, the context (files) and the actions (close, review the PRD, discard, open the epic).
- * An idea awaiting its refinement can only be discarded: closing it explains why it is unavailable.
+ * An idea awaiting its refinement can be started or discarded: closing it explains why it is unavailable.
  */
 const SideCardPanel = styled(Panel)`
   grid-area: side;
@@ -33,8 +38,19 @@ const SideCardPanel = styled(Panel)`
 `;
 
 const CLOSE_UNAVAILABLE_ID = 'idea-close-unavailable';
+const START_UNAVAILABLE_ID = 'idea-start-unavailable';
 
-export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, discardError, onIdeaChange }: Props) {
+export function IdeaSideCard({
+  idea,
+  onClose,
+  closing,
+  onDiscard,
+  discarding,
+  discardError,
+  onIdeaChange,
+  onStart,
+  startBlock = null,
+}: Props) {
   const [confirming, setConfirming] = useState(false);
   const refining = idea.status === 'refining';
   const awaiting = idea.status === 'awaiting';
@@ -70,10 +86,21 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
                 <ExternalLink size={14} aria-hidden /> Ver épico
               </ButtonLink>
             )}
-            {(refining || awaiting) && (
+            {awaiting && (
               <Button
                 type="button"
                 $variant="primary"
+                onClick={onStart}
+                disabled={startBlock !== null}
+                aria-describedby={startBlock ? START_UNAVAILABLE_ID : undefined}
+              >
+                <Play size={14} aria-hidden /> Iniciar refinamento
+              </Button>
+            )}
+            {(refining || awaiting) && (
+              <Button
+                type="button"
+                $variant={refining ? 'primary' : undefined}
                 onClick={onClose}
                 disabled={!canClose}
                 title={!idle ? 'Aguarde o agente terminar' : undefined}
@@ -89,6 +116,11 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
               </Button>
             )}
           </Row>
+        )}
+        {awaiting && startBlock && (
+          <Muted id={START_UNAVAILABLE_ID} data-testid="side-start-unavailable">
+            {START_BLOCK_TEXT[startBlock]}
+          </Muted>
         )}
         {awaiting && (
           <Muted id={CLOSE_UNAVAILABLE_ID} data-testid="close-unavailable">

@@ -24,6 +24,13 @@ export const BLOCK_QUESTIONS = 'Responda às perguntas acima';
 export const BLOCK_NOT_STARTED = 'Inicie o refinamento para conversar com o agente';
 export const AGENT_MISSING = 'Nenhum agente de Discover configurado';
 
+/** Why **Iniciar refinamento** is unavailable: the project has no agent, or the text is being edited. */
+export type StartBlock = 'agent' | 'editing';
+export const START_BLOCK_TEXT: Record<StartBlock, string> = {
+  agent: 'Sem um agente de Discover no projeto, o refinamento não pode começar. Configure um agente em Propriedades → Pipelines → Discover.',
+  editing: 'Salve ou cancele a edição do texto antes de iniciar o refinamento.',
+};
+
 export const questionsOf = (m: IdeaMessage): QuestionsPayload | null =>
   m.kind === 'questions' && m.payload && 'questions' in m.payload ? m.payload : null;
 

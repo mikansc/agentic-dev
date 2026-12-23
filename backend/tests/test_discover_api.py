@@ -26,9 +26,12 @@ from app.models import (
 from app.models.mixins import utcnow
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
+from app.services.orchestrator import orchestrator
 from tests.conftest import (
     ADMIN_LOGIN,
     finish_discover_turn,
+    get_user,
+    machine_online,
     make_agent,
     make_epic,
     make_idea,
@@ -38,6 +41,9 @@ from tests.conftest import (
     sync_runner,
 )
 from tests.test_discover_orchestration import six_message_idea
+from tests.test_dispatch_requester import _real_gate
+from tests.test_github_repos import authorize
+from tests.test_waiting_clone import no_clone_machine
 from tests.test_websocket_protocol import receive_until
 
 TEXT_REPLY = {"type": "text", "text": "Entendi. Quem vai exportar?"}
@@ -907,6 +913,369 @@ def test_editing_dispatches_nothing(client: TestClient) -> None:
         assert edit(client, idea, "Novo texto").status_code == 200
         sent = dispatches(runner)
     assert sent == [] and stored_turns(project["id"]) == 0
+
+
+# ---------- start the refinement (epic a3d8de89, D6, D7) ----------
+
+
+def start(client: TestClient, idea: dict[str, Any], revision: int | None = None) -> Any:
+    """POST /ideas/{id}/start: `revision` defaults to the one the idea was read with."""
+    expected = idea["context_revision"] if revision is None else revision
+    return client.post(f"/api/v1/ideas/{idea['id']}/start", json={"expected_revision": expected})
+
+
+def stored_idea(idea_id: str) -> DiscoverIdea:
+    async def work(session: AsyncSession) -> DiscoverIdea:
+        found = await session.get(DiscoverIdea, uuid.UUID(idea_id))
+        assert found is not None
+        return found
+
+    return run_db(work)
+
+
+def assert_still_awaiting(client: TestClient, idea: dict[str, Any], project: dict[str, Any]) -> None:
+    """A refused start changes nothing: no stage, message, turn or revision moved."""
+    current = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert current["status"] == "awaiting" and current["started_at"] is None
+    assert current["messages"] == [] and current["active_turn"] is None
+    assert current["context_revision"] == idea["context_revision"]
+    assert current["updated_at"].rstrip("Z") == idea["updated_at"].rstrip("Z")
+    assert stored_idea(idea["id"]).started_by_id is None
+    assert stored_turns(project["id"]) == 0
+
+
+def test_start_moves_the_idea_to_refining_with_its_text_as_the_first_message_and_runs_the_agent(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Primeira linha\nDetalhe")
+    with runner_online(client, project) as runner:
+        response = start(client, idea)
+        sent = dispatches(runner)
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["status"] == "refining" and body["started_at"] is not None
+    assert [(m["author"], m["kind"], m["body"]) for m in body["messages"]] == [
+        ("user", "text", "Primeira linha\nDetalhe")
+    ]
+    assert body["active_turn"]["status"] == "running" and body["has_active_turn"] is True
+    assert body["context_revision"] == idea["context_revision"]
+    assert [m["message"] for m in sent] == ["Primeira linha\nDetalhe"]
+    assert sent[0]["kind"] == "chat" and sent[0]["turn_id"] == body["active_turn"]["id"]
+    assert stored_idea(idea["id"]).started_by_id == get_user().id
+    assert stored_turn(body["active_turn"]["id"]).requested_by_id == get_user().id
+
+
+def test_start_keeps_the_context_as_it_was_confirmed(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    attached = client.post(
+        f"/api/v1/ideas/{idea['id']}/files", json={"files": [{"name": "a.md", "content": "# A"}]}
+    ).json()["idea"]
+    linked = client.post(f"/api/v1/ideas/{idea['id']}/links", json={"url": "https://example.com/x"}).json()
+    assert linked["context_revision"] == attached["context_revision"] + 1
+    with runner_online(client, project):
+        response = start(client, linked)
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["context_revision"] == linked["context_revision"]
+    assert body["context"] == linked["context"]
+    assert [f["name"] for f in body["context"]["files"]] == ["a.md"]
+    assert [link["url"] for link in body["context"]["links"]] == ["https://example.com/x"]
+
+
+def test_start_without_a_discover_agent_is_refused_and_the_idea_keeps_waiting(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    assert client.put(f"/api/v1/projects/{project['id']}/pipeline", json={"discover": []}).status_code == 200
+    with runner_online(client, project) as runner:
+        response = start(client, idea)
+        sent = dispatches(runner)
+
+    assert response.status_code == 409 and error_code(response) == "discover_agent_missing"
+    assert sent == []
+    assert_still_awaiting(client, idea, project)
+
+
+def test_start_without_an_online_runner_is_refused_and_the_idea_keeps_waiting(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+
+    response = start(client, idea)
+
+    assert response.status_code == 409 and error_code(response) == "runner_offline"
+    assert_still_awaiting(client, idea, project)
+    # Once a Runner is online the very same idea starts: nothing was spent by the refusal.
+    with runner_online(client, project):
+        assert start(client, idea).status_code == 202
+
+
+def test_start_with_an_outdated_runner_on_a_multi_repository_project_is_refused(client: TestClient) -> None:
+    project = make_project(
+        client,
+        repositories=[{"repo_url": "https://github.com/acme/api"}, {"repo_url": "https://github.com/acme/web"}],
+    )
+    idea = register(client, project)
+    with client.websocket_connect("/ws/runners") as ws:
+        ws.send_json(
+            {
+                "type": "RUNNER_REGISTER",
+                "token": project["runner_token"],
+                "runner_name": "v15-machine",
+                "repos": ["acme/api", "acme/web"],
+                "protocol_version": 15,
+            }
+        )
+        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        sync_runner(ws)
+        response = start(client, idea)
+        sent = dispatches(ws)
+
+    assert response.status_code == 409 and error_code(response) == "runner_outdated"
+    assert sent == []
+    assert_still_awaiting(client, idea, project)
+
+
+def test_start_is_refused_when_github_denies_the_access_to_the_repositories(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    authorize()
+    _real_gate(monkeypatch, "denied")
+    with runner_online(client, project) as runner:
+        response = start(client, idea)
+        sent = dispatches(runner)
+
+    assert response.status_code == 403 and error_code(response) == "repo_access_denied"
+    assert response.json()["repositories"] == [{"repo_url": "https://github.com/acme/demo", "label": "acme/demo"}]
+    assert sent == []
+    assert_still_awaiting(client, idea, project)
+
+
+def test_a_second_start_is_refused_and_only_one_turn_ever_runs(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    with runner_online(client, project) as runner:
+        first = start(client, idea)
+        second = start(client, idea)
+        sent = dispatches(runner)
+
+    assert first.status_code == 202, first.text
+    assert second.status_code == 409 and error_code(second) == "idea_already_started"
+    assert len(sent) == 1 and stored_turns(project["id"]) == 1
+    assert len(client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"]) == 1
+
+
+def test_a_start_with_a_stale_revision_is_refused_and_the_current_idea_is_there_to_read(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Original")
+    changed = edit(client, idea, "Alterada por outra pessoa").json()
+    with runner_online(client, project) as runner, caplog.at_level("INFO", logger="app.services.discover"):
+        stale = start(client, idea)
+        sent = dispatches(runner)
+
+        assert stale.status_code == 409 and error_code(stale) == "idea_changed"
+        assert "discover.idea_changed" in caplog.text
+        assert sent == [] and stored_turns(project["id"]) == 0
+        current = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        assert current["status"] == "awaiting" and current["initial_text"] == "Alterada por outra pessoa"
+        # Confirming the summary it was refused for: the next start carries the new revision.
+        assert start(client, changed).status_code == 202
+
+
+def test_a_context_change_makes_the_start_stale_too(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    assert client.post(f"/api/v1/ideas/{idea['id']}/links", json={"url": "https://example.com"}).status_code == 201
+    with runner_online(client, project):
+        stale = start(client, idea)
+
+    assert stale.status_code == 409 and error_code(stale) == "idea_changed"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["status"] == "awaiting"
+
+
+def test_a_participant_who_did_not_register_the_idea_starts_it_and_the_turn_runs_on_their_runner(
+    client: TestClient, login_as: Any
+) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    other, user = login_as()
+    with (
+        runner_online(client, project, "admin-laptop") as admin_runner,
+        machine_online(client, no_clone_machine(other), "other-laptop", sync=False) as other_runner,
+    ):
+        response = start(other, idea)
+        admin_sent = dispatches(admin_runner)
+        other_received = sync_runner(other_runner)
+
+    assert response.status_code == 202, response.text
+    assert stored_idea(idea["id"]).created_by_id == get_user().id
+    assert stored_idea(idea["id"]).started_by_id == user.id
+    # The turn is the starter's: it waits for the clone on their machine, and the registrant's runner is spared.
+    assert response.json()["active_turn"]["status"] == "waiting_clone"
+    assert stored_turn(response.json()["active_turn"]["id"]).requested_by_id == user.id
+    assert admin_sent == [] and [m for m in other_received if m["type"] == "DISCOVER_DISPATCH"] == []
+
+
+def test_a_technical_conversation_cannot_be_started(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+
+    async def work(session: AsyncSession) -> None:
+        await session.execute(
+            update(DiscoverIdea).where(DiscoverIdea.id == uuid.UUID(idea["id"])).values(kind=IdeaKind.TECHNICAL)
+        )
+
+    run_db(work)
+    with runner_online(client, project):
+        response = start(client, idea)
+
+    assert response.status_code == 409 and error_code(response) == "technical_conversation"
+
+
+def test_a_discarded_idea_cannot_be_started(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    assert client.post(f"/api/v1/ideas/{idea['id']}/discard").status_code == 200
+    with runner_online(client, project):
+        response = start(client, idea)
+
+    assert response.status_code == 409 and error_code(response) == "idea_not_refining"
+    assert stored_turns(project["id"]) == 0
+
+
+def test_a_closed_idea_reports_the_start_as_already_done(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+
+    async def work(session: AsyncSession) -> None:
+        await session.execute(
+            update(DiscoverIdea).where(DiscoverIdea.id == uuid.UUID(idea["id"])).values(status="closed")
+        )
+
+    run_db(work)
+    with runner_online(client, project):
+        response = start(client, idea)
+
+    assert response.status_code == 409 and error_code(response) == "idea_already_started"
+
+
+def test_start_of_an_unknown_idea_is_404_and_without_login_is_refused(
+    client: TestClient, anonymous_client: TestClient
+) -> None:
+    assert client.post(f"/api/v1/ideas/{uuid.uuid4()}/start", json={"expected_revision": 0}).status_code == 404
+    project = make_project(client)
+    idea = register(client, project)
+    assert anonymous_client.post(f"/api/v1/ideas/{idea['id']}/start", json={"expected_revision": 0}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "payload", [{}, {"expected_revision": -1}, {"expected_revision": "x"}, {"expected_revision": 0, "text": "x"}]
+)
+def test_the_start_payload_is_guarded(client: TestClient, payload: dict[str, Any]) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    with runner_online(client, project):
+        response = client.post(f"/api/v1/ideas/{idea['id']}/start", json=payload)
+
+    assert response.status_code == 422
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["status"] == "awaiting"
+
+
+def test_a_failure_after_the_start_is_committed_takes_the_failed_turn_path_and_can_be_retried(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+
+    async def lost(*_: Any, **__: Any) -> bool:
+        return False
+
+    with runner_online(client, project) as runner:
+        with monkeypatch.context() as patch:
+            patch.setattr(orchestrator.connections, "send_to_runner", lost)
+            response = start(client, idea)
+        body = response.json()
+        failed = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        retried = client.post(f"/api/v1/ideas/{idea['id']}/turns/{failed['retry_turn_id']}/retry")
+        sent = dispatches(runner)
+
+    assert response.status_code == 202, response.text
+    assert body["status"] == "refining" and body["active_turn"] is None
+    assert failed["messages"][0]["state"] == "failed" and failed["messages"][-1]["kind"] == "error"
+    assert failed["retry_turn_id"] is not None
+    assert retried.status_code == 202 and retried.json()["active_turn"]["status"] == "running"
+    assert [m["message"] for m in sent] == [idea["initial_text"]]
+
+
+# ---------- the refinement is the only trigger of the agent and freezes the idea (D7) ----------
+
+
+def test_only_the_start_triggers_the_agent_and_every_other_write_never_does(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(client)
+    triggered: list[str] = []
+    real = orchestrator.dispatch_discover_turn
+
+    async def spy(*args: Any, **kwargs: Any) -> bool:
+        triggered.append("dispatch")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "dispatch_discover_turn", spy)
+    with runner_online(client, project) as runner:
+        idea = register(client, project)
+        edited = edit(client, idea, "Texto novo").json()
+        files = client.post(
+            f"/api/v1/ideas/{idea['id']}/files", json={"files": [{"name": "a.md", "content": "# A"}]}
+        ).json()["idea"]
+        linked = client.post(f"/api/v1/ideas/{idea['id']}/links", json={"url": "https://example.com"}).json()
+        file_id = files["context"]["files"][0]["id"]
+        assert client.get(f"/api/v1/ideas/{idea['id']}/files/{file_id}").status_code == 200
+        assert client.delete(f"/api/v1/ideas/{idea['id']}/files/{file_id}").status_code == 200
+        removed = client.delete(f"/api/v1/ideas/{idea['id']}/links/{linked['context']['links'][0]['id']}").json()
+        assert edited["status"] == removed["status"] == "awaiting"
+        assert triggered == [] and dispatches(runner) == [] and stored_turns(project["id"]) == 0
+
+        assert start(client, removed).status_code == 202
+        assert triggered == ["dispatch"] and len(dispatches(runner)) == 1
+
+
+def test_after_the_start_every_write_to_the_text_and_the_context_is_refused_and_changes_nothing(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    base = f"/api/v1/ideas/{idea['id']}"
+    client.post(f"{base}/files", json={"files": [{"name": "a.md", "content": "# A"}]})
+    linked = client.post(f"{base}/links", json={"url": "https://example.com"}).json()
+    file_id, link_id = linked["context"]["files"][0]["id"], linked["context"]["links"][0]["id"]
+    with runner_online(client, project):
+        started = start(client, linked).json()
+        before = client.get(base).json()
+        responses = [
+            edit(client, before, "Texto novo"),
+            client.post(f"{base}/files", json={"files": [{"name": "b.md", "content": "# B"}]}),
+            client.post(f"{base}/links", json={"url": "https://example.com/other"}),
+            client.delete(f"{base}/files/{file_id}"),
+            client.delete(f"{base}/links/{link_id}"),
+        ]
+
+    # The start freezes the text and the context as confirmed: it does not move the revision itself.
+    assert started["context_revision"] == linked["context_revision"] == before["context_revision"]
+    for response in responses:
+        assert response.status_code == 409, response.text
+        assert error_code(response) == "idea_already_started"
+    after = client.get(base).json()
+    assert after["initial_text"] == before["initial_text"]
+    assert after["context"] == before["context"] and after["context_revision"] == before["context_revision"]
+    assert [f["name"] for f in after["context"]["files"]] == ["a.md"]
+    assert [link["url"] for link in after["context"]["links"]] == ["https://example.com"]
 
 
 def test_list_ideas_filters_the_awaiting_stage(client: TestClient) -> None:
