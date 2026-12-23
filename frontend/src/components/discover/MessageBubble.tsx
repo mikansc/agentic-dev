@@ -25,12 +25,6 @@ const SystemLineText = styled(Muted)`
   gap: ${({ theme }) => theme.space(1.5)};
 `;
 
-const ContextDetails = styled(Muted)`
-  display: block;
-  text-align: center;
-  overflow-wrap: anywhere;
-`;
-
 const QuestionsStack = styled(Stack)`
   align-self: stretch;
 `;
@@ -162,14 +156,14 @@ export function MessageBubble({
           {body}
         </SystemLineText>
         {names.length > 0 && (
-          <ContextDetails>
+          <Muted $align="center" $overflowWrap="anywhere">
             {names.map((name, index) => (
               <span key={name.key}>
                 {index > 0 && ' · '}
                 {name}
               </span>
             ))}
-          </ContextDetails>
+          </Muted>
         )}
       </Stack>
     );
