@@ -511,6 +511,9 @@ export const api = {
     data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params })),
   getIdea: (ideaId: string) => data<Idea>(http.get(`/ideas/${ideaId}`)),
   createIdea: (projectId: string, text: string) => data<Idea>(http.post(`/projects/${projectId}/ideas`, { text })),
+  /** Edits the text of an `awaiting` idea; `expectedRevision` is the `context_revision` the editor read. */
+  updateIdeaText: (ideaId: string, text: string, expectedRevision: number) =>
+    data<Idea>(http.patch(`/ideas/${ideaId}`, { text, expected_revision: expectedRevision })),
   sendIdeaMessage: (ideaId: string, text: string) => data<Idea>(http.post(`/ideas/${ideaId}/messages`, { text })),
   answerIdeaQuestions: (ideaId: string, questionMessageId: string, answers: DiscoverAnswer[]) =>
     data<Idea>(http.post(`/ideas/${ideaId}/answers`, { question_message_id: questionMessageId, answers })),

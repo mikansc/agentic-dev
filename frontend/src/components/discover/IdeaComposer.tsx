@@ -8,10 +8,9 @@ import { api } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import { Button, ErrorText, Label, Muted, Panel, Row, Stack, TextArea } from '../ui';
 import { AgentMissingNotice, useDiscoverAgentMissing } from './DiscoverNotices';
+import { MAX_IDEA_LENGTH } from './ideaState';
 import type { IdeaSource } from './ideaSources';
 import { ImportIdeasModal } from './ImportIdeasModal';
-
-export const MAX_IDEA_LENGTH = 20_000;
 
 /**
  * Registers a new idea `awaiting` its refinement: the agent is not called, so it needs neither a runner nor a
