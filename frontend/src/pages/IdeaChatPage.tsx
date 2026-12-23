@@ -182,6 +182,8 @@ export function IdeaChatPage() {
         setConfirmingStart(false);
         setStartNotice(code === 'idea_already_started' ? 'started' : 'discarded');
         void queryClient.invalidateQueries({ queryKey: queryKeys.idea(ideaId) });
+      } else if (code === 'discover_agent_missing') {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.pipeline(project.id) });
       }
     },
   });
@@ -250,7 +252,8 @@ export function IdeaChatPage() {
   const blockedReason =
     chatBlockReason(current) ?? (missing ? <AgentMissingNotice projectId={project.id} /> : null);
   // The start waits for the agent, and for the open edit to be saved or cancelled (the confirmation shows the stored text).
-  const startBlock: StartBlock | null = missing || isAgentMissing(start.error) ? 'agent' : edit.editing ? 'editing' : null;
+  // A `discover_agent_missing` refusal stays in the dialog: the buttons follow the pipeline, re-read after it.
+  const startBlock: StartBlock | null = missing ? 'agent' : edit.editing ? 'editing' : null;
   const startError =
     start.error && !(errorCode(start.error) === 'idea_changed' && startChanged) ? startRefusal(start.error) : null;
   const openStart = () => {

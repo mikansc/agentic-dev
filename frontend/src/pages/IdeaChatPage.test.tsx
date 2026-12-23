@@ -749,6 +749,36 @@ describe('IdeaChatPage', () => {
       expect(await screen.findByTestId('start-notice')).toHaveTextContent('Outra pessoa iniciou o refinamento');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+
+    it('gives the start back after a discover_agent_missing refusal once the pipeline has the agent', async () => {
+      const start = vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('discover_agent_missing'));
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      await user.click(confirm());
+      expect(await within(dialog()).findByRole('alert')).toHaveTextContent(/Nenhum agente de Discover configurado/);
+      await user.click(within(dialog()).getByRole('button', { name: 'Cancelar' }));
+      expect(panelStart()).toBeEnabled();
+      expect(cardStart()).toBeEnabled();
+      expect(panelStart()).not.toHaveAccessibleDescription(/Configure um agente em Propriedades/);
+      await user.click(cardStart());
+      expect(dialog()).toBeInTheDocument();
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-reads the pipeline after a discover_agent_missing refusal and holds the start while it has no agent', async () => {
+      vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('discover_agent_missing'));
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      vi.spyOn(api, 'getPipeline').mockResolvedValue(pipelineWithDiscover(false));
+      await user.click(confirm());
+      expect(await within(dialog()).findByRole('alert')).toHaveTextContent(/Nenhum agente de Discover configurado/);
+      await user.click(within(dialog()).getByRole('button', { name: 'Cancelar' }));
+      await waitFor(() => expect(panelStart()).toBeDisabled());
+      expect(cardStart()).toBeDisabled();
+      expect(panelStart()).toHaveAccessibleDescription(/Configure um agente em Propriedades/);
+    });
   });
 
   it('cancels the discard without calling the API', async () => {
