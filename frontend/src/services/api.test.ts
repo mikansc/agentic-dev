@@ -274,6 +274,20 @@ describe('updateIdeaText', () => {
   });
 });
 
+describe('startIdeaRefinement', () => {
+  it('posts the revision the confirmation summarized to the start route', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 202, statusText: 'Accepted', headers: {}, config };
+    };
+    await api.startIdeaRefinement('i1', 4);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/start$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ expected_revision: 4 });
+  });
+});
+
 describe('getIdeaFile and deleteIdeaFile', () => {
   function recordRequests() {
     const requests: { method?: string; url: URL }[] = [];
