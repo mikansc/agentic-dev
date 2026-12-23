@@ -1252,7 +1252,7 @@ def test_after_the_start_every_write_to_the_text_and_the_context_is_refused_and_
     project = make_project(client)
     idea = register(client, project)
     base = f"/api/v1/ideas/{idea['id']}"
-    attached = client.post(f"{base}/files", json={"files": [{"name": "a.md", "content": "# A"}]}).json()["idea"]
+    client.post(f"{base}/files", json={"files": [{"name": "a.md", "content": "# A"}]})
     linked = client.post(f"{base}/links", json={"url": "https://example.com"}).json()
     file_id, link_id = linked["context"]["files"][0]["id"], linked["context"]["links"][0]["id"]
     with runner_online(client, project):
@@ -1266,7 +1266,8 @@ def test_after_the_start_every_write_to_the_text_and_the_context_is_refused_and_
             client.delete(f"{base}/links/{link_id}"),
         ]
 
-    assert attached["context_revision"] < started["context_revision"] + 1
+    # The start freezes the text and the context as confirmed: it does not move the revision itself.
+    assert started["context_revision"] == linked["context_revision"] == before["context_revision"]
     for response in responses:
         assert response.status_code == 409, response.text
         assert error_code(response) == "idea_already_started"
