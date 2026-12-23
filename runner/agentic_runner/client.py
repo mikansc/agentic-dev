@@ -45,8 +45,13 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v16: `repository_id` in repository-scoped messages (JOB_DISPATCH, EPIC_DISPATCH, CLONE_*, REPO_STATS,
 #      RUNNER_RESCAN, WORKTREE_SYNC, WORKTREE_RELEASE), keying clones, worktrees, locks and sizes by repository;
 # v17: optional `fallback` in a card StepSpec, tried once in the same slot and job when the primary fails for
-#      an eligible reason, and optional `fallback`/`primary_attempt` in AGENT_RUN_FINISHED, epic f80aaa16, D2.
-PROTOCOL_VERSION = 17
+#      an eligible reason, and optional `fallback`/`primary_attempt` in AGENT_RUN_FINISHED, epic f80aaa16, D2;
+# v18: optional `idea_context` in DISCOVER_DISPATCH, the files and links of a product idea, put in the prompt of a
+#      new Discover session; the messages of the cloud may be as large as MAX_MESSAGE_BYTES, epic a3d8de89, D8.
+PROTOCOL_VERSION = 18
+# The largest message the runner accepts from the cloud (the library's default is 1 MiB): a DISCOVER_DISPATCH
+# carries the idea's context, up to 200,000 characters of files, plus the conversation transcript.
+MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 # Prefixes of the cloud's refusal of an older protocol (closed with 4426).
 OUTDATED_PREFIXES = ("Runner outdated", "Runner desatualizado")
 # on_status text after each heartbeat sent; the other texts describe the connection and the jobs.
@@ -222,7 +227,7 @@ class RunnerClient:
 
     async def _session(self, stop: asyncio.Event) -> None:
         self.on_status(f"connecting to {self.url}")
-        async with connect(self.url, open_timeout=10, ping_interval=20) as ws:
+        async with connect(self.url, open_timeout=10, ping_interval=20, max_size=MAX_MESSAGE_BYTES) as ws:
             # One session for the whole machine (v8): it serves every project cloned under the root.
             # A clone of a previous session that ended abruptly is cleaned before the scan reports the root.
             await self.cloner.cleanup_markers()

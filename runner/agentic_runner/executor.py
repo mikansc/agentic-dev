@@ -540,7 +540,8 @@ def build_card_prompt(
 def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
     """A resumed session already has the instructions: it only gets the message (research R11).
 
-    A new session gets the conversation history too, so a restart keeps the remaining context (D3).
+    A new session gets the conversation history too, so a restart keeps the remaining context (D3), and the
+    idea's context (`idea_context`) before it: a resumed session already holds it in its own history.
     """
     if not with_context:
         return str(job["message"])
@@ -552,6 +553,9 @@ def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
     parts.append(render_workspace_repositories(discover_repositories(job)))
     if job.get("conversation_kind") == "technical":
         parts.append(render_technical_context(job.get("context") or {}))
+    # The idea's files and links (v18, D8): reference material for a new session only, before the history.
+    if job.get("idea_context"):
+        parts.append(str(job["idea_context"]))
     if job.get("transcript"):
         parts.append(f"## Histórico da conversa\n{job['transcript']}")
     parts.append(f"## Mensagem do usuário\n{job['message']}")

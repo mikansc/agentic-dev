@@ -1168,6 +1168,63 @@ async def test_new_session_with_history_sends_the_transcript(repo: Path, tmp_pat
     assert prompt.index("## Histórico da conversa") < prompt.index("## Mensagem do usuário\nQuero um carrinho")
 
 
+IDEA_CONTEXT = (
+    "## Contexto da ideia\n\nMaterial de referência.\n\n### Arquivos (1)\n\n"
+    "===== INÍCIO DO ARQUIVO 1 de 1: regras.md =====\nSó admins.\n===== FIM DO ARQUIVO 1 de 1: regras.md ====="
+)
+
+
+def test_idea_context_goes_between_the_project_and_the_history_of_a_new_session() -> None:
+    prompt = build_discover_prompt(discover_job(idea_context=IDEA_CONTEXT), with_context=True)
+
+    assert prompt.count(IDEA_CONTEXT) == 1
+    assert prompt.index("## Projeto") < prompt.index(IDEA_CONTEXT) < prompt.index("## Histórico da conversa")
+    assert prompt.rstrip().endswith("## Mensagem do usuário\nQuero um carrinho")
+
+
+def test_a_resumed_session_never_gets_the_idea_context() -> None:
+    assert build_discover_prompt(discover_job(idea_context=IDEA_CONTEXT), with_context=False) == "Quero um carrinho"
+
+
+@pytest.mark.parametrize("idea_context", [None, ""])
+def test_without_idea_context_the_prompt_is_the_one_of_before(idea_context: str | None) -> None:
+    assert build_discover_prompt(discover_job(idea_context=idea_context), with_context=True) == build_discover_prompt(
+        discover_job(), with_context=True
+    )
+    assert "Contexto da ideia" not in build_discover_prompt(discover_job(idea_context=idea_context), with_context=True)
+
+
+async def test_the_agent_of_a_new_session_receives_the_idea_context(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(idea_context=IDEA_CONTEXT))
+    [call] = fake.calls()
+    assert "--resume" not in call["args"] and IDEA_CONTEXT in sent_prompt(call)
+
+
+async def test_the_agent_of_a_resumed_session_does_not_receive_the_idea_context(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(
+        discover_job(session_id="sess-9", idea_context=IDEA_CONTEXT)
+    )
+    [call] = fake.calls()
+    assert sent_prompt(call) == "Quero um carrinho"
+
+
+async def test_a_lost_session_gives_the_idea_context_again_to_the_new_one(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(
+        discover_job(session_id="gone", idea_context=IDEA_CONTEXT)
+    )
+    first, second = fake.calls()
+    assert IDEA_CONTEXT not in sent_prompt(first) and IDEA_CONTEXT in sent_prompt(second)
+
+
 async def test_known_session_does_not_resend_the_history(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
     await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(session_id="sess-9"))
