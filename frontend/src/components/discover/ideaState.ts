@@ -10,6 +10,7 @@ import type {
 } from '../../types/api';
 
 export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
+  awaiting: 'Aguardando refinamento',
   refining: 'Em refinamento',
   closed: 'Fechada',
   discarded: 'Descartada',
@@ -17,6 +18,7 @@ export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
 
 export const BLOCK_TURN = 'Aguardando o agente…';
 export const BLOCK_QUESTIONS = 'Responda às perguntas acima';
+export const BLOCK_NOT_STARTED = 'Inicie o refinamento para conversar com o agente';
 export const AGENT_MISSING = 'Nenhum agente de Discover configurado';
 
 export const questionsOf = (m: IdeaMessage): QuestionsPayload | null =>
@@ -81,6 +83,7 @@ export function answersByQuestion(idea: Idea): Map<string, AnswersPayload> {
 
 /** Why the free-text input is blocked, or null when the user can write. Closed ideas show a banner instead. */
 export function chatBlockReason(idea: Idea): string | null {
+  if (idea.status === 'awaiting') return BLOCK_NOT_STARTED;
   if (idea.active_turn) return BLOCK_TURN;
   if (pendingQuestions(idea)) return BLOCK_QUESTIONS;
   return null;

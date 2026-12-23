@@ -311,6 +311,60 @@ describe('IdeaChatPage', () => {
     expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
   });
 
+  describe('awaiting the refinement', () => {
+    const awaiting = (overrides: Partial<Idea> = {}) =>
+      makeIdea({
+        status: 'awaiting',
+        messages: [],
+        started_at: null,
+        initial_text: 'Quero exportar\nrelatórios em PDF',
+        ...overrides,
+      });
+
+    it('shows the registered text, blocks the chat with the reason and offers only discarding', async () => {
+      renderPage(awaiting());
+      expect(await screen.findByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
+      expect(screen.getByTestId('awaiting-banner')).toHaveTextContent(/agente ainda não foi acionado/i);
+      expect(within(card()).getByText('Aguardando refinamento')).toBeInTheDocument();
+      expect(input()).toBeDisabled();
+      expect(screen.getByTestId('chat-input-blocked')).toHaveTextContent(
+        'Inicie o refinamento para conversar com o agente',
+      );
+      expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled();
+      expect(within(card()).queryByRole('button', { name: /fechar ideia/i })).not.toBeInTheDocument();
+      expect(within(card()).getByRole('button', { name: /^descartar$/i })).toBeEnabled();
+      expect(screen.queryByRole('log', { name: 'Conversa com o agente' })).not.toBeInTheDocument();
+    });
+
+    it('does not offer the discard of a reopened product', async () => {
+      renderPage(awaiting({ epic_id: 'd7' }));
+      await screen.findByTestId('idea-initial-text');
+      expect(within(card()).queryByRole('button', { name: /^descartar$/i })).not.toBeInTheDocument();
+    });
+
+    it('asks for a confirmation that says the agent was never called, then leaves it read-only', async () => {
+      const discard = vi.spyOn(api, 'discardIdea').mockResolvedValue(awaiting({ status: 'discarded' }));
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(within(card()).getByRole('button', { name: /^descartar$/i }));
+      expect(discard).not.toHaveBeenCalled();
+      const dialog = screen.getByRole('dialog', { name: 'Descartar ideia?' });
+      expect(dialog).toHaveTextContent(/ainda não foi enviada ao agente/i);
+      expect(dialog).not.toHaveTextContent(/sai do refinamento/i);
+      await user.click(within(dialog).getByRole('button', { name: 'Descartar ideia' }));
+      expect(discard).toHaveBeenCalledWith('i1');
+      expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
+      expect(screen.queryByLabelText('Mensagem para o agente')).not.toBeInTheDocument();
+    });
+
+    it('keeps the confirmation of a refining idea for the ones already started', async () => {
+      renderPage(makeIdea());
+      await screen.findByText('Exportar relatórios em PDF');
+      await user.click(within(card()).getByRole('button', { name: /^descartar$/i }));
+      expect(screen.getByRole('dialog', { name: 'Descartar ideia?' })).toHaveTextContent(/sai do refinamento/i);
+    });
+  });
+
   it('cancels the discard without calling the API', async () => {
     const discard = vi.spyOn(api, 'discardIdea');
     renderPage(makeIdea());

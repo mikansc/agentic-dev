@@ -529,6 +529,8 @@ export function makeIdea(overrides: Partial<Idea> = {}): Idea {
     draft: null,
     closed_at: null,
     discarded_at: null,
+    started_at: '2026-10-28T10:00:00Z',
+    context_revision: 0,
     retry_turn_id: null,
     ...overrides,
   };
