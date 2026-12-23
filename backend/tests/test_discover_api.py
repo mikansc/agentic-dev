@@ -861,6 +861,24 @@ def test_edit_accepts_the_longest_text_and_rejects_a_negative_revision(client: T
     assert edit(client, idea, "Outro", revision=-1).status_code == 422
 
 
+def test_edit_a_technical_conversation_is_refused(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Original")
+
+    async def work(session: AsyncSession) -> None:
+        stored = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+        assert stored is not None
+        stored.kind = IdeaKind.TECHNICAL
+
+    run_db(work)
+
+    response = edit(client, idea, "Nova versão")
+
+    assert response.status_code == 409 and error_code(response) == "technical_conversation"
+    current = client.get(f"/api/v1/ideas/{idea['id']}").json()
+    assert current["initial_text"] == "Original" and current["context_revision"] == idea["context_revision"]
+
+
 def test_edit_an_unknown_idea_is_404(client: TestClient) -> None:
     response = client.patch(f"/api/v1/ideas/{uuid.uuid4()}", json={"text": "x", "expected_revision": 0})
 
