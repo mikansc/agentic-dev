@@ -27,6 +27,10 @@ from app.models.types import JSONType, str_enum
 
 IDEA_TITLE_MAX = 120
 IDEA_TEXT_MAX = 20_000
+# Limits of an idea's context (epic a3d8de89, D5): the files are Markdown text, counted in code points.
+IDEA_FILES_MAX = 5
+IDEA_CONTEXT_CHARS_MAX = 200_000
+IDEA_FILE_NAME_MAX = 255
 
 
 class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
@@ -94,8 +98,38 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
         lazy="raise",
     )
 
+    # Metadata only: `content` of each file is deferred, so reading the idea never loads it (D2).
+    files: Mapped[list["DiscoverIdeaFile"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DiscoverIdeaFile.created_at, DiscoverIdeaFile.id",
+        lazy="raise",
+    )
+
     def touch(self) -> None:
         self.updated_at = utcnow()
+
+
+class DiscoverIdeaFile(UUIDPrimaryKey, Base):
+    """A Markdown file attached to an `awaiting` idea as context (epic a3d8de89, D2/D4).
+
+    `name_key` is the casefolded name, unique per idea; `char_count` counts code points of `content` (BOM
+    removed) and `byte_size` its UTF-8 bytes."""
+
+    __tablename__ = "discover_idea_files"
+    __table_args__ = (UniqueConstraint("idea_id", "name_key"),)
+
+    idea_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discover_ideas.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(IDEA_FILE_NAME_MAX))
+    name_key: Mapped[str] = mapped_column(String(IDEA_FILE_NAME_MAX * 3))
+    # Deferred and raising: only the file endpoint and the dispatch ask for it, explicitly.
+    content: Mapped[str] = mapped_column(Text, deferred=True, deferred_raiseload=True)
+    char_count: Mapped[int] = mapped_column(Integer)
+    byte_size: Mapped[int] = mapped_column(Integer)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class DiscoverMessage(UUIDPrimaryKey, Base):
