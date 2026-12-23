@@ -29,6 +29,7 @@ from app.models import (
     DiscoverAuthor,
     DiscoverIdea,
     DiscoverIdeaFile,
+    DiscoverIdeaLink,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
@@ -45,7 +46,7 @@ from app.models import (
     UsageRecord,
     User,
 )
-from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_TITLE_MAX
+from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_LINKS_MAX, IDEA_TITLE_MAX
 from app.models.mixins import utcnow
 from app.schemas.discover import (
     DiscoverAnswer,
@@ -59,6 +60,7 @@ from app.schemas.discover import (
     IdeaFileRead,
     IdeaFileRejection,
     IdeaFilesAdded,
+    IdeaLinkRead,
     IdeaMessageRead,
     IdeaPage,
     IdeaRead,
@@ -634,7 +636,7 @@ async def _can_expose_retry(
 
 
 async def context_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaContextRead:
-    """The files of the idea's context, in the order they were attached, and how much of each limit they use.
+    """The files and links of the idea's context, in the order they were attached, and how much of each limit they use.
 
     Metadata only: `DiscoverIdeaFile.content` is deferred and raising, so it can never be loaded by accident (D2)."""
     rows = (
@@ -656,11 +658,32 @@ async def context_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaContext
         )
         for file, author in rows
     ]
+    link_rows = (
+        await session.execute(
+            select(DiscoverIdeaLink, User)
+            .outerjoin(User, User.id == DiscoverIdeaLink.created_by_id)
+            .where(DiscoverIdeaLink.idea_id == idea_id)
+            .order_by(DiscoverIdeaLink.created_at, DiscoverIdeaLink.id)
+        )
+    ).all()
+    links = [
+        IdeaLinkRead(
+            id=link.id,
+            url=link.url,
+            title=link.title,
+            description=link.description,
+            created_by=UserRef.model_validate(author) if author is not None else None,
+            created_at=link.created_at,
+        )
+        for link, author in link_rows
+    ]
     return IdeaContextRead(
         files=files,
+        links=links,
         limits=ContextLimits(
             files=ContextLimit(used=len(files), max=IDEA_FILES_MAX),
             chars=ContextLimit(used=sum(f.char_count for f in files), max=IDEA_CONTEXT_CHARS_MAX),
+            links=ContextLimit(used=len(links), max=IDEA_LINKS_MAX),
         ),
     )
 

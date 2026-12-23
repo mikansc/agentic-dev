@@ -61,6 +61,7 @@ from app.models import (
     DiscoverAuthor,
     DiscoverIdea,
     DiscoverIdeaFile,
+    DiscoverIdeaLink,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
@@ -153,6 +154,7 @@ RESET_ORDER: tuple[str, ...] = (
     "discover_messages",
     "discover_turns",
     "discover_idea_files",
+    "discover_idea_links",
     "discover_ideas",
     "notes",
     "pipeline_steps",
@@ -1572,7 +1574,7 @@ async def _seed_discover(session: AsyncSession, context: _Context, now: datetime
         initial_text="Quero mover cards entre colunas e abrir o detalhe sem tirar a mão do teclado.",
         status=IdeaStatus.AWAITING,
         created_by_id=bruno.id,
-        context_revision=2,
+        context_revision=4,
     )
     session.add(awaiting)
     await session.flush()
@@ -1590,6 +1592,21 @@ async def _seed_discover(session: AsyncSession, context: _Context, now: datetime
                 byte_size=len(content.encode("utf-8")),
                 created_by_id=author.id,
                 created_at=now - timedelta(hours=3),
+            )
+        )
+    for url, title, description, author in (
+        ("https://github.com/mikansc/agentic-dev/issues/12", "Pedido original dos atalhos", None, ana),
+        ("http://wiki.interno/produto/atalhos", None, "Página do wiki da equipe sobre teclado.", bruno),
+    ):
+        session.add(
+            DiscoverIdeaLink(
+                idea_id=awaiting.id,
+                url=url,
+                url_key=url,
+                title=title,
+                description=description,
+                created_by_id=author.id,
+                created_at=now - timedelta(hours=2),
             )
         )
 
