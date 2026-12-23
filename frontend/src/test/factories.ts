@@ -20,6 +20,8 @@ import {
   type GitHubRepositoryList,
   type HarnessInfo,
   type Idea,
+  type IdeaContext,
+  type IdeaFile,
   type IdeaMessage,
   type IdeaTurn,
   type Me,
@@ -513,6 +515,29 @@ export function makeIdeaTurn(overrides: Partial<IdeaTurn> = {}): IdeaTurn {
   };
 }
 
+export function makeIdeaFile(overrides: Partial<IdeaFile> = {}): IdeaFile {
+  return {
+    id: 'f1',
+    name: 'notas.md',
+    char_count: 120,
+    byte_size: 130,
+    created_by: { id: 'u1', email: 'ana@example.com', github_login: 'ana' },
+    created_at: '2026-10-28T10:00:00Z',
+    ...overrides,
+  };
+}
+
+/** The context of `files`, with the limits of the backend (5 files, 200 000 characters) in use. */
+export function makeIdeaContext(files: IdeaFile[] = []): IdeaContext {
+  return {
+    files,
+    limits: {
+      files: { used: files.length, max: 5 },
+      chars: { used: files.reduce((sum, file) => sum + file.char_count, 0), max: 200_000 },
+    },
+  };
+}
+
 export function makeIdea(overrides: Partial<Idea> = {}): Idea {
   return {
     id: 'i1',
@@ -531,6 +556,7 @@ export function makeIdea(overrides: Partial<Idea> = {}): Idea {
     discarded_at: null,
     started_at: '2026-10-28T10:00:00Z',
     context_revision: 0,
+    context: makeIdeaContext(),
     retry_turn_id: null,
     ...overrides,
   };

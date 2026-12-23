@@ -47,6 +47,8 @@ import type {
   Idea,
   IdeaConfirm,
   IdeaConfirmed,
+  IdeaFileInput,
+  IdeaFilesAdded,
   IdeaPage,
   IdeaStatus,
   DiscoverAnswer,
@@ -514,6 +516,9 @@ export const api = {
   /** Edits the text of an `awaiting` idea; `expectedRevision` is the `context_revision` the editor read. */
   updateIdeaText: (ideaId: string, text: string, expectedRevision: number) =>
     data<Idea>(http.patch(`/ideas/${ideaId}`, { text, expected_revision: expectedRevision })),
+  /** Attaches Markdown files to an `awaiting` idea in one request; the ones refused come back in `rejected`. */
+  addIdeaFiles: (ideaId: string, files: IdeaFileInput[]) =>
+    data<IdeaFilesAdded>(http.post(`/ideas/${ideaId}/files`, { files })),
   sendIdeaMessage: (ideaId: string, text: string) => data<Idea>(http.post(`/ideas/${ideaId}/messages`, { text })),
   answerIdeaQuestions: (ideaId: string, questionMessageId: string, answers: DiscoverAnswer[]) =>
     data<Idea>(http.post(`/ideas/${ideaId}/answers`, { question_message_id: questionMessageId, answers })),

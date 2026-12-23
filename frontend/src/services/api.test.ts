@@ -273,3 +273,26 @@ describe('updateIdeaText', () => {
     expect(JSON.parse(requests[0]?.body as string)).toEqual({ text: 'Novo texto', expected_revision: 3 });
   });
 });
+
+describe('addIdeaFiles', () => {
+  it('posts every file in one request, the {files:[{name,content}]} body the API reads', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.addIdeaFiles('i1', [
+      { name: 'a.md', content: '# A' },
+      { name: 'b.markdown', content: 'B' },
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/files$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      files: [
+        { name: 'a.md', content: '# A' },
+        { name: 'b.markdown', content: 'B' },
+      ],
+    });
+  });
+});
