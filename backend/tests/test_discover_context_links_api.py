@@ -109,10 +109,11 @@ def test_the_address_is_stripped_and_blank_title_and_description_are_stored_as_n
         {"url": "https://exemplo.com", "title": "t" * 121},
         {"url": "https://exemplo.com", "description": "d" * 301},
         {"url": "https://exemplo.com", "title": "a\u0000b"},
+        {"url": "https://usuario:senha@wiki.interno/a"},
     ],
     ids=[
         "empty", "blank", "ftp", "javascript", "no_scheme", "no_host", "space", "too_long", "title", "description",
-        "title_control",
+        "title_control", "credentials",
     ],
 )
 def test_an_invalid_link_is_a_422_with_its_reason_and_leaves_the_idea_unchanged(

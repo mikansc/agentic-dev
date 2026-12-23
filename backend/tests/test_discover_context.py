@@ -88,7 +88,7 @@ def test_validate_file_alone_checks_against_the_usage_it_is_given() -> None:
     [
         ("https://exemplo.com/a", "https://exemplo.com/a"),
         ("HTTPS://Exemplo.COM/Caminho/Ab?Q=1#Topo", "https://exemplo.com/Caminho/Ab?Q=1#Topo"),
-        ("http://Usuario:Senha@Host.Interno:8080/X", "http://Usuario:Senha@host.interno:8080/X"),
+        ("http://Host.Interno:8080/X@y", "http://host.interno:8080/X@y"),
         ("http://LOCALHOST:3000", "http://localhost:3000"),
         ("https://wiki.interno", "https://wiki.interno"),
         ("http://10.0.0.7/painel", "http://10.0.0.7/painel"),
@@ -131,6 +131,22 @@ def test_a_valid_address_is_accepted_and_keyed_with_lower_case_scheme_and_host(u
 def test_an_address_that_is_not_http_or_https_with_a_host_is_invalid(url: str) -> None:
     with pytest.raises(LinkInvalidError):
         validate_link(url, None, None, set(), 0)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://Usuario:Senha@Host.Interno:8080/X",
+        "https://usuario@wiki.interno",
+        "https://:token@wiki.interno",
+        "https://@wiki.interno/a",
+    ],
+)
+def test_an_address_with_user_or_password_is_refused_with_its_reason(url: str) -> None:
+    with pytest.raises(LinkInvalidError) as refused:
+        validate_link(url, None, None, set(), 0)
+
+    assert "usuário nem senha" in str(refused.value)
 
 
 def test_the_address_is_stripped_and_the_limit_counts_characters_and_bytes() -> None:

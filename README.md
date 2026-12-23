@@ -224,8 +224,8 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   (`409 idea_already_started`), e em telas estreitas ela é recolhível. A parte **Links** guarda até 10 endereços de
   referência (`http`/`https`, inclusive de sistemas internos), cada um com título e descrição opcionais: **Adicionar
   link** envia `POST /ideas/{id}/links` e **Remover**, depois de uma confirmação, `DELETE /ideas/{id}/links/{link_id}`,
-  só enquanto a ideia aguarda (`409 idea_already_started` depois). Endereço vazio, de outro protocolo, sem servidor ou
-  grande demais é recusado como `422 link_invalid`, o repetido (sem diferenciar maiúsculas no esquema e no servidor)
+  só enquanto a ideia aguarda (`409 idea_already_started` depois). Endereço vazio, de outro protocolo, sem servidor, com
+  usuário ou senha embutidos ou grande demais é recusado como `422 link_invalid`, o repetido (sem diferenciar maiúsculas no esquema e no servidor)
   como `422 link_duplicate` e o 11º como `409 idea_context_limit`, sempre com o motivo; cada link abre numa nova aba e o
   produto nunca acessa a página. Visualizar e excluir arquivo, editar link e o início do refinamento ainda não existem
   nesta versão.

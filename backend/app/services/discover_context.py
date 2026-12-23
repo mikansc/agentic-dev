@@ -179,6 +179,10 @@ LINK_ADDRESS_REQUIRED_MESSAGE = "Informe o endereço do link"
 LINK_ADDRESS_FORMAT_MESSAGE = (
     "O endereço precisa começar com http:// ou https://, ter um servidor e não ter espaços nem caracteres de controle"
 )
+LINK_ADDRESS_CREDENTIALS_MESSAGE = (
+    "O endereço não pode conter usuário nem senha (como em https://usuario:senha@servidor): "
+    "o link fica visível a todos do projeto"
+)
 LINK_ADDRESS_LENGTH_MESSAGE = f"O endereço pode ter no máximo {format_number(IDEA_LINK_URL_MAX)} caracteres"
 LINK_TITLE_MESSAGE = f"O título pode ter no máximo {IDEA_LINK_TITLE_MAX} caracteres, sem caracteres de controle"
 LINK_DESCRIPTION_MESSAGE = (
@@ -227,6 +231,11 @@ def _valid_address(url: str) -> bool:
     return parts.scheme in LINK_SCHEMES and has_slashes and bool(parts.hostname)
 
 
+def _has_userinfo(url: str) -> bool:
+    """A user (with or without a password) before the host: `https://usuario:senha@host`, `https://@host`."""
+    return "@" in urlsplit(url).netloc
+
+
 def _optional_text(value: str | None, limit: int, message: str) -> str | None:
     """Stripped; blank becomes `None`; longer than the limit, or with control characters, is refused."""
     if value is None:
@@ -255,6 +264,9 @@ def validate_link(
         raise LinkInvalidError(LINK_ADDRESS_LENGTH_MESSAGE)
     if not _valid_address(address):
         raise LinkInvalidError(LINK_ADDRESS_FORMAT_MESSAGE)
+    # Credentials in the address would be shown to everyone in the project and sent to the agent.
+    if _has_userinfo(address):
+        raise LinkInvalidError(LINK_ADDRESS_CREDENTIALS_MESSAGE)
     clean_title = _optional_text(title, IDEA_LINK_TITLE_MAX, LINK_TITLE_MESSAGE)
     clean_description = _optional_text(description, IDEA_LINK_DESCRIPTION_MAX, LINK_DESCRIPTION_MESSAGE)
     if key in existing_keys:
