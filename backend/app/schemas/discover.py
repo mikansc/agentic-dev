@@ -217,6 +217,14 @@ class IdeaTextUpdate(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
+class IdeaStart(BaseModel):
+    """`expected_revision` is the `context_revision` the confirmation summarized: a stale one is refused (D6)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0)
+
+
 # Guards of the payload, not the rules of the files: the service validates those and answers per file (D4).
 IDEA_FILES_PER_REQUEST_MAX = 20
 IDEA_FILE_CONTENT_PAYLOAD_MAX = 1_000_000

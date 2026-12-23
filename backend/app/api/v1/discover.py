@@ -20,6 +20,7 @@ from app.schemas.discover import (
     IdeaMessageCreate,
     IdeaPage,
     IdeaRead,
+    IdeaStart,
     IdeaTextUpdate,
     RestartPreview,
 )
@@ -68,6 +69,17 @@ async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
 async def update_idea_text(idea_id: uuid.UUID, data: IdeaTextUpdate, session: SessionDep) -> IdeaRead:
     """Edits the text of an `awaiting` idea; any user may, and nothing is dispatched (D6)."""
     return await service.update_idea_text(session, idea_id, data.text, data.expected_revision)
+
+
+@router.post("/ideas/{idea_id}/start", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
+async def start_refinement(
+    idea_id: uuid.UUID, data: IdeaStart, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """Starts the refinement of an `awaiting` idea: the only trigger of the agent. Any user may; the turn runs
+    on the runners of who starts it, and the start is refused (409 `idea_changed`) when the text or the context
+    changed since the revision the confirmation summarized (D6, D7)."""
+    await _require_dispatch_access(session, user, idea_id, action="discover.start_refinement")
+    return await service.start_refinement(session, idea_id, data.expected_revision, user.id)
 
 
 @router.post("/ideas/{idea_id}/files", response_model=IdeaFilesAdded)
