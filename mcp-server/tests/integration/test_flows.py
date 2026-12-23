@@ -20,6 +20,7 @@ from app.models import (
     TaskCard,
     User,
 )
+from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -271,6 +272,7 @@ async def _runner_of_admin(socket: FakeSocket, project_id: str) -> RunnerConnect
         name="fake",
         projects=frozenset({uuid.UUID(project_id)}),
         repositories=await _repository_ids(project_id),
+        protocol_version=RUNNER_PROTOCOL_VERSION,
     )
 
 
