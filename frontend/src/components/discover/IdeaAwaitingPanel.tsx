@@ -1,0 +1,102 @@
+import { Pencil } from 'lucide-react';
+import type { Idea } from '../../types/api';
+import { Button, ErrorText, Label, Muted, Notice, Panel, Row, SectionHeader, Stack, Text, TextArea } from '../ui';
+import { MAX_IDEA_LENGTH } from './ideaState';
+import type { IdeaTextEdit } from './useIdeaTextEdit';
+
+interface Props {
+  idea: Idea;
+  edit: IdeaTextEdit;
+  /** The message of the last failed save, already worded by the page. */
+  error?: string | null;
+}
+
+/** What the idea's author registered, read-only: shown as it was written (line breaks kept). */
+function IdeaText({ children }: { children: string }) {
+  return (
+    <Text $size="base" $whiteSpace="pre-wrap" $overflowWrap="anywhere" data-testid="idea-initial-text">
+      {children}
+    </Text>
+  );
+}
+
+/**
+ * The registered text of an idea that never reached the agent (`awaiting`, or discarded before starting), with
+ * the inline edit and the next step. Once the refinement starts the text is the first message of the chat.
+ */
+export function IdeaAwaitingPanel({ idea, edit, error }: Props) {
+  const awaiting = idea.status === 'awaiting';
+  const length = edit.draft.trim().length;
+  const overLimit = length > MAX_IDEA_LENGTH;
+  const canSave = length > 0 && !overLimit && !edit.saving;
+
+  return (
+    <Panel $gap={3} aria-label="Texto da ideia">
+      <SectionHeader
+        level={3}
+        title="Texto da ideia"
+        actions={
+          awaiting &&
+          !edit.editing && (
+            <Button type="button" onClick={edit.start}>
+              <Pencil size={14} aria-hidden /> Editar
+            </Button>
+          )
+        }
+      />
+      {edit.editing ? (
+        <Stack
+          as="form"
+          $gap={3}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (canSave) edit.save();
+          }}
+        >
+          {edit.conflictText !== null && (
+            <Notice $tone="warning" role="status" data-testid="idea-conflict">
+              <Stack $gap={2}>
+                <span>
+                  Outra pessoa alterou o texto enquanto você editava. Este é o texto atual; seu rascunho foi mantido e
+                  salvar o substitui.
+                </span>
+                <IdeaText>{edit.conflictText}</IdeaText>
+              </Stack>
+            </Notice>
+          )}
+          <Label>
+            Texto da ideia
+            <TextArea
+              $mono={false}
+              rows={8}
+              value={edit.draft}
+              onChange={(e) => edit.setDraft(e.target.value)}
+              aria-invalid={overLimit || undefined}
+            />
+          </Label>
+          <Muted data-testid="idea-text-counter">
+            {length.toLocaleString('pt-BR')} / {MAX_IDEA_LENGTH.toLocaleString('pt-BR')} caracteres
+          </Muted>
+          {overLimit && <ErrorText>O texto passa de {MAX_IDEA_LENGTH.toLocaleString('pt-BR')} caracteres.</ErrorText>}
+          {error && <ErrorText role="alert">{error}</ErrorText>}
+          <Row $justify="flex-end">
+            <Button type="button" onClick={edit.cancel} disabled={edit.saving}>
+              Cancelar
+            </Button>
+            <Button type="submit" $variant="primary" disabled={!canSave}>
+              Salvar
+            </Button>
+          </Row>
+        </Stack>
+      ) : (
+        <IdeaText>{idea.initial_text}</IdeaText>
+      )}
+      {awaiting && (
+        <Notice $tone="warning" role="status" data-testid="awaiting-guidance">
+          Ideia registrada, aguardando refinamento: o agente ainda não foi acionado. Revise o texto e, quando estiver
+          pronto, inicie o refinamento para conversar com o agente; se não for seguir com ela, descarte a ideia.
+        </Notice>
+      )}
+    </Panel>
+  );
+}
