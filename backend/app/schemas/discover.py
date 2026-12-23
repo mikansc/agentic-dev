@@ -6,7 +6,7 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_TEXT_MAX
+from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_LINKS_MAX, IDEA_TEXT_MAX
 from app.models.enums import (
     DiscoverAuthor,
     DiscoverMessageKind,
@@ -120,6 +120,17 @@ class IdeaFileRead(BaseModel):
     created_at: datetime
 
 
+class IdeaLinkRead(BaseModel):
+    """A reference link of the context (D3): the address and what the people wrote about it, never its page."""
+
+    id: uuid.UUID
+    url: str
+    title: str | None
+    description: str | None
+    created_by: UserRef | None
+    created_at: datetime
+
+
 class IdeaFileContentRead(IdeaFileRead):
     """A file of the context with its content: what GET /ideas/{id}/files/{file_id} answers (D3)."""
 
@@ -134,15 +145,19 @@ class ContextLimit(BaseModel):
 class ContextLimits(BaseModel):
     files: ContextLimit
     chars: ContextLimit
+    links: ContextLimit
 
 
 class IdeaContextRead(BaseModel):
     """What the idea carries as context, with how much of each limit it uses (D3, D5)."""
 
     files: list[IdeaFileRead] = Field(default_factory=list)
+    links: list[IdeaLinkRead] = Field(default_factory=list)
     limits: ContextLimits = Field(
         default_factory=lambda: ContextLimits(
-            files=ContextLimit(used=0, max=IDEA_FILES_MAX), chars=ContextLimit(used=0, max=IDEA_CONTEXT_CHARS_MAX)
+            files=ContextLimit(used=0, max=IDEA_FILES_MAX),
+            chars=ContextLimit(used=0, max=IDEA_CONTEXT_CHARS_MAX),
+            links=ContextLimit(used=0, max=IDEA_LINKS_MAX),
         )
     )
 
@@ -219,6 +234,19 @@ class IdeaFilesCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     files: list[IdeaFileCreate] = Field(min_length=1, max_length=IDEA_FILES_PER_REQUEST_MAX)
+
+
+# Guards of the payload too: the rules of the address, title and description answer with `link_invalid`.
+IDEA_LINK_URL_PAYLOAD_MAX = 10_000
+IDEA_LINK_TEXT_PAYLOAD_MAX = 5_000
+
+
+class IdeaLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(max_length=IDEA_LINK_URL_PAYLOAD_MAX)
+    title: str | None = Field(default=None, max_length=IDEA_LINK_TEXT_PAYLOAD_MAX)
+    description: str | None = Field(default=None, max_length=IDEA_LINK_TEXT_PAYLOAD_MAX)
 
 
 class IdeaFileRejection(BaseModel):

@@ -17,7 +17,11 @@ from tests.conftest import ADMIN_LOGIN, make_idea, make_project, run_db
 from tests.test_discover_api import edit, error_code, register
 from tests.test_websocket_protocol import receive_until
 
-LIMITS_EMPTY = {"files": {"used": 0, "max": 5}, "chars": {"used": 0, "max": 200_000}}
+LIMITS_EMPTY = {
+    "files": {"used": 0, "max": 5},
+    "chars": {"used": 0, "max": 200_000},
+    "links": {"used": 0, "max": 10},
+}
 
 
 def attach(client: TestClient, idea: dict[str, Any] | str, *files: tuple[str, str]) -> Any:
@@ -62,7 +66,7 @@ def test_three_valid_files_enter_with_name_size_author_and_the_limits(client: Te
     ]
     assert {f["created_by"]["github_login"] for f in context["files"]} == {ADMIN_LOGIN}
     assert all("content" not in f for f in context["files"])
-    assert context["limits"] == {"files": {"used": 3, "max": 5}, "chars": {"used": 14, "max": 200_000}}
+    assert context["limits"] == {**LIMITS_EMPTY, "files": {"used": 3, "max": 5}, "chars": {"used": 14, "max": 200_000}}
     assert body["idea"]["context_revision"] == idea["context_revision"] + 1
     assert read(client, idea)["context"] == context
     assert [f.content for f in stored_files(idea["id"])] == ["# A", "Olá, mundo", "😀"]
@@ -354,7 +358,7 @@ def test_old_ideas_have_an_empty_context(client: TestClient) -> None:
     awaiting = register(client, project)
 
     for idea in (started, awaiting, read(client, awaiting)):
-        assert read(client, idea)["context"] == {"files": [], "limits": LIMITS_EMPTY}
+        assert read(client, idea)["context"] == {"files": [], "links": [], "limits": LIMITS_EMPTY}
 
 
 @pytest.fixture

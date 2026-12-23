@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { apiError } from '../../test/errors';
-import { makeIdea, makeIdeaContext, makeIdeaFile, makeIdeaFileContent } from '../../test/factories';
+import { makeIdea, makeIdeaContext, makeIdeaFile, makeIdeaFileContent, makeIdeaLink } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Idea, IdeaFileRejection } from '../../types/api';
 import { IdeaContextSection } from './IdeaContextSection';
@@ -537,8 +537,21 @@ describe('IdeaContextSection: narrow screens', () => {
     const section = screen.getByTestId('idea-context');
     expect(section.tagName).toBe('DETAILS');
     expect(section).toHaveAttribute('open');
-    expect(within(section).getByText('Contexto (1 arquivo)')).toBeInTheDocument();
+    expect(within(section).getByText('Contexto (1 arquivo, 0 links)')).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: /Anexar arquivos/ })).toBeVisible();
+  });
+
+  it('counts the links next to the files in the summary', () => {
+    const context = makeIdeaContext(
+      [makeIdeaFile({ name: 'a.md' })],
+      [makeIdeaLink({ id: 'l1' }), makeIdeaLink({ id: 'l2', url: 'https://exemplo.com/b' })],
+    );
+
+    renderWithProviders(<Harness initial={awaiting({ context })} />);
+
+    const section = screen.getByTestId('idea-context');
+    expect(within(section).getByText('Contexto (1 arquivo, 2 links)')).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Adicionar link' })).toBeVisible();
   });
 
   it('starts closed once the refinement started, and closes when the idea leaves awaiting', () => {
@@ -550,7 +563,7 @@ describe('IdeaContextSection: narrow screens', () => {
 
     const section = screen.getByTestId('idea-context');
     expect(section).not.toHaveAttribute('open');
-    expect(within(section).getByText('Contexto (2 arquivos)')).toBeInTheDocument();
+    expect(within(section).getByText('Contexto (2 arquivos, 0 links)')).toBeInTheDocument();
   });
 
   it('is reachable by Tab as the native <summary> of its <details>, which the browser toggles with Enter/Space', async () => {

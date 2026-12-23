@@ -1701,6 +1701,23 @@ export interface IdeaFile {
   created_at: string;
 }
 
+/** A reference link of an idea's context: the address and what people wrote about it; the page is never read. */
+export interface IdeaLink {
+  id: string;
+  url: string;
+  title: string | null;
+  description: string | null;
+  created_by: UserRef | null;
+  created_at: string;
+}
+
+/** The fields of POST /ideas/{id}/links; the backend strips them, and a blank title or description becomes null. */
+export interface IdeaLinkInput {
+  url: string;
+  title?: string;
+  description?: string;
+}
+
 /** GET /ideas/{id}/files/{file_id}: the file with its content, the only place the content comes from (D3). */
 export interface IdeaFileContent extends IdeaFile {
   content: string;
@@ -1714,7 +1731,8 @@ export interface ContextLimit {
 /** What the idea carries as context and how much of each limit it uses (D3, D5). */
 export interface IdeaContext {
   files: IdeaFile[];
-  limits: { files: ContextLimit; chars: ContextLimit };
+  links: IdeaLink[];
+  limits: { files: ContextLimit; chars: ContextLimit; links: ContextLimit };
 }
 
 export interface IdeaFileInput {
@@ -1747,7 +1765,7 @@ export interface Idea extends IdeaSummary {
   /** Null until the refinement starts (awaiting ideas, and the ones that predate the two-step flow). */
   started_at: string | null;
   context_revision: number;
-  /** Files attached as context (the empty context on ideas that predate it) and the limits in use. */
+  /** Files and links attached as context (the empty context on ideas that predate it) and the limits in use. */
   context: IdeaContext;
   /** The latest turn when it is a failed chat turn: what "Tentar novamente" runs again. */
   retry_turn_id: string | null;

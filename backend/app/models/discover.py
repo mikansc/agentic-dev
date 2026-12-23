@@ -31,6 +31,11 @@ IDEA_TEXT_MAX = 20_000
 IDEA_FILES_MAX = 5
 IDEA_CONTEXT_CHARS_MAX = 200_000
 IDEA_FILE_NAME_MAX = 255
+# Reference links (D5): the address is also the key of the unique index, so it is capped in bytes too.
+IDEA_LINKS_MAX = 10
+IDEA_LINK_URL_MAX = 2048
+IDEA_LINK_TITLE_MAX = 120
+IDEA_LINK_DESCRIPTION_MAX = 300
 
 
 class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
@@ -106,6 +111,14 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
         lazy="raise",
     )
 
+    # Plain metadata, nothing deferred: the link is only text the people read (D2).
+    links: Mapped[list["DiscoverIdeaLink"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DiscoverIdeaLink.created_at, DiscoverIdeaLink.id",
+        lazy="raise",
+    )
+
     def touch(self) -> None:
         self.updated_at = utcnow()
 
@@ -126,6 +139,26 @@ class DiscoverIdeaFile(UUIDPrimaryKey, Base):
     content: Mapped[str] = mapped_column(Text, deferred=True, deferred_raiseload=True)
     char_count: Mapped[int] = mapped_column(Integer)
     byte_size: Mapped[int] = mapped_column(Integer)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DiscoverIdeaLink(UUIDPrimaryKey, Base):
+    """A reference link attached to an `awaiting` idea as context (epic a3d8de89, D2/D5).
+
+    `url` is what was typed (stripped); `url_key` is the same address with scheme and host in lower case, unique
+    per idea. The product never opens the address: it is only shown to the people."""
+
+    __tablename__ = "discover_idea_links"
+    __table_args__ = (UniqueConstraint("idea_id", "url_key"),)
+
+    idea_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discover_ideas.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(IDEA_LINK_URL_MAX))
+    url_key: Mapped[str] = mapped_column(String(IDEA_LINK_URL_MAX))
+    title: Mapped[str | None] = mapped_column(String(IDEA_LINK_TITLE_MAX), default=None)
+    description: Mapped[str | None] = mapped_column(String(IDEA_LINK_DESCRIPTION_MAX), default=None)
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), default=None
     )

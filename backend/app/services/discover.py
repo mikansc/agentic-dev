@@ -31,6 +31,7 @@ from app.models import (
     DiscoverAuthor,
     DiscoverIdea,
     DiscoverIdeaFile,
+    DiscoverIdeaLink,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
@@ -47,7 +48,7 @@ from app.models import (
     UsageRecord,
     User,
 )
-from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_TITLE_MAX
+from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_LINKS_MAX, IDEA_TITLE_MAX
 from app.models.mixins import utcnow
 from app.schemas.discover import (
     DiscoverAnswer,
@@ -62,6 +63,7 @@ from app.schemas.discover import (
     IdeaFileRead,
     IdeaFileRejection,
     IdeaFilesAdded,
+    IdeaLinkRead,
     IdeaMessageRead,
     IdeaPage,
     IdeaRead,
@@ -87,6 +89,7 @@ from app.schemas.user import UserRef
 from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
+    DomainError,
     EpicStateError,
     IdeaAlreadyStartedError,
     IdeaChangedError,
@@ -637,7 +640,7 @@ async def _can_expose_retry(
 
 
 async def context_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaContextRead:
-    """The files of the idea's context, in the order they were attached, and how much of each limit they use.
+    """The files and links of the idea's context, in the order they were attached, and how much of each limit they use.
 
     Metadata only: `DiscoverIdeaFile.content` is deferred and raising, so it can never be loaded by accident (D2)."""
     rows = (
@@ -659,11 +662,32 @@ async def context_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaContext
         )
         for file, author in rows
     ]
+    link_rows = (
+        await session.execute(
+            select(DiscoverIdeaLink, User)
+            .outerjoin(User, User.id == DiscoverIdeaLink.created_by_id)
+            .where(DiscoverIdeaLink.idea_id == idea_id)
+            .order_by(DiscoverIdeaLink.created_at, DiscoverIdeaLink.id)
+        )
+    ).all()
+    links = [
+        IdeaLinkRead(
+            id=link.id,
+            url=link.url,
+            title=link.title,
+            description=link.description,
+            created_by=UserRef.model_validate(author) if author is not None else None,
+            created_at=link.created_at,
+        )
+        for link, author in link_rows
+    ]
     return IdeaContextRead(
         files=files,
+        links=links,
         limits=ContextLimits(
             files=ContextLimit(used=len(files), max=IDEA_FILES_MAX),
             chars=ContextLimit(used=sum(f.char_count for f in files), max=IDEA_CONTEXT_CHARS_MAX),
+            links=ContextLimit(used=len(links), max=IDEA_LINKS_MAX),
         ),
     )
 
@@ -967,6 +991,60 @@ async def add_idea_files(
     bump_revision(idea)
     idea.touch()
     return IdeaFilesAdded(idea=await _broadcast(session, idea), rejected=rejections)
+
+
+async def add_idea_link(
+    session: AsyncSession,
+    idea_id: uuid.UUID,
+    url: str,
+    title: str | None,
+    description: str | None,
+    user_id: uuid.UUID | None = None,
+) -> IdeaRead:
+    """Attaches a reference link to an `awaiting` idea (D5): one revision bump and one broadcast.
+
+    The address is only stored, never opened (no DNS lookup, no request). A refusal is logged with its code,
+    never with the address, title or description."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    rows = (
+        await session.execute(select(DiscoverIdeaLink.url_key).where(DiscoverIdeaLink.idea_id == idea.id))
+    ).scalars().all()
+    try:
+        link = discover_context.validate_link(url, title, description, set(rows), len(rows))
+    except DomainError as refusal:
+        logger.info("discover.context_rejected idea=%s kind=link code=%s", idea.id, refusal.code)
+        raise
+    session.add(
+        DiscoverIdeaLink(
+            id=uuid.uuid4(),
+            idea_id=idea.id,
+            url=link.url,
+            url_key=link.url_key,
+            title=link.title,
+            description=link.description,
+            created_by_id=user_id,
+            created_at=utcnow(),
+        )
+    )
+    bump_revision(idea)
+    idea.touch()
+    return await _broadcast(session, idea)
+
+
+async def remove_idea_link(session: AsyncSession, idea_id: uuid.UUID, link_id: uuid.UUID) -> IdeaRead:
+    """Removes a link of an `awaiting` idea (D5), whoever attached it: the context belongs to the project."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    link = await session.scalar(
+        select(DiscoverIdeaLink).where(DiscoverIdeaLink.id == link_id, DiscoverIdeaLink.idea_id == idea.id)
+    )
+    if link is None:
+        raise NotFoundError("Link não encontrado")
+    await session.delete(link)
+    bump_revision(idea)
+    idea.touch()
+    return await _broadcast(session, idea)
 
 
 async def get_idea_file(session: AsyncSession, idea_id: uuid.UUID, file_id: uuid.UUID) -> IdeaFileContentRead:

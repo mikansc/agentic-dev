@@ -1,4 +1,5 @@
-"""The context of an `awaiting` idea: validation of the Markdown files attached to it (epic a3d8de89, D4/D5).
+"""The context of an `awaiting` idea: validation of the Markdown files and reference links attached to it
+(epic a3d8de89, D4/D5).
 
 Pure functions, no database: the backend is the authority of the rules and the frontend mirrors them
 (`frontend/src/components/discover/ideaContextFiles.ts`), locked by `contracts/idea-context-file-cases.json`.
@@ -14,12 +15,33 @@ A file is checked in this order and refused for the first reason that applies:
 
 The files of a batch that were accepted count for the next ones, so a batch never exceeds a limit. The messages
 never carry the name or the content of the file: they reach logs and other participants.
+
+A link (`validate_link`) is checked in this order and refused, with an exception, for the first reason that applies:
+
+    1. the address (stripped): blank, whitespace or control characters inside, longer than 2048 characters or
+       2048 bytes, a scheme other than http/https, no host, an invalid port; the title (120) and the
+       description (300) when longer or with control characters                  -> link_invalid (422)
+    2. an address equal to one already in the context, ignoring the case of the
+       scheme and the host                                                         -> link_duplicate (422)
+    3. the context already has the maximum of links                                -> idea_context_limit (409)
+
+The product never opens an address: there is no DNS lookup nor request, so internal systems are accepted.
 """
 
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
-from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILE_NAME_MAX, IDEA_FILES_MAX
+from app.models.discover import (
+    IDEA_CONTEXT_CHARS_MAX,
+    IDEA_FILE_NAME_MAX,
+    IDEA_FILES_MAX,
+    IDEA_LINK_DESCRIPTION_MAX,
+    IDEA_LINK_TITLE_MAX,
+    IDEA_LINK_URL_MAX,
+    IDEA_LINKS_MAX,
+)
+from app.services.errors import IdeaContextLimitError, LinkDuplicateError, LinkInvalidError
 
 FILE_EXTENSIONS = (".md", ".markdown")
 BOM = "﻿"
@@ -146,3 +168,109 @@ def validate_files(
             running.add(result)
             accepted.append(result)
     return accepted, rejected
+
+
+LINK_SCHEMES = ("http", "https")
+# Whitespace or any control character (C0, DEL, C1) and surrogates: an address has none, and a NUL cannot be stored.
+_LINK_TEXT_BAD = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+_LINK_URL_BAD = re.compile("[\x00-\x20\x7f-\x9f\ud800-\udfff\u2028\u2029]")
+
+LINK_ADDRESS_REQUIRED_MESSAGE = "Informe o endereço do link"
+LINK_ADDRESS_FORMAT_MESSAGE = (
+    "O endereço precisa começar com http:// ou https://, ter um servidor e não ter espaços nem caracteres de controle"
+)
+LINK_ADDRESS_CREDENTIALS_MESSAGE = (
+    "O endereço não pode conter usuário nem senha (como em https://usuario:senha@servidor): "
+    "o link fica visível a todos do projeto"
+)
+LINK_ADDRESS_LENGTH_MESSAGE = f"O endereço pode ter no máximo {format_number(IDEA_LINK_URL_MAX)} caracteres"
+LINK_TITLE_MESSAGE = f"O título pode ter no máximo {IDEA_LINK_TITLE_MAX} caracteres, sem caracteres de controle"
+LINK_DESCRIPTION_MESSAGE = (
+    f"A descrição pode ter no máximo {IDEA_LINK_DESCRIPTION_MAX} caracteres, sem caracteres de controle"
+)
+LINK_DUPLICATE_MESSAGE = (
+    "Esse endereço já está nos links do contexto, sem diferenciar maiúsculas no esquema e no servidor"
+)
+
+
+def _limit_links_message() -> str:
+    return f"O contexto já tem {IDEA_LINKS_MAX} links, o máximo: remova um para adicionar outro"
+
+
+@dataclass(frozen=True, slots=True)
+class AcceptedLink:
+    url: str
+    url_key: str
+    title: str | None
+    description: str | None
+
+
+def link_url_key(url: str) -> str:
+    """The address with scheme and host in lower case, the rest intact: `HTTPS://A.COM/Ab` -> `https://a.com/Ab`."""
+    scheme, separator, rest = url.partition("://")
+    end = next((i for i, char in enumerate(rest) if char in "/?#"), len(rest))
+    authority, tail = rest[:end], rest[end:]
+    userinfo, at, host = authority.rpartition("@")
+    return f"{scheme.lower()}{separator}{userinfo}{at}{host.lower()}{tail}"
+
+
+def _over_url_max(text: str) -> bool:
+    return len(text) > IDEA_LINK_URL_MAX or len(text.encode("utf-8", "replace")) > IDEA_LINK_URL_MAX
+
+
+def _valid_address(url: str) -> bool:
+    if _LINK_URL_BAD.search(url):
+        return False
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises ValueError for a port that is not a number in range
+    except ValueError:
+        return False
+    # `urlsplit` ignores the case of the scheme, but `http:example.com` has the scheme without `//`.
+    has_slashes = url[len(parts.scheme) : len(parts.scheme) + 3] == "://"
+    return parts.scheme in LINK_SCHEMES and has_slashes and bool(parts.hostname)
+
+
+def _has_userinfo(url: str) -> bool:
+    """A user (with or without a password) before the host: `https://usuario:senha@host`, `https://@host`."""
+    return "@" in urlsplit(url).netloc
+
+
+def _optional_text(value: str | None, limit: int, message: str) -> str | None:
+    """Stripped; blank becomes `None`; longer than the limit, or with control characters, is refused."""
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) > limit or _LINK_TEXT_BAD.search(text):
+        raise LinkInvalidError(message)
+    return text
+
+
+def validate_link(
+    url: str, title: str | None, description: str | None, existing_keys: set[str], links: int
+) -> AcceptedLink:
+    """The link as it would be stored, or the reason it is refused (an exception); nothing is changed.
+
+    `existing_keys` are the `url_key` of the links the idea already has and `links` how many it has."""
+    address = url.strip()
+    if not address:
+        raise LinkInvalidError(LINK_ADDRESS_REQUIRED_MESSAGE)
+    key = link_url_key(address)
+    # The key can be longer than the address (lower-casing some letters yields more code points), and it is what
+    # the unique index holds: both are capped in characters and in UTF-8 bytes (the Postgres btree limit).
+    if any(_over_url_max(text) for text in (address, key)):
+        raise LinkInvalidError(LINK_ADDRESS_LENGTH_MESSAGE)
+    if not _valid_address(address):
+        raise LinkInvalidError(LINK_ADDRESS_FORMAT_MESSAGE)
+    # Credentials in the address would be shown to everyone in the project and sent to the agent.
+    if _has_userinfo(address):
+        raise LinkInvalidError(LINK_ADDRESS_CREDENTIALS_MESSAGE)
+    clean_title = _optional_text(title, IDEA_LINK_TITLE_MAX, LINK_TITLE_MESSAGE)
+    clean_description = _optional_text(description, IDEA_LINK_DESCRIPTION_MAX, LINK_DESCRIPTION_MESSAGE)
+    if key in existing_keys:
+        raise LinkDuplicateError(LINK_DUPLICATE_MESSAGE)
+    if links >= IDEA_LINKS_MAX:
+        raise IdeaContextLimitError(_limit_links_message())
+    return AcceptedLink(address, key, clean_title, clean_description)

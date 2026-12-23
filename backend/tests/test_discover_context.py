@@ -7,8 +7,18 @@ from typing import Any
 
 import pytest
 
-from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX
-from app.services.discover_context import AcceptedFile, ContextUsage, Rejection, name_key, validate_file, validate_files
+from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_LINKS_MAX
+from app.services.discover_context import (
+    AcceptedFile,
+    ContextUsage,
+    Rejection,
+    link_url_key,
+    name_key,
+    validate_file,
+    validate_files,
+    validate_link,
+)
+from app.services.errors import IdeaContextLimitError, LinkDuplicateError, LinkInvalidError
 
 CASES: list[dict[str, Any]] = json.loads(
     (Path(__file__).resolve().parents[2] / "contracts" / "idea-context-file-cases.json").read_text(encoding="utf-8")
@@ -68,3 +78,142 @@ def test_validate_file_alone_checks_against_the_usage_it_is_given() -> None:
 
     assert isinstance(validate_file("a.md", "x", ContextUsage()), AcceptedFile)
     assert isinstance(validate_file("a.md", "x", full), Rejection)
+
+
+# ---------- reference links (D5, D12, D13, D14, D16) ----------
+
+
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        ("https://exemplo.com/a", "https://exemplo.com/a"),
+        ("HTTPS://Exemplo.COM/Caminho/Ab?Q=1#Topo", "https://exemplo.com/Caminho/Ab?Q=1#Topo"),
+        ("http://Host.Interno:8080/X@y", "http://host.interno:8080/X@y"),
+        ("http://LOCALHOST:3000", "http://localhost:3000"),
+        ("https://wiki.interno", "https://wiki.interno"),
+        ("http://10.0.0.7/painel", "http://10.0.0.7/painel"),
+        ("https://[::1]:8080/a", "https://[::1]:8080/a"),
+    ],
+)
+def test_a_valid_address_is_accepted_and_keyed_with_lower_case_scheme_and_host(url: str, key: str) -> None:
+    link = validate_link(url, None, None, set(), 0)
+
+    assert (link.url, link.url_key) == (url, key)
+    assert link_url_key(url) == key
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "   \t ",
+        "exemplo.com",
+        "ftp://exemplo.com/a",
+        "javascript:alert(1)",
+        "mailto:a@exemplo.com",
+        "file:///etc/passwd",
+        "data:text/html,oi",
+        "http:exemplo.com",
+        "http:///sem-host",
+        "https://",
+        "https://:8080/a",
+        "https://exemplo.com:99999",
+        "https://exemplo.com:porta",
+        "https://exe mplo.com/a",
+        "https://exemplo.com/a\nb",
+        "https://exemplo.com/\x00",
+        "https://exemplo.com/\ud800",
+        "https://exemplo.com/\u0085x",
+        "https://exemplo.com/" + "a" * 2048,
+        "https://exemplo.com/" + "é" * 1030,  # 1.050 characters but 2.080 bytes
+    ],
+)
+def test_an_address_that_is_not_http_or_https_with_a_host_is_invalid(url: str) -> None:
+    with pytest.raises(LinkInvalidError):
+        validate_link(url, None, None, set(), 0)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://Usuario:Senha@Host.Interno:8080/X",
+        "https://usuario@wiki.interno",
+        "https://:token@wiki.interno",
+        "https://@wiki.interno/a",
+    ],
+)
+def test_an_address_with_user_or_password_is_refused_with_its_reason(url: str) -> None:
+    with pytest.raises(LinkInvalidError) as refused:
+        validate_link(url, None, None, set(), 0)
+
+    assert "usuário nem senha" in str(refused.value)
+
+
+def test_the_address_is_stripped_and_the_limit_counts_characters_and_bytes() -> None:
+    link = validate_link("  https://exemplo.com/a \n", None, None, set(), 0)
+    exactly = "https://exemplo.com/" + "a" * (2048 - len("https://exemplo.com/"))
+    in_bytes = "https://exemplo.com/" + "é" * ((2048 - len("https://exemplo.com/")) // 2)
+
+    assert link.url == "https://exemplo.com/a"
+    assert validate_link(exactly, None, None, set(), 0).url == exactly
+    assert validate_link(in_bytes, None, None, set(), 0).url == in_bytes
+    with pytest.raises(LinkInvalidError):
+        validate_link(in_bytes + "é", None, None, set(), 0)
+
+
+def test_the_key_longer_than_the_address_is_refused_before_the_index_sees_it() -> None:
+    # Lower-casing a capital dotted i yields two code points: the address fits, its key does not.
+    # (the dotted capital is two bytes, so the address is exactly 2048 bytes; its key is 2050.)
+    url = "https://İ.com/" + "a" * (2047 - len("https://İ.com/"))
+
+    assert (len(url), len(url.encode())) == (2047, 2048)
+    assert len(link_url_key(url)) == 2048
+    with pytest.raises(LinkInvalidError):
+        validate_link(url, None, None, set(), 0)
+
+
+def test_title_and_description_are_stripped_and_blank_becomes_none() -> None:
+    link = validate_link("https://exemplo.com", "  Título  ", " \t ", set(), 0)
+    assert (link.title, link.description) == ("Título", None)
+    link = validate_link("https://exemplo.com", "", "  Descrição  ", set(), 0)
+    assert (link.title, link.description) == (None, "Descrição")
+    link = validate_link("https://exemplo.com", None, None, set(), 0)
+    assert (link.title, link.description) == (None, None)
+
+
+def test_title_and_description_limits_count_after_the_strip() -> None:
+    assert validate_link("https://exemplo.com", " " + "t" * 120 + " ", "d" * 300, set(), 0).title == "t" * 120
+    with pytest.raises(LinkInvalidError, match="título"):
+        validate_link("https://exemplo.com", "t" * 121, None, set(), 0)
+    with pytest.raises(LinkInvalidError, match="descrição"):
+        validate_link("https://exemplo.com", None, "d" * 301, set(), 0)
+    with pytest.raises(LinkInvalidError, match="título"):
+        validate_link("https://exemplo.com", "a\x00b", None, set(), 0)
+    with pytest.raises(LinkInvalidError, match="descrição"):
+        validate_link("https://exemplo.com", None, "a\nb", set(), 0)
+
+
+def test_the_same_address_ignoring_scheme_and_host_case_is_a_duplicate_but_the_path_is_not() -> None:
+    keys = {link_url_key("https://exemplo.com/Caminho")}
+
+    with pytest.raises(LinkDuplicateError):
+        validate_link("HTTPS://EXEMPLO.com/Caminho", None, None, keys, 1)
+    assert validate_link("https://exemplo.com/caminho", None, None, keys, 1).url == "https://exemplo.com/caminho"
+    assert validate_link("http://exemplo.com/Caminho", None, None, keys, 1).url_key == "http://exemplo.com/Caminho"
+
+
+def test_the_eleventh_link_is_refused_with_the_limit_error() -> None:
+    assert validate_link("https://exemplo.com/10", None, None, set(), IDEA_LINKS_MAX - 1).url.endswith("/10")
+    with pytest.raises(IdeaContextLimitError, match="10 links"):
+        validate_link("https://exemplo.com/11", None, None, set(), IDEA_LINKS_MAX)
+
+
+def test_the_order_is_invalid_then_duplicate_then_limit() -> None:
+    keys = {"https://exemplo.com/a"}
+
+    with pytest.raises(LinkInvalidError):  # invalid wins over a full context
+        validate_link("ftp://exemplo.com/a", None, None, keys, IDEA_LINKS_MAX)
+    with pytest.raises(LinkInvalidError):  # a bad title wins over the duplicate
+        validate_link("https://exemplo.com/a", "t" * 121, None, keys, IDEA_LINKS_MAX)
+    with pytest.raises(LinkDuplicateError):  # the duplicate wins over a full context
+        validate_link("https://exemplo.com/a", None, None, keys, IDEA_LINKS_MAX)

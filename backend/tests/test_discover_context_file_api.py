@@ -119,7 +119,11 @@ def test_delete_removes_the_file_frees_the_limits_and_bumps_the_revision(client:
     assert response.status_code == 200, response.text
     body = response.json()
     assert [f["id"] for f in body["context"]["files"]] == [keep_id]
-    assert body["context"]["limits"] == {"files": {"used": 1, "max": 5}, "chars": {"used": 2, "max": 200_000}}
+    assert body["context"]["limits"] == {
+        "files": {"used": 1, "max": 5},
+        "chars": {"used": 2, "max": 200_000},
+        "links": {"used": 0, "max": 10},
+    }
     assert body["context_revision"] == before["context_revision"] + 1
     reread = read(client, idea)
     assert (reread["context"], reread["context_revision"]) == (body["context"], body["context_revision"])

@@ -16,6 +16,7 @@ from app.schemas.discover import (
     IdeaFileContentRead,
     IdeaFilesAdded,
     IdeaFilesCreate,
+    IdeaLinkCreate,
     IdeaMessageCreate,
     IdeaPage,
     IdeaRead,
@@ -76,6 +77,21 @@ async def add_idea_files(
     """Attaches Markdown files to an `awaiting` idea; each one is checked on its own and the ones refused come
     back in `rejected` (status 200 even when none was taken). Any user may attach (D3, D4)."""
     return await service.add_idea_files(session, idea_id, [(f.name, f.content) for f in data.files], user.id)
+
+
+@router.post("/ideas/{idea_id}/links", response_model=IdeaRead, status_code=status.HTTP_201_CREATED)
+async def add_idea_link(
+    idea_id: uuid.UUID, data: IdeaLinkCreate, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """Attaches a reference link to an `awaiting` idea; a refused one is a 422 (`link_invalid`, `link_duplicate`)
+    or a 409 (`idea_context_limit`). The address is never opened. Any user may attach (D3, D5)."""
+    return await service.add_idea_link(session, idea_id, data.url, data.title, data.description, user.id)
+
+
+@router.delete("/ideas/{idea_id}/links/{link_id}", response_model=IdeaRead)
+async def remove_idea_link(idea_id: uuid.UUID, link_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    """Removes a link of an `awaiting` idea, whoever attached it (D3, D5)."""
+    return await service.remove_idea_link(session, idea_id, link_id)
 
 
 @router.get("/ideas/{idea_id}/files/{file_id}", response_model=IdeaFileContentRead)
