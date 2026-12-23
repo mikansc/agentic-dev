@@ -60,6 +60,7 @@ from app.models import (
     DecisionReviewState,
     DiscoverAuthor,
     DiscoverIdea,
+    DiscoverIdeaFile,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
@@ -151,6 +152,7 @@ RESET_ORDER: tuple[str, ...] = (
     "discover_restarts",
     "discover_messages",
     "discover_turns",
+    "discover_idea_files",
     "discover_ideas",
     "notes",
     "pipeline_steps",
@@ -1570,8 +1572,26 @@ async def _seed_discover(session: AsyncSession, context: _Context, now: datetime
         initial_text="Quero mover cards entre colunas e abrir o detalhe sem tirar a mão do teclado.",
         status=IdeaStatus.AWAITING,
         created_by_id=bruno.id,
+        context_revision=2,
     )
     session.add(awaiting)
+    await session.flush()
+    for name, content, author in (
+        ("atalhos-atuais.md", "# Atalhos atuais\n\n- `?` abre a ajuda\n- `/` foca a busca\n", bruno),
+        ("Referencias.markdown", "# Referências\n\nTeclas de outros quadros Kanban para comparar.\n", ana),
+    ):
+        session.add(
+            DiscoverIdeaFile(
+                idea_id=awaiting.id,
+                name=name,
+                name_key=name.casefold(),
+                content=content,
+                char_count=len(content),
+                byte_size=len(content.encode("utf-8")),
+                created_by_id=author.id,
+                created_at=now - timedelta(hours=3),
+            )
+        )
 
     restarted = DiscoverIdea(
         project_id=context.projects["p1"].id,
