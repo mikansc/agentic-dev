@@ -1,8 +1,9 @@
 """Discover turns on the runner: DISCOVER_DISPATCH / DISCOVER_FINISHED, LOG_STREAM and runner loss (feature 019)."""
 
+import contextlib
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -42,7 +43,10 @@ from app.services.orchestrator import orchestrator
 from tests.conftest import (
     finish_discover_turn,
     get_idea,
+    RUNNER_REPOS,
     get_user,
+    machine_online,
+    machine_token,
     make_idea,
     make_project,
     run_db,
@@ -1814,3 +1818,164 @@ def test_the_content_of_the_context_stays_out_of_the_logs(client: TestClient, ca
     logged = "\n".join(record.getMessage() for record in caplog.records)
     for secret in (RULES_FILE[1], GLOSSARY_FILE[1], REFERENCE_LINK["url"], REFERENCE_LINK["description"]):
         assert secret not in logged
+
+
+# ---------- the runner that receives the context (protocol v18, D8, D16-D19) ----------
+
+CONTEXT_OUTDATED = "Atualize o Local Runner para usar o contexto da ideia"
+
+
+@contextlib.contextmanager
+def runner_speaking(
+    client: TestClient, project: dict, version: int, name: str = "old-laptop", token: str | None = None
+) -> Iterator[Any]:
+    """A fake runner of the project that registers with protocol `version` (with its own `token` for a second
+    machine of the same user)."""
+    token = token or project["runner_token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        ws.send_json(
+            {
+                "type": "RUNNER_REGISTER",
+                "token": token,
+                "runner_name": name,
+                "repos": RUNNER_REPOS.get(token, []),
+                "protocol_version": version,
+            }
+        )
+        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        sync_runner(ws)
+        yield ws
+
+
+def assert_awaiting_untouched(client: TestClient, idea: dict) -> None:
+    current = get_idea(client, idea["id"])
+    assert current["status"] == "awaiting" and current["messages"] == [] and current["active_turn"] is None
+    assert current["context_revision"] == idea["context_revision"]
+
+
+@pytest.mark.parametrize(
+    ("multi_repo", "with_context", "expected"),
+    [(False, False, None), (True, False, 16), (False, True, 18), (True, True, 18)],
+)
+def test_the_minimum_protocol_of_a_turn_is_the_largest_one_it_needs(
+    multi_repo: bool, with_context: bool, expected: int | None
+) -> None:
+    assert discover.discover_min_protocol(multi_repo, with_context) == expected
+
+
+def test_a_runner_below_18_refuses_the_start_of_an_idea_with_context_and_the_idea_keeps_waiting(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    with runner_speaking(client, project, 17) as old:
+        refused = start_refinement(client, idea)
+        sent = dispatched(old)
+    assert_awaiting_untouched(client, idea)
+    with runner_online(client, project) as current:
+        started = start_refinement(client, idea)
+        (dispatch,) = dispatched(current)
+
+    assert refused.status_code == 409 and refused.json()["code"] == "runner_outdated"
+    assert CONTEXT_OUTDATED in refused.json()["detail"]
+    assert sent == []
+    assert started.status_code == 202, started.text
+    assert dispatch["idea_context"] is not None
+
+
+def test_a_runner_below_18_still_runs_an_idea_without_context(client: TestClient) -> None:
+    project = make_project(client)
+    created = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": IDEA_TEXT}).json()
+    with runner_speaking(client, project, 14) as old:
+        started = start_refinement(client, created)
+        (dispatch,) = dispatched(old)
+
+    assert started.status_code == 202, started.text
+    assert dispatch["idea_context"] is None
+
+
+def test_the_context_message_wins_over_the_multi_repository_one(client: TestClient) -> None:
+    project = make_project(
+        client,
+        repositories=[{"repo_url": "https://github.com/acme/api"}, {"repo_url": "https://github.com/acme/web"}],
+    )
+    idea = awaiting_idea_with_context(client, project)
+    with runner_speaking(client, project, 17):
+        refused = start_refinement(client, idea)
+
+    assert refused.status_code == 409 and refused.json()["code"] == "runner_outdated"
+    assert CONTEXT_OUTDATED in refused.json()["detail"]
+    assert_awaiting_untouched(client, idea)
+
+
+@pytest.mark.parametrize("action", ["message", "restart"])
+def test_a_runner_below_18_also_refuses_a_later_turn_of_an_idea_with_context(client: TestClient, action: str) -> None:
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    with runner_online(client, project) as current:
+        assert start_refinement(client, idea).status_code == 202
+        sync_runner(current)
+        replied = finish_discover_turn(client, idea, TEXT_REPLY, runner=current)
+    with runner_speaking(client, project, 17) as old:
+        refused = (
+            client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais"})
+            if action == "message"
+            else client.post(last_agent_reply_url(replied))
+        )
+        sent = dispatched(old)
+
+    assert refused.status_code == 409 and refused.json()["code"] == "runner_outdated"
+    assert sent == []
+    after = get_idea(client, idea["id"])
+    assert after["active_turn"] is None and len(after["messages"]) == len(replied["messages"])
+
+
+def test_the_context_turn_goes_to_the_machine_that_speaks_18(client: TestClient) -> None:
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    old_token = machine_token(client, project, "old-laptop")
+    new_token = machine_token(client, project, "new-laptop")
+    with (
+        runner_speaking(client, project, 17, "old-laptop", old_token) as old,
+        machine_online(client, new_token, "new-laptop") as new,
+    ):
+        sync_runner(new)
+        started = start_refinement(client, idea)
+        on_old, on_new = dispatched(old), dispatched(new)
+
+    assert started.status_code == 202, started.text
+    assert on_old == [] and len(on_new) == 1
+
+
+def test_a_turn_dispatched_to_a_runner_below_18_fails_with_the_same_message(client: TestClient) -> None:
+    """D19: the turn already exists when the runner is found outdated (e.g. it was replaced meanwhile), so it
+    fails as a finished turn would instead of waiting in a queue."""
+    project = make_project(client)
+    requester = get_user().id
+    with runner_speaking(client, project, 17) as old:
+        idea = make_idea(client, project["id"], IDEA_TEXT, dispatch=False)
+
+        async def add_context(session: AsyncSession) -> None:
+            session.add(
+                DiscoverIdeaFile(
+                    idea_id=uuid.UUID(idea["id"]), name="a.md", name_key="a.md", content="x", char_count=1, byte_size=1
+                )
+            )
+
+        run_db(add_context)
+
+        async def dispatch(session: AsyncSession) -> None:
+            found = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+            turn = await discover.start_turn(
+                session, found, DiscoverTurnKind.CHAT, (await discover.list_messages(session, found.id))[0],
+                requested_by=requester,
+            )
+            await session.commit()
+            await orchestrator.dispatch_discover_turn(session, found, turn)
+
+        run_in_app(client, dispatch)
+        sent = dispatched(old)
+
+    failed = get_idea(client, idea["id"])
+    assert sent == [] and failed["active_turn"] is None
+    assert [(m["kind"], m["body"]) for m in failed["messages"] if m["kind"] == "error"] == [("error", CONTEXT_OUTDATED)]

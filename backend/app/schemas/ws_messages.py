@@ -46,8 +46,12 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # model, in the same slot and job. v14-v16 runners ignore the key and keep running cards normally; when
 # their primary fails for an eligible reason, the cloud reports the fallback as `outdated_runner`. The
 # minimum stays 14 (RF-14).
+# v18 adds the optional `idea_context` of DISCOVER_DISPATCH (epic a3d8de89, D8): the files and links of a product
+# idea, put in the prompt of a new session, and WebSocket messages of up to 8 MiB. A runner below 18 would ignore
+# it and the agent would answer without the context, so the cloud refuses a turn with context when the owner has
+# none at 18 or more (`runner_outdated`); an idea without context runs on any runner. The minimum stays 14.
 MIN_RUNNER_PROTOCOL_VERSION = 14
-RUNNER_PROTOCOL_VERSION = 17
+RUNNER_PROTOCOL_VERSION = 18
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
