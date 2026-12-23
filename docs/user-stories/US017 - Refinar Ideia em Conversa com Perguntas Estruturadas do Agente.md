@@ -21,6 +21,11 @@
 - **Quando** `QuestionCard` é exibido na conversa,
 - **Então** o campo de texto livre (`ChatInput`) fica bloqueado (`409 questions_pending` na API) até o usuário responder a todas as perguntas e submeter via `POST /api/v1/ideas/{idea_id}/answers`.
 
+### CA00 - A conversa começa no início do refinamento, com o contexto
+- **Dado** uma ideia registrada em **Aguardando refinamento** (UC014/US016), que ainda não tem conversa,
+- **Quando** alguém confirma **Iniciar refinamento**,
+- **Então** a conversa abre com o texto da ideia, a linha discreta "Contexto lido: …" (só com arquivos ou links, sem o conteúdo) e o primeiro turno do agente, que recebe o contexto no `idea_context`; antes disso, mensagens e respostas são recusadas com `409 idea_not_started` ("Inicie o refinamento para conversar com o agente").
+
 ### CA02 - Execução em tempo real com streaming de logs e cancelamento
 - **Dado** um turno ativo em andamento no Runner do usuário no workspace `<data-dir>/workspaces/<project_id>/discover/` (pasta comum sem git com uma worktree destacada em `<folder>/` por repositório ativo, e seção `Repositórios do projeto` no prompt),
 - **Quando** o usuário acompanha o indicador `ThinkingIndicator` via `DISCOVER_LOG` (exibindo eventual badge de `effort` do snapshot do turno) e opcionalmente clica em **Interromper**,
@@ -34,14 +39,16 @@
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Cada ideia executa no máximo um turno ativo por vez (`409 turn_in_progress`), sempre nas máquinas de Runner do usuário que disparou o turno.
 - **RN02:** O workspace `/discover/` é estritamente somente leitura (`WorkspaceGuard` em modo workspace restaura cada worktree filha e remove arquivos criados na pasta comum) e não disputa vagas de `max_parallel` com cards Kanban. Projetos com um único repositório usam o mesmo layout com uma pasta filha.
+- **RN04:** O contexto vai ao agente em todo turno (`idea_context`) e a linha de contexto lido é só histórico visível: não entra no `transcript` do agente (`docs/adr/a3d8de89-D8`, `D9`).
 - **RN03:** Respostas naturais em texto livre nunca disparam o custo de `Instructor`/`LiteLLM`; a normalização só ocorre em falhas de parse com indício de tentativa JSON.
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Respostas inválidas em `QuestionCard` (`422 answers_invalid`):** Pergunta sem resposta, opção inexistente ou múltiplas opções em pergunta única retornam erros por índice.
+- **CB04 - Runner desatualizado com contexto (`409 runner_offline` / `runner_outdated`):** Uma ideia com arquivos ou links só roda em Runner de protocolo 18; sem ele, o turno de qualquer mensagem, resposta ou nova tentativa é recusado antes de gravar ("Atualize o Local Runner para usar o contexto da ideia"). Uma ideia sem contexto roda em qualquer Runner.
 - **CB02 - Ideia já fechada ou descartada (`409 idea_not_refining`):** Qualquer envio de mensagem ou resposta é bloqueado preservando a trilha somente leitura.
 - **CB03 - Runner legado (`protocol_version < 12`) com `effort` configurado:** O turno executa com o padrão da CLI e o backend transmite aviso apenas ao vivo via `DISCOVER_LOG` (`"O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."`).
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Loop completo mensagem/perguntas, bloqueio de chat com perguntas abertas, badge de `effort` em `ThinkingIndicator`, streaming `DISCOVER_LOG`, cancelamento, fallback via `transcript`, preservação de `--resume` ao mudar apenas `effort` e normalização estruturada.
-- **Referências no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/discover_envelope.py`, `runner/agentic_runner/discover_worktree.py`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/discover/QuestionCard.tsx`, `frontend/src/components/discover/ThinkingIndicator.tsx`.
-- **Specs e ADRs Associados:** `specs/019-product-discover-flow/spec.md`, `specs/021-discover-two-column-layout/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`.
+- **Referências no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/discover_envelope.py`, `runner/agentic_runner/discover_worktree.py`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/discover/QuestionCard.tsx`, `frontend/src/components/discover/ThinkingIndicator.tsx`, `frontend/src/components/discover/MessageBubble.tsx`, `backend/tests/test_discover_orchestration.py`.
+- **Specs e ADRs Associados:** `specs/019-product-discover-flow/spec.md`, `specs/021-discover-two-column-layout/spec.md`, `specs/034-structured-output-recovery/spec.md`, `docs/adr/07dacfbb-D1-job-vai-para-os-runners-de-quem-o-dispar.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`, `docs/adr/a3d8de89-D8-contexto-entregue-ao-agente-pelo-campo-i.md`, `docs/adr/a3d8de89-D9-mensagem-discreta-de-contexto-lido-como.md`.
