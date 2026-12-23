@@ -19,8 +19,10 @@ ou a API e quem usa o Discover pela web.
 - **Seis tools preparam a ideia**, com os mesmos limites e validações da web: `update_idea_text`, `add_idea_files`
   (devolve a ideia e os arquivos recusados, com o motivo de cada um), `get_idea_file`, `delete_idea_file`,
   `add_idea_link` e `delete_idea_link`. Excluir arquivo e link é definitivo.
-- **Depois do início, a ideia congela.** Editar o texto, anexar ou excluir arquivo e link e iniciar de novo respondem
-  `conflito` com `code=idea_already_started`, como na web. Ler um arquivo continua valendo em qualquer estágio.
+- **Depois do início, a ideia congela.** Numa ideia em refinamento, editar o texto, anexar ou excluir arquivo e link
+  e iniciar de novo respondem `conflito` com `code=idea_already_started`, como na web. Numa ideia `closed`, o
+  contexto e o início seguem com `idea_already_started`, mas editar o texto responde `idea_not_refining`; numa ideia
+  `discarded`, qualquer escrita responde `idea_not_refining`. Ler um arquivo continua valendo em qualquer estágio.
 - **`list_ideas` aceita e devolve o estágio `awaiting`**, e `get_idea` traz o contexto (`context`) e a
   `context_revision`. O catálogo passa de 72 para 79 operações.
 
