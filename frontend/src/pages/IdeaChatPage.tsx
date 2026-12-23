@@ -156,6 +156,8 @@ export function IdeaChatPage() {
   const current = idea.data;
   const refining = current.status === 'refining';
   const awaiting = current.status === 'awaiting';
+  // An idea discarded while awaiting never reached the agent: its registered text is all there is to read.
+  const neverStarted = awaiting || (current.started_at === null && current.messages.length === 0);
   const turn = current.active_turn;
   const pending = pendingQuestions(current);
   const retryable = retryableMessage(current);
@@ -186,7 +188,7 @@ export function IdeaChatPage() {
               PRD gerado.
             </Notice>
           )}
-          {awaiting && (
+          {neverStarted && (
             <Panel $gap={3} aria-label="Texto da ideia">
               <SectionHeader level={3} title="Texto da ideia" />
               <Text $whiteSpace="pre-wrap" $overflowWrap="anywhere" data-testid="idea-initial-text">
@@ -194,7 +196,7 @@ export function IdeaChatPage() {
               </Text>
             </Panel>
           )}
-          {!awaiting && (
+          {!neverStarted && (
             <ChatThread
               messages={current.messages}
               renderMessage={(m) => (

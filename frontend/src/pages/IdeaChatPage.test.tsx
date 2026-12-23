@@ -357,6 +357,14 @@ describe('IdeaChatPage', () => {
       expect(screen.queryByLabelText('Mensagem para o agente')).not.toBeInTheDocument();
     });
 
+    it('keeps the registered text readable once the awaiting idea is discarded', async () => {
+      renderPage(awaiting({ status: 'discarded', discarded_at: '2026-10-29T10:00:00Z' }));
+      expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
+      expect(screen.getByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
+      expect(screen.queryByTestId('awaiting-banner')).not.toBeInTheDocument();
+      expect(screen.queryByRole('log', { name: 'Conversa com o agente' })).not.toBeInTheDocument();
+    });
+
     it('keeps the confirmation of a refining idea for the ones already started', async () => {
       renderPage(makeIdea());
       await screen.findByText('Exportar relatórios em PDF');
