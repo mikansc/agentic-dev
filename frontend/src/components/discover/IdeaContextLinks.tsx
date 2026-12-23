@@ -2,6 +2,7 @@ import { Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { Idea, IdeaLink } from '../../types/api';
 import { Button, ConfirmDialog, ErrorText, Input, Label, Muted, PlainList, Row, SmartLink, Stack, Text } from '../ui';
+import { isHttpUrl } from './ideaState';
 import { useIdeaLinks } from './useIdeaLinks';
 
 interface Props {
@@ -11,7 +12,6 @@ interface Props {
 }
 
 const ADDRESS_REQUIRED = 'Informe o endereço do link';
-const HTTP_URL = /^https?:\/\//i;
 // The request caps of the backend (`IDEA_LINK_*_PAYLOAD_MAX`): above them it answers a generic 422 in English
 // instead of `link_invalid` with its reason. They stay above the rules (2048, 120 and 300 characters, counted after
 // stripping), so the backend still judges the length and says why.
@@ -48,7 +48,7 @@ export function IdeaContextLinks({ idea, onIdeaChange }: Props) {
           {links.map((link) => (
             <li key={link.id}>
               <Row $justify="space-between" $wrap={false} $align="flex-start">
-                {HTTP_URL.test(link.url) ? (
+                {isHttpUrl(link.url) ? (
                   <Text as={SmartLink} href={link.url} external $weight={600} $tone="primary" $overflowWrap="anywhere" $flex={1}>
                     {nameOf(link)}
                   </Text>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { makeIdea, makeIdeaTurn } from '../../test/factories';
-import { BLOCK_NOT_STARTED, BLOCK_TURN, chatBlockReason } from './ideaState';
+import { makeIdea, makeIdeaMessage, makeIdeaTurn } from '../../test/factories';
+import { BLOCK_NOT_STARTED, BLOCK_TURN, chatBlockReason, contextReadOf, isHttpUrl } from './ideaState';
 
 describe('chatBlockReason', () => {
   it('blocks an idea awaiting its refinement with the reason to start it', () => {
@@ -13,5 +13,28 @@ describe('chatBlockReason', () => {
     expect(chatBlockReason(makeIdea())).toBeNull();
     expect(chatBlockReason(makeIdea({ active_turn: makeIdeaTurn() }))).toBe(BLOCK_TURN);
     expect(BLOCK_NOT_STARTED).not.toBe(BLOCK_TURN);
+  });
+});
+
+describe('contextReadOf', () => {
+  const payload = { files: [{ id: 'f1', name: 'regras.md', char_count: 10 }], links: [] };
+
+  it('reads the payload of a context message only', () => {
+    expect(contextReadOf(makeIdeaMessage({ kind: 'context', author: 'system', payload }))).toEqual(payload);
+    expect(contextReadOf(makeIdeaMessage({ kind: 'text', payload }))).toBeNull();
+    expect(contextReadOf(makeIdeaMessage({ kind: 'context', author: 'system', payload: null }))).toBeNull();
+  });
+});
+
+describe('isHttpUrl', () => {
+  it.each([
+    ['https://exemplo.com/a', true],
+    ['HTTP://exemplo.com', true],
+    ['javascript:alert(1)', false],
+    ['mailto:a@exemplo.com', false],
+    ['exemplo.com/a', false],
+    ['', false],
+  ])('%s -> %s', (url, expected) => {
+    expect(isHttpUrl(url)).toBe(expected);
   });
 });

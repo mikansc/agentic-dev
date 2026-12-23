@@ -1627,7 +1627,7 @@ export interface DiscoverAnswer {
 }
 
 export type IdeaMessageAuthor = 'user' | 'agent' | 'system';
-export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope';
+export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope' | 'context';
 export type IdeaMessageState = 'normal' | 'interrupted' | 'failed';
 export type PrdStatus = 'generating' | 'ready' | 'failed';
 
@@ -1643,6 +1643,12 @@ export interface AnswersPayload {
 
 export interface PrdStatusPayload {
   status: PrdStatus;
+}
+
+/** What was read of the idea's context (D9): names and addresses only, never the content of the files. */
+export interface ContextReadPayload {
+  files: { id: string; name: string; char_count: number }[];
+  links: { id: string; url: string; title: string | null }[];
 }
 
 /** A review round's opening system message (feature 029). */
@@ -1662,7 +1668,7 @@ export interface IdeaMessage {
   author: IdeaMessageAuthor;
   kind: IdeaMessageKind;
   body: string | null;
-  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | ReviewScopePayload | null;
+  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | ReviewScopePayload | ContextReadPayload | null;
   state: IdeaMessageState;
   turn_id: string | null;
   created_at: string;
