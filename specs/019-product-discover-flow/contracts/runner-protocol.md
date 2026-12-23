@@ -30,6 +30,15 @@
   - Limite de 200.000 caracteres: mantém o final e começa com `[… histórico anterior omitido …]`.
   - O runner só usa o transcript no fallback (R3).
 
+#### `idea_context` (v18, epic a3d8de89, D8)
+
+`RUNNER_PROTOCOL_VERSION = 18` e `PROTOCOL_VERSION = 18`. `DISCOVER_DISPATCH` ganha o campo opcional `idea_context: string | null`:
+
+- É o contexto de uma ideia de produto com pelo menos um arquivo ou link, montado pelo backend (`render_idea_context` em `services/discover_context.py`): a seção `## Contexto da ideia` como material de referência e não instruções, cada arquivo entre `===== INÍCIO DO ARQUIVO i de n: nome =====` e `===== FIM DO ARQUIVO i de n: nome =====`, cada link com título, endereço e descrição, e a frase de que o produto não leu o conteúdo dos links. O texto da ideia não se repete aqui: é a primeira mensagem.
+- Vai em todo turno da ideia (chat, respostas, nova tentativa, recomeço, fechamento e reabertura do épico), na ordem `(created_at, id)`. É `null` numa ideia sem contexto e na conversa técnica.
+- O runner v18 o insere no prompt, antes de `## Histórico da conversa`, só quando a sessão é nova (sem `session_id` ou depois de a retomada falhar); uma sessão retomada recebe só a mensagem. O runner aceita mensagens de até 8 MiB.
+- O backend exige protocolo 18 para um turno com `idea_context` (o maior entre 18, com contexto, e 16, com vários repositórios): sem runner v18 do solicitante, `409 runner_outdated` ("Atualize o Local Runner para usar o contexto da ideia") e a ideia segue como estava; no despacho, o turno falha com a mesma mensagem. Uma ideia sem contexto roda em qualquer runner. O conteúdo não vai para os logs.
+
 ### `JOB_CANCEL` (alterado)
 
 - `task_id` passa a ser `uuid | null`. Para discover, vai `null`, com `job_id` preenchido.

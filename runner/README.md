@@ -164,13 +164,20 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 17; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
+O runner fala o protocolo 18; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
 recusados no registro (close `4426`). Atualize com `uv sync` e rode `agentic-runner setup`.
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,
 falta de acesso ao modelo ou credencial inválida. Runners 14 a 16 rodam o card normalmente, mas o passo
 falha pedindo a atualização do runner se o principal falhar por um desses motivos.
+
+A partir do protocolo 18, o runner aceita mensagens da nuvem de até 8 MiB (o padrão da biblioteca é 1 MiB) e insere o
+`idea_context` do `DISCOVER_DISPATCH` (os arquivos e os links da ideia) no prompt de toda sessão nova do Discover, antes
+do histórico da conversa; uma sessão retomada não o recebe de novo. Runners 14 a 17 seguem rodando ideias sem contexto, mas
+um turno de ideia com contexto é recusado com `runner_outdated` até a atualização. O prompt vai ao agente como argumento
+de linha de comando: um contexto muito grande pode esbarrar no limite de argumentos do sistema operacional (cerca de
+128 KiB num argumento único no Linux).
 
 ## Pasta do runner
 
