@@ -250,11 +250,13 @@ def test_a_refused_delete_broadcasts_nothing(client: TestClient) -> None:
     with client.websocket_connect(f"/ws/clients?project_id={project_id}") as browser:
         assert browser.receive_json()["type"] == "RUNNER_STATUS"
         assert client.delete(file_url(idea, file_id)).status_code == 409
-        set_status(idea["id"], IdeaStatus.AWAITING)
-        assert client.delete(file_url(idea, file_id)).status_code == 200
+        # Sentinel: another idea of the same project broadcasts with its own id, so a broadcast of the refused
+        # delete (carrying the first idea's id) would be received before it.
+        sentinel = register(client, {"id": project_id})
         first = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
 
-    assert first["idea_id"] == idea["id"]
+    assert first["idea_id"] == sentinel["id"] != idea["id"]
+    assert [f["id"] for f in read(client, idea)["context"]["files"]] == [file_id]
 
 
 def test_the_delete_is_logged_with_the_ids_only(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
