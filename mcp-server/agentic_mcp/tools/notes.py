@@ -88,7 +88,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Lê os detalhes de uma nota pessoal pelo ID (texto, status, projeto vinculado e datas). "
-            "Para transformar uma nota em ideia no Discover, leia o texto com esta tool e chame create_idea."
+            "Para transformar uma nota em ideia no Discover, leia o texto com esta tool e chame create_idea, que só "
+            "registra a ideia (awaiting); o agente começa depois de start_idea_refinement com confirm=true."
         ),
     )
     async def get_note(note_id: NoteId) -> dict[str, Any]:

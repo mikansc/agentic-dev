@@ -250,9 +250,11 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   data dir padrão na pasta do runner, `~/.agentic-runner`). Essa worktree fica em checkout destacado do branch padrão e é
   atualizada antes de cada turno. Assim, os turnos não esperam nem interferem nos cards em execução. A conversa
   técnica dos épicos usa o mesmo mecanismo.
-- Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, use `create_idea`,
-  `send_idea_message`, `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até
-  `active_turn` ficar nulo.
+- Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, registre com `create_idea`
+  (a ideia fica aguardando, sem acionar o agente), prepare o contexto, apresente o resumo de `get_idea` e inicie
+  com `start_idea_refinement` e `confirm=true` após o ok do usuário; depois use `send_idea_message`,
+  `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até `active_turn` ficar nulo.
+  Veja a [nota de release](docs/releases/contexto-da-ideia-no-discover.md).
 
 ## Quadros Kanban
 
@@ -722,7 +724,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 72 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 79 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -805,7 +807,7 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (72).** Distribuição por módulo: `read.py` (18), `boards.py` (2), `discover.py` (9),
+**Operações (79).** Distribuição por módulo: `read.py` (18), `boards.py` (2), `discover.py` (16),
 `epics.py` (10), `kanban.py` (14), `config.py` (11), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
@@ -820,8 +822,10 @@ migração `0039` têm `outcome = null`. Elas também trazem `fallback`: resumo 
 `primary_harness`, `primary_effort`, `primary_error`, `primary_logs_available` e `primary_logs_truncated`), sem
 `primary_usage`, `primary_usage_record_id` nem os logs do principal, e `null` quando o fallback não foi acionado;
 os logs da tentativa principal ficam só na interface. `list_agents` e `get_agent` devolvem `fallback_model_id`, `fallback_model` e
-`fallback_effort` de cada agente. Discover: `list_ideas`,
-`get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
+`fallback_effort` de cada agente. Discover: `list_ideas` (com o estágio `awaiting`),
+`get_idea` (com o contexto e a `context_revision`), `create_idea` (só registra), `update_idea_text`, `add_idea_files`,
+`get_idea_file`, `delete_idea_file`, `add_idea_link`, `delete_idea_link`, `start_idea_refinement` (exige
+`confirm=true`), `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
 `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
 `approve_epic` (com o quadro dos cards, UUID ou prefixo; padrão, o quadro padrão), `retry_epic_preparation` e
