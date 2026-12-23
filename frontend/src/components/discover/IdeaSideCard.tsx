@@ -16,7 +16,10 @@ interface Props {
   discardError?: string | null;
 }
 
-/** Side card of the idea page: status, dates and the actions (close, review the PRD, discard, open the epic). */
+/**
+ * Side card of the idea page: status, dates and the actions (close, review the PRD, discard, open the epic).
+ * An idea awaiting its refinement can only be discarded.
+ */
 const SideCardPanel = styled(Panel)`
   grid-area: side;
   position: sticky;
@@ -29,9 +32,10 @@ const SideCardPanel = styled(Panel)`
 export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, discardError }: Props) {
   const [confirming, setConfirming] = useState(false);
   const refining = idea.status === 'refining';
+  const awaiting = idea.status === 'awaiting';
   const idle = !idea.active_turn;
   const canClose = refining && idle && !closing;
-  const hasActions = refining || (idea.status === 'closed' && Boolean(idea.epic_id));
+  const hasActions = refining || awaiting || (idea.status === 'closed' && Boolean(idea.epic_id));
 
   // The dialog stays outside the sticky card: sticky creates a stacking context that would trap the overlay.
   return (
@@ -61,23 +65,21 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
               </ButtonLink>
             )}
             {refining && (
-              <>
-                <Button
-                  type="button"
-                  $variant="primary"
-                  onClick={onClose}
-                  disabled={!canClose}
-                  title={!idle ? 'Aguarde o agente terminar' : undefined}
-                >
-                  <FileCheck2 size={14} aria-hidden /> Fechar ideia
-                </Button>
-                {/* A reopened product goes back to its epic by confirming the new PRD, never by discarding. */}
-                {!idea.epic_id && (
-                  <Button type="button" $variant="danger" onClick={() => setConfirming(true)} disabled={!idle}>
-                    <Trash2 size={14} aria-hidden /> Descartar
-                  </Button>
-                )}
-              </>
+              <Button
+                type="button"
+                $variant="primary"
+                onClick={onClose}
+                disabled={!canClose}
+                title={!idle ? 'Aguarde o agente terminar' : undefined}
+              >
+                <FileCheck2 size={14} aria-hidden /> Fechar ideia
+              </Button>
+            )}
+            {/* A reopened product goes back to its epic by confirming the new PRD, never by discarding. */}
+            {(refining || awaiting) && !idea.epic_id && (
+              <Button type="button" $variant="danger" onClick={() => setConfirming(true)} disabled={!idle}>
+                <Trash2 size={14} aria-hidden /> Descartar
+              </Button>
             )}
           </Row>
         )}
@@ -86,7 +88,11 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
       {confirming && (
         <ConfirmDialog
           title="Descartar ideia?"
-          message="A ideia sai do refinamento e a conversa fica disponível somente para leitura. Não é possível retomá-la depois."
+          message={
+            awaiting
+              ? 'A ideia ainda não foi enviada ao agente. Ela fica descartada, disponível somente para leitura, e não é possível retomá-la depois.'
+              : 'A ideia sai do refinamento e a conversa fica disponível somente para leitura. Não é possível retomá-la depois.'
+          }
           confirmLabel="Descartar ideia"
           danger
           pending={discarding}

@@ -28,6 +28,7 @@ from app.models import (
     EpicArchiveEvent,
     EpicDeletion,
     GitHubAuthorization,
+    IdeaStatus,
     KanbanBoard,
     ModelCatalogEntry,
     PersonalAccessToken,
@@ -573,7 +574,7 @@ def test_seed_creates_projects_boards_and_agents(fresh_database: str) -> None:
     assert result.counts["tech_rounds"] == 3
     assert result.counts["tech_decisions"] == 4
     assert result.counts["tech_decision_versions"] == 5
-    assert result.counts["discover_ideas"] == 5
+    assert result.counts["discover_ideas"] == 6
     assert result.counts["discover_turns"] == 4
     assert result.counts["discover_messages"] == 11
     assert result.counts["discover_restarts"] == 1
@@ -624,6 +625,15 @@ def test_seed_creates_epics_with_decisions_and_discover(fresh_database: str) -> 
     )
     assert technical.epic_id == epic.id
     assert technical.kind.value == "technical"
+
+
+def test_seed_registers_one_idea_awaiting_its_refinement(fresh_database: str) -> None:
+    run_seed(fresh_database)
+    awaiting = scalar(select(DiscoverIdea).where(DiscoverIdea.status == IdeaStatus.AWAITING))
+    assert awaiting.title == "Atalhos de teclado no quadro"
+    assert (awaiting.started_at, awaiting.active_turn_id, awaiting.context_revision) == (None, None, 0)
+    messages = scalar(select(func.count()).select_from(DiscoverMessage).where(DiscoverMessage.idea_id == awaiting.id))
+    assert messages == 0
 
 
 def test_seed_records_a_discover_restart(fresh_database: str) -> None:

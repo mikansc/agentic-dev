@@ -20,7 +20,7 @@ import { MessageBubble } from '../components/discover/MessageBubble';
 import { RestartDialog } from '../components/discover/RestartDialog';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
 import { useProjectContext } from '../components/layout/ProjectContext';
-import { EmptyState, ErrorText, LoadingState, Notice, SmartLink, Stack } from '../components/ui';
+import { EmptyState, ErrorText, LoadingState, Notice, Panel, SectionHeader, SmartLink, Stack, Text } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
@@ -53,6 +53,7 @@ const CONFLICT_TEXT: Record<string, string> = {
   questions_pending: 'Responda às perguntas acima antes de escrever.',
   runner_offline: 'Runner offline: conecte um runner ao projeto para continuar.',
   idea_not_refining: 'Esta ideia não está mais em refinamento.',
+  idea_not_started: 'Inicie o refinamento para conversar com o agente.',
   not_retryable: 'Só a última mensagem ou o último turno que falhou pode ser tentado novamente.',
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',
@@ -154,6 +155,9 @@ export function IdeaChatPage() {
 
   const current = idea.data;
   const refining = current.status === 'refining';
+  const awaiting = current.status === 'awaiting';
+  // An idea discarded while awaiting never reached the agent: its registered text is all there is to read.
+  const neverStarted = awaiting || (current.started_at === null && current.messages.length === 0);
   const turn = current.active_turn;
   const pending = pendingQuestions(current);
   const retryable = retryableMessage(current);
@@ -184,38 +188,53 @@ export function IdeaChatPage() {
               PRD gerado.
             </Notice>
           )}
-          <ChatThread
-            messages={current.messages}
-            renderMessage={(m) => (
-              <MessageBubble
-                message={m}
-                answers={answers.get(m.id)}
-                canRetry={refining && !turn && retryable?.id === m.id}
-                onRetry={() => retry.mutate(m.id)}
-                retrying={retry.isPending}
-                canRetryTurn={refining && !turn && retryableErr?.id === m.id}
-                onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
-                retryingTurn={retryTurn.isPending}
-                onRestart={restartable ? () => setRestartFrom(m.id) : undefined}
-                onAnswer={
-                  refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
-                }
-                answerDisabled={Boolean(turn) || answer.isPending || missing}
-                reviewHref={refining && current.draft ? reviewHref : undefined}
-              />
-            )}
-          >
-            {turn && (
-              <ThinkingIndicator
-                ideaId={current.id}
-                turn={turn}
-                onCancel={() => cancel.mutate(turn.id)}
-                cancelling={cancel.isPending}
-              />
-            )}
-          </ChatThread>
+          {neverStarted && (
+            <Panel $gap={3} aria-label="Texto da ideia">
+              <SectionHeader level={3} title="Texto da ideia" />
+              <Text $whiteSpace="pre-wrap" $overflowWrap="anywhere" data-testid="idea-initial-text">
+                {current.initial_text}
+              </Text>
+            </Panel>
+          )}
+          {!neverStarted && (
+            <ChatThread
+              messages={current.messages}
+              renderMessage={(m) => (
+                <MessageBubble
+                  message={m}
+                  answers={answers.get(m.id)}
+                  canRetry={refining && !turn && retryable?.id === m.id}
+                  onRetry={() => retry.mutate(m.id)}
+                  retrying={retry.isPending}
+                  canRetryTurn={refining && !turn && retryableErr?.id === m.id}
+                  onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
+                  retryingTurn={retryTurn.isPending}
+                  onRestart={restartable ? () => setRestartFrom(m.id) : undefined}
+                  onAnswer={
+                    refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
+                  }
+                  answerDisabled={Boolean(turn) || answer.isPending || missing}
+                  reviewHref={refining && current.draft ? reviewHref : undefined}
+                />
+              )}
+            >
+              {turn && (
+                <ThinkingIndicator
+                  ideaId={current.id}
+                  turn={turn}
+                  onCancel={() => cancel.mutate(turn.id)}
+                  cancelling={cancel.isPending}
+                />
+              )}
+            </ChatThread>
+          )}
           {lastError && !isAgentMissing(lastError) && <ErrorText role="alert">{actionError(lastError)}</ErrorText>}
-          {refining ? (
+          {awaiting && (
+            <Notice $tone="warning" role="status" data-testid="awaiting-banner">
+              Ideia registrada, aguardando refinamento: o agente ainda não foi acionado.
+            </Notice>
+          )}
+          {refining || awaiting ? (
             <ChatInput onSend={(text) => send.mutateAsync(text)} blockedReason={blockedReason} pending={send.isPending} />
           ) : (
             <Notice $tone="neutral" role="status" data-testid="read-only-banner">

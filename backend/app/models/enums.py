@@ -289,6 +289,7 @@ class IdeaKind(StrEnum):
 
 
 class IdeaStatus(StrEnum):
+    AWAITING = "awaiting"  # registered, not started: no message, turn or agent yet (D1)
     REFINING = "refining"
     CLOSED = "closed"  # became an Epic; read-only
     DISCARDED = "discarded"  # read-only

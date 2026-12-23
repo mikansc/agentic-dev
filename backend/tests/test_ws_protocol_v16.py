@@ -14,7 +14,7 @@ from app.schemas.ws_messages import (
     runner_message_adapter,
 )
 from app.services.connection_manager import RunnerConnection, translate_for_runner
-from tests.conftest import make_chain, make_project, sync_runner
+from tests.conftest import make_chain, make_idea, make_project, sync_runner
 
 
 class _NullSocket:
@@ -171,9 +171,10 @@ def test_multi_repo_discover_with_only_v15_runner_fails_with_runner_outdated(cli
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
         sync_runner(ws)
 
-        resp = client.post(
-            f"/api/v1/projects/{project['id']}/ideas",
-            json={"text": "Ideia multi-repo"},
-        )
+        # Registering does not run the agent, so the outdated runner only blocks the conversation (D1).
+        registered = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Ideia multi-repo"})
+        assert registered.status_code == 201 and registered.json()["status"] == "awaiting"
+        idea = make_idea(client, project["id"], "Ideia multi-repo", dispatch=False)
+        resp = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais"})
         assert resp.status_code == 409
         assert resp.json()["code"] == "runner_outdated"

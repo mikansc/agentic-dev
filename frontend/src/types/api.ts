@@ -1586,7 +1586,8 @@ export interface StructuredOutputTestResult {
 
 // --- Discover (feature 019): ideas refined in a chat with the project's discover agent. ---
 
-export type IdeaStatus = 'refining' | 'closed' | 'discarded';
+/** `awaiting`: registered, not started (no message, turn or agent yet). */
+export type IdeaStatus = 'awaiting' | 'refining' | 'closed' | 'discarded';
 
 export interface IdeaSummary {
   id: string;
@@ -1697,6 +1698,9 @@ export interface Idea extends IdeaSummary {
   draft: IdeaDraft | null;
   closed_at: string | null;
   discarded_at: string | null;
+  /** Null until the refinement starts (awaiting ideas, and the ones that predate the two-step flow). */
+  started_at: string | null;
+  context_revision: number;
   /** The latest turn when it is a failed chat turn: what "Tentar novamente" runs again. */
   retry_turn_id: string | null;
 }

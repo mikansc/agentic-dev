@@ -70,6 +70,13 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
     epic_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("epics.id", ondelete="SET NULL"), default=None)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Null until the refinement starts (an `awaiting` idea, or one that predates the two-step flow).
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    started_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    # Bumped by every change to the idea's context, so a concurrent start can detect it (D6).
+    context_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Archived by a restart (technical conversations only): kept for the history and the usage (D1).
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # use_alter: restarts reference ideas too.

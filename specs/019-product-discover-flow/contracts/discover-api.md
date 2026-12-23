@@ -5,7 +5,7 @@ Base: `/api/v1`. Autenticação e checagem de acesso ao projeto seguem as rotas 
 ## Tipos
 
 ```ts
-type IdeaStatus = "refining" | "closed" | "discarded";
+type IdeaStatus = "awaiting" | "refining" | "closed" | "discarded";   // awaiting: registrada, sem agente nem conversa
 
 interface IdeaSummary {
   id: string; project_id: string; title: string; status: IdeaStatus;
@@ -45,6 +45,8 @@ interface Idea extends IdeaSummary {
   active_turn: IdeaTurn | null;
   draft: { title: string; objective: string; prd: string; drafted_at: string } | null;
   closed_at: string | null; discarded_at: string | null;
+  started_at: string | null;               // nulo até o início do refinamento (e nas ideias anteriores ao fluxo em dois passos)
+  context_revision: number;                // 0 por padrão
 }
 ```
 
@@ -53,19 +55,21 @@ interface Idea extends IdeaSummary {
 | Método e rota | Corpo | Resposta | Erros |
 |---|---|---|---|
 | `GET /projects/{pid}/ideas?status=&limit=&offset=` | | `{items: IdeaSummary[], next_offset}`, ordenado por `updated_at desc` | 404 |
-| `POST /projects/{pid}/ideas` | `{text}` | `201 Idea`, já com o 1º turno `running` | 422 texto vazio ou longo demais; 409 `runner_offline`, `discover_agent_missing` |
+| `POST /projects/{pid}/ideas` | `{text}` | `201 Idea` em `awaiting`, sem mensagens nem turno | 422 texto vazio ou longo demais; 403 `repo_access_denied`; 404 |
 | `GET /ideas/{id}` | | `Idea` | 404 |
-| `POST /ideas/{id}/messages` | `{text}` | `202 Idea` | 409 `idea_not_refining`, `turn_in_progress`, `questions_pending`, `runner_offline`, `discover_agent_missing`; 422 |
+| `POST /ideas/{id}/messages` | `{text}` | `202 Idea` | 409 `idea_not_started`, `idea_not_refining`, `turn_in_progress`, `questions_pending`, `runner_offline`, `discover_agent_missing`; 422 |
 | `POST /ideas/{id}/answers` | `{question_message_id, answers: DiscoverAnswer[]}` | `202 Idea` | 409 (como acima, exceto `questions_pending`); 422 `answers_invalid` |
 | `POST /ideas/{id}/messages/{mid}/retry` | | `202 Idea` | 409 `not_retryable` e os de turno |
 | `POST /ideas/{id}/turns/{tid}/cancel` | | `200 Idea` | 409 `turn_not_running` |
 | `POST /ideas/{id}/close` | | `202 Idea` (turno `close` em andamento) | 409 de turno |
 | `POST /ideas/{id}/confirm` | `{title, objective, prd}` | `201 {idea: Idea, delivery_id}` | 409 `idea_not_refining`, `turn_in_progress`, `no_draft`; 422 (título vazio, PRD vazio) |
-| `POST /ideas/{id}/discard` | | `200 Idea` | 409 `idea_not_refining`, `turn_in_progress` |
+| `POST /ideas/{id}/discard` | | `200 Idea` (aceita `awaiting` e `refining`) | 409 `idea_not_refining`, `turn_in_progress` |
 
 Notas:
 
-- `POST /projects/{pid}/ideas` já cria a primeira mensagem do usuário (`initial_text`) e despacha o primeiro turno. As pré-condições de turno são verificadas **antes** de criar a ideia: sem runner, nenhuma ideia fica órfã.
+- `POST /projects/{pid}/ideas` só registra a ideia (`initial_text`, título e autor) em `awaiting`: não verifica agente nem runner, não cria mensagem nem turno e não despacha nada; só emite `DISCOVER_UPDATED`. Mantém a checagem de acesso ao repositório (`repo_access_denied`).
+- Nas demais ações de conversa (mensagens, respostas, reenvio, recomeço, fechar, confirmar), uma ideia `awaiting` responde `409 idea_not_started` ("Inicie o refinamento para conversar com o agente"). Esta versão não traz a ação que inicia o refinamento.
+- Ideias existentes (`refining`, `closed`, `discarded`) não são migradas: mantêm status e histórico, com `started_at` nulo.
 - `confirm` usa os valores do corpo, que são os editados na revisão, e não o rascunho. O rascunho só pré-preenche a tela.
 - Toda escrita bem-sucedida emite `DISCOVER_UPDATED {idea_id}` no WS de clientes do projeto. `confirm` também emite `DELIVERY_UPDATED`.
 

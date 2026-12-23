@@ -392,6 +392,18 @@ class IdeaNotRefiningError(ConflictError):
     code = "idea_not_refining"
 
 
+class IdeaNotStartedError(ConflictError):
+    """A conversation action on an idea still `awaiting`: the refinement has not started (D1)."""
+
+    code = "idea_not_started"
+
+
+class IdeaAlreadyStartedError(ConflictError):
+    """Starting an idea whose refinement already started; no route raises it yet (card of D7)."""
+
+    code = "idea_already_started"
+
+
 class TurnInProgressError(ConflictError):
     """One turn at a time per idea (R6)."""
 

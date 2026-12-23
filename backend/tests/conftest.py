@@ -850,21 +850,14 @@ def make_idea(
     text: str = "Quero exportar relatórios em PDF",
     *,
     dispatch: bool = True,
-    direct: bool = False,
 ) -> dict[str, Any]:
-    """An idea created through POST /projects/{pid}/ideas (a runner must be online): the user's first
-    message and a running chat turn sent to the runner.
+    """An idea whose refinement has started (`refining`, `started_at` set), written straight in the database:
+    POST /projects/{pid}/ideas only registers it `awaiting`, and the card that starts it has no route yet (D7).
 
-    `direct` writes it straight in the database instead, skipping the route's checks: with `dispatch`
-    the turn is still sent (and failed at once when no runner is online); `dispatch=False` (implies
-    `direct`) leaves the idea without any turn."""
-    if dispatch and not direct:
-        response = client.post(f"/api/v1/projects/{project_id}/ideas", json={"text": text})
-        assert response.status_code == 201, response.text
-        created: dict[str, Any] = response.json()
-        return created
-
-    from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurnKind
+    It has the user's first message and, with `dispatch`, a running chat turn sent to the runner (failed at
+    once when no runner is online); `dispatch=False` leaves it without any turn."""
+    from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurnKind, IdeaStatus
+    from app.models.mixins import utcnow
     from app.services import discover
     from app.services.orchestrator import orchestrator
 
@@ -872,7 +865,15 @@ def make_idea(
     requester = get_user().id
 
     async def work(session: AsyncSession) -> dict[str, Any]:
-        idea = DiscoverIdea(project_id=uuid.UUID(project_id), title=discover.idea_title(text), initial_text=text)
+        idea = DiscoverIdea(
+            project_id=uuid.UUID(project_id),
+            title=discover.idea_title(text),
+            initial_text=text,
+            status=IdeaStatus.REFINING,
+            created_by_id=requester,
+            started_at=utcnow(),
+            started_by_id=requester,
+        )
         session.add(idea)
         await session.flush()
         message = await discover.add_message(
