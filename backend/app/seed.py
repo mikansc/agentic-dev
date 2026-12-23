@@ -1563,6 +1563,16 @@ async def _seed_discover(session: AsyncSession, context: _Context, now: datetime
     )
     session.add(discarded)
 
+    awaiting = DiscoverIdea(
+        project_id=context.projects["p1"].id,
+        kind=IdeaKind.PRODUCT,
+        title="Atalhos de teclado no quadro",
+        initial_text="Quero mover cards entre colunas e abrir o detalhe sem tirar a mão do teclado.",
+        status=IdeaStatus.AWAITING,
+        created_by_id=bruno.id,
+    )
+    session.add(awaiting)
+
     restarted = DiscoverIdea(
         project_id=context.projects["p1"].id,
         kind=IdeaKind.TECHNICAL,

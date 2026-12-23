@@ -20,6 +20,7 @@ from app.models import (
     TaskCard,
     User,
 )
+from app.services import discover as discover_service
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -1181,11 +1182,36 @@ QUESTIONS = {
 PRD = {"type": "prd", "title": "Login com GitHub", "objective": "Entrar com a conta do GitHub.", "prd": "# Login\n\n## Problema"}
 
 
+async def _start_refinement(idea_id: str, requested_by: uuid.UUID) -> dict[str, Any]:
+    """Starts the refinement of a registered idea straight in the backend: MCP has no tool for it yet (D7/D11)."""
+    from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurnKind, IdeaStatus
+    from app.models.mixins import utcnow
+    from app.services.orchestrator import orchestrator
+
+    async with db.session() as session:
+        idea = await session.get(DiscoverIdea, uuid.UUID(idea_id))
+        assert idea is not None and idea.status == IdeaStatus.AWAITING
+        idea.status = IdeaStatus.REFINING
+        idea.started_at = utcnow()
+        idea.started_by_id = requested_by
+        message = await discover_service.add_message(
+            session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=idea.initial_text
+        )
+        turn = await discover_service.start_turn(
+            session, idea, DiscoverTurnKind.CHAT, message, requested_by=requested_by
+        )
+        await session.commit()
+        await orchestrator.dispatch_discover_turn(session, idea, turn)
+        return (await discover_service.get_idea_read(session, idea.id)).model_dump(mode="json")
+
+
 async def _idea(env: Env) -> tuple[dict[str, Any], DiscoverRunner, dict[str, Any]]:
+    """An idea in refinement with its first turn running: registered through MCP, then started in the backend."""
     project = await env.project()
     runner = await _discover_runner(project["id"])
-    idea = await env.write.call("create_idea", project_id=project["id"], text="Quero login com GitHub")
-    return project, runner, idea
+    registered = await env.write.call("create_idea", project_id=project["id"], text="Quero login com GitHub")
+    assert registered["status"] == "awaiting" and registered["active_turn"] is None
+    return project, runner, await _start_refinement(registered["id"], await _admin_id())
 
 
 @requires_discover_backend
@@ -1307,11 +1333,15 @@ async def test_discover_cancel_the_running_turn(env: Env) -> None:
 
 
 @requires_discover_backend
-async def test_discover_without_runner_no_idea_is_created(env: Env) -> None:
+async def test_discover_without_runner_the_idea_is_registered_awaiting(env: Env) -> None:
     project = await env.project()
-    failure = await env.write.fail("create_idea", project_id=project["id"], text="Ideia")
-    assert (failure.categoria, failure.payload["code"]) == ("conflito", "runner_offline")
-    assert (await env.read.call("list_ideas", project_id=project["id"]))["items"] == []
+    idea = await env.write.call("create_idea", project_id=project["id"], text="Ideia")
+    assert (idea["status"], idea["messages"], idea["active_turn"]) == ("awaiting", [], None)
+    page = await env.read.call("list_ideas", project_id=project["id"])
+    assert [(i["id"], i["status"]) for i in page["items"]] == [(idea["id"], "awaiting")]
+
+    failure = await env.write.fail("send_idea_message", idea_id=idea["id"], text="Oi")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_not_started")
 
 
 @requires_discover_backend
