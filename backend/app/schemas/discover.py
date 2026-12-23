@@ -230,6 +230,19 @@ class IdeaFilesCreate(BaseModel):
     files: list[IdeaFileCreate] = Field(min_length=1, max_length=IDEA_FILES_PER_REQUEST_MAX)
 
 
+# Guards of the payload too: the rules of the address, title and description answer with `link_invalid`.
+IDEA_LINK_URL_PAYLOAD_MAX = 10_000
+IDEA_LINK_TEXT_PAYLOAD_MAX = 5_000
+
+
+class IdeaLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(max_length=IDEA_LINK_URL_PAYLOAD_MAX)
+    title: str | None = Field(default=None, max_length=IDEA_LINK_TEXT_PAYLOAD_MAX)
+    description: str | None = Field(default=None, max_length=IDEA_LINK_TEXT_PAYLOAD_MAX)
+
+
 class IdeaFileRejection(BaseModel):
     """A file the context did not take, and why: `message` is for the person, `code` for the program."""
 

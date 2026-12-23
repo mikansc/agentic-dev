@@ -86,6 +86,7 @@ from app.schemas.user import UserRef
 from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
+    DomainError,
     EpicStateError,
     IdeaAlreadyStartedError,
     IdeaChangedError,
@@ -987,6 +988,60 @@ async def add_idea_files(
     bump_revision(idea)
     idea.touch()
     return IdeaFilesAdded(idea=await _broadcast(session, idea), rejected=rejections)
+
+
+async def add_idea_link(
+    session: AsyncSession,
+    idea_id: uuid.UUID,
+    url: str,
+    title: str | None,
+    description: str | None,
+    user_id: uuid.UUID | None = None,
+) -> IdeaRead:
+    """Attaches a reference link to an `awaiting` idea (D5): one revision bump and one broadcast.
+
+    The address is only stored, never opened (no DNS lookup, no request). A refusal is logged with its code,
+    never with the address, title or description."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    rows = (
+        await session.execute(select(DiscoverIdeaLink.url_key).where(DiscoverIdeaLink.idea_id == idea.id))
+    ).scalars().all()
+    try:
+        link = discover_context.validate_link(url, title, description, set(rows), len(rows))
+    except DomainError as refusal:
+        logger.info("discover.context_rejected idea=%s kind=link code=%s", idea.id, refusal.code)
+        raise
+    session.add(
+        DiscoverIdeaLink(
+            id=uuid.uuid4(),
+            idea_id=idea.id,
+            url=link.url,
+            url_key=link.url_key,
+            title=link.title,
+            description=link.description,
+            created_by_id=user_id,
+            created_at=utcnow(),
+        )
+    )
+    bump_revision(idea)
+    idea.touch()
+    return await _broadcast(session, idea)
+
+
+async def remove_idea_link(session: AsyncSession, idea_id: uuid.UUID, link_id: uuid.UUID) -> IdeaRead:
+    """Removes a link of an `awaiting` idea (D5), whoever attached it: the context belongs to the project."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    link = await session.scalar(
+        select(DiscoverIdeaLink).where(DiscoverIdeaLink.id == link_id, DiscoverIdeaLink.idea_id == idea.id)
+    )
+    if link is None:
+        raise NotFoundError("Link não encontrado")
+    await session.delete(link)
+    bump_revision(idea)
+    idea.touch()
+    return await _broadcast(session, idea)
 
 
 async def send_message(
