@@ -94,12 +94,18 @@ export function IdeaAwaitingPanel({ idea, edit, error }: Props) {
               </Stack>
             </Notice>
           )}
+          {edit.moved && (
+            <Notice $tone="info" role="status" data-testid="idea-moved">
+              A ideia mudou enquanto você salvava, mas o texto continua o mesmo. Seu rascunho foi mantido: salve de novo.
+            </Notice>
+          )}
           <Label>
             Texto da ideia
             <TextArea
               $mono={false}
               rows={8}
               value={edit.draft}
+              readOnly={edit.saving}
               onChange={(e) => edit.setDraft(e.target.value)}
               aria-invalid={overLimit || undefined}
             />

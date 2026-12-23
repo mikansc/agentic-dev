@@ -144,6 +144,45 @@ describe('IdeaAwaitingPanel', () => {
     expect(screen.queryByTestId('idea-conflict')).not.toBeInTheDocument();
   });
 
+  it('does not claim the text changed when the revision moves again with the same text after the resend', async () => {
+    const update = vi
+      .spyOn(api, 'updateIdeaText')
+      .mockRejectedValueOnce(failure(409, 'idea_changed'))
+      .mockRejectedValueOnce(failure(409, 'idea_changed'))
+      .mockResolvedValueOnce(awaiting({ initial_text: 'Meu texto', context_revision: 7 }));
+    vi.spyOn(api, 'getIdea')
+      .mockResolvedValueOnce(awaiting({ context_revision: 5 }))
+      .mockResolvedValueOnce(awaiting({ context_revision: 6 }));
+    renderWithProviders(<Harness initial={awaiting()} />);
+    await startEditing();
+    await replaceWith('Meu texto');
+    await user.click(saveButton());
+    expect(await screen.findByTestId('idea-moved')).toHaveTextContent(/salve de novo/i);
+    expect(screen.queryByTestId('idea-conflict')).not.toBeInTheDocument();
+    expect(box()).toHaveValue('Meu texto');
+    await user.click(saveButton());
+    await waitFor(() => expect(shownText()).toHaveTextContent('Meu texto'));
+    expect(update.mock.calls).toEqual([
+      ['i1', 'Meu texto', 2],
+      ['i1', 'Meu texto', 5],
+      ['i1', 'Meu texto', 6],
+    ]);
+  });
+
+  it('locks the text while the save is pending so nothing typed then is lost', async () => {
+    let resolve: (idea: Idea) => void = () => {};
+    vi.spyOn(api, 'updateIdeaText').mockReturnValue(new Promise<Idea>((r) => (resolve = r)));
+    renderWithProviders(<Harness initial={awaiting()} />);
+    await startEditing();
+    await replaceWith('Meu texto');
+    await user.click(saveButton());
+    expect(box()).toHaveAttribute('readonly');
+    await user.type(box(), ' digitado depois');
+    expect(box()).toHaveValue('Meu texto');
+    await act(async () => resolve(awaiting({ initial_text: 'Meu texto', context_revision: 3 })));
+    expect(shownText()).toHaveTextContent('Meu texto');
+  });
+
   it('keeps the draft and shows the current text when someone else changed it', async () => {
     const update = vi
       .spyOn(api, 'updateIdeaText')
