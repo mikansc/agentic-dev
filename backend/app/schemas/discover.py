@@ -115,6 +115,8 @@ class IdeaRead(IdeaSummary):
     draft: IdeaDraft | None
     closed_at: datetime | None
     discarded_at: datetime | None
+    started_at: datetime | None
+    context_revision: int
     # The latest turn when it is a failed retryable turn (chat, close or tech_close) of an editable
     # conversation: what "Tentar novamente" retries (D1/D4).
     retry_turn_id: uuid.UUID | None = None

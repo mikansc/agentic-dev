@@ -631,6 +631,8 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
         draft=idea_draft(idea),
         closed_at=idea.closed_at,
         discarded_at=idea.discarded_at,
+        started_at=idea.started_at,
+        context_revision=idea.context_revision,
         retry_turn_id=latest.id if can_retry and latest is not None else None,
     )
 
