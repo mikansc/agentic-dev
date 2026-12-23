@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { Idea, IdeaFileInput, IdeaFileRejection } from '../../types/api';
-import { checkFileName, decodeUtf8, unreadableRejection, usageOf, validateContextFiles } from './ideaContextFiles';
+import { checkFileName, checkFileSize, decodeUtf8, unreadableRejection, usageOf, validateContextFiles } from './ideaContextFiles';
 
 /** Codes that say the context can no longer change: the refinement started or the idea was discarded. */
 const LOCKED_TEXT: Record<string, string> = {
@@ -32,9 +32,10 @@ export function useIdeaFileUpload(idea: Idea, apply: (next: Idea) => void) {
       const read: IdeaFileInput[] = [];
       for (const file of files) {
         // A name that is not Markdown is refused before its bytes are read.
-        const badName = checkFileName(file.name);
-        if (badName) {
-          refused.push(badName);
+        // Neither is one too big to fit in any context: its size alone tells, so it never fills the tab's memory.
+        const refusedUnread = checkFileName(file.name) ?? checkFileSize(file.name, file.size);
+        if (refusedUnread) {
+          refused.push(refusedUnread);
           continue;
         }
         const text = decodeUtf8(await file.arrayBuffer());

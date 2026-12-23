@@ -113,6 +113,23 @@ export function checkFileName(name: string): IdeaFileRejection | null {
   return null;
 }
 
+/**
+ * Bytes past which a file cannot fit even in an empty context: a code point takes at most 4 bytes in UTF-8, plus
+ * the 3 of the BOM. A bigger file is refused by its size, before its bytes are read into the tab.
+ */
+export const IDEA_FILE_BYTES_MAX = 4 * IDEA_CONTEXT_CHARS_MAX + 3;
+
+/** The refusal for a file too big to fit in any context, or null: checked by `File.size`, before reading it. */
+export function checkFileSize(name: string, size: number): IdeaFileRejection | null {
+  if (size <= IDEA_FILE_BYTES_MAX) return null;
+  return reject(
+    name,
+    CODE_LIMIT,
+    `O arquivo tem ${formatBytes(size)}, mais do que os ${formatCount(IDEA_CONTEXT_CHARS_MAX)} caracteres que cabem ` +
+      'no contexto',
+  );
+}
+
 /** The refusal for a file whose bytes are not UTF-8 text: the file is never sent. */
 export function unreadableRejection(name: string): IdeaFileRejection {
   return reject(name, CODE_UNREADABLE, UNREADABLE_MESSAGE);

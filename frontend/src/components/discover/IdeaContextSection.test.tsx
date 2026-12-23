@@ -134,6 +134,29 @@ describe('IdeaContextSection: the files of an awaiting idea', () => {
     expect(screen.getByText('ok.md')).toBeInTheDocument();
   });
 
+  it('refuses a file too big for any context by its size, without reading it, and still reads one at the ceiling', async () => {
+    const base = awaiting();
+    const add = vi.spyOn(api, 'addIdeaFiles').mockResolvedValue({ idea: withFiles(base, ['teto.md']), rejected: [] });
+    // 200.000 characters of at most 4 UTF-8 bytes each, plus the 3 of the BOM, is the most that could still fit.
+    const huge = md('dump.md', 'x');
+    Object.defineProperty(huge, 'size', { value: 5_000_000 });
+    const atCeiling = md('teto.md', 'x');
+    Object.defineProperty(atCeiling, 'size', { value: 800_003 });
+    const readHuge = vi.spyOn(huge, 'arrayBuffer');
+    const readAtCeiling = vi.spyOn(atCeiling, 'arrayBuffer');
+    renderWithProviders(<Harness initial={base} />);
+
+    await user.upload(fileInput(), [huge, atCeiling]);
+
+    const notice = await screen.findByTestId('context-rejected');
+    expect(within(notice).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'dump.md: O arquivo tem 5,0 MB, mais do que os 200.000 caracteres que cabem no contexto',
+    ]);
+    expect(readHuge).not.toHaveBeenCalled();
+    expect(readAtCeiling).toHaveBeenCalledTimes(1);
+    expect(add).toHaveBeenCalledWith(base.id, [{ name: 'teto.md', content: 'x' }]);
+  });
+
   it.each([
     ['empty', md('vazio.md', ' \n\t'), 'O arquivo está vazio'],
     [

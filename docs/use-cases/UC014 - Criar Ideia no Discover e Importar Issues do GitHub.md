@@ -43,7 +43,7 @@
 - **FA04 - Refinamento iniciado durante a edição:**
   1. O `PATCH` responde `409 idea_already_started` (ou o `DISCOVER_UPDATED` traz a ideia fora de `awaiting`). A interface avisa, guarda o rascunho não salvo para leitura e passa ao modo consulta, sem a ação **Editar**: o texto é a primeira mensagem da conversa.
 - **FA05 - Lote com arquivos recusados:**
-  1. Um `.md` válido junto com um `.pdf`: o `.pdf` é recusado como `file_format` (sem ser lido, no navegador) e o `.md` entra. Arquivo vazio, ilegível como texto, de nome repetido (sem diferenciar maiúsculas) ou que passa dos limites de 5 arquivos e 200 mil caracteres é recusado com o motivo (e, nos limites, quanto ainda cabe); as recusas do servidor voltam em `rejected` e são unidas às do navegador.
+  1. Um `.md` válido junto com um `.pdf`: o `.pdf` é recusado como `file_format` (sem ser lido, no navegador) e o `.md` entra. Arquivo vazio, ilegível como texto, de nome repetido (sem diferenciar maiúsculas) ou que passa dos limites de 5 arquivos e 200 mil caracteres é recusado com o motivo (e, nos limites, quanto ainda cabe); um arquivo com mais de 800.003 bytes (200 mil caracteres de até 4 bytes, mais o BOM) não caberia em contexto nenhum e é recusado como `idea_context_limit` pelo tamanho, sem ser lido. as recusas do servidor voltam em `rejected` e são unidas às do navegador.
 
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
