@@ -209,8 +209,13 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   sem agente e sem clone, e a tela da ideia mostra o texto registrado com o chat bloqueado ("Inicie o
   refinamento para conversar com o agente", `409 idea_not_started`). A ação que inicia o refinamento ainda não
   existe nesta versão: as ideias já em refinamento seguem o fluxo abaixo, com "Pensando…" enquanto o agente
-  trabalha e **Interromper** para cancelar o turno. Uma ideia aguardando pode ser **Descartada** com
-  confirmação própria.
+  trabalha e **Interromper** para cancelar o turno. Uma ideia aguardando mostra o texto em destaque com a orientação do
+  próximo passo, deixa **Fechar ideia** indisponível (com a explicação) e pode ser **Descartada** com confirmação
+  própria. **Editar** troca o texto e o título na própria tela, com contador de 20 mil caracteres, salvar e
+  cancelar; a edição manda a revisão lida (`PATCH /ideas/{id}`, `expected_revision`) e, se outra pessoa alterou a
+  ideia antes (`409 idea_changed`), a tela mantém o rascunho e mostra o texto atual. Depois que o refinamento
+  começa o texto é fixo (`409 idea_already_started`) e passa a ser a primeira mensagem da conversa. Qualquer
+  participante do projeto pode editar, e os outros navegadores veem a mudança sem recarregar.
 - Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
   marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
   texto livre fica bloqueado.
