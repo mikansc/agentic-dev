@@ -10,7 +10,7 @@ type IdeaStatus = "awaiting" | "refining" | "closed" | "discarded";   // awaitin
 interface IdeaSummary {
   id: string; project_id: string; title: string; status: IdeaStatus;
   created_at: string; updated_at: string;          // updated_at = última atividade
-  delivery_id: string | null;
+  epic_id: string | null;                  // o épico em que a ideia foi confirmada; nulo antes
   has_active_turn: boolean;
 }
 
@@ -50,6 +50,16 @@ interface Idea extends IdeaSummary {
   started_at: string | null;               // nulo até o início do refinamento (e nas ideias anteriores ao fluxo em dois passos)
   context_revision: number;                // 0 por padrão
   context: IdeaContext;                    // vazio nas ideias anteriores; nunca traz o conteúdo dos arquivos
+  retry_turn_id: string | null;            // o último turno quando falhou e pode ser tentado de novo (Tentar novamente)
+}
+
+interface RestartPreview {
+  message_id: string;
+  messages_count: number;                  // a resposta escolhida e tudo o que veio depois
+  draft_discarded: boolean;                // o rascunho do PRD veio da parte descartada
+  reopens_product: boolean;                // ideia já confirmada em épico em planejamento: o recomeço reabre o produto
+  rounds_reverted: number[];               // só na conversa técnica
+  decisions_reverted: string[];            // só na conversa técnica
 }
 
 interface IdeaContext {
@@ -94,13 +104,16 @@ interface IdeaLink {
 | `GET /ideas/{id}/files/{file_id}` | | `200 IdeaFile & {content: string}`, em qualquer estágio da ideia, com o mesmo acesso de `GET /ideas/{id}` (só autenticação); é o único lugar de onde o conteúdo sai | 404 ideia ou arquivo inexistente, ou arquivo de outra ideia; 422 id malformado |
 | `DELETE /ideas/{id}/files/{file_id}` | | `200 Idea` sem o arquivo (os limites voltam a contar sem ele); só em `awaiting`, sem `expected_revision` | 404 ideia ou arquivo (já excluído ou de outra ideia); 409 `idea_already_started`, `idea_not_refining`, `technical_conversation`; 422 id malformado |
 | `POST /ideas/{id}/start` | `{expected_revision}` (inteiro ≥ 0, sem outros campos) | `202 Idea` em `refining`, com `started_at`, o texto como 1ª mensagem (`user`/`text`), a linha de contexto lido (`system`/`context`, só com contexto) e o turno de chat em andamento (`active_turn`), ou em `waiting_clone` quando nenhuma máquina de quem iniciou tem o clone; `context_revision` não muda | 403 `repo_access_denied` (com `repositories`); 409 `idea_changed`, `idea_already_started`, `idea_not_refining`, `technical_conversation`, `discover_agent_missing`, `runner_offline`, `runner_outdated`; 422 `expected_revision` ausente, negativa ou não inteira, ou campo extra; 401; 404 |
-| `POST /ideas/{id}/messages` | `{text}` | `202 Idea` | 409 `idea_not_started`, `idea_not_refining`, `turn_in_progress`, `questions_pending`, `runner_offline`, `runner_outdated`, `discover_agent_missing`; 422 |
-| `POST /ideas/{id}/answers` | `{question_message_id, answers: DiscoverAnswer[]}` | `202 Idea` | 409 (como acima, exceto `questions_pending`); 422 `answers_invalid` |
-| `POST /ideas/{id}/messages/{mid}/retry` | | `202 Idea` | 409 `not_retryable` e os de turno |
-| `POST /ideas/{id}/turns/{tid}/cancel` | | `200 Idea` | 409 `turn_not_running` |
-| `POST /ideas/{id}/close` | | `202 Idea` (turno `close` em andamento) | 409 de turno |
-| `POST /ideas/{id}/confirm` | `{title, objective, prd}` | `201 {idea: Idea, delivery_id}` | 409 `idea_not_refining`, `turn_in_progress`, `no_draft`; 422 (título vazio, PRD vazio) |
-| `POST /ideas/{id}/discard` | | `200 Idea` (aceita `awaiting` e `refining`) | 409 `idea_not_refining`, `turn_in_progress` |
+| `POST /ideas/{id}/messages` | `{text}` | `202 Idea` | 403 `repo_access_denied`; 409 `idea_not_started`, `idea_not_refining`, `turn_in_progress`, `questions_pending`, `runner_offline`, `runner_outdated`, `discover_agent_missing`; 422 |
+| `POST /ideas/{id}/answers` | `{question_message_id, answers: DiscoverAnswer[]}` | `202 Idea` | 403 `repo_access_denied`; 409 (como acima, exceto `questions_pending`); 422 `answers_invalid` |
+| `POST /ideas/{id}/messages/{mid}/retry` | | `202 Idea` (a última mensagem do usuário que falhou, num novo turno) | 403 `repo_access_denied`; 409 `idea_not_started`, `idea_not_refining`, `not_retryable` e os de turno e de prontidão (`turn_in_progress`, `questions_pending`, `discover_agent_missing`, `runner_offline`, `runner_outdated`); 404 ideia ou mensagem (ou de outra ideia) |
+| `POST /ideas/{id}/turns/{tid}/retry` | | `202 Idea` (o último turno que falhou roda de novo, do mesmo tipo: `chat`, `close` ou `tech_close`; é o que **Tentar novamente** chama, a partir de `retry_turn_id`) | 403 `repo_access_denied`; 409 `idea_not_started`, `idea_not_refining`, `not_retryable` (não é o último turno, não falhou ou a mensagem que o disparou foi arquivada), `technical_conversation` (turno `close` de conversa técnica) e os de turno e de prontidão; 404 ideia ou turno (ou de outra ideia) |
+| `GET /ideas/{id}/messages/{mid}/restart-preview` | | `200 RestartPreview`: o que o recomeço descartaria; nada é gravado | 409 `idea_not_started`, `idea_not_refining`, `epic_state`, `epic_archived`, `product_in_review` (épico fora de planejamento, arquivado ou com o produto em revisão), `turn_in_progress` (refinamento técnico do épico); 422 `message_not_restartable` (mensagem do usuário, de sistema ou de erro, já arquivada ou de outra ideia); 404 ideia ou mensagem |
+| `POST /ideas/{id}/messages/{mid}/restart` | | `202 Idea`: a resposta do agente e tudo o que veio depois são arquivados (`archived_at`, nunca apagados) e o agente responde de novo à mensagem anterior | 403 `repo_access_denied`; os do `restart-preview`, mais `turn_in_progress` (turno em andamento na ideia), `discover_agent_missing`, `runner_offline` e `runner_outdated`, todos checados antes de arquivar qualquer coisa |
+| `POST /ideas/{id}/turns/{tid}/cancel` | | `200 Idea` | 409 `turn_not_running`; 404 |
+| `POST /ideas/{id}/close` | | `202 Idea` (turno `close` em andamento) | 403 `repo_access_denied`; 409 `idea_not_started`, `idea_not_refining`, `technical_conversation` e os de turno e de prontidão |
+| `POST /ideas/{id}/confirm` | `{title, objective, prd}` | `201 {idea: Idea, epic_id}` | 409 `idea_not_started`, `idea_not_refining`, `turn_in_progress`, `no_draft`, `technical_conversation`; 422 (título vazio, PRD vazio) |
+| `POST /ideas/{id}/discard` | | `200 Idea` (aceita `awaiting` e `refining`); descartar na espera não chama agente nem runner, e a ideia fica somente para leitura | 409 `idea_not_refining`, `turn_in_progress`, `epic_state` (ideia reaberta de um épico), `technical_conversation` |
 
 Notas:
 
@@ -112,7 +125,9 @@ Notas:
 - `DELETE /ideas/{id}/files/{file_id}` roda sob o lock da ideia e tem as mesmas guardas de estágio do `POST`, nesta ordem: ideia (`404`), produto (`409 technical_conversation`), estágio (`refining` e `closed` respondem `409 idea_already_started`; `discarded`, `409 idea_not_refining`) e só então o arquivo (`404` se já foi excluído). Por isso uma ideia iniciada responde `409` mesmo para um id de arquivo que não existe. Exclui com um `DELETE` por `(idea_id, file_id)` e faz um `bump_revision`, `touch` e um `DISCOVER_UPDATED`; registra `discover.context_file_deleted` (`idea`, `file`), sem nome nem conteúdo. Qualquer usuário autenticado exclui.
 - `POST /ideas/{id}/links` adiciona um link de referência a uma ideia `awaiting`, sob o lock da ideia, e `DELETE /ideas/{id}/links/{link_id}` o remove; ambos respondem com a ideia, incrementam `context_revision` uma vez, atualizam `updated_at` e emitem `DISCOVER_UPDATED`, e qualquer usuário autenticado pode usá-los (inclusive para remover o link de outra pessoa). Guardas, nesta ordem: ideia de produto (`409 technical_conversation`), estágio (`refining` e `closed` respondem `409 idea_already_started`; `discarded`, `409 idea_not_refining`). No `POST`, o endereço é cortado nas pontas e avaliado em ordem: `422 link_invalid` (vazio; com espaço ou caractere de controle; esquema diferente de `http`/`https` ou sem servidor ou com porta inválida; com usuário ou senha antes do servidor, como `https://usuario:senha@servidor`, para não expor credenciais a todos do projeto; acima de 2048 caracteres ou 2048 bytes UTF-8, tanto o endereço quanto a chave; título acima de 120 ou descrição acima de 300 caracteres, ou com caractere de controle), `422 link_duplicate` (mesma `url_key` entre os links da ideia: esquema e servidor em minúsculas, o restante intacto) e `409 idea_context_limit` (a ideia já tem 10 links). Título ou descrição em branco são guardados como nulos. O produto nunca acessa o endereço (sem DNS nem requisição), então endereços de sistemas internos são aceitos. Cada recusa de validação registra o log `discover.context_rejected` (`idea`, `kind=link`, `code`), sem o endereço, o título nem a descrição. Não há rota para editar um link. O MCP adiciona e remove por `add_idea_link` e `delete_idea_link`.
 - `IdeaRead.context` traz só os metadados dos arquivos, os links e o uso dos limites: `GET /ideas/{id}` não lê a coluna `content` (deferida com `raiseload`).
-- Nas demais ações de conversa (mensagens, respostas, reenvio, recomeço, fechar, confirmar), uma ideia `awaiting` responde `409 idea_not_started` ("Inicie o refinamento para conversar com o agente"). Esta versão não traz a ação que inicia o refinamento.
+- Nas demais ações de conversa (mensagens, respostas, reenvio, nova tentativa, recomeço, fechar, confirmar), uma ideia `awaiting` responde `409 idea_not_started` ("Inicie o refinamento para conversar com o agente"), antes de qualquer outra guarda e sem despachar nada. A ação que inicia o refinamento é `POST /ideas/{id}/start`; descartar (`POST /ideas/{id}/discard`) é a outra saída da espera e não aciona o agente.
+- Reenvio (`messages/{mid}/retry`), nova tentativa de turno (`turns/{tid}/retry`) e recomeço (`restart`) rodam sob o lock da ideia e passam pela mesma prontidão de qualquer turno: agente (`discover_agent_missing`), Runner online (`runner_offline`) e protocolo (`runner_outdated` quando a ideia tem contexto e nenhum Runner de quem aciona fala o protocolo 18, ou o projeto tem mais de um repositório e o Runner não fala o protocolo 16). O turno novo vai ao Runner de quem acionou; na nova tentativa de turno, ao de quem disparou o turno original, ou de quem registrou a ideia nos turnos antigos sem esse dado. O contexto continua indo no `idea_context` em todos eles. Uma recusa não altera a ideia; no recomeço, nenhuma mensagem é arquivada. A linha de contexto lido (`system`/`context`) não é arquivada por nenhum deles: o recomeço só arquiva da resposta escolhida em diante, e a mensagem de contexto vem antes da primeira resposta do agente.
+- `GET /ideas/{id}/messages/{mid}/restart-preview` não exige acesso ao repositório (só leitura), e `RestartPreview` traz `messages_count`, `draft_discarded`, `reopens_product`, `rounds_reverted` e `decisions_reverted`. O recomeço de uma ideia de produto já confirmada num épico em planejamento a reabre (`refining`) e põe o produto do épico em revisão.
 - Ideias existentes (`refining`, `closed`, `discarded`) não são migradas: mantêm status e histórico, com `started_at` nulo.
 - `confirm` usa os valores do corpo, que são os editados na revisão, e não o rascunho. O rascunho só pré-preenche a tela.
 - Toda escrita bem-sucedida emite `DISCOVER_UPDATED {idea_id}` no WS de clientes do projeto. `confirm` também emite `DELIVERY_UPDATED`.
