@@ -13,6 +13,7 @@ from app.schemas.discover import (
     IdeaConfirm,
     IdeaConfirmed,
     IdeaCreate,
+    IdeaFileContentRead,
     IdeaFilesAdded,
     IdeaFilesCreate,
     IdeaLinkCreate,
@@ -91,6 +92,18 @@ async def add_idea_link(
 async def remove_idea_link(idea_id: uuid.UUID, link_id: uuid.UUID, session: SessionDep) -> IdeaRead:
     """Removes a link of an `awaiting` idea, whoever attached it (D3, D5)."""
     return await service.remove_idea_link(session, idea_id, link_id)
+
+
+@router.get("/ideas/{idea_id}/files/{file_id}", response_model=IdeaFileContentRead)
+async def get_idea_file(idea_id: uuid.UUID, file_id: uuid.UUID, session: SessionDep) -> IdeaFileContentRead:
+    """A file with its content, at any stage of the idea and with the access of `GET /ideas/{id}` (D3)."""
+    return await service.get_idea_file(session, idea_id, file_id)
+
+
+@router.delete("/ideas/{idea_id}/files/{file_id}", response_model=IdeaRead)
+async def delete_idea_file(idea_id: uuid.UUID, file_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    """Takes a file out of the context of an `awaiting` idea; any user may, and nothing is dispatched (D3)."""
+    return await service.delete_idea_file(session, idea_id, file_id)
 
 
 @router.post("/ideas/{idea_id}/messages", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)

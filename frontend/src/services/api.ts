@@ -47,6 +47,7 @@ import type {
   Idea,
   IdeaConfirm,
   IdeaConfirmed,
+  IdeaFileContent,
   IdeaFileInput,
   IdeaFilesAdded,
   IdeaLinkInput,
@@ -524,6 +525,10 @@ export const api = {
   addIdeaLink: (ideaId: string, link: IdeaLinkInput) => data<Idea>(http.post(`/ideas/${ideaId}/links`, link)),
   /** Removes a link of an `awaiting` idea; answers with the idea. */
   removeIdeaLink: (ideaId: string, linkId: string) => data<Idea>(http.delete(`/ideas/${ideaId}/links/${linkId}`)),
+  /** A file of the idea's context with its content, at any stage of the idea. */
+  getIdeaFile: (ideaId: string, fileId: string) => data<IdeaFileContent>(http.get(`/ideas/${ideaId}/files/${fileId}`)),
+  /** Takes a file out of the context of an `awaiting` idea: 404 when it is already gone, 409 once the idea started. */
+  deleteIdeaFile: (ideaId: string, fileId: string) => data<Idea>(http.delete(`/ideas/${ideaId}/files/${fileId}`)),
   sendIdeaMessage: (ideaId: string, text: string) => data<Idea>(http.post(`/ideas/${ideaId}/messages`, { text })),
   answerIdeaQuestions: (ideaId: string, questionMessageId: string, answers: DiscoverAnswer[]) =>
     data<Idea>(http.post(`/ideas/${ideaId}/answers`, { question_message_id: questionMessageId, answers })),

@@ -22,6 +22,7 @@ import {
   type Idea,
   type IdeaContext,
   type IdeaFile,
+  type IdeaFileContent,
   type IdeaLink,
   type IdeaMessage,
   type IdeaTurn,
@@ -526,6 +527,10 @@ export function makeIdeaFile(overrides: Partial<IdeaFile> = {}): IdeaFile {
     created_at: '2026-10-28T10:00:00Z',
     ...overrides,
   };
+}
+
+export function makeIdeaFileContent(overrides: Partial<IdeaFileContent> = {}): IdeaFileContent {
+  return { ...makeIdeaFile(), content: '# Notas\n\nTexto do arquivo', ...overrides };
 }
 
 export function makeIdeaLink(overrides: Partial<IdeaLink> = {}): IdeaLink {

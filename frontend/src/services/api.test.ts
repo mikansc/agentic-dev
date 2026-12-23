@@ -274,6 +274,29 @@ describe('updateIdeaText', () => {
   });
 });
 
+describe('getIdeaFile and deleteIdeaFile', () => {
+  function recordRequests() {
+    const requests: { method?: string; url: URL }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost') });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    return requests;
+  }
+
+  it('reads the file of the idea with a GET on its own path', async () => {
+    const requests = recordRequests();
+    await api.getIdeaFile('i1', 'f9');
+    expect(requests.map((r) => [r.method, r.url.pathname.replace(/^.*\/ideas/, '/ideas')])).toEqual([['get', '/ideas/i1/files/f9']]);
+  });
+
+  it('deletes the file of the idea with a DELETE on its own path', async () => {
+    const requests = recordRequests();
+    await api.deleteIdeaFile('i1', 'f9');
+    expect(requests.map((r) => [r.method, r.url.pathname.replace(/^.*\/ideas/, '/ideas')])).toEqual([['delete', '/ideas/i1/files/f9']]);
+  });
+});
+
 describe('addIdeaFiles', () => {
   it('posts every file in one request, the {files:[{name,content}]} body the API reads', async () => {
     const requests: { method?: string; url: URL; body: unknown }[] = [];

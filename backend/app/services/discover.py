@@ -17,10 +17,12 @@ import logging
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.models import (
     DISCOVER_TARGET,
@@ -57,6 +59,7 @@ from app.schemas.discover import (
     IdeaConfirmed,
     IdeaContextRead,
     IdeaDraft,
+    IdeaFileContentRead,
     IdeaFileRead,
     IdeaFileRejection,
     IdeaFilesAdded,
@@ -1041,6 +1044,52 @@ async def remove_idea_link(session: AsyncSession, idea_id: uuid.UUID, link_id: u
     await session.delete(link)
     bump_revision(idea)
     idea.touch()
+    return await _broadcast(session, idea)
+
+
+async def get_idea_file(session: AsyncSession, idea_id: uuid.UUID, file_id: uuid.UUID) -> IdeaFileContentRead:
+    """A file of the idea's context with its content, at any stage of the idea (D3).
+
+    The content is the one deferred column, asked for here and only here; a file of another idea is a 404.
+    Nothing about the file reaches the log."""
+    idea = await get_idea(session, idea_id)
+    row = (
+        await session.execute(
+            select(DiscoverIdeaFile, User)
+            .options(undefer(DiscoverIdeaFile.content))
+            .outerjoin(User, User.id == DiscoverIdeaFile.created_by_id)
+            .where(DiscoverIdeaFile.id == file_id, DiscoverIdeaFile.idea_id == idea.id)
+        )
+    ).first()
+    if row is None:
+        raise NotFoundError("Arquivo não encontrado")
+    file, author = row
+    return IdeaFileContentRead(
+        id=file.id,
+        name=file.name,
+        char_count=file.char_count,
+        byte_size=file.byte_size,
+        created_by=UserRef.model_validate(author) if author is not None else None,
+        created_at=file.created_at,
+        content=file.content,
+    )
+
+
+async def delete_idea_file(session: AsyncSession, idea_id: uuid.UUID, file_id: uuid.UUID) -> IdeaRead:
+    """Takes a file out of the context of an `awaiting` idea, which frees its room in the limits (D3).
+
+    Under the idea's lock, so it serializes with an upload and with the start. A file already deleted (or of
+    another idea) is a 404. Only the ids reach the log, never the name or the content."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    deleted = await session.execute(
+        delete(DiscoverIdeaFile).where(DiscoverIdeaFile.id == file_id, DiscoverIdeaFile.idea_id == idea.id)
+    )
+    if cast(CursorResult[Any], deleted).rowcount == 0:
+        raise NotFoundError("Arquivo não encontrado")
+    bump_revision(idea)
+    idea.touch()
+    logger.info("discover.context_file_deleted idea=%s file=%s", idea.id, file_id)
     return await _broadcast(session, idea)
 
 

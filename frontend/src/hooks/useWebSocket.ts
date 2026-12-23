@@ -95,6 +95,8 @@ export const queryKeys = {
   repositoryAccess: (projectId: string) => ['repositoryAccess', projectId] as const,
   /** The repositories the user's GitHub token can see, for the repository picker. */
   githubRepositories: ['githubRepositories'] as const,
+  /** A file of an idea's context with its content, read by the viewer (epic a3d8de89, D3). */
+  ideaFile: (ideaId: string, fileId: string) => ['ideaFile', ideaId, fileId] as const,
   /** What restarting a discover idea from a message would discard (RestartDialog). */
   restartPreview: (ideaId: string, messageId: string) => ['restartPreview', ideaId, messageId] as const,
 };
@@ -230,6 +232,7 @@ export const queryKeyInvalidationMatrix = {
   repositoryAccess: { sources: ['project', 'projectRepository', 'github'], events: { PROJECT_UPDATED: 'invalidate' } },
   githubRepositories: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
   restartPreview: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  ideaFile: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
 } satisfies Record<keyof typeof queryKeys, QueryKeyInvalidation>;
 
 /** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching epic, not archived. */
@@ -474,6 +477,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.idea(event.idea_id) });
       // The idea changed: an open restart dialog refetches what the reset discards, whatever the message (`queryKeys.restartPreview`).
       void client.invalidateQueries({ queryKey: ['restartPreview', event.idea_id] });
+      // The context changed: an open file viewer refetches (a file someone deleted answers 404 and says so; `queryKeys.ideaFile`).
+      void client.invalidateQueries({ queryKey: ['ideaFile', event.idea_id] });
       break;
     case 'DISCOVER_LOG':
       discoverLogStore.append(event.idea_id, { turn_id: event.turn_id, chunk: event.chunk });
