@@ -16,6 +16,7 @@ from app.schemas.discover import (
     IdeaMessageCreate,
     IdeaPage,
     IdeaRead,
+    IdeaTextUpdate,
     RestartPreview,
 )
 from app.services import discover as service
@@ -57,6 +58,12 @@ async def create_idea(project_id: uuid.UUID, data: IdeaCreate, session: SessionD
 @router.get("/ideas/{idea_id}", response_model=IdeaRead)
 async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
     return await service.get_idea_read(session, idea_id)
+
+
+@router.patch("/ideas/{idea_id}", response_model=IdeaRead)
+async def update_idea_text(idea_id: uuid.UUID, data: IdeaTextUpdate, session: SessionDep) -> IdeaRead:
+    """Edits the text of an `awaiting` idea; any user may, and nothing is dispatched (D6)."""
+    return await service.update_idea_text(session, idea_id, data.text, data.expected_revision)
 
 
 @router.post("/ideas/{idea_id}/messages", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)

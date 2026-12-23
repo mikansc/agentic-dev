@@ -13,6 +13,7 @@ The orchestrator imports this module to finish turns, so this module reaches it 
 `orchestrator()` at call time.
 """
 
+import logging
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
@@ -75,6 +76,8 @@ from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
     EpicStateError,
+    IdeaAlreadyStartedError,
+    IdeaChangedError,
     IdeaNotRefiningError,
     IdeaNotStartedError,
     MessageNotRestartableError,
@@ -91,6 +94,8 @@ from app.services.errors import (
 
 if TYPE_CHECKING:
     from app.services.orchestrator import Orchestrator
+
+logger = logging.getLogger(__name__)
 
 PRD_STATUS_TEXT = {"generating": "Gerando PRD…", "ready": "PRD gerado", "failed": "Falha ao gerar o PRD"}
 TECH_STATUS_TEXT = {
@@ -823,6 +828,43 @@ async def create_idea(
     )
     session.add(idea)
     await session.flush()
+    return await _broadcast(session, idea)
+
+
+def bump_revision(idea: DiscoverIdea) -> None:
+    """Every change to what the idea says before it starts (text, context) bumps this revision (D6).
+
+    A concurrent edit or start carries the revision it read and is refused when it is stale. Does not touch
+    `updated_at` nor commit: the caller does, under the idea's lock."""
+    idea.context_revision += 1
+
+
+async def update_idea_text(
+    session: AsyncSession, idea_id: uuid.UUID, text: str, expected_revision: int
+) -> IdeaRead:
+    """Rewrites the text of an `awaiting` idea, and its title with it, unless someone changed it first (D6).
+
+    Any user may edit: the idea belongs to the project, not to who registered it."""
+    idea = await lock_idea(session, idea_id)
+    check_product(idea)
+    if idea.status == IdeaStatus.REFINING:
+        raise IdeaAlreadyStartedError("O refinamento já começou: o texto da ideia não pode mais ser editado")
+    if idea.status != IdeaStatus.AWAITING:
+        raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
+    if idea.context_revision != expected_revision:
+        logger.info(
+            "discover.idea_changed idea=%s expected_revision=%s current_revision=%s",
+            idea.id,
+            expected_revision,
+            idea.context_revision,
+        )
+        raise IdeaChangedError("A ideia foi alterada por outra pessoa: confira o texto atual")
+    if text == idea.initial_text:
+        return await get_idea_read(session, idea.id)
+    idea.initial_text = text
+    idea.title = idea_title(text)
+    bump_revision(idea)
+    idea.touch()
     return await _broadcast(session, idea)
 
 

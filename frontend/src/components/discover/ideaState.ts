@@ -16,6 +16,9 @@ export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
   discarded: 'Descartada',
 };
 
+/** Longest idea text the backend accepts (after trimming). */
+export const MAX_IDEA_LENGTH = 20_000;
+
 export const BLOCK_TURN = 'Aguardando o agente…';
 export const BLOCK_QUESTIONS = 'Responda às perguntas acima';
 export const BLOCK_NOT_STARTED = 'Inicie o refinamento para conversar com o agente';

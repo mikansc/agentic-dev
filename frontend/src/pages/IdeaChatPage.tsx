@@ -6,6 +6,7 @@ import styled from 'styled-components';
 import { ChatInput } from '../components/discover/ChatInput';
 import { ChatThread } from '../components/discover/ChatThread';
 import { AgentMissingNotice, isAgentMissing, useDiscoverAgentMissing } from '../components/discover/DiscoverNotices';
+import { IdeaAwaitingPanel, IdeaEditLostNotice } from '../components/discover/IdeaAwaitingPanel';
 import { IdeaHeader } from '../components/discover/IdeaHeader';
 import { IdeaSideCard } from '../components/discover/IdeaSideCard';
 import {
@@ -19,8 +20,9 @@ import {
 import { MessageBubble } from '../components/discover/MessageBubble';
 import { RestartDialog } from '../components/discover/RestartDialog';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
+import { useIdeaTextEdit } from '../components/discover/useIdeaTextEdit';
 import { useProjectContext } from '../components/layout/ProjectContext';
-import { EmptyState, ErrorText, LoadingState, Notice, Panel, SectionHeader, SmartLink, Stack, Text } from '../components/ui';
+import { EmptyState, ErrorText, LoadingState, Notice, SmartLink, Stack } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
 import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
@@ -54,6 +56,8 @@ const CONFLICT_TEXT: Record<string, string> = {
   runner_offline: 'Runner offline: conecte um runner ao projeto para continuar.',
   idea_not_refining: 'Esta ideia não está mais em refinamento.',
   idea_not_started: 'Inicie o refinamento para conversar com o agente.',
+  idea_already_started: 'O refinamento já começou: o texto da ideia não pode mais ser editado.',
+  idea_changed: 'A ideia foi alterada por outra pessoa: confira o texto atual e salve de novo.',
   not_retryable: 'Só a última mensagem ou o último turno que falhou pode ser tentado novamente.',
   turn_not_running: 'O turno já terminou.',
   answers_invalid: 'Respostas inválidas: responda todas as perguntas.',
@@ -122,6 +126,7 @@ export function IdeaChatPage() {
     onSuccess: apply,
   });
   const discard = useMutation({ mutationFn: () => api.discardIdea(ideaId), onSuccess: apply });
+  const edit = useIdeaTextEdit(ideaId, idea.data, apply);
   const clearErrors = (active?: 'send' | 'answer' | 'retry' | 'retryTurn' | 'cancel' | 'close') => {
     const mutations = { send, answer, retry, retryTurn, cancel, close };
     for (const [key, mutation] of Object.entries(mutations)) {
@@ -188,13 +193,9 @@ export function IdeaChatPage() {
               PRD gerado.
             </Notice>
           )}
+          <IdeaEditLostNotice idea={current} edit={edit} />
           {neverStarted && (
-            <Panel $gap={3} aria-label="Texto da ideia">
-              <SectionHeader level={3} title="Texto da ideia" />
-              <Text $whiteSpace="pre-wrap" $overflowWrap="anywhere" data-testid="idea-initial-text">
-                {current.initial_text}
-              </Text>
-            </Panel>
+            <IdeaAwaitingPanel idea={current} edit={edit} error={edit.error ? actionError(edit.error) : null} />
           )}
           {!neverStarted && (
             <ChatThread
@@ -229,11 +230,6 @@ export function IdeaChatPage() {
             </ChatThread>
           )}
           {lastError && !isAgentMissing(lastError) && <ErrorText role="alert">{actionError(lastError)}</ErrorText>}
-          {awaiting && (
-            <Notice $tone="warning" role="status" data-testid="awaiting-banner">
-              Ideia registrada, aguardando refinamento: o agente ainda não foi acionado.
-            </Notice>
-          )}
           {refining || awaiting ? (
             <ChatInput onSend={(text) => send.mutateAsync(text)} blockedReason={blockedReason} pending={send.isPending} />
           ) : (

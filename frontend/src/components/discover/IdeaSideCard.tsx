@@ -3,7 +3,7 @@ import { useState } from 'react';
 import styled from 'styled-components';
 import { epicPath, ideaReviewPath } from '../../routes/paths';
 import type { Idea } from '../../types/api';
-import { Button, ButtonLink, ConfirmDialog, DescriptionList, ErrorText, Panel, Row } from '../ui';
+import { Button, ButtonLink, ConfirmDialog, DescriptionList, ErrorText, Muted, Panel, Row } from '../ui';
 import { formatDate } from '../tokens/TokenList';
 import { IdeaStatusBadge } from './IdeaStatusBadge';
 
@@ -18,7 +18,7 @@ interface Props {
 
 /**
  * Side card of the idea page: status, dates and the actions (close, review the PRD, discard, open the epic).
- * An idea awaiting its refinement can only be discarded.
+ * An idea awaiting its refinement can only be discarded: closing it explains why it is unavailable.
  */
 const SideCardPanel = styled(Panel)`
   grid-area: side;
@@ -28,6 +28,8 @@ const SideCardPanel = styled(Panel)`
   max-height: calc(100dvh - 52px - 40px);
   overflow-y: auto;
 `;
+
+const CLOSE_UNAVAILABLE_ID = 'idea-close-unavailable';
 
 export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, discardError }: Props) {
   const [confirming, setConfirming] = useState(false);
@@ -64,13 +66,14 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
                 <ExternalLink size={14} aria-hidden /> Ver épico
               </ButtonLink>
             )}
-            {refining && (
+            {(refining || awaiting) && (
               <Button
                 type="button"
                 $variant="primary"
                 onClick={onClose}
                 disabled={!canClose}
                 title={!idle ? 'Aguarde o agente terminar' : undefined}
+                aria-describedby={awaiting ? CLOSE_UNAVAILABLE_ID : undefined}
               >
                 <FileCheck2 size={14} aria-hidden /> Fechar ideia
               </Button>
@@ -82,6 +85,12 @@ export function IdeaSideCard({ idea, onClose, closing, onDiscard, discarding, di
               </Button>
             )}
           </Row>
+        )}
+        {awaiting && (
+          <Muted id={CLOSE_UNAVAILABLE_ID} data-testid="close-unavailable">
+            Fechar a ideia só fica disponível depois que o refinamento começa: ainda não há conversa com o agente
+            para virar PRD.
+          </Muted>
         )}
         {!confirming && discardError && <ErrorText role="alert">{discardError}</ErrorText>}
       </SideCardPanel>

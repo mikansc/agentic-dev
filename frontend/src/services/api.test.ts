@@ -259,3 +259,17 @@ describe('provider profiles', () => {
     expect(requests[0]?.url.pathname).toMatch(/\/provider-profiles\/pp1$/);
   });
 });
+
+describe('updateIdeaText', () => {
+  it('patches the idea with the text and the revision the editor read, the fields the API reads', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.updateIdeaText('i1', 'Novo texto', 3);
+    expect(requests[0]?.method).toBe('patch');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ text: 'Novo texto', expected_revision: 3 });
+  });
+});

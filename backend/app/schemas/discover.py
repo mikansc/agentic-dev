@@ -153,6 +153,15 @@ class IdeaCreate(BaseModel):
     text: IdeaText
 
 
+class IdeaTextUpdate(BaseModel):
+    """`expected_revision` is the `context_revision` the editor read: a stale one is refused (D6)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: IdeaText
+    expected_revision: int = Field(ge=0)
+
+
 class IdeaMessageCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
