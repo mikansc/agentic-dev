@@ -20,7 +20,6 @@ from app.models import (
     TaskCard,
     User,
 )
-from app.services import discover as discover_service
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -1182,36 +1181,141 @@ QUESTIONS = {
 PRD = {"type": "prd", "title": "Login com GitHub", "objective": "Entrar com a conta do GitHub.", "prd": "# Login\n\n## Problema"}
 
 
-async def _start_refinement(idea_id: str, requested_by: uuid.UUID) -> dict[str, Any]:
-    """Starts the refinement of a registered idea straight in the backend: MCP has no tool for it yet (D7/D11)."""
-    from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurnKind, IdeaStatus
-    from app.models.mixins import utcnow
-    from app.services.orchestrator import orchestrator
-
-    async with db.session() as session:
-        idea = await session.get(DiscoverIdea, uuid.UUID(idea_id))
-        assert idea is not None and idea.status == IdeaStatus.AWAITING
-        idea.status = IdeaStatus.REFINING
-        idea.started_at = utcnow()
-        idea.started_by_id = requested_by
-        message = await discover_service.add_message(
-            session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=idea.initial_text
-        )
-        turn = await discover_service.start_turn(
-            session, idea, DiscoverTurnKind.CHAT, message, requested_by=requested_by
-        )
-        await session.commit()
-        await orchestrator.dispatch_discover_turn(session, idea, turn)
-        return (await discover_service.get_idea_read(session, idea.id)).model_dump(mode="json")
+async def _registered(env: Env, text: str = "Quero login com GitHub") -> tuple[dict[str, Any], DiscoverRunner, dict[str, Any]]:
+    """A project with its runner online and an idea registered through MCP, still `awaiting`."""
+    project = await env.project()
+    runner = await _discover_runner(project["id"])
+    idea = await env.write.call("create_idea", project_id=project["id"], text=text)
+    assert idea["status"] == "awaiting" and idea["active_turn"] is None and idea["messages"] == []
+    return project, runner, idea
 
 
 async def _idea(env: Env) -> tuple[dict[str, Any], DiscoverRunner, dict[str, Any]]:
-    """An idea in refinement with its first turn running: registered through MCP, then started in the backend."""
-    project = await env.project()
-    runner = await _discover_runner(project["id"])
-    registered = await env.write.call("create_idea", project_id=project["id"], text="Quero login com GitHub")
-    assert registered["status"] == "awaiting" and registered["active_turn"] is None
-    return project, runner, await _start_refinement(registered["id"], await _admin_id())
+    """An idea in refinement with its first turn running: registered and started through MCP."""
+    project, runner, registered = await _registered(env)
+    started = await env.write.call(
+        "start_idea_refinement",
+        idea_id=registered["id"],
+        expected_revision=registered["context_revision"],
+        confirm=True,
+    )
+    return project, runner, started
+
+
+@requires_discover_backend
+async def test_discover_create_registers_without_starting_the_agent(env: Env) -> None:
+    project, runner, idea = await _registered(env)
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+    page = await env.read.call("list_ideas", project_id=project["id"], status="awaiting")
+    assert [item["id"] for item in page["items"]] == [idea["id"]] and page["items"][0]["status"] == "awaiting"
+    assert (await env.read.call("list_ideas", project_id=project["id"], status="refining"))["items"] == []
+
+    failure = await env.write.fail("send_idea_message", idea_id=idea["id"], text="Oi")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_not_started")
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+
+@requires_discover_backend
+async def test_discover_prepares_the_context_then_starts_with_the_same_rules_as_the_web(env: Env) -> None:
+    _, runner, idea = await _registered(env)
+
+    edited = await env.write.call(
+        "update_idea_text",
+        idea_id=idea["id"],
+        text="Login com GitHub e Google",
+        expected_revision=idea["context_revision"],
+    )
+    assert edited["initial_text"] == "Login com GitHub e Google" and edited["context_revision"] > idea["context_revision"]
+
+    # The stale revision of the edit is refused.
+    failure = await env.write.fail(
+        "update_idea_text", idea_id=idea["id"], text="Outro", expected_revision=idea["context_revision"]
+    )
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_changed")
+
+    added = await env.write.call(
+        "add_idea_files",
+        idea_id=idea["id"],
+        files=[{"name": "contexto.md", "content": "# Contexto\n\nRegras de login."}, {"name": "a.txt", "content": "x"}],
+    )
+    assert [f["name"] for f in added["idea"]["context"]["files"]] == ["contexto.md"]
+    assert [r["name"] for r in added["rejected"]] == ["a.txt"] and added["rejected"][0]["code"] and added["rejected"][0]["message"]
+    file_id = added["idea"]["context"]["files"][0]["id"]
+    file = await env.read.call("get_idea_file", idea_id=idea["id"], file_id=file_id)
+    assert file["content"] == "# Contexto\n\nRegras de login."
+
+    linked = await env.write.call(
+        "add_idea_link", idea_id=idea["id"], url="https://example.com/spec", title="Spec", description="Regras"
+    )
+    link_id = linked["context"]["links"][0]["id"]
+    failure = await env.write.fail("add_idea_link", idea_id=idea["id"], url="HTTPS://EXAMPLE.com/spec")
+    assert (failure.categoria, failure.payload["code"]) == ("validacao", "link_duplicate")
+    failure = await env.write.fail("add_idea_link", idea_id=idea["id"], url="ftp://example.com/a")
+    assert (failure.categoria, failure.payload["code"]) == ("validacao", "link_invalid")
+
+    removed = await env.write.call("delete_idea_link", idea_id=idea["id"], link_id=link_id)
+    assert removed["context"]["links"] == []
+    removed = await env.write.call("delete_idea_file", idea_id=idea["id"], file_id=file_id)
+    assert removed["context"]["files"] == []
+    await env.write.call("add_idea_files", idea_id=idea["id"], files=[{"name": "contexto.md", "content": "# Contexto"}])
+    ready = await env.read.call("get_idea", idea_id=idea["id"])
+    assert len(ready["context"]["files"]) == 1 and ready["context"]["limits"]["files"]["used"] == 1
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+    # The revision the summary was built from is the one the start must carry.
+    stale = await env.write.fail(
+        "start_idea_refinement", idea_id=idea["id"], expected_revision=idea["context_revision"], confirm=True
+    )
+    assert (stale.categoria, stale.payload["code"]) == ("conflito", "idea_changed")
+    assert (await env.read.call("get_idea", idea_id=idea["id"]))["status"] == "awaiting"
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+    started = await env.write.call(
+        "start_idea_refinement", idea_id=idea["id"], expected_revision=ready["context_revision"], confirm=True
+    )
+    assert started["status"] == "refining" and started["active_turn"]["status"] == "running"
+    assert started["messages"][0]["body"] == "Login com GitHub e Google"
+    assert runner.last_dispatch()["idea_id"] == idea["id"]
+
+
+@requires_discover_backend
+async def test_discover_start_without_confirm_is_refused_and_nothing_starts(env: Env) -> None:
+    _, runner, idea = await _registered(env)
+    for confirm in ({}, {"confirm": False}):
+        failure = await env.write.fail(
+            "start_idea_refinement", idea_id=idea["id"], expected_revision=idea["context_revision"], **confirm
+        )
+        assert failure.categoria == "validacao"
+    assert (await env.read.call("get_idea", idea_id=idea["id"]))["status"] == "awaiting"
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+
+@requires_discover_backend
+async def test_discover_a_started_idea_freezes_its_context_and_cannot_start_again(env: Env) -> None:
+    _, runner, idea = await _registered(env)
+    added = await env.write.call("add_idea_files", idea_id=idea["id"], files=[{"name": "a.md", "content": "# A"}])
+    file_id = added["idea"]["context"]["files"][0]["id"]
+    linked = await env.write.call("add_idea_link", idea_id=idea["id"], url="https://example.com/a")
+    link_id = linked["context"]["links"][0]["id"]
+    revision = linked["context_revision"]
+    await env.write.call("start_idea_refinement", idea_id=idea["id"], expected_revision=revision, confirm=True)
+    dispatches = len([m for m in runner.socket.sent if m.get("type") == "DISCOVER_DISPATCH"])
+
+    frozen = [
+        ("update_idea_text", {"text": "Mudou", "expected_revision": revision}),
+        ("add_idea_files", {"files": [{"name": "b.md", "content": "# B"}]}),
+        ("delete_idea_file", {"file_id": file_id}),
+        ("add_idea_link", {"url": "https://example.com/b"}),
+        ("delete_idea_link", {"link_id": link_id}),
+        ("start_idea_refinement", {"expected_revision": revision, "confirm": True}),
+    ]
+    for tool, arguments in frozen:
+        failure = await env.write.fail(tool, idea_id=idea["id"], **arguments)
+        assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_already_started"), tool
+
+    # The file stays readable after the start, and nothing was dispatched again.
+    assert (await env.read.call("get_idea_file", idea_id=idea["id"], file_id=file_id))["content"] == "# A"
+    assert len([m for m in runner.socket.sent if m.get("type") == "DISCOVER_DISPATCH"]) == dispatches
 
 
 @requires_discover_backend
