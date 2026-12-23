@@ -18,7 +18,7 @@ from agentic_runner.executor import (
 from agentic_runner.handoff import HANDOFF_INSTRUCTION
 from agentic_runner.tools.agent_output import AgentOutputParser, merge_usage
 from agentic_runner.verdict import VERDICT_INSTRUCTION
-from tests.conftest import PROJECT_ID, Recorder, card_job, git
+from tests.conftest import ANTHROPIC_PREFIX, PROJECT_ID, Recorder, card_job, git
 
 CONTENT = {"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"], "risks": []}
 HANDOFF = {"column_key": "doing", "column_name": "Doing", "version": 2, "content": CONTENT}
@@ -246,7 +246,7 @@ async def test_invalid_block_on_explicit_command_names_the_field_in_warning(repo
 async def test_resume_retries_once_read_only_reverts_retry_writes_and_combines_output(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    secret = "sk-ant-super-secret-token"
+    secret = ANTHROPIC_PREFIX + "super-secret-token"
     first_text = (
         f"## Summary\nImplemented login flow (auth={secret}).\n\n"
         '<handoff>{"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"]}</handoff>'

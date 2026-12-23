@@ -15,6 +15,16 @@ from agentic_runner.tools.agent_output import (
     merge_usage,
 )
 from agentic_runner.tools.command_policy import requires_write
+from tests.conftest import (
+    FAKE_ANTHROPIC_KEY,
+    FAKE_ANTHROPIC_KEY_PREFIX,
+    FAKE_ANTHROPIC_KEY_SUFFIX,
+    FAKE_JWT,
+    FAKE_JWT_HEADER,
+    FAKE_URL_CREDENTIALS,
+    FAKE_URL_PASSWORD,
+    OPENAI_PROJECT_KEY_PREFIX,
+)
 
 
 def feed(parser: AgentOutputParser, *events: dict[str, Any] | str) -> list[str | None]:
@@ -422,7 +432,7 @@ def test_merge_usage_with_steps_on_one_side_only_and_cap() -> None:
 
 def test_error_metadata_capture_and_secret_redaction() -> None:
     secret_value = "my-custom-provider-token-12345"
-    api_key = "sk-proj-1234567890abcdef1234567890"
+    api_key = OPENAI_PROJECT_KEY_PREFIX + "1234567890abcdef1234567890"
     parser = AgentOutputParser(REPO)
     feed(
         parser,
@@ -495,16 +505,15 @@ def test_stderr_buffer_is_bounded_and_keeps_latest_lines() -> None:
 
 def test_stderr_buffer_redacts_secret_split_across_chunks() -> None:
     parser = AgentOutputParser(REPO)
-    api_key = "sk-ant-api03-1234567890abcdef1234567890"
     custom = "my-custom-split-secret-xyz"
-    parser.feed_stderr("API failed with sk-ant-api03-")
-    parser.feed_stderr("1234567890abcdef1234567890\n")
-    parser.feed_stderr("and sk-ant-api03-1234567890abcdef", secrets=[custom])
-    parser.feed_stderr("1234567890 plus my-custom-split-")
+    parser.feed_stderr(f"API failed with {FAKE_ANTHROPIC_KEY_PREFIX}")
+    parser.feed_stderr(f"{FAKE_ANTHROPIC_KEY_SUFFIX}\n")
+    parser.feed_stderr(f"and {FAKE_ANTHROPIC_KEY[:-10]}", secrets=[custom])
+    parser.feed_stderr(f"{FAKE_ANTHROPIC_KEY[-10:]} plus my-custom-split-")
     parser.feed_stderr("secret-xyz\n")
 
-    assert api_key not in parser.stderr_text
-    assert "1234567890abcdef1234567890" not in parser.stderr_text
+    assert FAKE_ANTHROPIC_KEY not in parser.stderr_text
+    assert FAKE_ANTHROPIC_KEY_SUFFIX not in parser.stderr_text
     assert "1234567890\n" not in parser.stderr_text
     assert custom not in parser.stderr_text
     assert "secret-xyz" not in parser.stderr_text
@@ -515,10 +524,10 @@ def test_stderr_buffer_redacts_secret_split_across_chunks() -> None:
     ("first_chunk", "max_chars", "secrets", "forbidden"),
     [
         (
-            "sk-ant-api03-1234567890abcdef1234567890 done\n",
+            f"{FAKE_ANTHROPIC_KEY} done\n",
             55,
             (),
-            ("sk-ant-api03-", "1234567890abcdef1234567890", "03-1234567890"),
+            (FAKE_ANTHROPIC_KEY_PREFIX, FAKE_ANTHROPIC_KEY_SUFFIX, "03-1234567890"),
         ),
         (
             "my-super-custom-secret-token-xyz done\n",
@@ -527,16 +536,16 @@ def test_stderr_buffer_redacts_secret_split_across_chunks() -> None:
             ("my-super-custom-secret-token-xyz", "super-custom-secret-token-xyz"),
         ),
         (
-            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\n",
+            f"Authorization: Bearer {FAKE_JWT}\n",
             60,
             (),
-            ("eyJhbGciOiJIUzI1NiJ9", "payload.sig"),
+            (FAKE_JWT_HEADER, "payload.sig"),
         ),
         (
-            "https://user:s3cr3t@host/v1?key=k123456\n",
+            f"https://{FAKE_URL_CREDENTIALS}@host/v1?key=k123456\n",
             55,
             (),
-            ("user:s3cr3t", "s3cr3t", "k123456"),
+            (FAKE_URL_CREDENTIALS, FAKE_URL_PASSWORD, "k123456"),
         ),
     ],
 )
@@ -562,11 +571,11 @@ def test_stderr_buffer_redacts_before_rolling_eviction(
     ("first_chunk", "long_chunk", "max_chars", "secrets", "forbidden"),
     [
         (
-            "prefix sk-ant-api03-",
-            "1234567890abcdef1234567890 " + "Z" * 13,
+            f"prefix {FAKE_ANTHROPIC_KEY_PREFIX}",
+            f"{FAKE_ANTHROPIC_KEY_SUFFIX} " + "Z" * 13,
             40,
             (),
-            ("sk-ant-api03-", "1234567890abcdef1234567890"),
+            (FAKE_ANTHROPIC_KEY_PREFIX, FAKE_ANTHROPIC_KEY_SUFFIX),
         ),
         (
             "token my-custom-",
