@@ -13,6 +13,7 @@ from app.services.discover_context import (
     AcceptedLink,
     ContextUsage,
     Rejection,
+    context_read_summary,
     link_url_key,
     name_key,
     render_idea_context,
@@ -219,6 +220,23 @@ def test_the_order_is_invalid_then_duplicate_then_limit() -> None:
         validate_link("https://exemplo.com/a", "t" * 121, None, keys, IDEA_LINKS_MAX)
     with pytest.raises(LinkDuplicateError):  # the duplicate wins over a full context
         validate_link("https://exemplo.com/a", None, None, keys, IDEA_LINKS_MAX)
+
+
+@pytest.mark.parametrize(
+    ("files", "links", "summary"),
+    [
+        (1, 0, "Contexto lido: 1 arquivo"),
+        (3, 0, "Contexto lido: 3 arquivos"),
+        (0, 1, "Contexto lido: 1 link"),
+        (0, 4, "Contexto lido: 4 links"),
+        (2, 1, "Contexto lido: 2 arquivos e 1 link"),
+        (1, 10, "Contexto lido: 1 arquivo e 10 links"),
+    ],
+)
+def test_context_read_summary_counts_files_and_links_and_leaves_a_zero_part_out(
+    files: int, links: int, summary: str
+) -> None:
+    assert context_read_summary(files, links) == summary
 
 
 def test_render_idea_context_is_empty_without_files_and_links() -> None:

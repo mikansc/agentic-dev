@@ -992,6 +992,42 @@ async def has_idea_context(session: AsyncSession, idea: DiscoverIdea) -> bool:
     return bool(await session.scalar(select(files.exists() | links.exists())))
 
 
+async def add_context_message(session: AsyncSession, idea: DiscoverIdea) -> DiscoverMessage | None:
+    """The discreet system line saying what was read of the idea's context (D9), or None without files and links.
+
+    Metadata only, by explicit columns: `DiscoverIdeaFile.content` is never loaded here nor stored in the
+    message. Files and links come in `(created_at, id)`, the order the confirmation showed (D13)."""
+    if idea.kind != IdeaKind.PRODUCT:
+        return None
+    files = (
+        await session.execute(
+            select(DiscoverIdeaFile.id, DiscoverIdeaFile.name, DiscoverIdeaFile.char_count)
+            .where(DiscoverIdeaFile.idea_id == idea.id)
+            .order_by(DiscoverIdeaFile.created_at, DiscoverIdeaFile.id)
+        )
+    ).all()
+    links = (
+        await session.execute(
+            select(DiscoverIdeaLink.id, DiscoverIdeaLink.url, DiscoverIdeaLink.title)
+            .where(DiscoverIdeaLink.idea_id == idea.id)
+            .order_by(DiscoverIdeaLink.created_at, DiscoverIdeaLink.id)
+        )
+    ).all()
+    if not files and not links:
+        return None
+    return await add_message(
+        session,
+        idea,
+        author=DiscoverAuthor.SYSTEM,
+        kind=DiscoverMessageKind.CONTEXT,
+        body=discover_context.context_read_summary(len(files), len(links)),
+        payload={
+            "files": [{"id": str(f.id), "name": f.name, "char_count": f.char_count} for f in files],
+            "links": [{"id": str(link.id), "url": link.url, "title": link.title} for link in links],
+        },
+    )
+
+
 async def idea_context_text(session: AsyncSession, idea: DiscoverIdea) -> str | None:
     """DISCOVER_DISPATCH.idea_context: the rendered files and links, or None for a technical conversation and
     for an idea without context. The only reader of `DiscoverIdeaFile.content` besides the file endpoint; files
@@ -1170,8 +1206,9 @@ async def start_refinement(
 
     Under the idea's lock the guards run before any write, so a refusal leaves the idea `awaiting` and intact:
     the stage, the revision the confirmation summarized, then the agent, the runner and the protocol. Afterwards
-    the idea is `refining`, its text is the user's first message and a chat turn runs on the runners of who
-    started it. The context is not touched: it stays what the confirmation showed. A failure after the commit
+    the idea is `refining`, its text is the user's first message, followed by a discreet system line with what
+    was read of the context (D9; none without context), and a chat turn runs on the runners of who started it.
+    The context itself is not touched: it stays what the confirmation showed. A failure after the commit
     follows the failed-turn path (**Tentar novamente**), as any turn does."""
     idea = await lock_idea(session, idea_id)
     check_product(idea)
@@ -1193,6 +1230,7 @@ async def start_refinement(
     message = await add_message(
         session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=idea.initial_text
     )
+    await add_context_message(session, idea)
     turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     logger.info("discover.refinement_started idea=%s user=%s", idea.id, user_id)
     return await _dispatch(session, idea, turn)

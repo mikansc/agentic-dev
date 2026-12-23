@@ -1816,8 +1816,169 @@ def test_the_content_of_the_context_stays_out_of_the_logs(client: TestClient, ca
 
     assert RULES_FILE[1] in dispatch["idea_context"]
     logged = "\n".join(record.getMessage() for record in caplog.records)
-    for secret in (RULES_FILE[1], GLOSSARY_FILE[1], REFERENCE_LINK["url"], REFERENCE_LINK["description"]):
+    for secret in (RULES_FILE[1], GLOSSARY_FILE[1], REFERENCE_LINK["description"]):
         assert secret not in logged
+    # The address is stored in the context line (D9), so the drivers' own DEBUG echo of the INSERT carries it.
+    app_logged = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith(("sqlalchemy", "aiosqlite")))
+    assert REFERENCE_LINK["url"] not in app_logged
+
+
+# ---------- the discreet message of what was read of the context (epic a3d8de89, D9) ----------
+
+CONTEXT_BODY = "Contexto lido: 2 arquivos e 1 link"
+
+
+def started_with_context(client: TestClient, project: dict, runner: Any) -> dict:
+    """An idea with the context started and answered once: user 1, context 2, agent 3."""
+    idea = awaiting_idea_with_context(client, project)
+    assert start_refinement(client, idea).status_code == 202
+    sync_runner(runner)
+    return finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, session_id="sess-1")
+
+
+def context_lines(idea: dict) -> list[dict]:
+    return [m for m in idea["messages"] if m["kind"] == "context"]
+
+
+def test_starting_with_context_records_one_discreet_message_right_after_the_first(client: TestClient) -> None:
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    with runner_online(client, project) as runner:
+        started = start_refinement(client, idea)
+        (dispatch,) = dispatched(runner)
+
+    assert started.status_code == 202, started.text
+    first, line = started.json()["messages"]
+    assert (first["seq"], first["author"], first["kind"], first["body"]) == (1, "user", "text", IDEA_TEXT)
+    assert (line["seq"], line["author"], line["kind"], line["state"], line["turn_id"]) == (2, "system", "context", "normal", None)
+    assert line["body"] == CONTEXT_BODY
+    stored_files = {f["id"]: f for f in idea["context"]["files"]}
+    assert [f["id"] for f in line["payload"]["files"]] == [f["id"] for f in idea["context"]["files"]]
+    assert line["payload"] == {
+        "files": [{"id": f["id"], "name": f["name"], "char_count": f["char_count"]} for f in stored_files.values()],
+        "links": [{"id": idea["context"]["links"][0]["id"], "url": REFERENCE_LINK["url"], "title": REFERENCE_LINK["title"]}],
+    }
+    # The trigger of the turn is still the first message, and the line never reaches the agent.
+    assert dispatch["message"] == IDEA_TEXT
+    assert started.json()["active_turn"]["id"] == first["turn_id"]
+
+
+def test_the_context_message_never_carries_the_content_of_the_files(client: TestClient) -> None:
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    with runner_online(client, project):
+        started = start_refinement(client, idea)
+
+    (line,) = context_lines(started.json())
+    shown = f"{line['body']} {line['payload']}"
+    for content in (RULES_FILE[1], GLOSSARY_FILE[1], REFERENCE_LINK["description"]):
+        assert content not in shown
+    assert {f["name"] for f in line["payload"]["files"]} == {RULES_FILE[0], GLOSSARY_FILE[0]}
+    stored = next(m for m in stored_messages(idea["id"]) if m.kind == DiscoverMessageKind.CONTEXT)
+    assert RULES_FILE[1] not in str(stored.payload) and GLOSSARY_FILE[1] not in str(stored.payload)
+
+
+def test_the_body_counts_a_single_file_or_a_single_link_in_the_singular(client: TestClient) -> None:
+    project = make_project(client)
+    only_link = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": IDEA_TEXT}).json()
+    assert client.post(f"/api/v1/ideas/{only_link['id']}/links", json=REFERENCE_LINK).status_code == 201
+    only_file = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": IDEA_TEXT}).json()
+    files = {"files": [{"name": RULES_FILE[0], "content": RULES_FILE[1]}]}
+    assert client.post(f"/api/v1/ideas/{only_file['id']}/files", json=files).status_code == 200
+    with runner_online(client, project):
+        started = [start_refinement(client, get_idea(client, i["id"])).json() for i in (only_link, only_file)]
+
+    assert [context_lines(idea)[0]["body"] for idea in started] == ["Contexto lido: 1 link", "Contexto lido: 1 arquivo"]
+    assert [(len(context_lines(i)[0]["payload"]["files"]), len(context_lines(i)[0]["payload"]["links"])) for i in started] == [(0, 1), (1, 0)]
+
+
+def test_an_idea_without_context_records_no_context_message(client: TestClient) -> None:
+    project = make_project(client)
+    created = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": IDEA_TEXT}).json()
+    with runner_online(client, project) as runner:
+        started = start_refinement(client, get_idea(client, created["id"]))
+        sync_runner(runner)
+        finished = finish_discover_turn(client, created, TEXT_REPLY, runner=runner)
+
+    assert started.status_code == 202, started.text
+    assert [(m["seq"], m["kind"]) for m in started.json()["messages"]] == [(1, "text")]
+    assert [(m["seq"], m["kind"]) for m in finished["messages"]] == [(1, "text"), (2, "text")]
+    assert [m.kind for m in stored_messages(created["id"])] == [DiscoverMessageKind.TEXT, DiscoverMessageKind.TEXT]
+
+
+def test_a_refused_start_records_no_context_message(client: TestClient) -> None:
+    """No runner online: the start is refused before any write, so the line is not left behind."""
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+
+    refused = start_refinement(client, idea)
+
+    assert refused.status_code >= 400
+    assert stored_messages(idea["id"]) == []
+
+
+def test_restart_from_a_reply_keeps_the_first_two_messages(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = started_with_context(client, project, runner)
+        assert client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Só os admins"}).status_code == 202
+        sync_runner(runner)
+        replied = finish_discover_turn(client, idea, {"type": "text", "text": "Certo."}, runner=runner)
+        assert [m["seq"] for m in replied["messages"]] == [1, 2, 3, 4, 5]
+        restarted = client.post(last_agent_reply_url(replied))
+        (dispatch,) = dispatched(runner)
+        stored = stored_messages(idea["id"])
+
+    assert restarted.status_code == 202, restarted.text
+    assert [(m["seq"], m["kind"]) for m in restarted.json()["messages"]] == [(1, "text"), (2, "context"), (3, "text"), (4, "text")]
+    # The agent's transcript has the conversation, never the line about the context (it has `idea_context`).
+    assert dispatch["transcript"] == f"### Usuário\n{IDEA_TEXT}\n\n### Agente\n{TEXT_REPLY['text']}"
+    assert [(m.seq, m.archived_at is not None) for m in stored] == [(1, False), (2, False), (3, False), (4, False), (5, True)]
+    assert context_lines(restarted.json())[0]["body"] == CONTEXT_BODY
+
+
+def test_restart_from_the_first_reply_keeps_the_context_message(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = started_with_context(client, project, runner)
+        restarted = client.post(last_agent_reply_url(idea))
+        (dispatch,) = dispatched(runner)
+
+    assert restarted.status_code == 202, restarted.text
+    assert [(m["seq"], m["kind"]) for m in restarted.json()["messages"]] == [(1, "text"), (2, "context")]
+    assert dispatch["message"] == IDEA_TEXT and dispatch["idea_context"].startswith("## Contexto da ideia")
+
+
+def test_reopening_the_epic_keeps_the_context_message(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        drafted, _ = drafted_with_context(client, project, runner)
+        confirm = {k: PRD[k] for k in ("title", "objective", "prd")}
+        assert client.post(f"/api/v1/ideas/{drafted['id']}/confirm", json=confirm).status_code == 201
+        confirmed = get_idea(client, drafted["id"])
+        reopened = client.post(last_agent_reply_url(confirmed))
+        stored = stored_messages(drafted["id"])
+
+    assert reopened.status_code == 202, reopened.text
+    assert [m["kind"] for m in reopened.json()["messages"]] == ["text", "context"]
+    assert [(m.seq, m.archived_at is not None) for m in stored if m.kind == DiscoverMessageKind.CONTEXT] == [(2, False)]
+
+
+def test_a_failed_turn_and_its_retry_keep_the_context_message(client: TestClient) -> None:
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    with runner_online(client, project) as runner:
+        assert start_refinement(client, idea).status_code == 202
+        sync_runner(runner)
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom", session_id=None)
+        assert [(m["seq"], m["kind"]) for m in failed["messages"]] == [(1, "text"), (2, "context"), (3, "error")]
+        retried = retry_turn(client, idea["id"], failed_turn_id(failed))
+        sync_runner(runner)
+        stored = stored_messages(idea["id"])
+
+    assert [(m["seq"], m["kind"]) for m in retried["messages"]] == [(1, "text"), (2, "context")]
+    assert [(m.seq, m.archived_at is not None) for m in stored] == [(1, False), (2, False), (3, True)]
+    assert context_lines(retried)[0]["body"] == CONTEXT_BODY
 
 
 # ---------- the runner that receives the context (protocol v18, D8, D16-D19) ----------

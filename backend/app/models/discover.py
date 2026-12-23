@@ -174,9 +174,10 @@ class DiscoverMessage(UUIDPrimaryKey, Base):
     seq: Mapped[int] = mapped_column(Integer)
     author: Mapped[DiscoverAuthor] = mapped_column(str_enum(DiscoverAuthor))
     kind: Mapped[DiscoverMessageKind] = mapped_column(str_enum(DiscoverMessageKind))
-    # text: Markdown; answers: the text sent to the agent (R8); error / prd_status: system text.
+    # text: Markdown; answers: the text sent to the agent (R8); error / prd_status / context: system text.
     body: Mapped[str | None] = mapped_column(Text, default=None)
-    # questions: {questions, answered}; answers: {question_message_id, answers}; prd_status: {status}.
+    # questions: {questions, answered}; answers: {question_message_id, answers}; prd_status: {status};
+    # context: {files: [{id, name, char_count}], links: [{id, url, title}]}, never the content of the files.
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     state: Mapped[DiscoverMessageState] = mapped_column(
         str_enum(DiscoverMessageState), default=DiscoverMessageState.NORMAL

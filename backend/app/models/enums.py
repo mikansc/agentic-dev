@@ -308,6 +308,7 @@ class DiscoverMessageKind(StrEnum):
     ERROR = "error"
     PRD_STATUS = "prd_status"
     REVIEW_SCOPE = "review_scope"  # system message opening a review round (feature 029)
+    CONTEXT = "context"  # system message: what was read of the idea's context, right after the 1st message (D9)
 
 
 class DiscoverMessageState(StrEnum):

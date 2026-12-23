@@ -168,6 +168,26 @@ def test_render_transcript() -> None:
     )
 
 
+def test_the_context_line_stays_out_of_the_transcript() -> None:
+    """The agent gets the context in `idea_context`; the system line that says it was read is only for the people."""
+    entries = [
+        TranscriptEntry(author="user", kind="text", body="Quero exportar PDF"),
+        TranscriptEntry(
+            author="system",
+            kind="context",
+            body="Contexto lido: 1 arquivo e 1 link",
+            payload={
+                "files": [{"id": "f1", "name": "regras.md", "char_count": 40}],
+                "links": [{"id": "l1", "url": "https://exemplo.com/pesquisa", "title": "Pesquisa"}],
+            },
+        ),
+        TranscriptEntry(author="agent", kind="text", body="Entendido."),
+    ]
+    transcript = render_transcript(entries)
+    assert transcript == "### Usuário\nQuero exportar PDF\n\n### Agente\nEntendido."
+    assert render_transcript(entries[1:2]) == ""
+
+
 def test_render_transcript_keeps_the_end_when_too_long() -> None:
     entries = [TranscriptEntry(author="user", kind="text", body=f"mensagem {i} " + "x" * 50) for i in range(100)]
     full = render_transcript(entries, limit=10**9)

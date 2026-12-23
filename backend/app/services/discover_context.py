@@ -27,6 +27,7 @@ A link (`validate_link`) is checked in this order and refused, with an exception
 
 The product never opens an address: there is no DNS lookup nor request, so internal systems are accepted.
 
+`context_read_summary` is what the conversation shows of it (D9): counts only, never the content.
 `render_idea_context` is the other direction (D8, D10-D13): what the agent receives in `DISCOVER_DISPATCH.idea_context`.
 """
 
@@ -300,6 +301,20 @@ LINKS_NOT_READ = (
     "O produto não leu o conteúdo desses links: só o título, o endereço e a descrição acima foram informados "
     "por quem registrou a ideia."
 )
+
+
+def _count_text(count: int, singular: str, plural: str) -> str:
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def context_read_summary(files: int, links: int) -> str:
+    """The body of the context message (D9): `Contexto lido: 2 arquivos e 1 link`, a zero part left out."""
+    parts = []
+    if files:
+        parts.append(_count_text(files, "arquivo", "arquivos"))
+    if links:
+        parts.append(_count_text(links, "link", "links"))
+    return f"Contexto lido: {' e '.join(parts)}"
 
 
 def render_idea_context(files: Sequence[ContextFile], links: Sequence[ContextLink]) -> str:
