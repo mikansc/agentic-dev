@@ -120,6 +120,12 @@ class IdeaFileRead(BaseModel):
     created_at: datetime
 
 
+class IdeaFileContentRead(IdeaFileRead):
+    """A file of the context with its content: what GET /ideas/{id}/files/{file_id} answers (D3)."""
+
+    content: str
+
+
 class ContextLimit(BaseModel):
     used: int
     max: int

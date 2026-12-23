@@ -6,7 +6,7 @@ import type { Idea, IdeaFileInput, IdeaFileRejection } from '../../types/api';
 import { checkFileName, checkFileSize, decodeUtf8, unreadableRejection, usageOf, validateContextFiles } from './ideaContextFiles';
 
 /** Codes that say the context can no longer change: the refinement started or the idea was discarded. */
-const LOCKED_TEXT: Record<string, string> = {
+export const LOCKED_TEXT: Record<string, string> = {
   idea_already_started: 'O refinamento já começou: o contexto da ideia não pode mais ser alterado.',
   idea_not_refining: 'Esta ideia não está mais aguardando o refinamento: o contexto não pode ser alterado.',
 };

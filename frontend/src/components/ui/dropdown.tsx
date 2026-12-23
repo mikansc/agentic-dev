@@ -73,7 +73,9 @@ export interface DropdownItemProps {
  * o mesmo estilo e removem o sublinhado global. O item habilitado combina o
  * fundo `surfaceRaised` com o contorno `Blueprint Cobalt` global de
  * `:focus-visible`; `$danger` usa o token de erro; `disabled` reduz a opacidade
- * e o remove da navegação por setas.
+ * e o remove da navegação por setas. `aria-disabled="true"` tem o mesmo visual,
+ * mas continua focável pelas setas: serve ao item indisponível cuja explicação
+ * (`aria-describedby`) precisa ser alcançada; quem usa deve ignorar o clique.
  */
 export const DropdownItem = styled.button.attrs({ role: 'menuitem' })<DropdownItemProps>`
   display: flex;
@@ -89,8 +91,10 @@ export const DropdownItem = styled.button.attrs({ role: 'menuitem' })<DropdownIt
   text-align: left;
   text-decoration: none;
   cursor: pointer;
-  &:hover:not(:disabled), &:focus-visible { background: ${({ theme }) => theme.colors.surfaceRaised}; }
-  &:disabled { opacity: 0.5; cursor: not-allowed; }
+  &:hover:not(:disabled):not([aria-disabled='true']), &:focus-visible {
+    background: ${({ theme }) => theme.colors.surfaceRaised};
+  }
+  &:disabled, &[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
 `;
 
 /** Separador horizontal entre grupos de itens de um `DropdownMenu`. */
