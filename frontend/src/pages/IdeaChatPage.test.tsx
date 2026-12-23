@@ -719,6 +719,36 @@ describe('IdeaChatPage', () => {
       expect(panelStart()).toBeEnabled();
       expect(cardStart()).toBeEnabled();
     });
+
+    it('warns that someone else started it after an idea_changed refusal the person cancelled', async () => {
+      vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('idea_changed'));
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      vi.spyOn(api, 'getIdea').mockResolvedValue(awaiting({ initial_text: 'Texto novo da outra pessoa', context_revision: 4 }));
+      await user.click(confirm());
+      expect(await within(dialog()).findByTestId('start-changed')).toBeInTheDocument();
+      await user.click(within(dialog()).getByRole('button', { name: 'Cancelar' }));
+      act(() => {
+        client.setQueryData(['idea', 'i1'], started({ context_revision: 4 }));
+      });
+      expect(await screen.findByTestId('start-notice')).toHaveTextContent('Outra pessoa iniciou o refinamento');
+    });
+
+    it('warns that someone else started it while the dialog stays open on the summary refreshed by idea_changed', async () => {
+      vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('idea_changed'));
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(cardStart());
+      vi.spyOn(api, 'getIdea').mockResolvedValue(awaiting({ context_revision: 4 }));
+      await user.click(confirm());
+      expect(await within(dialog()).findByTestId('start-changed')).toBeInTheDocument();
+      act(() => {
+        client.setQueryData(['idea', 'i1'], started({ context_revision: 4 }));
+      });
+      expect(await screen.findByTestId('start-notice')).toHaveTextContent('Outra pessoa iniciou o refinamento');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 
   it('cancels the discard without calling the API', async () => {

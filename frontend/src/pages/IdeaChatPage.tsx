@@ -167,7 +167,9 @@ export function IdeaChatPage() {
     },
     onError: async (error) => {
       const code = errorCode(error);
-      if (code !== 'idea_changed') startedHere.current = false;
+      // Refused, so nothing started from here: whoever starts it next (another person, while the dialog stays open
+      // on the new summary or after cancelling) must get the notice. Confirming again goes through onMutate.
+      startedHere.current = false;
       if (code === 'idea_changed') {
         // The summary the person confirmed is stale: read the idea again and keep the dialog open on the new one.
         try {
