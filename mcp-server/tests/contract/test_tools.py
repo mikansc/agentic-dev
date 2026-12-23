@@ -2171,8 +2171,37 @@ async def test_instructions_mention_the_idea_to_epic_flow() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
     assert "create_idea" in INSTRUCTIONS and "confirm_idea" in INSTRUCTIONS
-    assert "ideia → PRD → épico" in INSTRUCTIONS
+    assert "ideia → preparar → iniciar → conversar → PRD → épico" in INSTRUCTIONS
     assert "Entrega" not in INSTRUCTIONS and "fase" not in INSTRUCTIONS
+
+
+async def test_instructions_explain_that_creating_an_idea_does_not_trigger_the_agent(mcp: Client) -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    catalog = await tools(mcp)
+    for name in (
+        "update_idea_text",
+        "add_idea_files",
+        "get_idea_file",
+        "delete_idea_file",
+        "add_idea_link",
+        "delete_idea_link",
+        "start_idea_refinement",
+    ):
+        assert name in catalog and f"`{name}`" in INSTRUCTIONS, name
+    assert "`create_idea` só registra a ideia" in INSTRUCTIONS and "não aciona o agente" in INSTRUCTIONS
+    assert "`start_idea_refinement`" in INSTRUCTIONS and "ok explícito" in INSTRUCTIONS
+    assert "único gatilho do agente" in INSTRUCTIONS
+    assert "`idea_changed`" in INSTRUCTIONS and "apresente o resumo de novo" in INSTRUCTIONS
+    assert "iniciar o refinamento exigem `confirm=true`" in INSTRUCTIONS
+
+
+async def test_discover_import_instructions_mention_the_start_step() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    note_flow = INSTRUCTIONS[INSTRUCTIONS.index("Para levar uma nota ao Discover") :]
+    assert "`create_idea`" in note_flow and "`start_idea_refinement`" in note_flow
+    assert "o agente só começa depois do passo de iniciar" in note_flow
 
 
 async def test_card_key_requires_the_project(mcp: Client, mock_api: MockApi) -> None:
