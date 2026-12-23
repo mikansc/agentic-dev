@@ -210,8 +210,10 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   refinamento para conversar com o agente", `409 idea_not_started`). **Iniciar refinamento** é o único gatilho do
   agente: abre uma confirmação que resume o texto, os arquivos (nome e tamanho) e os links que o agente vai receber e
   avisa que depois disso nada disso poderá ser alterado; ao confirmar (`POST /ideas/{id}/start` com
-  `expected_revision`, `202`) a ideia vai a **Em refinamento**, o texto vira a primeira mensagem e o agente começa
-  no Runner de quem iniciou, com "Pensando…" enquanto trabalha e **Interromper** para cancelar o turno. Sem agente de
+  `expected_revision`, `202`) a ideia vai a **Em refinamento**, o texto vira a primeira mensagem, uma ideia com
+  arquivos ou links ganha logo depois uma linha discreta "Contexto lido: 2 arquivos e 1 link" (nomes dos arquivos e links em
+  nova aba, sem o conteúdo; fora do transcript do agente e mantida em recomeço, reabertura e nova tentativa) e o agente
+  começa no Runner de quem iniciou, com "Pensando…" enquanto trabalha e **Interromper** para cancelar o turno. Sem agente de
   Discover o botão fica indisponível, com a orientação; sem Runner online (`409 runner_offline`), com Runner antigo
   (`409 runner_outdated`) ou sem acesso aos repositórios (`403 repo_access_denied`) o aviso aparece na confirmação e a
   ideia segue aguardando, intacta; sem clone o turno espera o clone. Se o texto ou o contexto mudaram com a confirmação

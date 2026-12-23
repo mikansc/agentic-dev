@@ -1,5 +1,6 @@
 import type {
   AnswersPayload,
+  ContextReadPayload,
   Idea,
   IdeaMessage,
   IdeaStatus,
@@ -39,6 +40,12 @@ export const answersOf = (m: IdeaMessage): AnswersPayload | null =>
 
 export const reviewScopeOf = (m: IdeaMessage): ReviewScopePayload | null =>
   m.kind === 'review_scope' && m.payload && 'items' in m.payload ? m.payload : null;
+
+export const contextReadOf = (m: IdeaMessage): ContextReadPayload | null =>
+  m.kind === 'context' && m.payload && 'files' in m.payload ? m.payload : null;
+
+/** Only `http(s)` addresses become links: anything else is shown as plain text. */
+export const isHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url);
 
 export const prdStatusOf = (m: IdeaMessage): PrdStatus | null =>
   m.kind === 'prd_status' && m.payload && 'status' in m.payload ? (m.payload as PrdStatusPayload).status : null;

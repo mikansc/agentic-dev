@@ -28,6 +28,8 @@ export interface TextProps {
   $whiteSpace?: 'normal' | 'nowrap' | 'pre' | 'pre-wrap' | 'pre-line';
   /** Controle de quebra de palavras longas (`overflow-wrap`). */
   $overflowWrap?: 'normal' | 'break-word' | 'anywhere';
+  /** Alinhamento horizontal do texto (`text-align`). Omitido, herda do contexto. */
+  $align?: 'left' | 'center' | 'right';
 }
 
 /** Texto de interface com escala, tom, monoespaçada e truncamento configuráveis. */
@@ -85,6 +87,11 @@ export const Text = styled.span<TextProps>`
     $overflowWrap !== undefined &&
     css`
       overflow-wrap: ${$overflowWrap};
+    `}
+  ${({ $align }) =>
+    $align !== undefined &&
+    css`
+      text-align: ${$align};
     `}
 `;
 

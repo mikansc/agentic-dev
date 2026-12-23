@@ -1,10 +1,10 @@
-import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
+import { AlertTriangle, FileText, History, Paperclip, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
-import { Badge, BulletList, Button, Markdown, Muted, Notice, Row, Stack, Text } from '../ui';
+import { Badge, BulletList, Button, Markdown, Muted, Notice, Row, SmartLink, Stack, Text } from '../ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
-import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
+import { contextReadOf, isHttpUrl, prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
 
 const RestartButton = styled(Button)`
@@ -15,11 +15,11 @@ const ErrorIcon = styled(AlertTriangle)`
   margin-top: ${({ theme }) => theme.space(0.5)};
 `;
 
-const PrdStatusRow = styled(Row)`
+const SystemLine = styled(Row)`
   align-self: center;
 `;
 
-const PrdStatusText = styled(Muted)`
+const SystemLineText = styled(Muted)`
   display: inline-flex;
   align-items: center;
   gap: ${({ theme }) => theme.space(1.5)};
@@ -117,8 +117,8 @@ export function MessageBubble({
   if (kind === 'prd_status') {
     const status = prdStatusOf(message) ?? 'generating';
     return (
-      <PrdStatusRow $gap={1} $align="center" data-testid="message-prd-status" data-prd-status={status}>
-        <PrdStatusText>
+      <SystemLine $gap={1} $align="center" data-testid="message-prd-status" data-prd-status={status}>
+        <SystemLineText>
           <FileText size={13} aria-hidden />
           {statusText[status]}
           {status === 'failed' && body && body !== statusText.failed && <span>({body})</span>}
@@ -128,8 +128,44 @@ export function MessageBubble({
               <Link to={reviewHref}>Revisar</Link>
             </>
           )}
-        </PrdStatusText>
-      </PrdStatusRow>
+        </SystemLineText>
+      </SystemLine>
+    );
+  }
+
+  if (kind === 'context') {
+    const read = contextReadOf(message);
+    const files = read?.files ?? [];
+    const links = read?.links ?? [];
+    const names = [
+      ...files.map((file) => <span key={file.id}>{file.name}</span>),
+      ...links.map((link) =>
+        isHttpUrl(link.url) ? (
+          <SmartLink key={link.id} href={link.url} external>
+            {link.title ?? link.url}
+          </SmartLink>
+        ) : (
+          <span key={link.id}>{link.title ?? link.url}</span>
+        ),
+      ),
+    ];
+    return (
+      <Stack $gap={0.5} $align="center" data-testid="message-context">
+        <SystemLineText>
+          <Paperclip size={13} aria-hidden />
+          {body}
+        </SystemLineText>
+        {names.length > 0 && (
+          <Muted $align="center" $overflowWrap="anywhere">
+            {names.map((name, index) => (
+              <span key={name.key}>
+                {index > 0 && ' · '}
+                {name}
+              </span>
+            ))}
+          </Muted>
+        )}
+      </Stack>
     );
   }
 
