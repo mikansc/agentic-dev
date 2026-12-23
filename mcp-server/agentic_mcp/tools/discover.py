@@ -1,6 +1,7 @@
 """Refine a product idea with the project's discover agent until it becomes an epic (features 019 and 029).
 
-Turns run asynchronously on the project's runner: the operations that start one return the idea with
+An idea is registered `awaiting`, prepared (text, files, links) and only then started: the same flow and rules as
+the web. Turns run asynchronously on the project's runner: the operations that start one return the idea with
 `active_turn` set, and the assistant polls `get_idea` until it is null to read the agent's reply. The
 rules (one turn at a time, pending questions, terminal states, …) are the API's; refusals pass unchanged.
 """
@@ -18,7 +19,17 @@ CONFIRM_DISCARD = "descartar é definitivo; confirme com confirm=true após veri
 POLL_HINT = "A resposta do agente é assíncrona: consulte get_idea até active_turn ficar nulo."
 
 IdeaId = Annotated[str, Field(description="ID (UUID) da ideia. Use list_ideas para descobrir.")]
-IdeaStatus = Literal["refining", "closed", "discarded"]
+IdeaStatus = Literal["awaiting", "refining", "closed", "discarded"]
+IdeaFileId = Annotated[str, Field(description="ID (UUID) do arquivo do contexto. Está em context.files de get_idea.")]
+IdeaLinkId = Annotated[str, Field(description="ID (UUID) do link do contexto. Está em context.links de get_idea.")]
+ExpectedRevision = Annotated[
+    int,
+    Field(
+        ge=0,
+        description="context_revision lida em get_idea. Se o texto ou o contexto mudou depois, a resposta é "
+        "conflito/idea_changed: leia a ideia de novo.",
+    ),
+]
 
 
 class Answer(BaseModel):
@@ -30,19 +41,25 @@ class Answer(BaseModel):
     other: str | None = Field(default=None, description="Resposta livre, quando nenhuma opção serve.")
 
 
+class IdeaFile(BaseModel):
+    name: str = Field(description="Nome do arquivo, com a extensão (ex.: contexto.md).")
+    content: str = Field(description="Conteúdo do arquivo, em texto.")
+
+
 def register(mcp: MCPServer, client: ApiClient) -> None:
     @tool(
         mcp,
         annotations=READ_ONLY,
         description=(
             "Lista as ideias de produto (Discover) do projeto, da atividade mais recente para a mais antiga, com "
-            "status (refining, closed, discarded), épico gerado e se há turno do agente em andamento."
+            "status (awaiting = registrada e ainda não iniciada, refining, closed, discarded), épico gerado e se "
+            "há turno do agente em andamento."
         ),
     )
     async def list_ideas(
         project_id: ProjectId,
         status: Annotated[
-            IdeaStatus | None, Field(description="Filtra por status: refining, closed ou discarded.")
+            IdeaStatus | None, Field(description="Filtra por status: awaiting, refining, closed ou discarded.")
         ] = None,
         limit: Limit = None,
         offset: Offset = 0,
@@ -55,9 +72,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Mostra uma ideia com toda a conversa (mensagens em ordem), o turno do agente em andamento "
-            "(active_turn) e o rascunho do PRD (draft), quando houver. Use para acompanhar a resposta do agente: "
-            "enquanto active_turn não for nulo, o agente ainda está respondendo."
+            "Mostra uma ideia com o texto, o contexto (context: arquivos e links, com o uso de cada limite), a "
+            "revisão do contexto (context_revision), a conversa (mensagens em ordem), o turno do agente em "
+            "andamento (active_turn) e o rascunho do PRD (draft), quando houver. Uma ideia awaiting ainda não tem "
+            "conversa: é o resumo que o usuário confirma antes de start_idea_refinement. Para acompanhar a "
+            "resposta do agente, consulte até active_turn ficar nulo."
         ),
     )
     async def get_idea(idea_id: IdeaId) -> dict[str, Any]:
@@ -68,9 +87,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cria uma ideia de produto no projeto e dispara o primeiro turno do agente de discover no runner "
-            "local. Exige runner online e agente de discover configurado (senão, conflito/runner_offline ou "
-            f"conflito/discover_agent_missing). {POLL_HINT}"
+            "Registra uma ideia de produto no projeto com o status awaiting (aguardando), sem acionar o agente "
+            "de discover: não há mensagem nem turno. Depois, edite o texto (update_idea_text), anexe arquivos e "
+            "links e inicie com start_idea_refinement, que é o único gatilho do agente."
         ),
     )
     async def create_idea(
@@ -78,6 +97,103 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         text: Annotated[str, Field(description="Descrição da ideia, em texto livre (1 a 20.000 caracteres).")],
     ) -> dict[str, Any]:
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/ideas", json={"text": text})
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Edita o texto de uma ideia awaiting (1 a 20.000 caracteres); nada é disparado. Passe a "
+            "context_revision lida em get_idea. Com a revisão desatualizada, a resposta é conflito/idea_changed; "
+            "ideia já iniciada, fechada ou descartada é recusada, como na web."
+        ),
+    )
+    async def update_idea_text(
+        idea_id: IdeaId,
+        text: Annotated[str, Field(description="Novo texto da ideia, em texto livre (1 a 20.000 caracteres).")],
+        expected_revision: ExpectedRevision,
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await client.patch(
+            f"/ideas/{idea_id}", json={"text": text, "expected_revision": expected_revision}
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Anexa arquivos Markdown (.md ou .markdown) ao contexto de uma ideia awaiting, com o conteúdo em texto "
+            "(name e content). Cada arquivo é validado sozinho, com as regras e os limites da web (nome, "
+            "quantidade e caracteres do contexto): devolve a ideia atualizada (idea) e os recusados (rejected, com name, code e "
+            "message), mesmo que nenhum tenha entrado. Ideia já iniciada é recusada."
+        ),
+    )
+    async def add_idea_files(
+        idea_id: IdeaId,
+        files: Annotated[
+            list[IdeaFile], Field(description="Arquivos a anexar, até 20 por chamada, com nome e conteúdo.")
+        ],
+    ) -> dict[str, Any]:
+        body = {"files": [file.model_dump() for file in files]}
+        result: dict[str, Any] = await client.post(f"/ideas/{idea_id}/files", json=body)
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Lê um arquivo do contexto da ideia, com o conteúdo inteiro (content), em qualquer estágio da ideia. "
+            "Os arquivos e seus IDs estão em context.files de get_idea."
+        ),
+    )
+    async def get_idea_file(idea_id: IdeaId, file_id: IdeaFileId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.get(f"/ideas/{idea_id}/files/{file_id}")
+        return result
+
+    @tool(
+        mcp,
+        annotations=DESTRUCTIVE,
+        description=(
+            "Tira um arquivo do contexto de uma ideia awaiting; o conteúdo é apagado e a context_revision muda. "
+            "Ideia já iniciada é recusada. Devolve a ideia atualizada."
+        ),
+    )
+    async def delete_idea_file(idea_id: IdeaId, file_id: IdeaFileId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.delete(f"/ideas/{idea_id}/files/{file_id}")
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Anexa um link de referência ao contexto de uma ideia awaiting. O endereço nunca é aberto: o agente "
+            "recebe só a URL e o que você escrever em title e description. Link inválido ou repetido é "
+            "validacao (link_invalid, link_duplicate); com o limite de links atingido, conflito/idea_context_limit. "
+            "Devolve a ideia atualizada."
+        ),
+    )
+    async def add_idea_link(
+        idea_id: IdeaId,
+        url: Annotated[str, Field(description="Endereço http ou https do link.")],
+        title: Annotated[str | None, Field(description="Título do link, opcional.")] = None,
+        description: Annotated[
+            str | None, Field(description="O que o link traz e por que importa, opcional.")
+        ] = None,
+    ) -> dict[str, Any]:
+        body = {"url": url, "title": title, "description": description}
+        result: dict[str, Any] = await client.post(f"/ideas/{idea_id}/links", json=body)
+        return result
+
+    @tool(
+        mcp,
+        annotations=DESTRUCTIVE,
+        description=(
+            "Remove um link do contexto de uma ideia awaiting, de quem quer que o tenha anexado; a context_revision "
+            "muda. Ideia já iniciada é recusada. Devolve a ideia atualizada."
+        ),
+    )
+    async def delete_idea_link(idea_id: IdeaId, link_id: IdeaLinkId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.delete(f"/ideas/{idea_id}/links/{link_id}")
         return result
 
     @tool(
