@@ -47,6 +47,20 @@ interface Idea extends IdeaSummary {
   closed_at: string | null; discarded_at: string | null;
   started_at: string | null;               // nulo até o início do refinamento (e nas ideias anteriores ao fluxo em dois passos)
   context_revision: number;                // 0 por padrão
+  context: IdeaContext;                    // vazio nas ideias anteriores; nunca traz o conteúdo dos arquivos
+}
+
+interface IdeaContext {
+  files: IdeaFile[];                       // na ordem em que foram anexados
+  limits: { files: { used: number; max: number }; chars: { used: number; max: number } };  // max 5 e 200000
+}
+
+interface IdeaFile {
+  id: string; name: string;
+  char_count: number;                      // code points do texto guardado (BOM removido)
+  byte_size: number;                       // bytes UTF-8 do texto guardado
+  created_by: { id: string; email: string; github_login: string | null } | null;
+  created_at: string;
 }
 ```
 
@@ -58,6 +72,7 @@ interface Idea extends IdeaSummary {
 | `POST /projects/{pid}/ideas` | `{text}` | `201 Idea` em `awaiting`, sem mensagens nem turno | 422 texto vazio ou longo demais; 403 `repo_access_denied`; 404 |
 | `GET /ideas/{id}` | | `Idea` | 404 |
 | `PATCH /ideas/{id}` | `{text, expected_revision}` | `200 Idea` com `initial_text`, `title` e `context_revision` novos; só em `awaiting` | 409 `idea_changed`, `idea_already_started`, `idea_not_refining`, `technical_conversation`; 422 texto vazio, longo demais ou `expected_revision` negativa; 404 |
+| `POST /ideas/{id}/files` | `{files: [{name, content}]}` (1 a 20 itens; `name` até 1000 e `content` até 1 milhão de caracteres) | `200 {idea: Idea, rejected: [{name, code, message}]}`, sempre 200: os arquivos válidos entram e os recusados voltam em `rejected`, com o motivo | 409 `idea_already_started`, `idea_not_refining`, `technical_conversation`; 422 corpo fora do formato (lista vazia, mais de 20 itens, nome ou conteúdo grande demais, campo extra), sem repetir o conteúdo enviado; 404 |
 | `POST /ideas/{id}/messages` | `{text}` | `202 Idea` | 409 `idea_not_started`, `idea_not_refining`, `turn_in_progress`, `questions_pending`, `runner_offline`, `discover_agent_missing`; 422 |
 | `POST /ideas/{id}/answers` | `{question_message_id, answers: DiscoverAnswer[]}` | `202 Idea` | 409 (como acima, exceto `questions_pending`); 422 `answers_invalid` |
 | `POST /ideas/{id}/messages/{mid}/retry` | | `202 Idea` | 409 `not_retryable` e os de turno |
@@ -69,7 +84,9 @@ interface Idea extends IdeaSummary {
 Notas:
 
 - `POST /projects/{pid}/ideas` só registra a ideia (`initial_text`, título e autor) em `awaiting`: não verifica agente nem runner, não cria mensagem nem turno e não despacha nada; só emite `DISCOVER_UPDATED`. Mantém a checagem de acesso ao repositório (`repo_access_denied`).
-- `PATCH /ideas/{id}` edita o texto de uma ideia `awaiting` sob o lock da ideia: valida o texto (1 a 20 mil caracteres após strip), troca `initial_text`, recalcula `title`, incrementa `context_revision`, atualiza `updated_at` e emite `DISCOVER_UPDATED`; não aciona agente nem runner e não exige acesso ao repositório, então qualquer usuário autenticado edita, mesmo quem não registrou a ideia. A ordem das guardas é: ideia de produto (uma conversa técnica responde `409 technical_conversation`), estágio (`refining` responde `409 idea_already_started`; `closed`/`discarded`, `409 idea_not_refining`), revisão (`expected_revision` diferente de `context_revision` responde `409 idea_changed` e registra o log `discover.idea_changed`) e, por fim, a escrita. Texto igual ao atual devolve `200` sem alterar nada. `context_revision` é incrementada por toda mudança do que a ideia diz antes de começar (hoje, o texto); quem leu a ideia manda a revisão que viu e relê a ideia ao receber `idea_changed`.
+- `PATCH /ideas/{id}` edita o texto de uma ideia `awaiting` sob o lock da ideia: valida o texto (1 a 20 mil caracteres após strip), troca `initial_text`, recalcula `title`, incrementa `context_revision`, atualiza `updated_at` e emite `DISCOVER_UPDATED`; não aciona agente nem runner e não exige acesso ao repositório, então qualquer usuário autenticado edita, mesmo quem não registrou a ideia. A ordem das guardas é: ideia de produto (uma conversa técnica responde `409 technical_conversation`), estágio (`refining` responde `409 idea_already_started`; `closed`/`discarded`, `409 idea_not_refining`), revisão (`expected_revision` diferente de `context_revision` responde `409 idea_changed` e registra o log `discover.idea_changed`) e, por fim, a escrita. Texto igual ao atual devolve `200` sem alterar nada. `context_revision` é incrementada por toda mudança do que a ideia diz antes de começar (o texto e os arquivos do contexto); quem leu a ideia manda a revisão que viu e relê a ideia ao receber `idea_changed`.
+- `POST /ideas/{id}/files` anexa arquivos Markdown como contexto de uma ideia `awaiting`, sob o lock da ideia. Guardas, nesta ordem: ideia de produto (`409 technical_conversation`), estágio (`refining` e `closed` respondem `409 idea_already_started`; `discarded`, `409 idea_not_refining`). Cada arquivo é validado sozinho, na ordem do lote, e recusado pelo primeiro motivo que se aplica: `file_format` (extensão diferente de `.md`/`.markdown`, sem diferenciar maiúsculas, nome com mais de 255 caracteres, ou nome com caractere de controle, inclusive tab e LF, DEL, C1 ou surrogate isolado; um surrogate isolado no nome ecoa como U+FFFD na recusa, e no JSON do corpo ele já para no `422` do payload), `file_empty` (só espaço em branco `[ \t\n\r\f]*`, depois do BOM), `file_unreadable` (caractere de controle fora de tab, LF, FF e CR, DEL, C1 ou surrogate isolado), `file_duplicate` (mesmo nome, sem diferenciar maiúsculas, via `casefold`, entre os anexados e os aceitos antes no lote) e `idea_context_limit` (a ideia já tem 5 arquivos, ou o arquivo não cabe nos 200 mil caracteres do contexto; a mensagem diz quanto ainda cabe). O BOM inicial é removido antes de contar e guardar; os caracteres são contados em code points. Os arquivos aceitos do lote contam para os limites dos seguintes. Há um único `bump_revision` e um único `DISCOVER_UPDATED` por requisição, e só quando algum arquivo entrou; sem nenhum aceito nada muda (a ideia volta como estava). Cada recusa registra o log `discover.context_rejected` (`idea`, `kind=file`, `code`), sem nome nem conteúdo. Qualquer usuário autenticado anexa. Não há rota para ler o conteúdo, excluir arquivo ou anexar links nesta versão, nem ferramenta MCP.
+- `IdeaRead.context` traz só os metadados dos arquivos e o uso dos limites: `GET /ideas/{id}` não lê a coluna `content` (deferida com `raiseload`).
 - Nas demais ações de conversa (mensagens, respostas, reenvio, recomeço, fechar, confirmar), uma ideia `awaiting` responde `409 idea_not_started` ("Inicie o refinamento para conversar com o agente"). Esta versão não traz a ação que inicia o refinamento.
 - Ideias existentes (`refining`, `closed`, `discarded`) não são migradas: mantêm status e histórico, com `started_at` nulo.
 - `confirm` usa os valores do corpo, que são os editados na revisão, e não o rascunho. O rascunho só pré-preenche a tela.

@@ -169,9 +169,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError) -> Response:
-        """FastAPI's 422, except on paths that receive secrets: `input` and `ctx` would echo the token."""
+        """FastAPI's 422, except on paths that receive secrets or the content of files: `input` and `ctx` would
+        echo the token or the (up to 1 MB) file."""
         secret_paths = ("/api/v1/provider-profiles", "/api/v1/me/github-pat")
-        if not request.url.path.startswith(secret_paths):
+        path = request.url.path
+        idea_files = path.startswith("/api/v1/ideas/") and path.endswith("/files")
+        if not (path.startswith(secret_paths) or idea_files):
             return await request_validation_exception_handler(request, exc)
         errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": errors})

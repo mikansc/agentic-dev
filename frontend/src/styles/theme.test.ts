@@ -1,4 +1,4 @@
-import { down, theme, up } from './theme';
+import { down, maxWidthQuery, theme, up } from './theme';
 
 type Rgb = [number, number, number];
 
@@ -67,6 +67,11 @@ describe('theme tokens', () => {
 
   it('exposes the five breakpoint tokens (D2, D7)', () => {
     expect(theme.breakpoints).toEqual({ xs: 520, sm: 640, md: 720, lg: 900, xl: 1100 });
+  });
+
+  it('maxWidthQuery() is the media query of down() without the at-rule, for matchMedia', () => {
+    expect(maxWidthQuery('lg')).toBe('(max-width: 900px)');
+    expect(down('lg')).toBe(`@media ${maxWidthQuery('lg')}`);
   });
 
   it('down() and up() build the full media at-rules (D11)', () => {

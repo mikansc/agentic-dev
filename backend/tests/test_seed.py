@@ -20,6 +20,7 @@ from app.models import (
     CardHandoff,
     CloneRequest,
     DiscoverIdea,
+    DiscoverIdeaFile,
     DiscoverMessage,
     DiscoverRestart,
     DiscoverTurn,
@@ -631,9 +632,12 @@ def test_seed_registers_one_idea_awaiting_its_refinement(fresh_database: str) ->
     run_seed(fresh_database)
     awaiting = scalar(select(DiscoverIdea).where(DiscoverIdea.status == IdeaStatus.AWAITING))
     assert awaiting.title == "Atalhos de teclado no quadro"
-    assert (awaiting.started_at, awaiting.active_turn_id, awaiting.context_revision) == (None, None, 0)
+    # Two files attached to its context, each one a revision of the idea (epic a3d8de89, D2).
+    assert (awaiting.started_at, awaiting.active_turn_id, awaiting.context_revision) == (None, None, 2)
     messages = scalar(select(func.count()).select_from(DiscoverMessage).where(DiscoverMessage.idea_id == awaiting.id))
     assert messages == 0
+    files = scalar(select(func.count()).select_from(DiscoverIdeaFile).where(DiscoverIdeaFile.idea_id == awaiting.id))
+    assert files == 2
 
 
 def test_seed_records_a_discover_restart(fresh_database: str) -> None:

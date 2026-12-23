@@ -1689,6 +1689,47 @@ export interface IdeaDraft {
   drafted_at: string;
 }
 
+/** A Markdown file of an idea's context: its metadata only, the content never comes with the idea (D3). */
+export interface IdeaFile {
+  id: string;
+  name: string;
+  /** Code points of the stored text (BOM removed). */
+  char_count: number;
+  /** UTF-8 bytes of the stored text. */
+  byte_size: number;
+  created_by: UserRef | null;
+  created_at: string;
+}
+
+export interface ContextLimit {
+  used: number;
+  max: number;
+}
+
+/** What the idea carries as context and how much of each limit it uses (D3, D5). */
+export interface IdeaContext {
+  files: IdeaFile[];
+  limits: { files: ContextLimit; chars: ContextLimit };
+}
+
+export interface IdeaFileInput {
+  name: string;
+  content: string;
+}
+
+/** A file the context did not take: `message` is worded by the backend, `code` is for the program. */
+export interface IdeaFileRejection {
+  name: string;
+  code: string;
+  message: string;
+}
+
+/** POST /ideas/{id}/files: the idea (with the files taken) and the files refused, even when none was taken. */
+export interface IdeaFilesAdded {
+  idea: Idea;
+  rejected: IdeaFileRejection[];
+}
+
 export interface Idea extends IdeaSummary {
   initial_text: string;
   /** Ordered by seq. */
@@ -1701,6 +1742,8 @@ export interface Idea extends IdeaSummary {
   /** Null until the refinement starts (awaiting ideas, and the ones that predate the two-step flow). */
   started_at: string | null;
   context_revision: number;
+  /** Files attached as context (the empty context on ideas that predate it) and the limits in use. */
+  context: IdeaContext;
   /** The latest turn when it is a failed chat turn: what "Tentar novamente" runs again. */
   retry_turn_id: string | null;
 }
