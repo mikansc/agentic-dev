@@ -236,25 +236,35 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   só enquanto a ideia aguarda (`409 idea_already_started` depois). Endereço vazio, de outro protocolo, sem servidor, com
   usuário ou senha embutidos ou grande demais é recusado como `422 link_invalid`, o repetido (sem diferenciar maiúsculas no esquema e no servidor)
   como `422 link_duplicate` e o 11º como `409 idea_context_limit`, sempre com o motivo; cada link abre numa nova aba e o
-  produto nunca acessa a página. Editar link e a entrega do contexto ao agente ainda não existem nesta versão.
+  produto nunca acessa a página. Não há rota para editar um link: remova e adicione de novo. Ao iniciar, o agente
+  recebe o texto, o conteúdo dos arquivos e os links no campo `idea_context` do `DISCOVER_DISPATCH` (protocolo 18) em
+  todo turno da ideia, também em mensagens, respostas, nova tentativa, recomeço e fechamento; uma ideia com contexto só
+  roda em Runner v18 (`409 runner_outdated`: "Atualize o Local Runner para usar o contexto da ideia"), e uma ideia sem
+  contexto roda em qualquer Runner.
 - Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
   marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
   texto livre fica bloqueado.
 - A conversa fica salva e pode ser retomada pela lista de ideias, mesmo de outra máquina: o runner retoma a
-  sessão do agente (`--resume`) e, se ela não existir mais localmente, reenvia o histórico salvo.
+  sessão do agente (`--resume`) e, se ela não existir mais localmente, reenvia o histórico salvo e o contexto da ideia.
+  Se um turno falha, **Tentar novamente** (`POST /ideas/{id}/turns/{turn_id}/retry`) o roda de novo, e **Recomeçar
+  daqui** em uma resposta do agente mostra o impacto (`GET .../restart-preview`) e, ao confirmar (`POST
+  .../restart`), arquiva a resposta e o que veio depois e pede outra ao agente; ambos passam pela mesma prontidão do
+  início (agente, Runner online e protocolo) e a linha de contexto lido é mantida.
 - **Fechar ideia** pede ao agente um PRD (Problema, Objetivos, Usuários, Escopo, Requisitos numerados,
   Critérios de aceite, Decisões e Questões em aberto). Você revisa e edita título, objetivo e PRD, ou volta ao
   chat. Ao confirmar, nasce um épico com o PRD aprovado por você, e a ideia fica **Fechada**, com o chat
-  somente leitura e links nos dois sentidos. Ideias também podem ser **Descartadas**.
+  somente leitura e links nos dois sentidos. Ideias também podem ser **Descartadas**, inclusive em **Aguardando
+  refinamento**, sem acionar agente nem Runner.
 - O agente é o vinculado em **Pipelines → Discover**. Cada projeto recebe um agente "Discover" padrão, que
   pode ser editado. Ele precisa ser somente leitura e não pode ter comando próprio.
-- O agente lê o código numa git worktree dedicada (`<data-dir>/worktrees/<projeto>/discover`, com o
-  data dir padrão na pasta do runner, `~/.agentic-runner`). Essa worktree fica em checkout destacado do branch padrão e é
-  atualizada antes de cada turno. Assim, os turnos não esperam nem interferem nos cards em execução. A conversa
-  técnica dos épicos usa o mesmo mecanismo.
+- O agente lê o código num workspace dedicado, somente leitura (`<data-dir>/workspaces/<projeto>/discover/`, com o
+  data dir padrão na pasta do runner, `~/.agentic-runner`): uma pasta comum com uma git worktree por repositório
+  ativo do projeto, em checkout destacado do branch base e atualizada antes de cada turno. Assim, os turnos não
+  esperam nem interferem nos cards em execução. A conversa técnica dos épicos usa o mesmo mecanismo.
 - Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, registre com `create_idea`
   (a ideia fica aguardando, sem acionar o agente), prepare o contexto, apresente o resumo de `get_idea` e inicie
-  com `start_idea_refinement` e `confirm=true` após o ok do usuário; depois use `send_idea_message`,
+  com `start_idea_refinement` e `confirm=true` após o ok do usuário. Esse é um passo extra para assistentes e
+  automações: quem esperava que `create_idea` já iniciasse a conversa precisa acrescentá-lo. Depois use `send_idea_message`,
   `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até `active_turn` ficar nulo.
   Veja a [nota de release](docs/releases/contexto-da-ideia-no-discover.md).
 
