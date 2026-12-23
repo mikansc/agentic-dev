@@ -19,7 +19,7 @@ export const CODE_UNREADABLE = 'file_unreadable';
 export const CODE_DUPLICATE = 'file_duplicate';
 export const CODE_LIMIT = 'idea_context_limit';
 
-const FORMAT_MESSAGE = 'Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos';
+const FORMAT_MESSAGE = 'Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos';
 const EMPTY_MESSAGE = 'O arquivo está vazio';
 const UNREADABLE_MESSAGE = 'O arquivo não pôde ser lido como texto (UTF-8)';
 const DUPLICATE_MESSAGE = 'Já existe um arquivo com esse nome no contexto, sem diferenciar maiúsculas de minúsculas';
@@ -79,15 +79,36 @@ function isUnreadable(text: string): boolean {
   return false;
 }
 
+/** A name takes no control character at all (tab and line feed included) and no isolated surrogate. */
+function hasBadNameChar(name: string): boolean {
+  for (let i = 0; i < name.length; i += 1) {
+    const code = name.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return isUnreadable(name);
+}
+
+/** The name as a refusal echoes it: isolated surrogates become U+FFFD, as in the backend. */
+function echoedName(name: string): string {
+  return name.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+}
+
 function reject(name: string, code: string, message: string): IdeaFileRejection {
   return { name, code, message };
 }
 
-/** The refusal for a name that is not Markdown (or is too long), or null: checked before reading the file. */
+/**
+ * The refusal for a name that is not Markdown, is too long or carries control characters or isolated surrogates,
+ * or null: checked before reading the file.
+ */
 export function checkFileName(name: string): IdeaFileRejection | null {
   const lower = name.toLowerCase();
-  if (!FILE_EXTENSIONS.some((extension) => lower.endsWith(extension)) || countChars(name) > IDEA_FILE_NAME_MAX) {
-    return reject(name, CODE_FORMAT, FORMAT_MESSAGE);
+  if (
+    !FILE_EXTENSIONS.some((extension) => lower.endsWith(extension)) ||
+    countChars(name) > IDEA_FILE_NAME_MAX ||
+    hasBadNameChar(name)
+  ) {
+    return reject(echoedName(name), CODE_FORMAT, FORMAT_MESSAGE);
   }
   return null;
 }

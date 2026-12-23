@@ -4,7 +4,8 @@ Pure functions, no database: the backend is the authority of the rules and the f
 (`frontend/src/components/discover/ideaContextFiles.ts`), locked by `contracts/idea-context-file-cases.json`.
 A file is checked in this order and refused for the first reason that applies:
 
-    1. extension (`.md` / `.markdown`) and name length            -> file_format
+    1. extension (`.md` / `.markdown`), name length, and a name
+       with control characters or isolated surrogates             -> file_format
     2. only whitespace (`[ \\t\\n\\r\\f]*`), after the BOM            -> file_empty
     3. control characters or isolated surrogates                  -> file_unreadable
     4. same name, ignoring case, as one already in the context    -> file_duplicate
@@ -32,6 +33,10 @@ CODE_LIMIT = "idea_context_limit"
 # Not text: C0 controls except tab, line feed, form feed and carriage return; DEL and the C1 controls; and
 # surrogates (JSON can carry an isolated one, which no UTF-8 decoder would have produced).
 _UNREADABLE = re.compile("[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
+# A name takes no control character at all (tab and line feed included) and no surrogate: a NUL cannot be stored
+# in Postgres text and an isolated surrogate cannot be encoded in the UTF-8 response.
+_BAD_NAME = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+_SURROGATE = re.compile("[\ud800-\udfff]")
 _BLANK = re.compile("[ \t\n\r\f]*")
 
 
@@ -72,6 +77,11 @@ def name_key(name: str) -> str:
     return name.casefold()
 
 
+def echoed_name(name: str) -> str:
+    """The name as a refusal echoes it: isolated surrogates (only JSON can carry them) become U+FFFD."""
+    return _SURROGATE.sub("\ufffd", name)
+
+
 def strip_bom(content: str) -> str:
     return content.removeprefix(BOM)
 
@@ -81,7 +91,9 @@ def format_number(value: int) -> str:
     return f"{value:,}".replace(",", ".")
 
 
-FORMAT_MESSAGE = "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+FORMAT_MESSAGE = (
+    "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
+)
 EMPTY_MESSAGE = "O arquivo está vazio"
 UNREADABLE_MESSAGE = "O arquivo não pôde ser lido como texto (UTF-8)"
 DUPLICATE_MESSAGE = "Já existe um arquivo com esse nome no contexto, sem diferenciar maiúsculas de minúsculas"
@@ -100,8 +112,8 @@ def _limit_chars_message(char_count: int, left: int) -> str:
 
 def validate_file(name: str, content: str, usage: ContextUsage) -> AcceptedFile | Rejection:
     """The file as it would be stored, or why it is refused; `usage` is read, not changed."""
-    if not name.lower().endswith(FILE_EXTENSIONS) or len(name) > IDEA_FILE_NAME_MAX:
-        return Rejection(name, CODE_FORMAT, FORMAT_MESSAGE)
+    if not name.lower().endswith(FILE_EXTENSIONS) or len(name) > IDEA_FILE_NAME_MAX or _BAD_NAME.search(name):
+        return Rejection(echoed_name(name), CODE_FORMAT, FORMAT_MESSAGE)
     text = strip_bom(content)
     if _BLANK.fullmatch(text):
         return Rejection(name, CODE_EMPTY, EMPTY_MESSAGE)

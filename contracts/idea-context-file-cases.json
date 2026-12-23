@@ -97,7 +97,7 @@
       {
         "name": "manual.pdf",
         "code": "file_format",
-        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
       }
     ]
   },
@@ -115,7 +115,7 @@
       {
         "name": "README",
         "code": "file_format",
-        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
       }
     ]
   },
@@ -133,7 +133,7 @@
       {
         "name": "notas.txt",
         "code": "file_format",
-        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
       }
     ]
   },
@@ -168,7 +168,7 @@
       {
         "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md",
         "code": "file_format",
-        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
       }
     ]
   },
@@ -757,7 +757,7 @@
       {
         "name": "vazio.pdf",
         "code": "file_format",
-        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
       }
     ]
   },
@@ -881,7 +881,7 @@
       {
         "name": "b.pdf",
         "code": "file_format",
-        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos"
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
       },
       {
         "name": "c.md",
@@ -889,5 +889,121 @@
         "message": "O arquivo está vazio"
       }
     ]
+  },
+  {
+    "id": "name_with_nul_is_refused_next_to_a_valid_md",
+    "existing": [],
+    "files": [
+      {
+        "name": "a\u0000.md",
+        "content": "Texto"
+      },
+      {
+        "name": "ok.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "ok.md",
+        "char_count": 5
+      }
+    ],
+    "rejected": [
+      {
+        "name": "a\u0000.md",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
+      }
+    ]
+  },
+  {
+    "id": "name_with_control_characters_is_refused",
+    "existing": [],
+    "files": [
+      {
+        "name": "a\tb.md",
+        "content": "Texto"
+      },
+      {
+        "name": "c\nd.md",
+        "content": "Texto"
+      },
+      {
+        "name": "e\u007f.md",
+        "content": "Texto"
+      },
+      {
+        "name": "f\u0085.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "a\tb.md",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
+      },
+      {
+        "name": "c\nd.md",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
+      },
+      {
+        "name": "e\u007f.md",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
+      },
+      {
+        "name": "f\u0085.md",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
+      }
+    ]
+  },
+  {
+    "id": "name_with_isolated_surrogate_is_refused_and_echoed_with_replacement",
+    "existing": [],
+    "files": [
+      {
+        "name": "\ud800.md",
+        "content": "Texto"
+      },
+      {
+        "name": "x\udfff.pdf",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [],
+    "rejected": [
+      {
+        "name": "\ufffd.md",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
+      },
+      {
+        "name": "x\ufffd.pdf",
+        "code": "file_format",
+        "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos"
+      }
+    ]
+  },
+  {
+    "id": "name_with_paired_surrogates_is_accepted",
+    "existing": [],
+    "files": [
+      {
+        "name": "\ud83d\ude00.md",
+        "content": "Texto"
+      }
+    ],
+    "accepted": [
+      {
+        "name": "\ud83d\ude00.md",
+        "char_count": 5
+      }
+    ],
+    "rejected": []
   }
 ]

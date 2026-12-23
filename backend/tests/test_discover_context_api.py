@@ -1,5 +1,6 @@
 """POST /ideas/{id}/files: Markdown files attached to an awaiting idea (epic a3d8de89, D2/D3/D4/D5)."""
 
+import json
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -80,7 +81,7 @@ def test_a_valid_md_enters_next_to_a_pdf_that_is_refused_with_its_reason(client:
         {
             "name": "manual.pdf",
             "code": "file_format",
-            "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos",
+            "message": "Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos",
         }
     ]
     assert body["idea"]["context_revision"] == idea["context_revision"] + 1
@@ -116,6 +117,37 @@ def test_a_refused_file_leaves_the_idea_unchanged(client: TestClient, file: tupl
     assert [(r["name"], r["code"]) for r in response.json()["rejected"]] == [(file[0], code)]
     assert read(client, idea) == before
     assert response.json()["idea"] == before
+
+
+def post_raw(client: TestClient, idea: dict[str, Any], *files: tuple[str, str]) -> Any:
+    """The JSON escaped by hand: the test client would encode it as UTF-8, which an isolated surrogate is not."""
+    body = json.dumps({"files": [{"name": name, "content": content} for name, content in files]})
+    return client.post(f"/api/v1/ideas/{idea['id']}/files", content=body, headers={"Content-Type": "application/json"})
+
+
+@pytest.mark.parametrize("name", ["a\u0000.md", "a\u001f.md", "a\u0085.md"], ids=["nul", "c0", "c1"])
+def test_a_name_with_control_characters_is_refused_and_the_valid_file_still_enters(
+    client: TestClient, name: str
+) -> None:
+    idea = register(client, make_project(client))
+
+    response = post_raw(client, idea, (name, "Texto"), ("ok.md", "Texto"))
+
+    assert response.status_code == 200, response.text
+    assert [(r["name"], r["code"]) for r in response.json()["rejected"]] == [(name, "file_format")]
+    assert [f["name"] for f in response.json()["idea"]["context"]["files"]] == ["ok.md"]
+    assert [f.name for f in stored_files(idea["id"])] == ["ok.md"]
+
+
+def test_a_name_with_an_isolated_surrogate_is_a_422_of_the_payload_never_a_500(client: TestClient) -> None:
+    idea = register(client, make_project(client))
+    before = read(client, idea)
+
+    response = post_raw(client, idea, ("\ud800.md", "Texto"), ("ok.md", "Texto"))
+
+    assert response.status_code == 422, response.text
+    assert read(client, idea) == before
+    assert stored_files(idea["id"]) == []
 
 
 def test_the_sixth_file_is_refused_telling_how_many_files_fit(client: TestClient) -> None:

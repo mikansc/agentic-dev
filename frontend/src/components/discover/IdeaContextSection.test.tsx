@@ -128,7 +128,7 @@ describe('IdeaContextSection: the files of an awaiting idea', () => {
 
     const notice = await screen.findByTestId('context-rejected');
     expect(notice).toHaveTextContent('manual.pdf');
-    expect(notice).toHaveTextContent('Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres são aceitos');
+    expect(notice).toHaveTextContent('Só arquivos Markdown (.md ou .markdown) com nome de até 255 caracteres, sem caracteres de controle, são aceitos');
     expect(add).toHaveBeenCalledWith(base.id, [{ name: 'ok.md', content: 'Texto' }]);
     expect(read).not.toHaveBeenCalled();
     expect(screen.getByText('ok.md')).toBeInTheDocument();
