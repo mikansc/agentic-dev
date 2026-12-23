@@ -1913,7 +1913,8 @@ def test_a_refused_start_records_no_context_message(client: TestClient) -> None:
 
     refused = start_refinement(client, idea)
 
-    assert refused.status_code >= 400
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "runner_offline"
     assert stored_messages(idea["id"]) == []
 
 
