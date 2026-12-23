@@ -1701,6 +1701,11 @@ export interface IdeaFile {
   created_at: string;
 }
 
+/** GET /ideas/{id}/files/{file_id}: the file with its content, the only place the content comes from (D3). */
+export interface IdeaFileContent extends IdeaFile {
+  content: string;
+}
+
 export interface ContextLimit {
   used: number;
   max: number;
