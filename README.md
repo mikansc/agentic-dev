@@ -250,9 +250,11 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   data dir padrão na pasta do runner, `~/.agentic-runner`). Essa worktree fica em checkout destacado do branch padrão e é
   atualizada antes de cada turno. Assim, os turnos não esperam nem interferem nos cards em execução. A conversa
   técnica dos épicos usa o mesmo mecanismo.
-- Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, use `create_idea`,
-  `send_idea_message`, `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até
-  `active_turn` ficar nulo.
+- Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, registre com `create_idea`
+  (a ideia fica aguardando, sem acionar o agente), prepare o contexto, apresente o resumo de `get_idea` e inicie
+  com `start_idea_refinement` e `confirm=true` após o ok do usuário; depois use `send_idea_message`,
+  `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até `active_turn` ficar nulo.
+  Veja a [nota de release](docs/releases/contexto-da-ideia-no-discover.md).
 
 ## Quadros Kanban
 
@@ -820,8 +822,10 @@ migração `0039` têm `outcome = null`. Elas também trazem `fallback`: resumo 
 `primary_harness`, `primary_effort`, `primary_error`, `primary_logs_available` e `primary_logs_truncated`), sem
 `primary_usage`, `primary_usage_record_id` nem os logs do principal, e `null` quando o fallback não foi acionado;
 os logs da tentativa principal ficam só na interface. `list_agents` e `get_agent` devolvem `fallback_model_id`, `fallback_model` e
-`fallback_effort` de cada agente. Discover: `list_ideas`,
-`get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
+`fallback_effort` de cada agente. Discover: `list_ideas` (com o estágio `awaiting`),
+`get_idea` (com o contexto e a `context_revision`), `create_idea` (só registra), `update_idea_text`, `add_idea_files`,
+`get_idea_file`, `delete_idea_file`, `add_idea_link`, `delete_idea_link`, `start_idea_refinement` (exige
+`confirm=true`), `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
 `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
 `approve_epic` (com o quadro dos cards, UUID ou prefixo; padrão, o quadro padrão), `retry_epic_preparation` e
