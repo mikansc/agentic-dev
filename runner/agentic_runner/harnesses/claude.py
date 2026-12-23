@@ -9,6 +9,7 @@ from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
     OutputParser,
     binary_available,
+    prompt_via_stdin,
     validate_effort,
     validate_model_identifier,
 )
@@ -104,6 +105,12 @@ def model_flags(model: str | None, effort: str | None = None) -> str:
     return shlex.join(flags)
 
 
+def prompt_argument(prompt: str) -> str:
+    """The quoted prompt for `{prompt}`, or nothing when it is too large for argv: `claude -p` without a
+    prompt argument reads it from stdin, where the executor writes it (`prompt_via_stdin`)."""
+    return "" if prompt_via_stdin(prompt) else shlex.quote(prompt)
+
+
 def render_discover_command(
     template: str, step: dict[str, Any], prompt: str, session_id: str | None, policy: CommandPolicy = DEFAULT_POLICY
 ) -> str:
@@ -111,7 +118,7 @@ def render_discover_command(
     if step.get("command"):
         return str(step["command"])
     return template.format(
-        prompt=shlex.quote(prompt),
+        prompt=prompt_argument(prompt),
         model=shlex.quote(step.get("model") or ""),
         model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),
@@ -136,7 +143,7 @@ def render_command(
         raise ValueError("Agent command template does not include {session_flags}")
     can_write = bool(step.get("can_write")) and not force_read_only
     return template.format(
-        prompt=shlex.quote(prompt),
+        prompt=prompt_argument(prompt),
         model=shlex.quote(step.get("model") or ""),
         model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),

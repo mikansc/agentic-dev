@@ -57,7 +57,7 @@ from agentic_runner.verdict import (
     extract_verdict,
     find_trailing_secret,
 )
-from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env
+from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env, prompt_via_stdin
 from agentic_runner.harnesses.claude import (
     AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
     AGENTIC_MCP_DENIED as AGENTIC_MCP_DENIED,
@@ -540,7 +540,8 @@ def build_card_prompt(
 def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
     """A resumed session already has the instructions: it only gets the message (research R11).
 
-    A new session gets the conversation history too, so a restart keeps the remaining context (D3).
+    A new session gets the conversation history too, so a restart keeps the remaining context (D3), and the
+    idea's context (`idea_context`) before it: a resumed session already holds it in its own history.
     """
     if not with_context:
         return str(job["message"])
@@ -552,6 +553,9 @@ def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
     parts.append(render_workspace_repositories(discover_repositories(job)))
     if job.get("conversation_kind") == "technical":
         parts.append(render_technical_context(job.get("context") or {}))
+    # The idea's files and links (v18, D8): reference material for a new session only, before the history.
+    if job.get("idea_context"):
+        parts.append(str(job["idea_context"]))
     if job.get("transcript"):
         parts.append(f"## Histórico da conversa\n{job['transcript']}")
     parts.append(f"## Mensagem do usuário\n{job['message']}")
@@ -1291,6 +1295,9 @@ class Executor:
     ) -> OutputParser:
         adapter = _resolve_step_adapter(step)
         step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
+        # A prompt too large for argv/env (E2BIG on exec) reaches the agent on stdin, with `AGENTIC_PROMPT` empty;
+        # the harness left it out of the command (`claude -p` reads stdin, `agy` refuses it before the exec).
+        stdin_prompt = prompt_via_stdin(prompt)
         # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
             **step_env,
@@ -1298,7 +1305,7 @@ class Executor:
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
             "AGENTIC_AGENT_EFFORT": step.get("effort") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
-            "AGENTIC_PROMPT": prompt,
+            "AGENTIC_PROMPT": "" if stdin_prompt else prompt,
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") and not force_read_only else "0",
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
@@ -1351,7 +1358,14 @@ class Executor:
                     self._ensure_adapter_available(adapter)
                 except AgentFailed as exc:
                     raise AgentFailed(str(exc), parser) from exc
-        code = await run_streaming(command, cwd, on_output, env=env, unset_env=RUNNER_CONFIG_ENV)
+        code = await run_streaming(
+            command,
+            cwd,
+            on_output,
+            env=env,
+            unset_env=RUNNER_CONFIG_ENV,
+            stdin_text=prompt if stdin_prompt else None,
+        )
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:

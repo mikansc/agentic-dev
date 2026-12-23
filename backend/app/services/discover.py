@@ -74,7 +74,7 @@ from app.schemas.discover import (
 from app.services import discover_context, discover_envelope
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
-from app.services.connection_manager import MULTI_REPO_PROTOCOL_VERSION, manager
+from app.services.connection_manager import IDEA_CONTEXT_PROTOCOL_VERSION, MULTI_REPO_PROTOCOL_VERSION, manager
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
 from app.services.discover_envelope import (
     DecisionsEnvelope,
@@ -215,11 +215,37 @@ async def discover_step(
 # ---------- preconditions ----------
 
 
+MULTI_REPO_OUTDATED = (
+    "Atualize o Local Runner para a versão mais recente (protocolo v16) para executar planejamento multi-repositório."
+)
+IDEA_CONTEXT_OUTDATED = "Atualize o Local Runner para usar o contexto da ideia"
+
+
+def discover_min_protocol(multi_repo: bool, with_context: bool) -> int | None:
+    """The oldest runner protocol that runs a turn (D16): v18 with the idea's context, v16 with several
+    repositories, the larger of them with both, and any runner otherwise (None)."""
+    needed = [
+        version
+        for needed_by, version in (
+            (with_context, IDEA_CONTEXT_PROTOCOL_VERSION),
+            (multi_repo, MULTI_REPO_PROTOCOL_VERSION),
+        )
+        if needed_by
+    ]
+    return max(needed, default=None)
+
+
+def outdated_runner_message(with_context: bool) -> str:
+    """Why the runner is too old: the context message wins when both reasons apply (D18)."""
+    return IDEA_CONTEXT_OUTDATED if with_context else MULTI_REPO_OUTDATED
+
+
 async def check_discover_ready(
     session: AsyncSession,
     project_id: uuid.UUID,
     kind: IdeaKind = IdeaKind.PRODUCT,
     requested_by: uuid.UUID | None = None,
+    with_context: bool = False,
 ) -> PipelineStep:
     """The project can run a turn of a `kind` conversation now: an agent is linked and a runner is online (R7).
 
@@ -227,18 +253,18 @@ async def check_discover_ready(
     clone lets the turn start and wait for the clone (`waiting_clone`, epic 3a00a718, D2) instead of
     refusing it; with no runner at all it still fails with NoRunnerError (D6).
 
+    `with_context`: the idea has files or links, so the runner must speak protocol 18 (D17); whoever knows the
+    idea computes it with `has_idea_context`.
+
     Checked before creating an idea too, so no idea is left without its first turn.
     """
     step = await discover_step(session, project_id, kind)
     if step is None:
         raise DiscoverAgentMissingError(_PIPELINES[kind][2])
     active_repos = await repository_service.active_repositories(session, project_id)
-    if len(active_repos) > 1 and manager.has_outdated_only(
-        requested_by, min_protocol=MULTI_REPO_PROTOCOL_VERSION
-    ):
-        raise RunnerOutdatedError(
-            "Atualize o Local Runner para a versão mais recente (protocolo v16) para executar planejamento multi-repositório."
-        )
+    min_protocol = discover_min_protocol(len(active_repos) > 1, with_context)
+    if min_protocol is not None and manager.has_outdated_only(requested_by, min_protocol=min_protocol):
+        raise RunnerOutdatedError(outdated_runner_message(with_context))
     if not manager.runners_for(project_id) and not manager.needs_clone(requested_by, project_id):
         raise NoRunnerError(NO_RUNNER)
     return step
@@ -278,7 +304,13 @@ async def check_can_start_turn(
         raise TurnInProgressError("O agente ainda está respondendo")
     if not answering and await pending_questions(session, idea.id) is not None:
         raise QuestionsPendingError("Responda às perguntas pendentes antes de continuar")
-    return await check_discover_ready(session, idea.project_id, idea.kind, requested_by=requested_by)
+    return await check_discover_ready(
+        session,
+        idea.project_id,
+        idea.kind,
+        requested_by=requested_by,
+        with_context=await has_idea_context(session, idea),
+    )
 
 
 # ---------- writes ----------
@@ -951,6 +983,39 @@ def check_context_editable(idea: DiscoverIdea) -> None:
         raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
 
 
+async def has_idea_context(session: AsyncSession, idea: DiscoverIdea) -> bool:
+    """A product idea with at least one file or link: the agent gets `idea_context` in every turn (D14)."""
+    if idea.kind != IdeaKind.PRODUCT:
+        return False
+    files = select(DiscoverIdeaFile.id).where(DiscoverIdeaFile.idea_id == idea.id)
+    links = select(DiscoverIdeaLink.id).where(DiscoverIdeaLink.idea_id == idea.id)
+    return bool(await session.scalar(select(files.exists() | links.exists())))
+
+
+async def idea_context_text(session: AsyncSession, idea: DiscoverIdea) -> str | None:
+    """DISCOVER_DISPATCH.idea_context: the rendered files and links, or None for a technical conversation and
+    for an idea without context. The only reader of `DiscoverIdeaFile.content` besides the file endpoint; files
+    and links come in `(created_at, id)`, the order the confirmation showed (D13)."""
+    if not await has_idea_context(session, idea):
+        return None
+    files = (
+        await session.scalars(
+            select(DiscoverIdeaFile)
+            .options(undefer(DiscoverIdeaFile.content))
+            .where(DiscoverIdeaFile.idea_id == idea.id)
+            .order_by(DiscoverIdeaFile.created_at, DiscoverIdeaFile.id)
+        )
+    ).all()
+    links = (
+        await session.scalars(
+            select(DiscoverIdeaLink)
+            .where(DiscoverIdeaLink.idea_id == idea.id)
+            .order_by(DiscoverIdeaLink.created_at, DiscoverIdeaLink.id)
+        )
+    ).all()
+    return discover_context.render_idea_context(files, links)
+
+
 async def context_usage(session: AsyncSession, idea_id: uuid.UUID) -> discover_context.ContextUsage:
     rows = (
         await session.execute(
@@ -1115,7 +1180,13 @@ async def start_refinement(
     if idea.status != IdeaStatus.AWAITING:
         raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
     check_revision(idea, expected_revision)
-    step = await check_discover_ready(session, idea.project_id, idea.kind, requested_by=user_id)
+    step = await check_discover_ready(
+        session,
+        idea.project_id,
+        idea.kind,
+        requested_by=user_id,
+        with_context=await has_idea_context(session, idea),
+    )
     idea.status = IdeaStatus.REFINING
     idea.started_at = utcnow()
     idea.started_by_id = user_id
@@ -1354,7 +1425,13 @@ async def restart_from(
     # The new turn runs on the machines of whoever restarted, or of the idea's author without an actor:
     # a turn with no requester would fail with NO_RUNNER.
     requester = actor_id or idea.created_by_id
-    step = await check_discover_ready(session, idea.project_id, idea.kind, requested_by=requester)
+    step = await check_discover_ready(
+        session,
+        idea.project_id,
+        idea.kind,
+        requested_by=requester,
+        with_context=await has_idea_context(session, idea),
+    )
     impact = await restart_impact(session, idea, cut, epic)
     trigger = await _restart_trigger(session, idea, cut)
     round_ = None

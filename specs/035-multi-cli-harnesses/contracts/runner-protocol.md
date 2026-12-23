@@ -149,7 +149,7 @@ class HarnessAdapter(Protocol):
 #### `ClaudeAdapter` (`claude.py`)
 - `id = "claude"`, `binary = "claude"`
 - `allowed_env_keys = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")`, `secret_env_keys = ("ANTHROPIC_AUTH_TOKEN",)`
-- `build_command`: usa `command_override` (se informado via `--agent-command` / `discover_command`) ou `DEFAULT_AGENT_COMMAND` / `DISCOVER_AGENT_COMMAND` com `read_only_tool_flags` / `write_tool_flags` / `model_flags` / `--resume`.
+- `build_command`: usa `command_override` (se informado via `--agent-command` / `discover_command`) ou `DEFAULT_AGENT_COMMAND` / `DISCOVER_AGENT_COMMAND` com `read_only_tool_flags` / `write_tool_flags` / `model_flags` / `--resume`. Um prompt acima de `PROMPT_ARG_MAX_BYTES` (100.000 bytes) deixa `{prompt}` vazio e o executor o escreve no stdin do `claude -p` (com `AGENTIC_PROMPT` vazio).
 - `create_parser`: retorna `AgentOutputParser(cwd)` (inalterado).
 - `is_session_not_found`: verifica `"No conversation found"` em `stderr` ou `parser.error_text`.
 
@@ -172,7 +172,7 @@ class HarnessAdapter(Protocol):
       - **Write (`can_write and not force_read_only and not discover`)**:
         - `["--mode", "accept-edits", "--settings", json.dumps(write_settings)]`
         - `write_settings`: `toolPermission: "always-proceed"` + `permissions.allow: ["command(*)", "write_file(*)", "read_file(*)", "mcp(agentic-dev)"]` + `permissions.deny: mcp_deny_rules(AGENTIC_MCP_DENIED) + command_rules(policy.write_deny)`
-    - Prompt por último, ligado ao `-p`: `["-p", prompt]`.
+    - Prompt por último, ligado ao `-p`: `["-p", prompt]`. Um prompt acima de `PROMPT_ARG_MAX_BYTES` (100.000 bytes) levanta `ValueError` antes do exec: o `agy` não lê o prompt do stdin.
 - `create_parser`: retorna `AgyOutputParser(cwd, model=model)` mapeando:
   - `event == "init"` → `session_id = conversation_id`
   - `event == "step_update"` (`step_type == "agent_response"`) → streaming de `text_delta`, acúmulo de `RunStep` e uso parcial por `step_index`
