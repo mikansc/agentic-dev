@@ -2121,6 +2121,19 @@ async def test_create_idea_only_registers_and_does_not_trigger_the_agent(mcp: Cl
     assert "active_turn" not in description and "runner_offline" not in description
 
 
+async def test_conversation_tools_point_an_awaiting_idea_to_start_idea_refinement(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    for name in ("send_idea_message", "answer_idea_questions", "close_idea"):
+        description = catalog[name].description or ""
+        for term in ("awaiting", "conflito/idea_not_started", "start_idea_refinement", "confirm=true"):
+            assert term in description, (name, term)
+
+
+async def test_get_note_points_to_the_start_step_after_create_idea(mcp: Client) -> None:
+    description = (await tools(mcp))["get_note"].description or ""
+    assert "create_idea" in description and "start_idea_refinement" in description and "confirm=true" in description
+
+
 async def test_preparation_tools_require_the_revision_and_the_files(mcp: Client, mock_api: MockApi) -> None:
     catalog = await tools(mcp)
     assert set(catalog["update_idea_text"].input_schema["required"]) == {"idea_id", "text", "expected_revision"}

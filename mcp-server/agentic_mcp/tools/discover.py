@@ -18,6 +18,10 @@ from agentic_mcp.tools.boards import BOARD_PREFIX, resolve_board_ref
 CONFIRM_DISCARD = "descartar é definitivo; confirme com confirm=true após verificar com o usuário"
 CONFIRM_START = "iniciar aciona o agente; confirme com confirm=true após o ok explícito do usuário sobre o resumo da ideia"
 POLL_HINT = "A resposta do agente é assíncrona: consulte get_idea até active_turn ficar nulo."
+NOT_STARTED_HINT = (
+    "Uma ideia awaiting ainda não começou e é recusada com conflito/idea_not_started: apresente o resumo de "
+    "get_idea e chame start_idea_refinement com confirm=true depois do ok do usuário."
+)
 
 IdeaId = Annotated[str, Field(description="ID (UUID) da ideia. Use list_ideas para descobrir.")]
 IdeaStatus = Literal["awaiting", "refining", "closed", "discarded"]
@@ -230,7 +234,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Envia uma mensagem do usuário na conversa da ideia e dispara um turno do agente. Se houver um card de "
             "perguntas sem resposta, a resposta é conflito/questions_pending: use answer_idea_questions. "
-            f"{POLL_HINT}"
+            f"{NOT_STARTED_HINT} {POLL_HINT}"
         ),
     )
     async def send_idea_message(
@@ -246,7 +250,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Responde o card de perguntas pendente do agente (mensagem kind=questions com answered=false) e "
             "dispara o próximo turno. Precisa de exatamente uma resposta por pergunta, com opções existentes ou "
-            f"texto em other; senão, validacao/answers_invalid. {POLL_HINT}"
+            f"texto em other; senão, validacao/answers_invalid. {NOT_STARTED_HINT} {POLL_HINT}"
         ),
     )
     async def answer_idea_questions(
@@ -284,7 +288,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Encerra o refinamento: o agente consolida a conversa num PRD (turno de fechamento). Consulte get_idea "
             "até active_turn ficar nulo e draft estar preenchido; depois revise com o usuário e chame confirm_idea. "
-            "A ideia continua aberta e pode voltar à conversa."
+            f"A ideia continua aberta e pode voltar à conversa. {NOT_STARTED_HINT}"
         ),
     )
     async def close_idea(idea_id: IdeaId) -> dict[str, Any]:
