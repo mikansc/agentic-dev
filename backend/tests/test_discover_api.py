@@ -891,6 +891,7 @@ def test_any_user_can_edit_and_the_project_sees_it_live(client: TestClient, logi
     other, _ = login_as()
 
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        assert browser.receive_json()["type"] == "RUNNER_STATUS"
         response = edit(other, idea, "Texto de outra pessoa")
         update = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
 
