@@ -44,7 +44,7 @@
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Respostas inválidas em `QuestionCard` (`422 answers_invalid`):** Pergunta sem resposta, opção inexistente ou múltiplas opções em pergunta única retornam erros por índice.
-- **CB04 - Runner desatualizado com contexto (`409 runner_offline` / `runner_outdated`):** Uma ideia com arquivos ou links só roda em Runner de protocolo 18; sem ele, o turno de qualquer mensagem, resposta ou nova tentativa é recusado antes de gravar ("Atualize o Local Runner para usar o contexto da ideia"). Uma ideia sem contexto roda em qualquer Runner.
+- **CB04 - Runner desatualizado (`409 runner_outdated`):** Uma ideia com arquivos ou links só roda em Runner de protocolo 18, e um projeto com mais de um repositório exige o protocolo 16; sem o protocolo exigido, o turno de qualquer mensagem, resposta ou nova tentativa é recusado antes de gravar ("Atualize o Local Runner para usar o contexto da ideia"; só com o motivo dos repositórios, a mensagem pede o protocolo v16). Uma ideia sem contexto não exige o 18. Sem nenhum Runner online a recusa é outra, `409 runner_offline`, e não depende do protocolo.
 - **CB02 - Ideia já fechada ou descartada (`409 idea_not_refining`):** Qualquer envio de mensagem ou resposta é bloqueado preservando a trilha somente leitura.
 - **CB03 - Runner legado (`protocol_version < 12`) com `effort` configurado:** O turno executa com o padrão da CLI e o backend transmite aviso apenas ao vivo via `DISCOVER_LOG` (`"O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."`).
 

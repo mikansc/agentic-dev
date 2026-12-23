@@ -239,8 +239,9 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   produto nunca acessa a página. Não há rota para editar um link: remova e adicione de novo. Ao iniciar, o agente
   recebe o texto, o conteúdo dos arquivos e os links no campo `idea_context` do `DISCOVER_DISPATCH` (protocolo 18) em
   todo turno da ideia, também em mensagens, respostas, nova tentativa, recomeço e fechamento; uma ideia com contexto só
-  roda em Runner v18 (`409 runner_outdated`: "Atualize o Local Runner para usar o contexto da ideia"), e uma ideia sem
-  contexto roda em qualquer Runner.
+  roda em Runner v18 (`409 runner_outdated`: "Atualize o Local Runner para usar o contexto da ideia"). Uma ideia sem
+  contexto não exige o v18, mas num projeto com mais de um repositório o Runner ainda precisa do protocolo 16, como em
+  qualquer turno do Discover.
 - Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
   marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
   texto livre fica bloqueado.
