@@ -24,6 +24,7 @@ from tests.conftest import (
     machine_online,
     machine_token,
     make_agent,
+    make_idea,
     make_project,
     repo_slug,
     run_db,
@@ -122,9 +123,7 @@ def test_auto_advance_keeps_the_previous_requester(client: TestClient) -> None:
 def test_discover_turns_record_who_sent_the_message(client: TestClient) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:
-        response = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"})
-        assert response.status_code == 201, response.text
-        idea = response.json()
+        idea = make_idea(client, project["id"], "Quero exportar PDF")
         first = idea["active_turn"]["id"]
         sync_runner(runner)
         finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
@@ -277,7 +276,7 @@ def test_denied_by_github_refuses_discover_restart_and_retry_turn(
     project = _project(client)
     authorize()
     with runner_online(client, project) as runner:
-        idea = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"}).json()
+        idea = make_idea(client, project["id"], "Quero exportar PDF")
         sync_runner(runner)
         finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
         agent_message_id = next(m["id"] for m in client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] if m["author"] == "agent")
@@ -299,7 +298,7 @@ def test_without_github_authorization_every_dispatch_is_refused(
     _real_gate(monkeypatch)
     authorize()
     with runner_online(client, project) as runner:
-        idea = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"}).json()
+        idea = make_idea(client, project["id"], "Quero exportar PDF")
         sync_runner(runner)
         finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
         epic, _ = refined_epic(client, project, runner)
@@ -576,8 +575,7 @@ def test_discover_runs_on_the_requesters_machine_outside_the_slot_limit(client: 
         card = _card(client, project["id"], "Blocker")
         _move(client, card)
         [job] = _dispatches(sync_runner(runner))
-        response = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"})
-        assert response.status_code == 201, response.text
+        make_idea(client, project["id"], "Quero exportar PDF")
         sent = sync_runner(runner)
 
     assert job["task_id"] == card["id"]

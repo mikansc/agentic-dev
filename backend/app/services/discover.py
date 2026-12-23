@@ -76,6 +76,7 @@ from app.services.errors import (
     DiscoverAgentMissingError,
     EpicStateError,
     IdeaNotRefiningError,
+    IdeaNotStartedError,
     MessageNotRestartableError,
     NoDraftError,
     NoRunnerError,
@@ -230,6 +231,8 @@ def check_product(idea: DiscoverIdea) -> None:
 
 
 def check_refining(idea: DiscoverIdea) -> None:
+    if idea.status == IdeaStatus.AWAITING:
+        raise IdeaNotStartedError("Inicie o refinamento para conversar com o agente")
     if idea.status != IdeaStatus.REFINING:
         raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
 
@@ -809,22 +812,18 @@ async def _broadcast(session: AsyncSession, idea: DiscoverIdea) -> IdeaRead:
 async def create_idea(
     session: AsyncSession, project_id: uuid.UUID, text: str, user_id: uuid.UUID | None = None
 ) -> IdeaRead:
-    """A new idea with the user's first message and its first turn. The turn preconditions are checked
-    first, so no idea is left without a turn."""
+    """Registers an idea `awaiting` its refinement: no message, turn, agent or runner involved (D1)."""
     await project_service.get_project(session, project_id)
-    step = await check_discover_ready(session, project_id, requested_by=user_id)
     idea = DiscoverIdea(
         project_id=project_id,
         title=idea_title(text),
         initial_text=text,
-        status=IdeaStatus.REFINING,
+        status=IdeaStatus.AWAITING,
         created_by_id=user_id,
     )
     session.add(idea)
     await session.flush()
-    message = await add_message(session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=text)
-    turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
-    return await _dispatch(session, idea, turn)
+    return await _broadcast(session, idea)
 
 
 async def send_message(
@@ -1226,7 +1225,8 @@ async def confirm_idea(
 async def discard_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     idea = await lock_idea(session, idea_id)
     check_product(idea)
-    check_refining(idea)
+    if idea.status != IdeaStatus.AWAITING:
+        check_refining(idea)
     if idea.epic_id is not None:
         # A reopened product: discarding it would leave the epic's product in review for good (D6).
         raise EpicStateError("A ideia reaberta de um épico não pode ser descartada: confirme o PRD novo")

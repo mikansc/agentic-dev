@@ -48,7 +48,7 @@ async def list_ideas(
 
 @router.post("/projects/{project_id}/ideas", response_model=IdeaRead, status_code=status.HTTP_201_CREATED)
 async def create_idea(project_id: uuid.UUID, data: IdeaCreate, session: SessionDep, user: CurrentUserDep) -> IdeaRead:
-    """The idea with the user's first message, its first turn already running."""
+    """Registers the idea `awaiting` its refinement: no message, turn or agent is involved (D1)."""
     await project_service.get_project(session, project_id)
     await repo_access.require_dispatch_access(session, user, project_id, action="discover.create_idea")
     return await service.create_idea(session, project_id, data.text, user.id)

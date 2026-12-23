@@ -600,7 +600,7 @@ def test_runner_loss_fails_active_turns(client: TestClient) -> None:
 
 def test_dispatch_without_runner_fails_the_turn(client: TestClient) -> None:
     project = make_project(client)
-    idea = make_idea(client, project["id"], direct=True)
+    idea = make_idea(client, project["id"])
     assert idea["active_turn"] is None
     assert [(m["kind"], m["state"]) for m in idea["messages"]] == [("text", "failed"), ("error", "normal")]
 
