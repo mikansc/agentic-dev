@@ -3369,6 +3369,7 @@ class Orchestrator:
             kind=turn.kind.value,
             conversation_kind=idea.kind.value,
             context=await self._technical_context(session, idea),
+            idea_context=await discover_service.idea_context_text(session, idea),
             project_name=project.name,
             base_branch=repository.default_branch,
             session_id=turn.resumed_session_id,

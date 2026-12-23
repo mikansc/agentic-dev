@@ -951,6 +951,39 @@ def check_context_editable(idea: DiscoverIdea) -> None:
         raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
 
 
+async def has_idea_context(session: AsyncSession, idea: DiscoverIdea) -> bool:
+    """A product idea with at least one file or link: the agent gets `idea_context` in every turn (D14)."""
+    if idea.kind != IdeaKind.PRODUCT:
+        return False
+    files = select(DiscoverIdeaFile.id).where(DiscoverIdeaFile.idea_id == idea.id)
+    links = select(DiscoverIdeaLink.id).where(DiscoverIdeaLink.idea_id == idea.id)
+    return bool(await session.scalar(select(files.exists() | links.exists())))
+
+
+async def idea_context_text(session: AsyncSession, idea: DiscoverIdea) -> str | None:
+    """DISCOVER_DISPATCH.idea_context: the rendered files and links, or None for a technical conversation and
+    for an idea without context. The only reader of `DiscoverIdeaFile.content` besides the file endpoint; files
+    and links come in `(created_at, id)`, the order the confirmation showed (D13)."""
+    if not await has_idea_context(session, idea):
+        return None
+    files = (
+        await session.scalars(
+            select(DiscoverIdeaFile)
+            .options(undefer(DiscoverIdeaFile.content))
+            .where(DiscoverIdeaFile.idea_id == idea.id)
+            .order_by(DiscoverIdeaFile.created_at, DiscoverIdeaFile.id)
+        )
+    ).all()
+    links = (
+        await session.scalars(
+            select(DiscoverIdeaLink)
+            .where(DiscoverIdeaLink.idea_id == idea.id)
+            .order_by(DiscoverIdeaLink.created_at, DiscoverIdeaLink.id)
+        )
+    ).all()
+    return discover_context.render_idea_context(files, links)
+
+
 async def context_usage(session: AsyncSession, idea_id: uuid.UUID) -> discover_context.ContextUsage:
     rows = (
         await session.execute(

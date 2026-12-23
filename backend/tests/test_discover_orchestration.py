@@ -1,5 +1,6 @@
 """Discover turns on the runner: DISCOVER_DISPATCH / DISCOVER_FINISHED, LOG_STREAM and runner loss (feature 019)."""
 
+import logging
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -14,6 +15,8 @@ from app.models import (
     Agent,
     DiscoverAuthor,
     DiscoverIdea,
+    DiscoverIdeaFile,
+    DiscoverIdeaLink,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverRestart,
@@ -1612,3 +1615,202 @@ def test_start_turn_archives_active_errors_and_failed_prd_status_and_preserves_r
         ("prd_status", "Interrompido", "failed", True, None),
     ]
 
+
+
+# ---------- the idea's context reaches the agent in every turn (epic a3d8de89, D8) ----------
+
+RULES_FILE = ("regras.md", "# Regras\n\nO relatório sai em PDF, só para administradores.")
+GLOSSARY_FILE = ("glossario.md", "Relatório: documento mensal.")
+REFERENCE_LINK = {"url": "https://exemplo.com/pesquisa", "title": "Pesquisa", "description": "Entrevistas de 2024"}
+IDEA_TEXT = "Exportar relatórios mensais"
+IDEA_QUESTIONS = {
+    "type": "questions",
+    "text": "Uma decisão:",
+    "questions": [
+        {
+            "question": "Qual formato?",
+            "header": "Formato",
+            "multiSelect": False,
+            "options": [{"label": "PDF", "description": "Documento"}, {"label": "CSV", "description": "Planilha"}],
+        }
+    ],
+}
+
+
+def awaiting_idea_with_context(client: TestClient, project: dict) -> dict:
+    """An idea `awaiting` with two files and a link, read back with the revision the start must confirm."""
+    created = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": IDEA_TEXT})
+    assert created.status_code == 201, created.text
+    idea_id = created.json()["id"]
+    files = [{"name": name, "content": content} for name, content in (RULES_FILE, GLOSSARY_FILE)]
+    assert client.post(f"/api/v1/ideas/{idea_id}/files", json={"files": files}).status_code == 200
+    assert client.post(f"/api/v1/ideas/{idea_id}/links", json=REFERENCE_LINK).status_code == 201
+    return get_idea(client, idea_id)
+
+
+def start_refinement(client: TestClient, idea: dict) -> Any:
+    return client.post(f"/api/v1/ideas/{idea['id']}/start", json={"expected_revision": idea["context_revision"]})
+
+
+def dispatched(runner: Any) -> list[dict[str, Any]]:
+    return [m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH"]
+
+
+def last_agent_reply_url(idea: dict, action: str = "restart") -> str:
+    reply = next(m for m in reversed(idea["messages"]) if m["author"] == "agent")
+    return f"/api/v1/ideas/{idea['id']}/messages/{reply['id']}/{action}"
+
+
+def test_the_first_turn_carries_the_files_and_the_links_but_not_the_text_again(client: TestClient) -> None:
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    with runner_online(client, project) as runner:
+        started = start_refinement(client, idea)
+        (dispatch,) = dispatched(runner)
+
+    assert started.status_code == 202, started.text
+    context = dispatch["idea_context"]
+    assert dispatch["message"] == IDEA_TEXT
+    assert context.startswith("## Contexto da ideia")
+    assert f"===== INÍCIO DO ARQUIVO 1 de 2: {RULES_FILE[0]} =====\n{RULES_FILE[1]}\n===== FIM DO ARQUIVO 1 de 2" in context
+    assert f"===== INÍCIO DO ARQUIVO 2 de 2: {GLOSSARY_FILE[0]} =====\n{GLOSSARY_FILE[1]}\n" in context
+    assert "Título: Pesquisa\nEndereço: https://exemplo.com/pesquisa\nDescrição: Entrevistas de 2024" in context
+    assert "O produto não leu o conteúdo desses links" in context
+    assert IDEA_TEXT not in context
+
+
+def test_every_turn_of_the_conversation_carries_the_same_context(client: TestClient) -> None:
+    """Chat, answers, retry and restart: the context is part of every turn, not only of the first (RF-23)."""
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    with runner_online(client, project) as runner:
+        assert start_refinement(client, idea).status_code == 202
+        (first,) = dispatched(runner)
+
+        asked = finish_discover_turn(client, idea, IDEA_QUESTIONS, runner=runner)
+        card = asked["messages"][-1]
+        answers = {"question_message_id": card["id"], "answers": [{"index": 0, "selected": ["PDF"]}]}
+        assert client.post(f"/api/v1/ideas/{idea['id']}/answers", json=answers).status_code == 202
+        (answering,) = dispatched(runner)
+
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Só os admins"}).status_code == 202
+        (chat,) = dispatched(runner)
+
+        failed = finish_discover_turn(client, idea, "", runner=runner, status="failed", error="boom")
+        failed_message = next(m for m in failed["messages"] if m["state"] == "failed")
+        retried = client.post(f"/api/v1/ideas/{idea['id']}/messages/{failed_message['id']}/retry")
+        assert retried.status_code == 202, retried.text
+        (retry,) = dispatched(runner)
+
+        replied = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(last_agent_reply_url(replied)).status_code == 202
+        (restart,) = dispatched(runner)
+
+    sent = [first, answering, chat, retry, restart]
+    assert [d["kind"] for d in sent] == ["chat"] * 5
+    assert first["idea_context"].startswith("## Contexto da ideia")
+    assert [d["idea_context"] for d in sent] == [first["idea_context"]] * 5
+    assert [d["session_id"] for d in (first, answering, chat, retry, restart)] == [None, "sess-1", "sess-1", "sess-1", None]
+
+
+def drafted_with_context(client: TestClient, project: dict, runner: Any) -> tuple[dict, dict]:
+    idea = awaiting_idea_with_context(client, project)
+    assert start_refinement(client, idea).status_code == 202
+    sync_runner(runner)
+    replied = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+    assert client.post(f"/api/v1/ideas/{idea['id']}/close").status_code == 202
+    close = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+    return finish_discover_turn(client, replied, PRD, runner=runner), close
+
+
+PRD = {"type": "prd", "title": "Exportar PDF", "objective": "Relatórios em PDF.", "prd": "# PRD\n\n## Problema"}
+
+
+def test_the_close_and_the_reopened_epic_carry_the_context(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        drafted, close = drafted_with_context(client, project, runner)
+        confirm = {k: PRD[k] for k in ("title", "objective", "prd")}
+        assert client.post(f"/api/v1/ideas/{drafted['id']}/confirm", json=confirm).status_code == 201
+        confirmed = get_idea(client, drafted["id"])
+        restarted = client.post(last_agent_reply_url(confirmed))
+        (reopened,) = dispatched(runner)
+
+    assert restarted.status_code == 202, restarted.text
+    assert close["kind"] == "close" and close["message"] == DISCOVER_CLOSE_INSTRUCTION
+    assert close["idea_context"].startswith("## Contexto da ideia")
+    assert reopened["kind"] == "chat" and reopened["idea_context"] == close["idea_context"]
+
+
+def test_an_idea_without_context_sends_no_idea_context(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], IDEA_TEXT)
+        (dispatch,) = dispatched(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais"}).status_code == 202
+        (second,) = dispatched(runner)
+
+    assert dispatch["idea_context"] is None and second["idea_context"] is None
+
+
+def test_the_technical_conversation_never_carries_the_idea_context(client: TestClient) -> None:
+    from tests.conftest import make_epic
+
+    project = make_project(client)
+    epic = make_epic(client, project["id"], prd="# PRD\n- RF-01 Login")
+    with runner_online(client, project) as runner:
+        client.post(f"/api/v1/projects/{project['id']}/epics/{epic['id']}/technical/start")
+        (dispatch,) = dispatched(runner)
+        technical = get_idea(client, dispatch["idea_id"])
+
+    async def attach_context_to_the_technical_idea(session: AsyncSession) -> str | None:
+        idea = await session.get(DiscoverIdea, uuid.UUID(technical["id"]))
+        assert idea is not None
+        session.add(DiscoverIdeaFile(idea_id=idea.id, name="a.md", name_key="a.md", content="x", char_count=1, byte_size=1))
+        session.add(DiscoverIdeaLink(idea_id=idea.id, url="https://a.com", url_key="https://a.com"))
+        await session.flush()
+        return await discover.idea_context_text(session, idea)
+
+    assert dispatch["conversation_kind"] == "technical" and dispatch["idea_context"] is None
+    assert run_db(attach_context_to_the_technical_idea) is None
+
+
+def test_the_usage_of_a_turn_with_context_is_recorded_on_the_turn(client: TestClient) -> None:
+    """The context makes the prompt bigger: what the runner reports as consumed lands in the turn's UsageRecord,
+    the one the existing consumption panel reads."""
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    usage = {
+        "state": "complete", "input_tokens": 48_000, "output_tokens": 300, "cache_read_tokens": 0,
+        "cache_write_tokens": 0, "cost_usd": 0.31, "models": [],
+    }
+    with runner_online(client, project) as runner:
+        assert start_refinement(client, idea).status_code == 202
+        sync_runner(runner)
+        finished = finish_discover_turn(client, idea, TEXT_REPLY, runner=runner, usage=usage)
+
+    async def recorded(session: AsyncSession) -> list[tuple[int, int, float]]:
+        rows = await session.execute(
+            select(UsageRecord.input_tokens, UsageRecord.output_tokens, UsageRecord.cost_usd).where(
+                UsageRecord.discover_turn_id.in_(select(DiscoverTurn.id).where(DiscoverTurn.idea_id == uuid.UUID(idea["id"])))
+            )
+        )
+        return [(i, o, float(c)) for i, o, c in rows]
+
+    assert finished["active_turn"] is None
+    assert run_db(recorded) == [(48_000, 300, 0.31)]
+
+
+def test_the_content_of_the_context_stays_out_of_the_logs(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+    project = make_project(client)
+    idea = awaiting_idea_with_context(client, project)
+    with caplog.at_level(logging.DEBUG), runner_online(client, project) as runner:
+        assert start_refinement(client, idea).status_code == 202
+        (dispatch,) = dispatched(runner)
+
+    assert RULES_FILE[1] in dispatch["idea_context"]
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    for secret in (RULES_FILE[1], GLOSSARY_FILE[1], REFERENCE_LINK["url"], REFERENCE_LINK["description"]):
+        assert secret not in logged

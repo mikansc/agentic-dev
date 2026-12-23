@@ -626,6 +626,9 @@ class DiscoverDispatch(_Msg):
     # v16 (D4): every active repository of the project, each read in its own folder of the read-only
     # workspace. Runners before v16 ignore it and read `repo_url` alone.
     repositories: list[DispatchRepository] = Field(default_factory=list)
+    # v18 (D8): the files and links the idea was registered with, rendered as reference material. Only a product
+    # idea with context has it, in every turn; the runner puts it in the prompt of a new session only. Never logged.
+    idea_context: str | None = None
 
 
 class RunnerRescanProject(BaseModel):
