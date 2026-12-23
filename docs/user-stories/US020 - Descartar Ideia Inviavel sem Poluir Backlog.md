@@ -17,8 +17,8 @@
 
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Descarte irreversível com confirmação explícita
-- **Dado** uma ideia de produto avulsa (`kind = "product"`, `epic_id IS NULL`) em `status = "refining"` e sem turno ativo,
-- **Quando** o usuário aciona **Descartar ideia** (ou chama MCP `discard_idea` com `confirm=true`),
+- **Dado** uma ideia de produto avulsa (`kind = "product"`, `epic_id IS NULL`) em `status = "awaiting"` (registrada, sem agente acionado) ou `"refining"` e sem turno ativo,
+- **Quando** o usuário aciona **Descartar** e confirma (para ideia aguardando, o diálogo informa que ela ainda não foi enviada ao agente; ou chama MCP `discard_idea` com `confirm=true`),
 - **Então** o sistema atualiza `status = "discarded"` e `discarded_at`, emite `DISCOVER_UPDATED` e substitui a entrada do chat pelo aviso somente leitura `"Ideia descartada: a conversa fica disponível somente para leitura."`.
 
 ### CA02 - Proteção contra bloqueio de épico em revisão de produto

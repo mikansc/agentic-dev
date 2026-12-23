@@ -3,7 +3,7 @@
 ## 1. Visão Geral
 - **ID:** UC018
 - **Domínio:** Discover (Ideação e PRD)
-- **Objetivo:** Encerrar definitivamente uma ideia em refinamento que não será convertida em épico, tornando toda a conversa somente leitura e preservando histórico e consumo para consulta.
+- **Objetivo:** Encerrar definitivamente uma ideia aguardando refinamento ou em refinamento que não será convertida em épico, tornando toda a conversa somente leitura e preservando histórico e consumo para consulta.
 - **Superfícies de Acesso:** Interface Web (`IdeaSideCard` → **Descartar ideia** com confirmação), API REST (`POST /api/v1/ideas/{idea_id}/discard`), MCP (`discard_idea` com `confirm=true`).
 
 ## 2. Atores e Permissões
@@ -12,7 +12,7 @@
 - **Pré-condições de Permissão:** Qualquer usuário autenticado (requer escopo `write` em PAT/MCP; via MCP exige `confirm=true`).
 
 ## 3. Pré-condições
-- Ideia é de produto (`kind = "product"`), está em `status = "refining"`, não possui turno ativo (`active_turn_id IS NULL`) e não é uma reabertura de produto de um épico existente (`epic_id IS NULL`).
+- Ideia é de produto (`kind = "product"`), está em `status = "awaiting"` ou `"refining"`, não possui turno ativo (`active_turn_id IS NULL`) e não é uma reabertura de produto de um épico existente (`epic_id IS NULL`).
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
@@ -20,12 +20,12 @@
   - Campo de entrada de mensagens é substituído pelo banner somente leitura `"Ideia descartada: a conversa fica disponível somente para leitura."`.
   - Evento `DISCOVER_UPDATED` transmitido ao projeto.
 - **Em caso de falha:**
-  - Ideia permanece em `refining`.
+  - Ideia permanece no status anterior (`awaiting` ou `refining`).
 
 ## 5. Fluxo Principal
-1. Na página do chat da ideia (`/projects/:id/discover/:ideaId`), o usuário clica em **Descartar ideia** no card lateral (`IdeaSideCard`) e confirma a ação irreversível.
+1. Na página do chat da ideia (`/projects/:id/discover/:ideaId`), o usuário clica em **Descartar** no card lateral (`IdeaSideCard`) e confirma a ação irreversível. Para uma ideia aguardando, a confirmação informa que ela ainda não foi enviada ao agente.
 2. O frontend envia `POST /api/v1/ideas/{idea_id}/discard`.
-3. O backend aplica lock na ideia, valida que é `product`, está `refining`, não tem `epic_id` vinculado (não é reabertura) e não possui turno ativo.
+3. O backend aplica lock na ideia, valida que é `product`, está `awaiting` ou `refining`, não tem `epic_id` vinculado (não é reabertura) e não possui turno ativo.
 4. O backend define `status = IdeaStatus.DISCARDED`, `discarded_at = utcnow()`, comita e emite `DISCOVER_UPDATED`.
 5. A interface atualiza exibindo a conversa em modo somente leitura.
 
@@ -38,7 +38,7 @@
 |---|---|---|
 | `404 not_found` | `idea_id` inexistente | Retorna erro de ideia não encontrada. |
 | `409 turn_in_progress` | Existe turno em execução/aguardando clone | Recusa descarte enquanto o turno estiver ativo. |
-| `409 idea_not_refining` | Ideia já foi fechada ou descartada | Recusa operação. |
+| `409 idea_not_refining` | Ideia já foi fechada ou descartada | Recusa operação (o descarte de ideia `awaiting` é aceito). |
 | `409 epic_state` | Ideia é uma reabertura de produto de um épico (`epic_id != null`) | Recusa descarte: `"A ideia reaberta de um épico não pode ser descartada: confirme o PRD novo"`. |
 | `409 technical_conversation` | Tentativa em conversa técnica de épico | Recusa operação exclusiva de ideias de produto. |
 
@@ -49,5 +49,5 @@
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `POST /api/v1/ideas/{idea_id}/discard`, MCP `discard_idea`, WS `DISCOVER_UPDATED`.
 - **Modelos / Tabelas Principais:** `discover_ideas`.
-- **Arquivos de Referência no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `frontend/src/components/discover/IdeaSideCard.tsx`, `frontend/src/pages/IdeaChatPage.tsx`, `mcp-server/agentic_mcp/tools/discover.py`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/tests/test_discover_api.py`, `frontend/src/components/discover/IdeaSideCard.tsx`, `frontend/src/pages/IdeaChatPage.tsx`, `mcp-server/agentic_mcp/tools/discover.py`.
 - **Specs e ADRs Relacionados:** `specs/019-product-discover-flow/spec.md`, `docs/adr/a9894e58-D6-produto-em-revisao-como-coluna-epic-prod.md`.

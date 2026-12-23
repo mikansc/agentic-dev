@@ -49,6 +49,7 @@
 |---|---|---|
 | `409 turn_in_progress` | Novo envio enquanto existe turno ativo | Recusa mantendo apenas um turno ativo por ideia. |
 | `409 questions_pending` | Tentativa de enviar texto livre com card de perguntas sem resposta | Recusa exigindo resposta às perguntas pendentes. |
+| `409 idea_not_started` | Ideia ainda em `awaiting` (refinamento não iniciado) | Recusa a ação de conversa: "Inicie o refinamento para conversar com o agente". |
 | `409 idea_not_refining` | Ideia já fechada ou descartada | Bloqueia modificações na conversa somente leitura. |
 | `409 runner_offline` | Sem runner online do usuário no momento do envio | Recusa envio sem enfileirar offline. |
 | `409 not_retryable` | Tentativa de retry em mensagem/turno que não é o último falho | Recusa operação. |

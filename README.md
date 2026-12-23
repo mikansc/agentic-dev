@@ -107,7 +107,7 @@ sozinho não exibe nada: é preciso `--reset --print-secrets` (`--reset` apaga o
 tokens). Todos os PATs criados pelo seed expiram em 30 dias.
 
 Os dados de exemplo incluem dois projetos com quadros e agentes, quatro épicos em estágios diferentes
-(um em execução, um preparando, um concluído e um arquivado), cinco ideias no Discover, nove cards com
+(um em execução, um preparando, um concluído e um arquivado), seis ideias no Discover (uma aguardando refinamento), nove cards com
 status variados, três handoffs, execuções com logs, registros de consumo e dois runners. O teste em
 `backend/tests/test_seed.py` garante que o seed cobre todas as tabelas e é idempotente.
 
@@ -205,8 +205,12 @@ por épico (`?epic=<id>`, com um chip para remover o filtro). Pelo MCP, veja as 
 A aba **Discover** do projeto transforma uma ideia num épico por meio de uma conversa de refinamento
 (grilling) com um agente rodando no runner local.
 
-- Descreva a ideia e clique em **Iniciar refinamento**. O chat abre com "Pensando…" enquanto o agente
-  trabalha, e **Interromper** cancela o turno.
+- Descreva a ideia e clique em **Registrar ideia**. Ela é criada em **Aguardando refinamento**, sem Runner,
+  sem agente e sem clone, e a tela da ideia mostra o texto registrado com o chat bloqueado ("Inicie o
+  refinamento para conversar com o agente", `409 idea_not_started`). A ação que inicia o refinamento ainda não
+  existe nesta versão: as ideias já em refinamento seguem o fluxo abaixo, com "Pensando…" enquanto o agente
+  trabalha e **Interromper** para cancelar o turno. Uma ideia aguardando pode ser **Descartada** com
+  confirmação própria.
 - Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
   marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
   texto livre fica bloqueado.
