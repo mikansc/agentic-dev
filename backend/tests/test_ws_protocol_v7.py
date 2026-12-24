@@ -455,6 +455,16 @@ def test_the_limits_of_prompt_parts_are_valid() -> None:
     assert parts is not None and (parts.scheme, parts.agent, parts.card) == (32767, 0, 2**31 - 1)
 
 
+def test_prompt_parts_built_in_code_are_kept() -> None:
+    """`RunUsage(prompt_parts=RunPromptParts(...))` keeps the sizes instead of silently dropping them."""
+    from app.schemas.ws_messages import RunUsage
+
+    usage = RunUsage(state="complete", prompt_parts=RunPromptParts(**PARTS))
+    assert usage.prompt_parts is not None and usage.prompt_parts.model_dump() == PARTS
+    invalid = RunPromptParts(**{**PARTS, "card": -1})
+    assert RunUsage(state="complete", prompt_parts=invalid).prompt_parts is None
+
+
 def test_prompt_parts_are_accepted_by_the_schema_of_an_instance_without_them() -> None:
     """New runner, old instance: the previous `RunUsage` (no `prompt_parts`) ignores the key."""
     from pydantic import BaseModel, ConfigDict, create_model
