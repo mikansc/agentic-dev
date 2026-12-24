@@ -83,7 +83,13 @@ StepSpec = tuple[str | None, int, int]  # (origin, input tokens, output tokens)
 
 
 def add_origin_call(
-    project_id: str, specs: list[StepSpec], *, reported: bool, at: datetime | None = None, steps_count: int | None = None
+    project_id: str,
+    specs: list[StepSpec],
+    *,
+    reported: bool,
+    at: datetime | None = None,
+    steps_count: int | None = None,
+    model: str = "claude-opus-5-5",
 ) -> str:
     """A call with explicit steps; `reported` fills the per-origin counters the way recording does."""
     call_id = uuid.uuid4()
@@ -124,7 +130,7 @@ def add_origin_call(
             UsageRecordStep(
                 usage_record_id=call_id,
                 position=position,
-                model="claude-opus-5-5",
+                model=model,
                 input_tokens=spec[1],
                 output_tokens=spec[2],
                 text_chars=1,
@@ -321,6 +327,22 @@ def test_detail_marks_only_the_steps_without_tokens_and_keeps_total_and_cost(
     assert body["tokens"]["total"] == 115
     assert body["cost_usd"] == 1.5
     assert body["origin_split"]["subagent"]["steps"] == 1
+
+
+def test_detail_of_an_old_call_marks_the_steps_without_tokens_whatever_the_provider(
+    client: TestClient, project: dict[str, Any]
+) -> None:
+    # An old call (no origin recorded) from a non-Claude provider: the zeroed step is "not reported", the other is not.
+    call = add_origin_call(project["id"], [(None, 0, 0), (None, 100, 10)], reported=False, model="gpt-5.1")
+    body = detail(client, project["id"], call)
+    assert [step["model"] for step in body["steps"]] == ["gpt-5.1", "gpt-5.1"]
+    assert [step["tokens_reported"] for step in body["steps"]] == [False, True]
+    assert [step["origin"] for step in body["steps"]] == [None, None]
+    assert body["tokens"]["total"] == 110
+    assert body["cost_usd"] == 1.5
+    split = body["origin_split"]
+    assert split["reported"] is False
+    assert split["unidentified"]["steps"] == 2 and split["unidentified"]["tokens"]["total"] == 110
 
 
 def test_detail_without_steps_flags_it(client: TestClient, project: dict[str, Any]) -> None:
