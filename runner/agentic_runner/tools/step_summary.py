@@ -94,6 +94,19 @@ _SEPARATORS = frozenset({"&&", ";"})
 _STOPPERS = frozenset({"||", "|&", "|", "&", ";;", "(", ")"})
 
 
+class _UnknownDir:
+    """The sentinel for a working directory that can't be known (a dynamic `cd`, a `cd -`)."""
+
+    def __repr__(self) -> str:
+        return "UNKNOWN_DIR"
+
+
+UNKNOWN_DIR = _UnknownDir()
+# Where a command starts: None is the repository root, a Path a known folder, UNKNOWN_DIR an unknown one.
+CurrentDir = Path | _UnknownDir | None
+_STACK_POSITION = re.compile(r"^[+-]\d+$")
+
+
 @dataclass(frozen=True)
 class TargetSummary:
     """What a tool call targeted; `truncated` when the summary had to leave something out to fit the cap."""
@@ -102,20 +115,28 @@ class TargetSummary:
     truncated: bool = False
 
 
-def summarize_target(name: str, tool_input: Any, repo: Path | None) -> str | None:
+def summarize_target(name: str, tool_input: Any, repo: Path | None, cwd: CurrentDir = None) -> str | None:
     """The target of a tool call, or None when only the tool's name is recorded."""
-    summary = describe_target(name, tool_input, repo)
+    summary = describe_target(name, tool_input, repo, cwd)
     return None if summary is None else summary.text
 
 
-def describe_target(name: str, tool_input: Any, repo: Path | None) -> TargetSummary | None:
-    """`summarize_target` plus whether the summary was cut."""
+def describe_target(name: str, tool_input: Any, repo: Path | None, cwd: CurrentDir = None) -> TargetSummary | None:
+    """`summarize_target` plus whether the summary was cut.
+
+    `cwd` is where a shell command starts; agy's `run_command` carries its own `Cwd`, which wins.
+    """
     if not isinstance(tool_input, dict):
         return None
     if name == "Bash":
-        return describe_command(tool_input.get("command"), repo)
+        return describe_command(tool_input.get("command"), repo, cwd)
     if name == "run_command":
-        return describe_command(tool_input.get("CommandLine") or tool_input.get("command"), repo)
+        own = tool_input.get("Cwd") or tool_input.get("cwd")
+        return describe_command(
+            tool_input.get("CommandLine") or tool_input.get("command"),
+            repo,
+            Path(own) if isinstance(own, str) and own else cwd,
+        )
     if (fields := FILE_PATH_FIELDS.get(name)) is not None:
         for field in fields:
             if isinstance(path := tool_input.get(field), str) and path:
@@ -123,14 +144,17 @@ def describe_target(name: str, tool_input: Any, repo: Path | None) -> TargetSumm
     return None
 
 
-def summarize_command(command: Any, repo: Path | None = None) -> str | None:
+def summarize_command(command: Any, repo: Path | None = None, cwd: CurrentDir = None) -> str | None:
     """`cd x && FOO=1 git commit -m "x" && git push` → `git commit`; `cat src/a.py` → `cat src/a.py`."""
-    summary = describe_command(command, repo)
+    summary = describe_command(command, repo, cwd)
     return None if summary is None else summary.text
 
 
-def describe_command(command: Any, repo: Path | None = None) -> TargetSummary | None:
-    """The first real command's program and, for known CLIs, subcommand; for reads, the files read."""
+def describe_command(command: Any, repo: Path | None = None, cwd: CurrentDir = None) -> TargetSummary | None:
+    """The first real command's program and, for known CLIs, subcommand; for reads, the files read.
+
+    A static `cd`/`pushd` ahead of the command moves the folder its relative paths are read from.
+    """
     if not isinstance(command, str):
         return None
     try:
@@ -140,6 +164,7 @@ def describe_command(command: Any, repo: Path | None = None) -> TargetSummary | 
         legacy = _legacy_summary(command)
         return None if legacy is None else TargetSummary(legacy)
     first_prefix: str | None = None
+    base = _start_dir(repo, cwd)
     for words in segments:
         words = _without_assignments(words)
         if not words:
@@ -147,23 +172,69 @@ def describe_command(command: Any, repo: Path | None = None) -> TargetSummary | 
         program = os.path.basename(words[0].text) or words[0].text
         if program in PREFIX_PROGRAMS:
             first_prefix = first_prefix or program
+            base = _after_prefix(program, words, base)
             continue
-        return _describe_segment(program, words, repo)
+        return _describe_segment(program, words, repo, base)
     return None if first_prefix is None else TargetSummary(first_prefix)
 
 
-def _describe_segment(program: str, words: list["_Word"], repo: Path | None) -> TargetSummary:
+def _start_dir(repo: Path | None, cwd: CurrentDir) -> Path | _UnknownDir:
+    if isinstance(cwd, _UnknownDir):
+        return cwd
+    if repo is None:
+        return cwd or UNKNOWN_DIR
+    return repo if cwd is None else Path(os.path.normpath(repo / cwd))
+
+
+def _after_prefix(program: str, words: list["_Word"], base: Path | _UnknownDir) -> Path | _UnknownDir:
+    """The folder after a `cd`/`pushd`; any failure to follow it leaves the folder unknown."""
+    if program == "export":
+        return base
+    try:
+        return _after_cd(program, words[1:], base)
+    except Exception:  # noqa: BLE001 - best effort (ADR D10)
+        logger.warning("Could not follow a %s", program, exc_info=True)
+        return UNKNOWN_DIR
+
+
+def _after_cd(program: str, args: list["_Word"], base: Path | _UnknownDir) -> Path | _UnknownDir:
+    flags = {"-L", "-P", "-e", "-@"} if program == "cd" else {"-n"}
+    target: _Word | None = None
+    options_done = False
+    for word in args:
+        if not options_done and word.text == "--":
+            options_done = True
+        elif not options_done and word.text in flags:
+            if word.text == "-n":  # `pushd -n` doesn't change the folder
+                return base
+        else:
+            target = word
+            break
+    if target is None or target.dynamic or target.text == "-":
+        return UNKNOWN_DIR  # no operand means $HOME (or the previous folder), which isn't known
+    if program == "pushd" and _STACK_POSITION.match(target.text):
+        return UNKNOWN_DIR
+    if isinstance(base, _UnknownDir):
+        return Path(os.path.normpath(target.text)) if os.path.isabs(target.text) else UNKNOWN_DIR
+    return Path(os.path.normpath(base / target.text))
+
+
+def _describe_segment(
+    program: str, words: list["_Word"], repo: Path | None, base: Path | _UnknownDir
+) -> TargetSummary:
     summary = _program_with_subcommand(program, words)
     if summary in READ_PROGRAMS:
         try:
-            if (read := _describe_read(summary, words, repo)) is not None:
+            if (read := _describe_read(summary, words, repo, base)) is not None:
                 return read
         except Exception:  # noqa: BLE001 - best effort (ADR D10): without the files, the program still tells
             logger.warning("Could not read the files of a %s command", summary, exc_info=True)
     return TargetSummary(summary)
 
 
-def _describe_read(program: str, words: list["_Word"], repo: Path | None) -> TargetSummary | None:
+def _describe_read(
+    program: str, words: list["_Word"], repo: Path | None, base: Path | _UnknownDir
+) -> TargetSummary | None:
     """`program path…` for a file-reading command; None (program only) when any operand can't be known."""
     if repo is None:
         return None
@@ -171,7 +242,10 @@ def _describe_read(program: str, words: list["_Word"], repo: Path | None) -> Tar
     operands = _read_operands(program, args)
     if not operands or any(word.dynamic for word in operands):
         return None
-    paths = list(dict.fromkeys(relative_to_repo(word.text, repo) for word in operands))
+    if isinstance(base, _UnknownDir) and not all(os.path.isabs(word.text) for word in operands):
+        return None  # a relative path from an unknown folder would name the wrong file
+    folder = None if isinstance(base, _UnknownDir) else base
+    paths = list(dict.fromkeys(relative_to_repo(word.text, repo, folder) for word in operands))
     return _fit(program, paths)
 
 
@@ -244,11 +318,14 @@ def _without_assignments(words: list["_Word"]) -> list["_Word"]:
     return words[start:]
 
 
-def relative_to_repo(path: str, repo: Path | None) -> str:
-    """The path relative to the repository, or `(fora do repo)` for anything outside it (or when unknown)."""
+def relative_to_repo(path: str, repo: Path | None, base: Path | None = None) -> str:
+    """The path relative to the repository, or `(fora do repo)` for anything outside it (or when unknown).
+
+    A relative `path` is read from `base` (the repository itself when omitted).
+    """
     if repo is None:
         return OUTSIDE_REPO
-    normalized = Path(os.path.normpath(path if os.path.isabs(path) else os.path.join(repo, path)))
+    normalized = Path(os.path.normpath(path if os.path.isabs(path) else os.path.join(base or repo, path)))
     for root in (repo, repo.resolve()):
         if normalized.is_relative_to(root):
             return str(normalized.relative_to(root)) or "."

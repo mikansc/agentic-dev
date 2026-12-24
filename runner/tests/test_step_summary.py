@@ -5,6 +5,7 @@ import pytest
 from agentic_runner.tools.step_summary import (
     MAX_TOOL_TARGET_CHARS,
     OUTSIDE_REPO,
+    UNKNOWN_DIR,
     TargetSummary,
     describe_command,
     describe_target,
@@ -80,7 +81,7 @@ def test_prefixes_are_skipped_up_to_the_real_command(command: str, expected: str
         ("cat pasta/arquivo.py", "cat pasta/arquivo.py"),
         ("cat -n pasta/arquivo.py", "cat pasta/arquivo.py"),
         ("cat /work/repo/src/a.py", "cat src/a.py"),
-        ("cd x && cat src/a.py", "cat src/a.py"),
+        ("export A=1 && cat src/a.py", "cat src/a.py"),
         ("cat a.py b.py", "cat a.py b.py"),
         ("cat a.py a.py ./a.py", "cat a.py"),
         ("sed -n '1,40p' arq", "sed arq"),
@@ -186,6 +187,85 @@ def test_files_right_at_the_cap_are_not_marked() -> None:
     assert exact == TargetSummary(f"cat {path}", truncated=False) and len(exact.text) == MAX_TOOL_TARGET_CHARS
     over = describe_command(f"cat {path}y", REPO)
     assert over == TargetSummary("cat (+1)", truncated=True)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cd src && cat a.py", "cat src/a.py"),
+        ("cd src; cat a.py", "cat src/a.py"),
+        ("cd src\ncat a.py", "cat src/a.py"),
+        ("cd src && cd pkg && cat a.py", "cat src/pkg/a.py"),
+        ("cd src && cd .. && cat a.py", "cat a.py"),
+        ("cd src && cat ../a.py", "cat a.py"),
+        ("pushd src && cat a.py", "cat src/a.py"),
+        ("pushd -n src && cat a.py", "cat a.py"),
+        ("cd -P src && cat a.py", "cat src/a.py"),
+        ("cd -- src && sed -n 1p a.py", "sed src/a.py"),
+        ("export A=1 && cd src && rtk read a.py", "rtk read src/a.py"),
+        ("cd /work/repo/src && cat a.py", "cat src/a.py"),
+        ("cd src && cat /work/repo/b.py", "cat b.py"),
+        ("cd src && head -n 5 a.py b.py", "head src/a.py src/b.py"),
+        ("cd .. && cat a.py", "cat (fora do repo)"),
+        ("cd /etc && cat hosts", "cat (fora do repo)"),
+        ("cd /tmp && cd /work/repo/src && cat a.py", "cat src/a.py"),
+        ("cd $DIR && cat a.py", "cat"),
+        ('cd "$(git rev-parse --show-toplevel)" && cat a.py', "cat"),
+        ("cd ~/x && cat a.py", "cat"),
+        ("cd src/* && cat a.py", "cat"),
+        ("cd && cat a.py", "cat"),
+        ("cd - && cat a.py", "cat"),
+        ("pushd +1 && cat a.py", "cat"),
+        ("cd $DIR && cat /etc/hosts", "cat (fora do repo)"),
+        ("cd $DIR && cd /work/repo/src && cat a.py", "cat src/a.py"),
+        ("cd $DIR && cd sub && cat a.py", "cat"),
+        ("cd src && pytest", "pytest"),
+        ("cd src && git status", "git status"),
+        ("cd src", "cd"),
+        ("cd src && ls && cat a.py", "ls"),
+    ],
+)
+def test_a_static_cd_moves_the_folder_relative_paths_are_read_from(command: str, expected: str) -> None:
+    assert summarize_command(command, REPO) == expected
+
+
+def test_the_starting_folder_comes_from_the_caller() -> None:
+    sub = REPO / "src"
+    assert summarize_command("cat a.py", REPO, sub) == "cat src/a.py"
+    assert summarize_command("cd pkg && cat a.py", REPO, sub) == "cat src/pkg/a.py"
+    assert summarize_command("cat a.py", REPO, Path("src")) == "cat src/a.py"  # relative to the repository
+    assert summarize_command("cat a.py", REPO, Path("/etc")) == "cat (fora do repo)"
+    assert summarize_command("cat a.py", REPO, None) == "cat a.py"
+
+
+def test_an_unknown_folder_shows_only_the_program_for_relative_paths() -> None:
+    assert summarize_command("cat a.py", REPO, UNKNOWN_DIR) == "cat"
+    assert summarize_command("cat /work/repo/a.py /etc/hosts", REPO, UNKNOWN_DIR) == "cat a.py (fora do repo)"
+    assert summarize_command("cat a.py /etc/hosts", REPO, UNKNOWN_DIR) == "cat"  # all or nothing
+    assert summarize_command("cd /work/repo/src && cat a.py", REPO, UNKNOWN_DIR) == "cat src/a.py"
+    assert summarize_command("cd x && cat a.py", REPO, UNKNOWN_DIR) == "cat"
+    assert summarize_command("pytest", REPO, UNKNOWN_DIR) == "pytest"
+
+
+def test_agy_run_command_cwd_wins_over_the_callers_folder() -> None:
+    tool_input = {"CommandLine": "cat a.py", "Cwd": "/work/repo/docs"}
+    assert describe_target("run_command", tool_input, REPO) == TargetSummary("cat docs/a.py")
+    assert describe_target("run_command", tool_input, REPO, REPO / "other") == TargetSummary("cat docs/a.py")
+    assert describe_target("run_command", {"CommandLine": "cat a.py", "Cwd": ""}, REPO) == TargetSummary("cat a.py")
+    assert describe_target("run_command", {"CommandLine": "cat a.py", "Cwd": 3}, REPO) == TargetSummary("cat a.py")
+    assert describe_target("run_command", {"CommandLine": "cd x && cat a.py", "Cwd": "/work/repo/d"}, REPO) == (
+        TargetSummary("cat d/x/a.py")
+    )
+    assert describe_target("Bash", {"command": "cat a.py"}, REPO, REPO / "d") == TargetSummary("cat d/a.py")
+
+
+def test_a_failure_following_a_cd_leaves_the_folder_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.tools.step_summary._after_cd", boom)
+    assert summarize_command("cd x && cat a.py", REPO) == "cat"
+    assert summarize_command("cd x && pytest", REPO) == "pytest"
 
 
 def test_the_files_are_unknown_without_a_repository() -> None:
