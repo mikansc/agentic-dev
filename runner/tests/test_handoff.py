@@ -1,6 +1,7 @@
 """extract_handoff / render_handoff (feature 027, research R1).
 
-The cases in fixtures/handoff_cases.json must stay equal to backend/tests/fixtures/handoff_cases.json.
+The source of the format cases is contracts/handoff-cases.json; fixtures/handoff_cases.json is a copy that must
+stay equal to it until the card that checks references in the Runner migrates it to the shared file.
 """
 
 import json
