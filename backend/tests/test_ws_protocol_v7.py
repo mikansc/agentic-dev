@@ -12,6 +12,7 @@ from app.models.enums import JobKind
 from app.schemas.slot_queue import SlotQueueItem
 from app.schemas.ws_messages import (
     RUNNER_PROTOCOL_VERSION,
+    RunStep,
     EpicAdrFile,
     EpicDispatch,
     EpicFinished,
@@ -390,3 +391,17 @@ def test_step_origin_is_kept_when_known_and_absent_means_unknown() -> None:
 def test_an_invalid_step_origin_becomes_unknown_without_rejecting_the_message(value: Any) -> None:
     assert _step_origins(value, "subagent") == [None, "subagent"]
 
+
+
+def test_a_step_with_origin_is_accepted_by_the_schema_of_an_instance_without_it() -> None:
+    """New runner, old instance: the previous `RunStep` (no `origin`) ignores the key, as every additive field."""
+    from pydantic import ConfigDict, create_model
+
+    previous = create_model(
+        "PreviousRunStep",
+        __config__=ConfigDict(extra="ignore"),
+        **{name: (field.annotation, field) for name, field in RunStep.model_fields.items() if name != "origin"},
+    )
+    step = previous.model_validate({"model": "claude-opus-5-5", "input_tokens": 3, "origin": "subagent"})
+    assert (step.input_tokens, hasattr(step, "origin")) == (3, False)
+    assert RunStep.model_config.get("extra") == "ignore"
