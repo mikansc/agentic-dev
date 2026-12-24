@@ -71,6 +71,8 @@ export const WARNING_TEXT: Record<string, string> = {
   handoff_unparsed: 'O bloco de handoff não pôde ser lido diretamente no runner e foi encaminhado à plataforma.',
   handoff_normalized: 'O handoff foi normalizado automaticamente pela plataforma.',
   handoff_system_refs_failed: 'Não foi possível levantar arquivos, commits e PR do card; o handoff seguiu sem as referências do sistema.',
+  handoff_refs_discarded: 'As referências informadas pelo agente foram descartadas; o handoff seguiu com o texto e as referências do sistema.',
+  handoff_note_truncated: 'Notas das referências do agente acima de 200 caracteres foram cortadas.',
   envelope_normalized: 'A saída estruturada foi normalizada automaticamente pela plataforma.',
   effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
 };

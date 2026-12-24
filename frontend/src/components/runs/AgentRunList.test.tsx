@@ -206,6 +206,27 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('explains in Portuguese that the agent references were discarded, with the item and the reason', () => {
+    const detail = "Referências do agente descartadas (arquivo inexistente ou não versionado; o problema persistiu após a nova tentativa): files[0]: 'x.py' não é um arquivo versionado deste repositório";
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_refs_discarded', detail, reason: 'existence' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /As referências informadas pelo agente foram descartadas.*files\[0\]: 'x\.py' não é um arquivo versionado/,
+    );
+  });
+
+  it('explains in Portuguese that long reference notes were cut', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_note_truncated', detail: 'Notas das referências acima de 200 caracteres foram cortadas em 200.' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/Notas das referências do agente acima de 200 caracteres foram cortadas\./);
+  });
+
   it('shows the chained input on demand', async () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
     expect(screen.queryByText(/from A/)).not.toBeInTheDocument();

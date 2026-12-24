@@ -654,6 +654,8 @@ export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'can
 export interface RunWarning {
   code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | string;
   detail: string;
+  /** Why the warning was raised, when the runner or the platform says so (e.g. `format`, `existence`). */
+  reason?: string;
 }
 
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
