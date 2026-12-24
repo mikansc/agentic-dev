@@ -35,6 +35,7 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -103,8 +104,19 @@ logger = logging.getLogger(__name__)
 
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 Log = Callable[[str, str], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class BuiltPrompt:
+    """A step's prompt and, for a card, the sizes of its parts (epic f8e061c6, D8); `parts` is None when the prompt has
+    none (card generation) or when measuring them failed."""
+
+    text: str
+    parts: dict[str, int] | None = None
+
+
 # (step, chained input, the step's warnings) -> prompt; a builder may add warnings (e.g. truncation).
-PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], str]
+PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], BuiltPrompt]
 # (step, 1st parser, step's warnings, all parsers of the step, secrets of the whole step) -> extra fields of
 # AGENT_RUN_FINISHED. The secrets cover both attempts of a step with a fallback (epic f80aaa16, D4).
 StepFinisher = Callable[
@@ -147,6 +159,14 @@ CANCEL_EMIT_TIMEOUT = 10.0
 SUPERSEDE_TIMEOUT = 30.0
 # Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
 MAX_CHAIN_CHARS = 100_000
+
+
+@dataclass
+class _AttemptParts:
+    """Sizes of the prompt parts of the step's attempts: the primary's, and the one whose usage the step reports."""
+
+    primary: dict[str, int] | None = None
+    current: dict[str, int] | None = None
 
 
 class AgentFailed(Exception):
@@ -505,36 +525,88 @@ def build_pr_body(description: str, github_issue_number: int | None) -> str:
     return f"{description.rstrip()}\n\nCloses #{github_issue_number}"
 
 
+# Delimitation of the card prompt's parts (epic f8e061c6, D8, `scheme: 1`). Each segment of the prompt belongs to one part:
+# the agent's own prompt (`agent`); the card's title, description and branch/column line (`card`); the epic context
+# (`epic`); the fixed instructions, the allowed skills, the handoff and verdict instructions (`instructions`); the
+# previous column's handoff (`handoff`); and the previous agent's output (`chained`). A section's heading counts in its part.
+PROMPT_PARTS_SCHEME = 1
+PROMPT_PART_NAMES = ("agent", "card", "epic", "instructions", "handoff", "chained")
+
+PromptSegments = list[tuple[str, str]]
+
+
+def build_card_prompt_parts(
+    job: dict[str, Any],
+    step: dict[str, Any],
+    chained: str | None = None,
+    warnings: list[dict[str, str]] | None = None,
+) -> PromptSegments:
+    """The card prompt as ordered `(part, text)` segments; an empty segment is left out. The prompt is their join."""
+    board = f", board: {job['board_name']}" if job.get("board_name") else ""
+    segments: PromptSegments = [
+        ("agent", step.get("prompt") or f"You are {step['name']}."),
+        ("card", f"## Task: {job['title']}"),
+        ("card", job.get("description") or ""),
+        ("card", f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board})."),
+    ]
+    if job.get("epic"):
+        segments.append(("epic", render_epic_context(job["epic"], job["base_branch"])))
+    if step.get("can_write"):
+        segments.append(("instructions", WRITE_AGENT_INSTRUCTION))
+    if step.get("skills"):
+        segments.append(("instructions", "Allowed skills: " + ", ".join(step["skills"])))
+    # Feature 027: only the chain's first agent gets the previous column's handoff.
+    if job.get("handoff") and step["step_index"] == 0:
+        section = render_handoff(job["handoff"])
+        segments.append(
+            ("handoff", truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
+        )
+    if chained is not None:
+        segments.append(("chained", f"## Output of the previous agent\n{chained}"))
+    if job.get("produce_handoff") and is_last_step(job, step):
+        segments.append(("instructions", HANDOFF_INSTRUCTION))
+    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
+    segments.append(("instructions", VERDICT_INSTRUCTION))
+    return [(part, text) for part, text in segments if text]
+
+
+def join_prompt_segments(segments: PromptSegments) -> str:
+    return "\n\n".join(text for _, text in segments)
+
+
+def prompt_part_sizes(segments: PromptSegments) -> dict[str, int]:
+    """Characters of each of the six parts, without the separators between segments; a part that does not apply is 0."""
+    sizes = dict.fromkeys(PROMPT_PART_NAMES, 0)
+    for part, text in segments:
+        sizes[part] += len(text)
+    return sizes
+
+
 def build_card_prompt(
     job: dict[str, Any],
     step: dict[str, Any],
     chained: str | None = None,
     warnings: list[dict[str, str]] | None = None,
 ) -> str:
-    board = f", board: {job['board_name']}" if job.get("board_name") else ""
-    parts = [
-        step.get("prompt") or f"You are {step['name']}.",
-        f"## Task: {job['title']}",
-        job.get("description") or "",
-        f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board}).",
-    ]
-    if job.get("epic"):
-        parts.append(render_epic_context(job["epic"], job["base_branch"]))
-    if step.get("can_write"):
-        parts.append(WRITE_AGENT_INSTRUCTION)
-    if step.get("skills"):
-        parts.append("Allowed skills: " + ", ".join(step["skills"]))
-    # Feature 027: only the chain's first agent gets the previous column's handoff.
-    if job.get("handoff") and step["step_index"] == 0:
-        section = render_handoff(job["handoff"])
-        parts.append(truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
-    if chained is not None:
-        parts.append(f"## Output of the previous agent\n{chained}")
-    if job.get("produce_handoff") and is_last_step(job, step):
-        parts.append(HANDOFF_INSTRUCTION)
-    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
-    parts.append(VERDICT_INSTRUCTION)
-    return "\n\n".join(p for p in parts if p)
+    return join_prompt_segments(build_card_prompt_parts(job, step, chained, warnings))
+
+
+def build_card_prompt_with_parts(
+    job: dict[str, Any],
+    step: dict[str, Any],
+    chained: str | None,
+    warnings: list[dict[str, str]],
+) -> BuiltPrompt:
+    """The card prompt with the sizes of its parts, measured best effort: a failure is logged and the prompt is sent
+    without them, never interrupting the run (D10)."""
+    segments = build_card_prompt_parts(job, step, chained, warnings)
+    text = join_prompt_segments(segments)
+    try:
+        parts: dict[str, int] | None = {"scheme": PROMPT_PARTS_SCHEME, **prompt_part_sizes(segments)}
+    except Exception:  # noqa: BLE001 - measuring is optional telemetry
+        logger.warning("Could not measure the prompt parts of job %s", job.get("job_id"), exc_info=True)
+        parts = None
+    return BuiltPrompt(text, parts)
 
 
 def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
@@ -1406,6 +1478,7 @@ class Executor:
         await flush_log(log)
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         parsers: list[OutputParser] = []
+        attempt_parts = _AttemptParts()
         fallback = step.get("fallback") if isinstance(step.get("fallback"), Mapping) else None
         fallback_step = build_fallback_step(step, fallback) if fallback is not None else None
         # Both attempts' secrets are redacted during the whole step (D4): an error of one may quote the other's.
@@ -1439,8 +1512,10 @@ class Executor:
                     await log(stream, text)
 
             try:
+                built = build_prompt(step, chained, warnings)
+                attempt_parts.primary = attempt_parts.current = built.parts
                 await self._attempt(
-                    step, build_prompt(step, chained, warnings), primary_log_fn, warnings, cwd=cwd, parser=parser,
+                    step, built.text, primary_log_fn, warnings, cwd=cwd, parser=parser,
                     extra_secrets=fallback_secrets, workspace=workspace, force_read_only=force_read_only,
                 )
             except AgentFailed as exc:
@@ -1451,7 +1526,7 @@ class Executor:
                 attempt_step = fallback_step
                 parser = await self._run_fallback(
                     step, fallback_step, exc, trigger, chained, build_prompt, log, warnings, parsers, result,
-                    cwd=cwd, secrets=secrets, primary_logs=primary_logs, workspace=workspace,
+                    attempt_parts, cwd=cwd, secrets=secrets, primary_logs=primary_logs, workspace=workspace,
                     force_read_only=force_read_only,
                 )
             if denials := parser.permission_denials:
@@ -1518,7 +1593,8 @@ class Executor:
         finally:
             result["finished_at"] = _now()
             if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
-                result["usage"] = usage
+                # The sizes of the prompt of the attempt that reports this usage (the handoff retry is left out, D8).
+                result["usage"] = {**usage, "prompt_parts": attempt_parts.current} if attempt_parts.current else usage
             # The run's logs must reach the cloud before its result (issue #203).
             await flush_log(log)
             await self._report(result)
@@ -1580,6 +1656,7 @@ class Executor:
         warnings: list[dict[str, str]],
         parsers: list[OutputParser],
         result: dict[str, Any],
+        attempt_parts: _AttemptParts,
         *,
         cwd: Path,
         secrets: Sequence[str],
@@ -1603,7 +1680,7 @@ class Executor:
             "reason_summary": trigger.summary_pt_br,
         }
         if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
-            primary["usage"] = usage
+            primary["usage"] = {**usage, "prompt_parts": attempt_parts.primary} if attempt_parts.primary else usage
         if primary_logs is not None:
             logs_text, logs_truncated = primary_logs.snapshot()
             if logs_text is not None:
@@ -1634,9 +1711,16 @@ class Executor:
         except (ValueError, AgentFailed) as exc:
             raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
         # Same logical input as the primary; its warnings (e.g. truncation) were already recorded.
-        prompt = build_prompt(fallback_step, chained, [])
+        built = build_prompt(fallback_step, chained, [])
+        prompt, fallback_parts = built.text, built.parts
         if step.get("can_write") and not force_read_only:
             prompt = f"{prompt}\n\n{FALLBACK_CONTINUATION_INSTRUCTION}"
+            if fallback_parts is not None:
+                # The continuation is one more fixed instruction, without the separator (D8).
+                fallback_parts = {
+                    **fallback_parts, "instructions": fallback_parts["instructions"] + len(FALLBACK_CONTINUATION_INSTRUCTION)
+                }
+        attempt_parts.current = fallback_parts
         parser = adapter.create_parser(cwd, model=fallback_step.get("model"))
         parsers.append(parser)
         try:
@@ -1854,7 +1938,7 @@ class Executor:
                     result.update(await self._card_actions(job, path, log))
                     await self._run_steps(
                         job,
-                        lambda step, chained, warnings: build_card_prompt(job, step, chained, warnings),
+                        lambda step, chained, warnings: build_card_prompt_with_parts(job, step, chained, warnings),
                         log,
                         self._handoff_finisher(job, path, log),
                         cwd=path,
@@ -1942,7 +2026,7 @@ class Executor:
                         await workspace.prepare(workspace_repos, log)
                         output = await self._run_steps(
                             job,
-                            lambda step, chained, warnings: build_card_generation_prompt(job, step),
+                            lambda step, chained, warnings: BuiltPrompt(build_card_generation_prompt(job, step)),
                             log,
                             cwd=workspace.path,
                             workspace=workspace,

@@ -31,7 +31,7 @@ from agentic_runner.tools.agent_output import (
     build_steps_usage,
 )
 from agentic_runner.tools.command_policy import RTK_ONLY_READ_COMMANDS, CommandPolicy, with_rtk
-from agentic_runner.tools.step_summary import summarize_target
+from agentic_runner.tools.step_summary import describe_target
 
 logger = logging.getLogger(__name__)
 
@@ -355,10 +355,14 @@ class AgyOutputParser:
         if len(target_step["tools"]) >= MAX_STEP_TOOLS:
             self._steps_truncated = True
             return
-        target = summarize_target(tool_name, params, self._repo)
-        if target is not None and len(target) > MAX_TOOL_TARGET_CHARS:
-            target = target[:MAX_TOOL_TARGET_CHARS]
-            self._steps_truncated = True
+        target: str | None = None
+        if (summary := describe_target(tool_name, params, self._repo)) is not None:
+            target = summary.text
+            if len(target) > MAX_TOOL_TARGET_CHARS:
+                target = target[:MAX_TOOL_TARGET_CHARS]
+                self._steps_truncated = True
+            if summary.truncated:
+                self._steps_truncated = True
         target_step["tools"].append({"name": tool_name, "target": target})
 
 

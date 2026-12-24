@@ -98,10 +98,16 @@ MAX_STEP_TOOLS = 20
 MAX_TOOL_TARGET_CHARS = 200
 
 OutputKind = Literal["json", "markdown", "text"]
+StepOrigin = Literal["main", "subagent"]
 
 
 def _output_kind(value: Any) -> str | None:
     return value if value in ("json", "markdown", "text") else None
+
+
+def _step_origin(value: Any) -> str | None:
+    """Who made a step; anything but `main` or `subagent` is unknown and never rejects the message (ADR D10)."""
+    return value if isinstance(value, str) and value in ("main", "subagent") else None
 
 
 class RunStepTool(BaseModel):
@@ -126,6 +132,45 @@ class RunStep(BaseModel):
     cache_write_tokens: TokenCount = 0
     text_chars: TokenCount = 0
     tools: list[RunStepTool] = Field(default_factory=list)
+    # Additive (epic f8e061c6 D3, no protocol bump): `main` or `subagent`; None for older runners, other harnesses or a
+    # value this version doesn't know.
+    origin: Annotated[StepOrigin | None, BeforeValidator(_step_origin)] = None
+
+
+MAX_PROMPT_PARTS_SCHEME = 32767  # SmallInteger
+MAX_PROMPT_PART_CHARS = 2**31 - 1  # Integer
+PROMPT_PART_FIELDS = ("agent", "card", "epic", "instructions", "handoff", "chained")
+
+
+class RunPromptParts(BaseModel):
+    """Characters of each part of a card's prompt, as the runner delimits them under `scheme` (epic f8e061c6, D8).
+
+    Sizes only, never the content; a part that does not apply is 0."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    scheme: int
+    agent: int
+    card: int
+    epic: int
+    instructions: int
+    handoff: int
+    chained: int
+
+
+def _in_range(value: Any, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def _prompt_parts(value: Any) -> Any:
+    """The sizes only when every field is valid; otherwise unknown (None), never rejecting the message (ADR D10)."""
+    if isinstance(value, RunPromptParts):  # built in code, not off the wire: same checks over its fields
+        value = value.model_dump()
+    if not isinstance(value, dict) or not _in_range(value.get("scheme"), 1, MAX_PROMPT_PARTS_SCHEME):
+        return None
+    if not all(_in_range(value.get(name), 0, MAX_PROMPT_PART_CHARS) for name in PROMPT_PART_FIELDS):
+        return None
+    return value
 
 
 class RunUsage(BaseModel):
@@ -152,6 +197,9 @@ class RunUsage(BaseModel):
     tool_signature: list[str] | None = None
     # The runner cut steps, tools or targets beyond its caps.
     truncated: bool = False
+    # Additive (epic f8e061c6, D8/D10, no protocol bump): only on card executions of a runner that measures its prompt.
+    # Anything not entirely valid is None.
+    prompt_parts: Annotated[RunPromptParts | None, BeforeValidator(_prompt_parts)] = None
 
 
 # `owner/repo` of a clone under the runner's root folder, as the runner normalizes its `origin` (D17).

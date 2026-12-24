@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,15 +23,18 @@ from app.models import (
     KanbanBoard,
     PipelineScope,
     UsageRecord,
+    UsageRecordPromptParts,
     UsageRecordStep,
 )
-from app.schemas.ws_messages import AgentRunFinished
+from app.schemas.ws_messages import AgentRunFinished, RunUsage
 from app.services import discover
 from app.services import usage as usage_service
 from app.services.connection_manager import RunnerConnection
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
     _NullSocket,
+    issue_token,
+    repo_slug,
     add_card_run,
     chain_card,
     finish_discover_turn,
@@ -41,6 +44,13 @@ from tests.conftest import (
     run_db,
     run_in_app,
     set_card,
+)
+from tests.test_card_fallback import (
+    _dispatch_card,
+    _finish_step,
+    _register,
+    _setup_agent_with_fallback,
+    _usage_payload,
 )
 from tests.test_discover_orchestration import _start_chat
 
@@ -764,6 +774,8 @@ def test_backend_usage_with_catalog_price_calculates_cost_and_marks_complete(cli
         0,
         0,
     )
+    assert not record.origin_reported  # a platform call has no agent steps to attribute
+    assert all(getattr(record, name) is None for name in ORIGIN_COUNTERS)
     [line] = record.models
     assert (line.model, line.cost_usd, line.cost_source) == ("gpt-4o-mini", Decimal("0.45"), "calculated")
     [saved_step] = steps_of(record.id)
@@ -1047,6 +1059,8 @@ def test_epic_usage_and_agent_calls_include_backend_records(client: TestClient) 
             "tokens": {"input": 800, "output": 200, "cache_read": 0, "cache_write": 0, "total": 1000},
             "text_chars": 128,
             "tools": [],
+            "origin": None,
+            "tokens_reported": True,
         }
     ]
 
@@ -1100,3 +1114,340 @@ def test_project_level_usage_has_no_repository(client: TestClient) -> None:
     assert sorted((r.source, r.repository_id) for r in records()) == [
         ("backend", None), ("discover", None), ("epic", None),
     ]
+
+
+# ---------- origem do passo: agente principal × subagente (epic f8e061c6, D3, D4, D10) ----------
+
+ORIGIN_COUNTERS = [
+    f"{side}_{name}"
+    for side in ("main", "subagent")
+    for name in ("steps", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+]
+
+
+def made(origin: Any, input_tokens: int, output_tokens: int = 0, cache_read: int = 0, cache_write: int = 0) -> dict[str, Any]:
+    """A step by `origin` (`None` and the string `"-"` mean: sent as null, and left out of the payload)."""
+    body: dict[str, Any] = {
+        "model": "claude-opus-5-5", "input_tokens": input_tokens, "output_tokens": output_tokens,
+        "cache_read_tokens": cache_read, "cache_write_tokens": cache_write, "text_chars": 0, "tools": [],
+    }
+    if origin != "-":
+        body["origin"] = origin
+    return body
+
+
+def usage_of(*steps: dict[str, Any]) -> dict[str, Any]:
+    return {**COMPLETE, "steps": list(steps)}
+
+
+def counters_of(record: UsageRecord) -> dict[str, Any]:
+    return {name: getattr(record, name) for name in ORIGIN_COUNTERS}
+
+
+def test_a_call_with_subagents_splits_steps_and_tokens_by_origin(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    usage = usage_of(
+        made("main", 1, 2, 3, 4), made("subagent", 10, 20, 30, 40), made("subagent", 100, 200, 300, 400), made("main", 1000, 2000, 3000, 4000)
+    )
+    finish_run(client, project["id"], job, usage=usage)
+    [record] = records()
+    assert record.origin_reported is True
+    assert counters_of(record) == {
+        "main_steps": 2, "main_input_tokens": 1001, "main_output_tokens": 2002,
+        "main_cache_read_tokens": 3003, "main_cache_write_tokens": 4004,
+        "subagent_steps": 2, "subagent_input_tokens": 110, "subagent_output_tokens": 220,
+        "subagent_cache_read_tokens": 330, "subagent_cache_write_tokens": 440,
+    }
+    assert [step_.origin for step_ in steps_of(record.id)] == ["main", "subagent", "subagent", "main"]
+    # The split is of the steps; the call's own totals are the runner's, untouched.
+    assert (record.input_tokens, record.steps_count) == (1200, 4)
+
+
+def test_an_updated_runner_without_subagents_records_zero_for_the_subagent(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=usage_of(made("main", 5, 6, 7, 8), made("main", 1)))
+    [record] = records()
+    assert record.origin_reported is True
+    assert counters_of(record) == {
+        "main_steps": 2, "main_input_tokens": 6, "main_output_tokens": 6, "main_cache_read_tokens": 7,
+        "main_cache_write_tokens": 8,
+        "subagent_steps": 0, "subagent_input_tokens": 0, "subagent_output_tokens": 0,
+        "subagent_cache_read_tokens": 0, "subagent_cache_write_tokens": 0,
+    }
+
+
+def test_an_old_runner_without_origin_is_accepted_and_the_call_is_not_identified(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=WITH_STEPS)  # steps without `origin`, as before this epic
+    [record] = records()
+    assert (record.steps_reported, record.steps_count, record.state) == (True, 5, "complete")
+    assert record.origin_reported is False
+    assert all(value is None for value in counters_of(record).values())
+    assert {step_.origin for step_ in steps_of(record.id)} == {None}
+
+
+def test_a_call_without_steps_is_not_identified(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=usage_of())  # an empty list of steps
+    [record] = records()
+    assert (record.steps_reported, record.steps_count, record.origin_reported) == (True, 0, False)
+    assert all(value is None for value in counters_of(record).values())
+
+
+def test_one_step_without_origin_makes_the_whole_call_unidentified(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=usage_of(made("main", 1), made("-", 2), made("subagent", 3)))
+    [record] = records()
+    assert record.origin_reported is False
+    assert all(value is None for value in counters_of(record).values())
+    # What is known stays per step, ready for the next card to show.
+    assert [step_.origin for step_ in steps_of(record.id)] == ["main", None, "subagent"]
+
+
+def test_a_call_whose_steps_were_cut_at_the_cap_is_not_identified(client: TestClient) -> None:
+    """The runner keeps only the first 500 steps and sets `truncated`: the split of the rest is unknown."""
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**usage_of(*[made("main", 1)] * 500), "truncated": True})
+    [record] = records()
+    assert (record.steps_count, record.origin_reported) == (500, False)
+    assert all(value is None for value in counters_of(record).values())
+    assert {step_.origin for step_ in steps_of(record.id)} == {"main"}
+
+
+def test_a_call_truncated_below_the_step_cap_keeps_its_origin(client: TestClient) -> None:
+    """`truncated` also covers cut tools and targets: with fewer than 500 steps, no step was dropped."""
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**usage_of(made("main", 1), made("subagent", 2)), "truncated": True})
+    [record] = records()
+    assert record.origin_reported is True
+    assert (record.main_steps, record.subagent_steps, record.subagent_input_tokens) == (1, 1, 2)
+
+
+def test_an_invalid_origin_does_not_reject_the_run_and_leaves_the_step_unknown(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=usage_of(made("main", 1), made("Subagente", 2), made(7, 3)), output="done")
+    [record] = records()
+    assert (record.state, record.origin_reported) == ("complete", False)
+    assert [step_.origin for step_ in steps_of(record.id)] == ["main", None, None]
+
+    async def status(session: AsyncSession) -> str:
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        return run.status
+
+    assert run_db(status) == "success"
+
+
+def test_a_replayed_discover_turn_adds_the_steps_of_both_runs(client: TestClient) -> None:
+    """The runner sends one usage for a replayed turn (`merge_usage`): the steps of both runs, renumbered."""
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda session: _start_chat(session, idea["id"]))
+    first_run = [made("main", 1), made("subagent", 10)]
+    second_run = [made("main", 100), made("subagent", 1000)]
+    finish_discover_turn(client, idea, "ok", usage=usage_of(*first_run, *second_run))
+    [record] = records()
+    assert (record.source, record.origin_reported) == ("discover", True)
+    assert (record.main_steps, record.subagent_steps) == (2, 2)
+    assert (record.main_input_tokens, record.subagent_input_tokens) == (101, 1010)
+
+
+def test_a_discover_turn_with_one_run_of_an_old_runner_is_not_identified(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda session: _start_chat(session, idea["id"]))
+    finish_discover_turn(client, idea, "ok", usage=usage_of(made("main", 1), made("-", 10)))
+    [record] = records()
+    assert record.origin_reported is False
+    assert all(value is None for value in counters_of(record).values())
+
+
+def test_a_failure_computing_the_origin_keeps_the_call_unidentified(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _, job = card_run(client)
+
+    def boom(*_args: object) -> None:
+        raise RuntimeError("boom")
+
+    logged: list[str] = []
+    monkeypatch.setattr(usage_service, "_origin_counters", boom)
+    monkeypatch.setattr(usage_service.logger, "warning", lambda message, *a, **k: logged.append(message))
+    finish_run(client, project["id"], job, usage=usage_of(made("main", 1), made("subagent", 2)), output="done")
+    [record] = records()
+    # The call is recorded, with its steps and totals; only the split is lost.
+    assert (record.state, record.input_tokens, record.steps_count) == ("complete", 1200, 2)
+    assert record.origin_reported is False
+    assert all(value is None for value in counters_of(record).values())
+    assert [step_.origin for step_ in steps_of(record.id)] == ["main", "subagent"]
+    assert logged == ["Could not compute the origin of the steps of a call"]
+
+
+def test_a_second_finish_keeps_the_counters_of_the_first(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=usage_of(made("main", 1), made("subagent", 2)))
+    finish_run(client, project["id"], job, usage=usage_of(made("main", 50), made("main", 60), made("main", 70)))
+    [record] = records()
+    assert (record.main_steps, record.subagent_steps, record.main_input_tokens) == (1, 1, 1)
+
+
+def test_fallback_attempts_are_identified_each_by_its_own_steps(client: TestClient) -> None:
+    """The primary is Claude (with origin); the fallback, on agy, reports steps without it."""
+    project = make_project(client)
+    primary, fallback = _setup_agent_with_fallback(client, project)
+    token = issue_token(client, name="v17")["token"]
+    primary_usage = {**_usage_payload(primary["identifier"], 10, 5), "steps": [made("main", 4), made("subagent", 6)]}
+    fallback_usage = {**_usage_payload(fallback["identifier"], 10, 5), "steps": [made("-", 10)]}
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        _, dispatch = _dispatch_card(client, project, ws)
+        _finish_step(
+            ws,
+            dispatch,
+            usage=fallback_usage,
+            fallback={
+                "status": "success", "model": fallback["identifier"], "title": fallback["title"],
+                "harness": "agy", "effort": "low",
+            },
+            primary_attempt={
+                "model": primary["identifier"], "harness": "claude", "error": "rate limit exceeded",
+                "reason_code": "quota_or_rate_limit", "reason_summary": "Cota ou limite de taxa",
+                "usage": primary_usage, "logs": "", "logs_truncated": False,
+            },
+        )
+    attempt1, attempt2 = sorted(records(), key=lambda record: record.attempt_index)
+    assert (attempt1.attempt_index, attempt1.origin_reported) == (1, True)
+    assert (attempt1.main_input_tokens, attempt1.subagent_input_tokens) == (4, 6)
+    assert (attempt2.attempt_index, attempt2.origin_reported) == (2, False)
+    assert all(value is None for value in counters_of(attempt2).values())
+
+
+# ---------- size of the prompt parts of a card call (epic f8e061c6, D8/D10) ----------
+
+PARTS = {"scheme": 1, "agent": 10, "card": 20, "epic": 0, "instructions": 400, "handoff": 5, "chained": 7}
+PARTS_ROW = ("scheme", "agent_chars", "card_chars", "epic_chars", "instructions_chars", "handoff_chars", "chained_chars")
+
+
+def prompt_parts_of() -> dict[uuid.UUID, tuple[int, ...]]:
+    """The saved rows by call, as (scheme, agent, card, epic, instructions, handoff, chained)."""
+
+    async def work(session: AsyncSession) -> dict[uuid.UUID, tuple[int, ...]]:
+        rows = await session.scalars(select(UsageRecordPromptParts))
+        return {row.usage_record_id: tuple(getattr(row, name) for name in PARTS_ROW) for row in rows}
+
+    return run_db(work)
+
+
+def test_a_card_call_with_prompt_parts_saves_one_row_with_the_sizes(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**COMPLETE, "prompt_parts": PARTS})
+    [record] = records()
+    assert prompt_parts_of() == {record.id: (1, 10, 20, 0, 400, 5, 7)}
+
+
+def test_a_card_call_without_prompt_parts_saves_no_row_and_no_estimate(client: TestClient) -> None:
+    """Old runner, new instance: the call is recorded as before, with no row."""
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert record.state == "complete"
+    assert prompt_parts_of() == {}
+
+
+@pytest.mark.parametrize("value", [None, "x", {**PARTS, "scheme": 0}, {**PARTS, "card": -1}, {"scheme": 1, "agent": 1}])
+def test_invalid_prompt_parts_save_no_row_and_the_call_is_still_recorded(client: TestClient, value: Any) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**COMPLETE, "prompt_parts": value})
+    [record] = records()
+    assert (record.state, record.input_tokens) == ("complete", 1200)
+    assert prompt_parts_of() == {}
+
+
+def test_a_run_without_usage_saves_no_row(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job)
+    [record] = records()
+    assert record.state == "none"
+    assert prompt_parts_of() == {}
+
+
+def test_each_attempt_of_a_fallback_saves_its_own_sizes(client: TestClient) -> None:
+    project = make_project(client)
+    primary, fallback = _setup_agent_with_fallback(client, project)
+    token = issue_token(client, name="v17")["token"]
+    primary_usage = {**_usage_payload(primary["identifier"], 10, 5), "prompt_parts": PARTS}
+    fallback_usage = {
+        **_usage_payload(fallback["identifier"], 10, 5), "prompt_parts": {**PARTS, "instructions": 455},
+    }
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        _, dispatch = _dispatch_card(client, project, ws)
+        _finish_step(
+            ws,
+            dispatch,
+            usage=fallback_usage,
+            fallback={
+                "status": "success", "model": fallback["identifier"], "title": fallback["title"],
+                "harness": "agy", "effort": "low",
+            },
+            primary_attempt={
+                "model": primary["identifier"], "harness": "claude", "error": "rate limit exceeded",
+                "reason_code": "quota_or_rate_limit", "reason_summary": "Cota ou limite de taxa",
+                "usage": primary_usage, "logs": "", "logs_truncated": False,
+            },
+        )
+    attempt1, attempt2 = sorted(records(), key=lambda record: record.attempt_index)
+    saved = prompt_parts_of()
+    assert saved[attempt1.id][4] == 400
+    assert saved[attempt2.id][4] == 455
+    assert len(saved) == 2
+
+
+def test_prompt_parts_are_only_saved_for_card_calls(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Analyst")
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    job = uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        session.add(AgentRun(
+            project_id=uuid.UUID(project["id"]), job_id=job, epic_id=uuid.UUID(epic["id"]),
+            scope=PipelineScope.CARD_GENERATION, target="card_generation", step_index=0,
+            agent_id=uuid.UUID(agent["id"]), agent_snapshot={"name": "Analyst", "version": 2},
+            status=AgentRunStatus.RUNNING,
+        ))
+
+    run_db(work)
+    finish_run(client, project["id"], job, usage={**COMPLETE, "prompt_parts": PARTS})
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finish_discover_turn(client, idea, "ok", usage={**COMPLETE, "prompt_parts": PARTS})
+    assert sorted(record.source for record in records()) == ["discover", "epic"]
+    assert prompt_parts_of() == {}
+
+
+def test_the_row_follows_the_call_under_foreign_keys(client: TestClient) -> None:
+    """With the foreign key enforced (as in Postgres) the call is inserted first, and deleting it deletes the row."""
+    project, _, job = card_run(client)
+
+    async def record_with_foreign_keys(session: AsyncSession) -> uuid.UUID:
+        await session.execute(text("PRAGMA foreign_keys = ON"))
+        assert await session.scalar(text("PRAGMA foreign_keys")) == 1
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        usage = RunUsage.model_validate({**COMPLETE, "prompt_parts": PARTS})
+        record = await usage_service.record_usage(session, run_status="success", usage=usage, run=run)
+        assert record is not None
+        await session.commit()
+        return record.id
+
+    record_id = run_db(record_with_foreign_keys)
+    assert prompt_parts_of() == {record_id: (1, 10, 20, 0, 400, 5, 7)}
+
+    async def delete_call(session: AsyncSession) -> None:
+        await session.execute(text("PRAGMA foreign_keys = ON"))
+        assert await session.scalar(text("PRAGMA foreign_keys")) == 1
+        await session.execute(text("DELETE FROM usage_records WHERE id = :id"), {"id": record_id.hex})
+
+    run_db(delete_call)
+    assert prompt_parts_of() == {}

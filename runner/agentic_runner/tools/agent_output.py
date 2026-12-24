@@ -12,7 +12,12 @@ the `assistant` events seen so far ("partial", cost unknown). Other output repor
 Alongside the totals it records one step per assistant message (ADR D3, D4): model, the four token
 kinds, the size of its text and the tools it called, never the text itself (RF-06). The steps are
 deduplicated by `message.id` and are not guaranteed to add up to the `result` totals, which also count
-the calls of subagents.
+the calls of subagents. Each step also says who made it, `origin` (`main`, `subagent` or null when the stream
+doesn't say), read from the event's `parent_tool_use_id` (ADR D3).
+
+A relative path read by a shell command is shown from the folder the command ran in. Within a command that is
+the `cd` before it; between commands, only the main agent's shell is followed (ADR D2): the folder a `cd` left
+is applied when its successful `tool_result` arrives, and every subagent command starts at the repository root.
 """
 
 import json
@@ -22,7 +27,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.tools.step_summary import summarize_target
+from agentic_runner.tools.step_summary import MAX_TOOL_TARGET_CHARS as MAX_TOOL_TARGET_CHARS
+from agentic_runner.tools.step_summary import UNKNOWN_DIR, CurrentDir, describe_target, folder_after
 from agentic_runner.verdict import redact_secret_like
 
 logger = logging.getLogger(__name__)
@@ -36,7 +42,10 @@ REDACTED = "***"
 # Caps of the per-step record (ADR D3); beyond them the excess is cut and the usage is marked `truncated`.
 MAX_STEPS = 500
 MAX_STEP_TOOLS = 20
-MAX_TOOL_TARGET_CHARS = 200
+
+# Who made a step (ADR D3): the main agent, or a subagent it launched.
+ORIGIN_MAIN = "main"
+ORIGIN_SUBAGENT = "subagent"
 
 # Bounds of the permission_denied warning: it lists what was denied without flooding the run history.
 MAX_DENIALS_LISTED = 20
@@ -60,6 +69,7 @@ MODEL_TOKEN_FIELDS = {
 }
 
 
+_NO_PENDING: Any = object()
 _MARKDOWN_HEADING = re.compile(r"^#{1,6}\s+\S", re.MULTILINE)
 
 
@@ -88,6 +98,10 @@ class AgentOutputParser:
         self._steps: dict[str, dict[str, Any]] = {}
         self._tool_ids: dict[str, set[str]] = {}
         self._steps_truncated = False
+        # The main agent's shell folder between commands (None is the repository root). A command that moved it
+        # is `pending` until its `tool_result` says it ran; meanwhile any new command starts from an unknown folder.
+        self._main_cwd: CurrentDir = None
+        self._pending_cwd: dict[str, CurrentDir] = {}
 
     @property
     def output(self) -> str:
@@ -180,7 +194,12 @@ class AgentOutputParser:
                 key = str(message.get("id") or f"anonymous-{len(self._message_usage)}")
                 self._message_usage[key] = (str(message.get("model") or "unknown"), message["usage"])
                 try:
-                    self._collect_step(key, message)
+                    origin = _step_origin(event)
+                except Exception:  # noqa: BLE001 - best effort (ADR D10): the step is kept, without origin
+                    logger.warning("Could not read the origin of a step", exc_info=True)
+                    origin = None
+                try:
+                    self._collect_step(key, message, _is_main_agent(event), origin)
                 except Exception:  # noqa: BLE001 - the step record never fails a run (D21)
                     logger.warning("Could not record a step of the agent's output", exc_info=True)
             lines: list[str] = []
@@ -198,6 +217,9 @@ class AgentOutputParser:
                     else:
                         lines.append(f"⚙ {name}")
             return "".join(f"{text}\n" for text in lines) or None
+        if kind == "user":
+            self._end_calls(event)
+            return None
         if kind == "error":
             self.is_error = True
             err = event.get("error")
@@ -243,15 +265,25 @@ class AgentOutputParser:
         return None
 
 
-    def _collect_step(self, key: str, message: dict[str, Any]) -> None:
+    def _collect_step(
+        self, key: str, message: dict[str, Any], main_agent: bool = False, origin: str | None = None
+    ) -> None:
         """Records (or updates) the step of an assistant message; Claude Code emits one event per content block."""
         step = self._steps.get(key)
         if step is None:
             if len(self._steps) >= MAX_STEPS:
                 self._steps_truncated = True
                 return
-            step = {"position": len(self._steps) + 1, "model": str(message.get("model") or "unknown"), "text_chars": 0, "tools": []}
+            step = {
+                "position": len(self._steps) + 1,
+                "model": str(message.get("model") or "unknown"),
+                "text_chars": 0,
+                "tools": [],
+                "origin": origin,
+            }
             self._steps[key] = step
+        elif step.get("origin") is None:
+            step["origin"] = origin  # a later event of the message may be the first to say who made it
         # The usage is repeated on each event of the message; the last one wins.
         step.update(_tokens(message["usage"], TOKEN_FIELDS))
         seen = self._tool_ids.setdefault(key, set())
@@ -264,15 +296,67 @@ class AgentOutputParser:
                     if str(block_id) in seen:
                         continue
                     seen.add(str(block_id))
+                start = self._begin_call(block, main_agent)
                 if len(step["tools"]) >= MAX_STEP_TOOLS:
                     self._steps_truncated = True
                     continue
                 name = str(block.get("name") or "tool")
-                target = summarize_target(name, block.get("input"), self._repo)
-                if target is not None and len(target) > MAX_TOOL_TARGET_CHARS:
-                    target = target[:MAX_TOOL_TARGET_CHARS]
-                    self._steps_truncated = True
+                target = self._tool_target(name, block.get("input"), start)
                 step["tools"].append({"name": name, "target": target})
+
+    def _begin_call(self, block: dict[str, Any], main_agent: bool) -> CurrentDir:
+        """The folder a tool call starts in; for a main-agent command, also remembers where it leaves the shell.
+
+        Never fails: when the folder can't be followed it becomes unknown, and only the paths of later commands are lost.
+        """
+        if not main_agent:
+            return None  # a subagent starts at the root and doesn't move the main agent's shell (D2)
+        start = UNKNOWN_DIR if self._pending_cwd else self._main_cwd
+        block_id = block.get("id")
+        if block.get("name") != "Bash" or block_id is None or self._repo is None:
+            return start
+        try:
+            tool_input = block.get("input")
+            tool_input = tool_input if isinstance(tool_input, dict) else {}
+            after = folder_after(tool_input.get("command"), self._repo, start)
+            if tool_input.get("run_in_background") and after != start:
+                after = UNKNOWN_DIR  # a background shell may or may not be the one the next command uses
+        except Exception:  # noqa: BLE001 - best effort (ADR D10)
+            logger.warning("Could not follow the folder of a command", exc_info=True)
+            after = UNKNOWN_DIR
+        if after != start:
+            self._pending_cwd[str(block_id)] = after
+        return start
+
+    def _end_calls(self, event: dict[str, Any]) -> None:
+        """Applies the folder of each command whose `tool_result` arrived without error; never fails."""
+        try:
+            content = (event.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                return
+            for block in content:
+                if not isinstance(block, dict) or block.get("type") != "tool_result":
+                    continue
+                pending = self._pending_cwd.pop(str(block.get("tool_use_id")), _NO_PENDING)
+                if pending is not _NO_PENDING and block.get("is_error") is not True:
+                    self._main_cwd = pending
+        except Exception:  # noqa: BLE001 - best effort (ADR D10)
+            logger.warning("Could not follow the folder of a command", exc_info=True)
+            self._pending_cwd.clear()
+            self._main_cwd = UNKNOWN_DIR
+
+    def _tool_target(self, name: str, tool_input: Any, cwd: CurrentDir = None) -> str | None:
+        """The step record's target for a tool call; marks the usage truncated when it had to be cut."""
+        summary = describe_target(name, tool_input, self._repo, cwd)
+        if summary is None:
+            return None
+        text = summary.text
+        if len(text) > MAX_TOOL_TARGET_CHARS:
+            text = text[:MAX_TOOL_TARGET_CHARS]
+            self._steps_truncated = True
+        if summary.truncated:
+            self._steps_truncated = True
+        return text
 
 
 def build_steps_usage(steps_map: Mapping[str, dict[str, Any]], output: str, truncated: bool) -> dict[str, Any]:
@@ -435,6 +519,30 @@ def _denial_text(denial: dict[str, Any], repo: Path, requires_write: Callable[[s
         text = str(tool_input.get("command") or "")
     suffix = WRITE_REQUIRED_SUFFIX if text and requires_write is not None and requires_write(text) else ""
     return f"{name} {text[:MAX_DENIAL_TARGET_CHARS]}{suffix}" if text else name
+
+
+def _is_main_agent(event: dict[str, Any]) -> bool:
+    """True for an event of the main agent: Claude Code marks a subagent's with its parent's `tool_use` id.
+
+    An event without the field (another version of the stream) is left to the root, as before.
+    """
+    return "parent_tool_use_id" in event and event["parent_tool_use_id"] is None
+
+
+def _step_origin(event: dict[str, Any]) -> str | None:
+    """Who made a step (ADR D3): `main` when the event's `parent_tool_use_id` is null, `subagent` when it names a call.
+
+    Absent, of another type or empty (another version of the stream) is unknown, `None`: the call is then reported
+    without origin instead of guessing.
+    """
+    if "parent_tool_use_id" not in event:
+        return None
+    parent = event["parent_tool_use_id"]
+    if parent is None:
+        return ORIGIN_MAIN
+    if isinstance(parent, str) and parent.strip():
+        return ORIGIN_SUBAGENT
+    return None
 
 
 def _event(line: str) -> dict[str, Any] | None:

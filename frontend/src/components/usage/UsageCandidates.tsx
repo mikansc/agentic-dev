@@ -4,6 +4,7 @@ import { browserTimeZone, type UsageFilters } from '../../hooks/useUsageFilters'
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import {
+  Badge,
   Button,
   DescriptionList,
   ErrorText,
@@ -17,8 +18,16 @@ import {
   Text,
 } from '../../components/ui';
 import type { AgentCallGroup } from '../../types/api';
-import { formatTokens, formatUsd } from '../../utils/formatUsage';
+import { formatOriginTokens, formatTokens, formatUsd, tokenBreakdown } from '../../utils/formatUsage';
 import { EstimateHint } from './UsageCards';
+import {
+  MAIN_ORIGIN_COLUMN,
+  originSinceNote,
+  PARTIAL_ORIGIN_BADGE,
+  PARTIAL_ORIGIN_HINT,
+  SUBAGENT_ORIGIN_COLUMN,
+  UNIDENTIFIED_ORIGIN_COLUMN,
+} from './labels';
 import { stageValue } from './UsageCallList';
 import { UsageTriage } from './UsageTriage';
 
@@ -70,6 +79,34 @@ function GroupCard({ group, projectId }: { group: AgentCallGroup; projectId: str
           <dt>Tokens</dt>
           <dd>{formatTokens(group.tokens.total)}</dd>
         </div>
+        {group.origin_split && (
+          <>
+            <div>
+              <dt>{MAIN_ORIGIN_COLUMN}</dt>
+              <dd title={group.origin_split.main ? tokenBreakdown(group.origin_split.main) : undefined}>
+                {formatOriginTokens(group.origin_split.main)}
+                {group.origin_split.partial_calls > 0 && (
+                  <>
+                    {' '}
+                    <Badge $tone="warning" title={PARTIAL_ORIGIN_HINT}>{PARTIAL_ORIGIN_BADGE}</Badge>
+                  </>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>{SUBAGENT_ORIGIN_COLUMN}</dt>
+              <dd title={group.origin_split.subagent ? tokenBreakdown(group.origin_split.subagent) : undefined}>
+                {formatOriginTokens(group.origin_split.subagent)}
+              </dd>
+            </div>
+            <div>
+              <dt>{UNIDENTIFIED_ORIGIN_COLUMN}</dt>
+              <dd title={tokenBreakdown(group.origin_split.unidentified)}>
+                {formatOriginTokens(group.origin_split.unidentified)}
+              </dd>
+            </div>
+          </>
+        )}
         {group.calls_without_cost > 0 && (
           <div>
             <dt>Sem custo</dt>
@@ -120,11 +157,16 @@ export function UsageCandidates({ projectId, filters }: Props) {
     queryFn: () => api.getAgentCallGroups(projectId, query),
   });
   const items = groups.data?.items ?? [];
+  const originNote = originSinceNote(
+    groups.data?.origin_since,
+    items.reduce((sum, group) => sum + (group.origin_split?.unidentified_calls ?? 0), 0),
+  );
 
   return (
     <Panel aria-label="Candidatos à economia">
       <SectionHeader level={3} title="Candidatos à economia" />
       <Muted>Chamadas do mesmo agente na mesma etapa, com os sinais de onde dá para gastar menos.</Muted>
+      {originNote && <Muted as="p">{originNote}</Muted>}
       {groups.isPending && <Muted>Carregando candidatos…</Muted>}
       {groups.error && (
         <Row $gap={2}>
