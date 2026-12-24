@@ -50,7 +50,18 @@ from agentic_runner.discover_worktree import (
     workspaces_root,
 )
 from agentic_runner.fallback import FallbackTrigger, classify_failure, compose_failure, fallback_label
-from agentic_runner.handoff import HANDOFF_INSTRUCTION, HandoffError, extract_handoff, render_handoff
+from agentic_runner.handoff import (
+    HANDOFF_INSTRUCTION,
+    HANDOFF_NOTE_TRUNCATED,
+    ExtractedHandoff,
+    HandoffError,
+    RefProblem,
+    check_existence,
+    describe_problems,
+    extract_handoff,
+    removed_paths,
+    render_handoff,
+)
 from agentic_runner.verdict import (
     VERDICT_INSTRUCTION,
     VerdictError,
@@ -765,10 +776,13 @@ def chained_input(previous: str, warnings: list[dict[str, str]]) -> str:
 
 
 def build_handoff_retry_prompt(reason: str) -> str:
-    """Prompt of the read-only `--resume` retry when a producing column's last step returned an invalid handoff."""
+    """Prompt of the read-only `--resume` retry when a producing column's last step returned an invalid handoff.
+
+    `reason` names what is wrong: the text of the block or its references (the same single retry fixes both)."""
     return (
         f"Your previous reply had an invalid <handoff> block: {reason}.\n"
-        "Do not edit any files or run write commands. Reply ONLY with the corrected <handoff>{...}</handoff> block:\n\n"
+        "Do not edit any files or run write commands. Reply ONLY with the corrected <handoff>{...}</handoff> block "
+        "(drop any reference you cannot fix):\n\n"
         f"{HANDOFF_INSTRUCTION}"
     )
 
@@ -1749,6 +1763,173 @@ class Executor:
             refs["pr_url"] = pr_url
         return refs
 
+    @staticmethod
+    def _handoff_warning(
+        warnings: list[dict[str, str]], code: str, detail: str, reason: str | None = None
+    ) -> None:
+        warning = {"code": code, "detail": detail, **({"reason": reason} if reason else {})}
+        if warning not in warnings:
+            warnings.append(warning)
+
+    @staticmethod
+    async def _ref_problems(extracted: ExtractedHandoff, cwd: Path, system_refs: dict[str, Any] | None) -> list[RefProblem]:
+        """Why the agent's references cannot be kept: their format, else their existence in the repository.
+
+        A path must be tracked by git at the end of the column or appear as removed/renamed in the system's
+        survey (D4, RF-11). When git cannot list the files the check is `unverifiable` and nothing is asked
+        of the agent."""
+        if extracted.problems:
+            return extracted.problems
+        if extracted.refs is None or not extracted.refs["files"]:
+            return []
+        try:
+            tracked = await git.tracked_files(cwd)
+        except Exception as exc:  # noqa: BLE001 - an unverifiable reference is dropped, never fails the column
+            logger.warning("Tracked files not listed to check handoff references: %s", exc)
+            return [
+                RefProblem(
+                    "unverifiable",
+                    "files",
+                    "files",
+                    "the tracked files could not be listed",
+                    "não foi possível listar os arquivos versionados do repositório",
+                )
+            ]
+        return check_existence(extracted.refs, tracked, removed_paths(system_refs))
+
+    async def _finish_handoff(
+        self,
+        cwd: Path,
+        log: Log,
+        collected: dict[str, Any],
+        step: dict[str, Any],
+        parser: OutputParser,
+        warnings: list[dict[str, str]],
+        parsers: list[OutputParser],
+        step_secrets: Sequence[str],
+    ) -> dict[str, Any]:
+        """Extracts the last step's `<handoff>` and checks the agent's references, with at most one read-only
+        `--resume` retry that fixes the text and the references together (D4, RF-12).
+
+        Text that stays invalid is forwarded as `handoff=None` + `handoff_unparsed`. Invalid references that
+        persist, or that cannot be retried, are dropped from an otherwise valid handoff with the
+        `handoff_refs_discarded` warning; they never fail the column (RF-13)."""
+        adapter = _resolve_step_adapter(step)
+        # Both attempts' secrets, not only this step's: the coalescer keeps the last list it was given (D4).
+        secrets = [*_step_secrets(step, adapter), *step_secrets]
+        system_refs = collected.get("refs")
+        text_reason: str | None = None
+        extracted: ExtractedHandoff | None = None
+        try:
+            extracted = extract_handoff(parser.output)
+        except HandoffError as exc:
+            text_reason = str(exc)
+        problems = [] if extracted is None else await self._ref_problems(extracted, cwd, system_refs)
+        if extracted is not None and not problems:
+            return self._accept_handoff(extracted, warnings)
+
+        retry_reason = text_reason or f"invalid references: {describe_problems(problems)}"
+        retried = False
+        retry_extracted: ExtractedHandoff | None = None
+        retry_problems: list[RefProblem] = []
+        last_reason = text_reason or ""
+        session_id = parser.session_id
+        can_resume = (
+            bool(session_id)
+            and adapter is not None
+            and adapter.supports_resume(step, command_override=self._command_override(adapter))
+        )
+        if can_resume and not (extracted is not None and problems[0].kind == "unverifiable"):
+            assert session_id is not None
+            if text_reason is not None:
+                await log(
+                    "system",
+                    f"↻ Invalid handoff ({redact_secrets(text_reason, secrets)}); retrying once with --resume (read-only)\n",
+                )
+            else:
+                await log(
+                    "system",
+                    f"↻ Referências do agente inválidas ({redact_secrets(describe_problems(problems, portuguese=True), secrets)}); "
+                    "nova tentativa única com --resume (somente leitura)\n",
+                )
+            try:
+                retry_parser = await self._retry_handoff(
+                    step, session_id, retry_reason, cwd, log, parsers, extra_secrets=step_secrets
+                )
+            except SessionNotFound:
+                await log("system", f"Session {session_id} not found; skipping handoff retry\n")
+            except AgentFailed as exc:
+                await log(
+                    "system",
+                    f"Handoff retry failed ({redact_secrets(str(exc), secrets)}); keeping original answer\n",
+                )
+            else:
+                retried = True
+                try:
+                    retry_extracted = extract_handoff(retry_parser.output)
+                except HandoffError as retry_exc:
+                    last_reason = str(retry_exc)
+                else:
+                    retry_problems = await self._ref_problems(retry_extracted, cwd, system_refs)
+
+        if extracted is None:
+            # The text was the problem: the retry's valid text is kept, its invalid references are not (no 2nd try).
+            if retry_extracted is None:
+                self._handoff_warning(warnings, "handoff_unparsed", redact_secrets(last_reason, secrets))
+                return {"handoff": None}
+            self._handoff_warning(warnings, "handoff_retried", redact_secrets(text_reason or "", secrets))
+            if retry_problems:
+                self._discard_refs(retry_problems, warnings, secrets, retried=True)
+                retry_extracted = ExtractedHandoff(retry_extracted.content)
+                await log("system", "⚠ Referências do agente descartadas após a nova tentativa\n")
+            result = self._accept_handoff(retry_extracted, warnings)
+            result["output"] = self._combined_output(parser, retry_extracted)
+            return result
+
+        # The text was fine, only the references were not.
+        if retry_extracted is not None and not retry_problems:
+            self._handoff_warning(warnings, "handoff_retried", redact_secrets(retry_reason, secrets))
+            result = self._accept_handoff(retry_extracted, warnings)
+            result["output"] = self._combined_output(parser, retry_extracted)
+            return result
+        self._discard_refs(retry_problems or problems, warnings, secrets, retried=retried)
+        await log("system", "⚠ Referências do agente descartadas; o handoff segue só com o texto e as referências do sistema\n")
+        return self._accept_handoff(ExtractedHandoff(extracted.content), warnings)
+
+    @staticmethod
+    def _combined_output(parser: OutputParser, extracted: ExtractedHandoff) -> str:
+        return f"{parser.output}\n\n<handoff>{json.dumps(extracted.payload(), ensure_ascii=False)}</handoff>"
+
+    def _accept_handoff(self, extracted: ExtractedHandoff, warnings: list[dict[str, str]]) -> dict[str, Any]:
+        if extracted.truncated and extracted.refs:
+            self._handoff_warning(
+                warnings,
+                HANDOFF_NOTE_TRUNCATED,
+                "Notas das referências acima de 200 caracteres foram cortadas em 200.",
+            )
+        return {"handoff": extracted.payload()}
+
+    def _discard_refs(
+        self, problems: list[RefProblem], warnings: list[dict[str, str]], secrets: Sequence[str], *, retried: bool
+    ) -> None:
+        """The `handoff_refs_discarded` warning (pt-BR, D12): what was wrong and why they were dropped."""
+        why = {
+            "format": "formato inválido",
+            "existence": "arquivo inexistente ou não versionado",
+            "unverifiable": "existência não verificável",
+        }.get(problems[0].kind, problems[0].kind)
+        outcome = (
+            "o problema persistiu após a nova tentativa"
+            if retried
+            else "não havia como pedir correção ao agente"
+            if problems[0].kind != "unverifiable"
+            else "não foi possível conferir"
+        )
+        detail = f"Referências do agente descartadas ({why}; {outcome}): {describe_problems(problems, portuguese=True)}"
+        self._handoff_warning(
+            warnings, "handoff_refs_discarded", redact_secrets(detail, secrets), reason=problems[0].kind
+        )
+
     def _handoff_finisher(
         self, job: dict[str, Any], cwd: Path, log: Log, collected: dict[str, Any] | None = None
     ) -> StepFinisher | None:
@@ -1778,50 +1959,7 @@ class Executor:
                     logger.warning("System references of job %s not collected: %s", job.get("job_id"), detail)
                     warnings.append({"code": "handoff_system_refs_failed", "detail": detail})
                     await log("system", f"⚠ Referências do sistema não levantadas: {detail}\n")
-            try:
-                return {"handoff": extract_handoff(parser.output)}
-            except HandoffError as first_exc:
-                first_reason = str(first_exc)
-                last_reason = first_reason
-
-            session_id = parser.session_id
-            adapter = _resolve_step_adapter(step)
-            # Both attempts' secrets, not only this step's: the coalescer keeps the last list it was given (D4).
-            secrets = [*_step_secrets(step, adapter), *step_secrets]
-            can_resume = (
-                bool(session_id)
-                and adapter is not None
-                and adapter.supports_resume(step, command_override=self._command_override(adapter))
-            )
-            if can_resume:
-                assert session_id is not None
-                await log(
-                    "system",
-                    f"↻ Invalid handoff ({redact_secrets(first_reason, secrets)}); retrying once with --resume (read-only)\n",
-                )
-                try:
-                    retry_parser = await self._retry_handoff(
-                        step, session_id, first_reason, cwd, log, parsers, extra_secrets=step_secrets
-                    )
-                except SessionNotFound:
-                    await log("system", f"Session {session_id} not found; skipping handoff retry\n")
-                except AgentFailed as exc:
-                    await log(
-                        "system",
-                        f"Handoff retry failed ({redact_secrets(str(exc), secrets)}); keeping original answer\n",
-                    )
-                else:
-                    try:
-                        extracted = extract_handoff(retry_parser.output)
-                    except HandoffError as retry_exc:
-                        last_reason = str(retry_exc)
-                    else:
-                        combined = f"{parser.output}\n\n<handoff>{json.dumps(extracted, ensure_ascii=False)}</handoff>"
-                        warnings.append({"code": "handoff_retried", "detail": redact_secrets(first_reason, secrets)})
-                        return {"handoff": extracted, "output": combined}
-
-            warnings.append({"code": "handoff_unparsed", "detail": redact_secrets(last_reason, secrets)})
-            return {"handoff": None}
+            return await self._finish_handoff(cwd, log, collected, step, parser, warnings, parsers, step_secrets)
 
         return finish
 

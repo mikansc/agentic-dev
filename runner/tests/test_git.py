@@ -187,6 +187,27 @@ async def test_changed_files_and_commits_cover_only_what_was_committed(repo: Pat
     assert len(shas) == 2 and all(len(sha) == 40 for sha in shas)
 
 
+async def test_tracked_files_are_exact_files_without_folders_or_untracked(repo: Path) -> None:
+    _commit(repo, {"src/a.py": "a", "src/deep/b.py": "b", "with space.txt": "s", "ação.txt": "ç"}, "files")
+    (repo / "loose.txt").write_text("not added")
+    tracked = await git.tracked_files(repo)
+    assert {"src/a.py", "src/deep/b.py", "with space.txt", "ação.txt"} <= tracked
+    assert "src" not in tracked and "src/deep" not in tracked
+    assert "loose.txt" not in tracked and "SRC/A.PY" not in tracked
+    run_git(repo, "rm", "-q", "src/a.py")
+    assert "src/a.py" not in await git.tracked_files(repo)
+
+
+async def test_tracked_files_leave_out_submodules_and_fail_outside_a_repo(repo: Path, tmp_path: Path) -> None:
+    sha = run_git(repo, "rev-parse", "HEAD").strip()
+    run_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{sha},vendor/lib")
+    assert "vendor/lib" not in await git.tracked_files(repo)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(git.GitError):
+        await git.tracked_files(plain)
+
+
 async def test_nothing_committed_means_no_files_and_no_commits(repo: Path) -> None:
     base = await git.merge_base(repo, "main")
     assert await git.changed_files(repo, base) == []

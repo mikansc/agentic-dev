@@ -1238,10 +1238,31 @@ def test_agent_references_are_merged_and_its_commits_ignored(client: TestClient)
 
 def test_malformed_agent_references_are_discarded_but_the_handoff_is_kept(client: TestClient) -> None:
     bad = {"files": [{"path": "../../etc/passwd"}]}
-    card, _ = _produce(client, handoff={**CONTENT, "refs": bad}, system_refs=SYSTEM_REFS)
+    card, doing = _produce(client, handoff={**CONTENT, "refs": bad}, system_refs=SYSTEM_REFS)
     [saved] = _saved(card["id"])
     assert saved.agent_refs_status == "discarded"
     assert saved.refs is not None and len(saved.refs["files"]) == 3 and saved.refs["checks"] == []
+    run = _last_run_row(doing["job_id"])
+    assert run.status == "success" and "refs" not in run.produced_handoff
+    assert run.warnings == [
+        {
+            "code": "handoff_refs_discarded",
+            "detail": "Referências do agente descartadas (formato inválido; conferido na plataforma): "
+            "files[0].path: caminho fora do repositório",
+            "reason": "format",
+        }
+    ]
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "ready_for_review"
+
+
+def test_references_the_runner_discarded_are_saved_as_discarded_with_its_warning(client: TestClient) -> None:
+    warning = {"code": "handoff_refs_discarded", "detail": "Referências do agente descartadas", "reason": "existence"}
+    card, doing = _produce(client, handoff=CONTENT, system_refs=SYSTEM_REFS, last_warnings=[warning])
+    [saved] = _saved(card["id"])
+    assert saved.agent_refs_status == "discarded"
+    assert saved.refs is not None and len(saved.refs["files"]) == 3 and saved.refs["checks"] == []
+    assert _last_run_row(doing["job_id"]).warnings == [warning]  # kept as sent, not duplicated
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "ready_for_review"
 
 
 def test_malformed_system_references_never_fail_the_column(client: TestClient) -> None:

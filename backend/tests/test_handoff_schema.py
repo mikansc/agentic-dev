@@ -1,7 +1,6 @@
 """HandoffContent accepts exactly what the runner's extract_handoff accepts (feature 027, research R1/R2).
 
-The cases in contracts/handoff-cases.json are the single source of format cases; the runner still reads its own
-copy (runner/tests/fixtures/handoff_cases.json) until the card that checks references in the Runner migrates it.
+The cases in contracts/handoff-cases.json are the single source of format cases; the runner runs the same file.
 A case may carry `refs`: what the `refs` key of the agent's block must give (AgentHandoffRefs).
 """
 
@@ -23,6 +22,7 @@ from app.schemas.handoff import (
     parse_refs,
     stored_refs,
 )
+from app.services.handoffs import refs_discarded_warning
 
 CASES_FILE = Path(__file__).resolve().parents[2] / "contracts" / "handoff-cases.json"
 CASES: list[dict[str, Any]] = json.loads(CASES_FILE.read_text(encoding="utf-8"))
@@ -152,3 +152,14 @@ def test_refs_lists_are_capped() -> None:
     assert len(HandoffRefs.model_validate({"commits": ok}).commits) == REF_LIST_MAX
     with pytest.raises(ValidationError):
         HandoffRefs.model_validate({"commits": ok + [{"sha": "abcdef1"}]})
+
+
+def test_refs_discarded_warning_names_the_item_and_the_reason_in_portuguese() -> None:
+    with pytest.raises(ValidationError) as exc:
+        AgentHandoffRefs.model_validate(
+            {"files": [{"path": "ok.py"}, {"path": "/abs.py"}], "checks": [{"name": "t", "result": "maybe"}]}
+        )
+    warning = refs_discarded_warning(exc.value)
+    assert warning["code"] == "handoff_refs_discarded" and warning["reason"] == "format"
+    assert "files[1].path: caminho absoluto" in warning["detail"]
+    assert "checks[0].result" in warning["detail"]
