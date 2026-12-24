@@ -2,7 +2,7 @@
 
 A producing column's last agent leaves a structured summary; each successful run of the column saves
 a new immutable version for the card. A consuming column's job carries the newest version of any other
-column of the card's board (research R5), shown to its first agent only.
+column of the card's board (research R5), shown to every agent of the chain (epic 3d19367b, D5).
 """
 
 import uuid

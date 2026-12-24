@@ -1092,21 +1092,20 @@ class Orchestrator:
         """
         column = await board_service.find_column(session, card.board_id, card.column)
         handoff = None
-        # Play only takes the input handoff at step 0; from a later step it runs with no input.
-        if not (isolated and start_index != 0):
-            if card.merge_conflict_at is not None and card.column != FINAL_KEY:
-                # The conflict's pending item reaches the agent even where handoffs are not consumed (R9).
-                handoff = await handoff_service.latest_for_dispatch(session, card)
-            elif column is not None and column.handoff_consumes:
-                handoff = await handoff_service.latest_for_dispatch(session, card)
-                if handoff is None:
-                    card.status = CardStatus.FAILED
-                    card.last_error = handoff_service.HANDOFF_UNAVAILABLE
-                    card.current_job_id = None
-                    _clear_pending_execution(card)
-                    await session.commit()
-                    await self.broadcast_card(card)
-                    return
+        # Epic 3d19367b, D5: every agent of the chain gets the handoff, from any start (Play, restart, retry).
+        if card.merge_conflict_at is not None and card.column != FINAL_KEY:
+            # The conflict's pending item reaches the agent even where handoffs are not consumed (R9).
+            handoff = await handoff_service.latest_for_dispatch(session, card)
+        elif column is not None and column.handoff_consumes:
+            handoff = await handoff_service.latest_for_dispatch(session, card)
+            if handoff is None:
+                card.status = CardStatus.FAILED
+                card.last_error = handoff_service.HANDOFF_UNAVAILABLE
+                card.current_job_id = None
+                _clear_pending_execution(card)
+                await session.commit()
+                await self.broadcast_card(card)
+                return
         project = await session.get(Project, card.project_id)
         assert project is not None
         owner_id = card.requested_by_id
@@ -1599,9 +1598,10 @@ class Orchestrator:
             isolated=isolated,
             produce_handoff=produce_handoff,
         )
-        # Only the chain's first agent gets the handoff; a restart from step N > 0 does not run it (R7).
-        if handoff is not None and start_index == 0 and runs:
-            runs[0].consumed_handoff_id = handoff.id
+        # Every run of the job records the version it received (D5), skipped ones included.
+        if handoff is not None:
+            for run in runs:
+                run.consumed_handoff_id = handoff.id
         if retry and not isolated:
             await self._link_retries(session, card, runs)
         ignored = self._ignored_efforts(runner, specs)
@@ -2604,6 +2604,8 @@ class Orchestrator:
             run.warnings = [*(run.warnings or []), *(w.model_dump() for w in msg.warnings)]
             run.chained_input = msg.chained_input
             run.error = msg.error
+            if run.consumed_handoff_id is not None and msg.handoff_chars is not None:
+                run.consumed_handoff_chars = msg.handoff_chars
             if msg.fallback is not None:
                 logs, truncated = _primary_logs(msg)
                 # Deferred column: written here, read only by the fallback-logs endpoint (D5).
