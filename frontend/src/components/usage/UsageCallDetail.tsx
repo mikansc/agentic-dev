@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import {
+  Badge,
   Button,
   DescriptionList,
   ErrorText,
@@ -23,7 +24,7 @@ import { api, errorMessage } from '../../services/api';
 import type { AgentCallDetail, AgentCallStep, TokenTotals } from '../../types/api';
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
 import { callStateTag } from './UsageCallList';
-import { callStatusLabel, ESTIMATE_LABEL, STATE_LABELS } from './labels';
+import { callStatusLabel, ESTIMATE_LABEL, NOT_REPORTED_LABEL, originLabel, STATE_LABELS } from './labels';
 
 const Steps = styled(PlainList).attrs({ as: 'ol', $gap: 1.5 })``;
 
@@ -47,10 +48,15 @@ function StepItem({ step }: { step: AgentCallStep }) {
       <Row $gap={2}>
         <strong>Passo {step.position + 1}</strong>
         <Muted>{step.model ?? 'modelo desconhecido'}</Muted>
+        <Badge $tone={step.origin === null ? 'warning' : 'neutral'}>{originLabel(step.origin)}</Badge>
       </Row>
-      <span>
-        {formatTokens(step.tokens.total)} tokens <Muted>({breakdown(step.tokens)})</Muted>
-      </span>
+      {step.tokens_reported ? (
+        <span>
+          {formatTokens(step.tokens.total)} tokens <Muted>({breakdown(step.tokens)})</Muted>
+        </span>
+      ) : (
+        <Muted>{NOT_REPORTED_LABEL}</Muted>
+      )}
       <span>{step.text_chars === null ? 'text_chars: —' : `text_chars: ${step.text_chars}`}</span>
       {step.tools.length > 0 ? (
         <Tools aria-label="Ferramentas">

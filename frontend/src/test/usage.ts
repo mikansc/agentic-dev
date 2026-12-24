@@ -1,4 +1,4 @@
-import type { AgentCall, AgentCallDetail, AgentCallGroup, AgentCallPage, AgentCallStep, UsageAgentRow, UsageSummary } from '../types/api';
+import type { AgentCall, AgentCallDetail, AgentCallGroup, AgentCallPage, AgentCallStep, OriginBucket, OriginSplit, UsageAgentRow, UsageSummary } from '../types/api';
 
 const tokens = (total: number) => ({ input: total / 4, output: total / 4, cache_read: total / 4, cache_write: total / 4, total });
 
@@ -88,6 +88,24 @@ export function makeAgentCallStep(overrides: Partial<AgentCallStep> = {}): Agent
     tokens: tokens(1000),
     text_chars: 320,
     tools: [{ name: 'Bash', target: 'git commit' }],
+    origin: 'main',
+    tokens_reported: true,
+    ...overrides,
+  };
+}
+
+export function makeOriginBucket(steps: number, total = 0): OriginBucket {
+  return { steps, tokens: tokens(total) };
+}
+
+/** A call whose every step has an origin: both buckets are set, even the one with no steps. */
+export function makeOriginSplit(overrides: Partial<OriginSplit> = {}): OriginSplit {
+  return {
+    reported: true,
+    partial: false,
+    main: makeOriginBucket(2, 8000),
+    subagent: makeOriginBucket(0),
+    unidentified: null,
     ...overrides,
   };
 }
@@ -106,6 +124,7 @@ export function makeAgentCallDetail(overrides: Partial<AgentCallDetail> = {}): A
       },
     ],
     steps: [makeAgentCallStep(), makeAgentCallStep({ position: 1, tools: [{ name: 'Read', target: 'src/app.ts' }] })],
+    origin_split: makeOriginSplit(),
     ...overrides,
   };
 }

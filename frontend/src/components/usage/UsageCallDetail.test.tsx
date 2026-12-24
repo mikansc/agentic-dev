@@ -36,6 +36,56 @@ describe('UsageCallDetail', () => {
     expect(api.getAgentCall).toHaveBeenCalledWith('p1', 'c1');
   });
 
+  it('labels each step with who made it, and an unknown origin as unidentified', async () => {
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+      makeAgentCallDetail({
+        steps: [
+          makeAgentCallStep({ position: 0, origin: 'main' }),
+          makeAgentCallStep({ position: 1, origin: 'subagent' }),
+          makeAgentCallStep({ position: 2, origin: null }),
+        ],
+      }),
+    );
+    render();
+    const steps = await screen.findAllByTestId('call-step');
+    expect(within(steps[0]!).getByText('agente principal')).toBeInTheDocument();
+    expect(within(steps[1]!).getByText('subagente')).toBeInTheDocument();
+    expect(within(steps[2]!).getByText('origem não identificada')).toBeInTheDocument();
+    expect(steps[2]).not.toHaveTextContent('agente principal');
+  });
+
+  it('shows every step of an old call as unidentified, whatever the provider', async () => {
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+      makeAgentCallDetail({
+        steps: [makeAgentCallStep({ position: 0, origin: null }), makeAgentCallStep({ position: 1, origin: null })],
+        origin_split: null,
+      }),
+    );
+    render();
+    const steps = await screen.findAllByTestId('call-step');
+    steps.forEach((step) => expect(step).toHaveTextContent('origem não identificada'));
+  });
+
+  it('marks only the steps with no counters as "não informado pelo provedor" and keeps the call total and cost', async () => {
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+      makeAgentCallDetail({
+        steps: [
+          makeAgentCallStep({ position: 0 }),
+          makeAgentCallStep({ position: 1, tokens: zero, tokens_reported: false }),
+        ],
+      }),
+    );
+    render();
+    const steps = await screen.findAllByTestId('call-step');
+    expect(steps[0]).toHaveTextContent('1 mil tokens');
+    expect(steps[0]).not.toHaveTextContent('não informado pelo provedor');
+    expect(steps[1]).toHaveTextContent('não informado pelo provedor');
+    expect(steps[1]).not.toHaveTextContent('0 tokens');
+    expect(screen.getByTestId('call-cost')).toHaveTextContent('US$ 0,42');
+    expect(screen.getByText('4 mil', { exact: false })).toBeInTheDocument();
+  });
+
   it('shows only the summarized target of a command, never its arguments (CA-04)', async () => {
     vi.spyOn(api, 'getAgentCall').mockResolvedValue(
       makeAgentCallDetail({ steps: [makeAgentCallStep({ tools: [{ name: 'Bash', target: 'git commit' }] })] }),
