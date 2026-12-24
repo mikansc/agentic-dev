@@ -5,15 +5,22 @@ a new immutable version for the card. A consuming column's job carries the newes
 column of the card's board (research R5), shown to every agent of the chain (epic 3d19367b, D5).
 """
 
+import logging
 import uuid
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CardHandoff, CardStatus, HandoffOrigin, TaskCard, User
 from app.schemas.handoff import (
+    REF_LIST_MAX,
+    AgentHandoffRefs,
+    HandoffCheckRef,
+    HandoffCommitRef,
+    HandoffFileRef,
     CardHandoffColumnRead,
     CardHandoffCreate,
     CardHandoffRead,
@@ -32,6 +39,8 @@ from app.services import structured_output
 from app.services import usage as usage_service
 from app.services.connection_manager import manager
 from app.services.errors import CardRunningError, HandoffColumnNotProducerError, HandoffNotFoundError
+
+logger = logging.getLogger(__name__)
 
 HANDOFF_UNAVAILABLE = "Handoff indisponível: nenhuma coluna produziu handoff para este card."
 HANDOFF_MISSING = "Handoff inválido: a cadeia terminou sem um handoff válido."
@@ -125,6 +134,56 @@ def _stored_refs(handoff: CardHandoff) -> HandoffRefs | None:
 
 AgentRefsStatus = Literal["accepted", "discarded", "absent", "recovered"]
 AGENT_REFS_STATUSES: frozenset[str] = frozenset(get_args(AgentRefsStatus))
+
+
+def parse_system_refs(data: Any) -> HandoffRefs | None:
+    """The references the Runner collected (JOB_FINISHED.handoff_system_refs), reduced to what only the system
+    may state: changed files, commits and the PR. A malformed value is dropped with a log, never raised (D19)."""
+    if data is None:
+        return None
+    try:
+        refs = HandoffRefs.model_validate(data)
+    except ValidationError as exc:
+        logger.warning("Discarding malformed handoff_system_refs: %s", exc.errors()[:3])
+        return None
+    return HandoffRefs(
+        files=[f for f in refs.files if f.access == "changed"], commits=refs.commits, pr_url=refs.pr_url
+    )
+
+
+def merge_refs(system: HandoffRefs | None, agent: AgentHandoffRefs | None, pr_url: str | None = None) -> HandoffRefs:
+    """Fuses what the Runner collected with what the agent declared (epic 3d19367b, D3).
+
+    Files and commits come from the system. A file the agent names that the system saw changed (by its path or,
+    for a rename, its previous path) stays one `changed` entry and takes the agent's note; any other becomes
+    `read`. Repeated paths are one entry, keeping the first non-empty note. Tests and lint come only from the
+    agent, and the PR from the Runner or, lacking it, `pr_url` (the card's). Lists are cut at REF_LIST_MAX.
+    """
+    entries: dict[str, HandoffFileRef] = {}
+    previous: dict[str, str] = {}
+    for file in system.files if system is not None else []:
+        if file.access != "changed" or file.path in entries:
+            continue
+        entries[file.path] = file
+        if file.previous_path is not None:
+            previous.setdefault(file.previous_path, file.path)
+    for ref in agent.files if agent is not None else []:
+        key = ref.path if ref.path in entries else previous.get(ref.path, ref.path)
+        current = entries.get(key)
+        if current is None:
+            entries[key] = HandoffFileRef(path=key, access="read", note=ref.note)
+        elif current.note is None and ref.note is not None:
+            entries[key] = current.model_copy(update={"note": ref.note})
+    commits: dict[str, HandoffCommitRef] = {}
+    for commit in system.commits if system is not None else []:
+        commits.setdefault(commit.sha, commit)
+    checks = [HandoffCheckRef.model_validate(c.model_dump()) for c in agent.checks] if agent is not None else []
+    return HandoffRefs(
+        files=list(entries.values())[:REF_LIST_MAX],
+        commits=list(commits.values())[:REF_LIST_MAX],
+        pr_url=(system.pr_url if system is not None else None) or pr_url,
+        checks=checks[:REF_LIST_MAX],
+    )
 
 
 async def _next_version(session: AsyncSession, card_id: uuid.UUID, column_key: str) -> int:
