@@ -423,7 +423,8 @@ def test_an_empty_period_reports_zeros(
 def origins(data: dict[str, Any], key: str) -> dict[str, Any]:
     found = [row for row in data["origem_da_entrada"]["provedores"] if row["chave"] == key]
     assert len(found) == 1, key
-    return found[0]
+    row: dict[str, Any] = found[0]
+    return row
 
 
 def shares(provider_origins: dict[str, Any]) -> dict[str, tuple[int, str]]:
@@ -615,3 +616,107 @@ def test_a_period_without_steps_has_no_study_measures_and_says_so(
     }
     assert data["primeiro_turno"] == []
     assert "Sem passos informados no período." in markdown
+
+
+# ---------- releitura por card ----------
+
+
+def at(hour: int, day: int = 10) -> datetime:
+    return datetime(2026, 12, day, hour, 0, tzinfo=UTC)
+
+
+def reads(*tools: tuple[str, str | None]) -> list[dict[str, Any]]:
+    return [step((10, 1, 90, 0), list(tools))]
+
+
+def reread_rows(data: dict[str, Any]) -> dict[str, tuple[tuple[int, int, str], tuple[int, int, str], str | None]]:
+    return {
+        row["coluna"]: (
+            (row["metodo_arquivos"]["lidos"], row["metodo_arquivos"]["relidos"], row["metodo_arquivos"]["taxa"]),
+            (row["metodo_ampliado"]["lidos"], row["metodo_ampliado"]["relidos"], row["metodo_ampliado"]["taxa"]),
+            row["linha_de_base_do_estudo"],
+        )
+        for row in data["releitura"]["colunas"]
+    }
+
+
+def test_reread_by_column_in_both_methods_next_to_the_study_baseline(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    other_card = chain_card(client, pid, status="success")
+    # Antes do período: não conta como histórico.
+    seed_call(pid, cid, at=datetime(2026, 12, 1, 12, 0, tzinfo=UTC), column="todo", steps=reads(("Read", "z.py")))
+    seed_call(pid, cid, at=at(10), column="todo", steps=reads(
+        ("Read", "a.py"), ("Read", "b.py"), ("Bash", "cat c.py"), ("Read", "(fora do repo)")))
+    seed_call(pid, cid, at=at(11), column="doing", steps=reads(
+        ("Read", "a.py"), ("Read", "d.py"), ("Bash", "cat c.py e.py"), ("Read", "./a.py")))
+    seed_call(pid, cid, at=at(12), column="review", steps=reads(("Read", "c.py"), ("Read", "d.py"), ("Read", "z.py")))
+    seed_call(pid, other_card["id"], at=at(13), column="doing", steps=reads(("Read", "a.py"), ("Bash", "cat")))
+
+    data = report(capsys, pid)
+
+    assert reread_rows(data) == {
+        "todo": ((2, 0, "0.0"), (3, 0, "0.0"), "0.1"),
+        "doing": ((3, 1, "33.3"), (5, 2, "40.0"), "53.1"),
+        "review": ((3, 1, "33.3"), (3, 2, "66.7"), "56.8"),
+    }
+    assert [row["coluna"] for row in data["releitura"]["colunas"]] == ["todo", "doing", "review"]  # ordem do quadro
+    assert data["releitura"]["total"] == {
+        "metodo_arquivos": {"lidos": 8, "relidos": 2, "taxa": "25.0"},
+        "metodo_ampliado": {"lidos": 11, "relidos": 4, "taxa": "36.4"},
+    }
+    assert data["releitura"]["linha_de_base_do_estudo"]["total"] == {"lidos": 6492, "relidos": 1916, "taxa": "29.5"}
+    assert data["releitura"]["leituras_por_terminal"] == {"total": 3, "com_caminho": 2, "cobertura_percentual": "66.7"}
+    markdown = measure(capsys, pid)[1]
+    assert "| Doing | 3 | 1 | 33.3 | 5 | 2 | 40.0 | 53.1 |" in markdown
+    assert "29.5 (1916 de 6492)" in markdown
+
+
+def test_reread_orders_a_card_by_when_it_happened_and_keeps_retries_apart(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    run = uuid.uuid4()
+    # Gravada por último, mas aconteceu primeiro: é ela que lê pela primeira vez.
+    seed_call(pid, cid, at=at(12), column="review", steps=reads(("Read", "a.py")))
+    seed_call(pid, cid, at=at(9), column="doing", steps=reads(("Read", "a.py")), run_id=run)
+    # A tentativa 2 do fallback é uma execução à parte, depois da 1, e relê o que a 1 leu.
+    seed_call(pid, cid, at=at(9), column="doing", attempt=2, steps=reads(("Read", "a.py")), run_id=run)
+
+    rows = reread_rows(report(capsys, pid))
+
+    assert rows["doing"][0] == (2, 1, "50.0")
+    assert rows["review"][0] == (1, 1, "100.0")
+
+
+def test_reread_counts_a_file_once_per_execution_and_ignores_executions_without_a_card(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    seed_call(pid, cid, at=at(9), steps=reads(("read_file", "a.py"), ("read_file", "a.py"), ("view_file", "a.py")))
+    seed_call(pid, None, at=at(10), steps=reads(("Read", "a.py")))  # execução apagada: sem card
+
+    data = report(capsys, pid)
+
+    assert reread_rows(data)["doing"][0] == (1, 0, "0.0")
+    assert data["releitura"]["execucoes_sem_card"] == 1
+
+
+def test_reread_tokens_are_the_share_of_input_that_reread_reads_account_for(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    seed_call(pid, cid, at=at(9), snapshot=AGY, steps=[step((100, 1, 0, 0), [("read_file", "a.py")]), step((100, 1, 0, 0))])
+    # Segunda execução: 1.000 de contexto inicial; o turno lê a.py (já lido), o próximo recebe +1.000 dele.
+    seed_call(
+        pid, cid, at=at(10), snapshot=AGY,
+        steps=[step((1000, 1, 0, 0), [("read_file", "a.py")]), step((2000, 1, 0, 0)), step((2000, 1, 0, 0))],
+    )
+
+    tokens = report(capsys, pid)["releitura"]["entrada_relida"]
+
+    # Execução 1: 100 + 100 (a.py nunca lido: não é releitura). Execução 2: 1.000 + 2.000 + 2.000, e a.py
+    # relido responde por 1.000 de cada um dos dois últimos turnos = 2.000 de 5.000. Total geral: 5.200.
+    assert tokens == [{"chave": "gemini_agy", "nome": "Gemini (AGY)", "metodo_arquivos_percentual": "38.5",
+                       "metodo_ampliado_percentual": "38.5"}]

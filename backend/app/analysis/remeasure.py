@@ -25,7 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from app.core.config import get_settings
-from app.models import AgentRun, CardHandoff, Project, ProviderProfile, UsageRecord, UsageRecordModel, UsageRecordStep
+from app.models import AgentRun, BoardColumn, CardHandoff, KanbanBoard, Project, ProviderProfile, UsageRecord, UsageRecordModel, UsageRecordStep
 from app.models.enums import UsageSource
 from app.services.local_days import LocalDayOutOfRangeError, load_timezone, local_day_range
 
@@ -280,6 +280,20 @@ async def require_project(conn: AsyncConnection, project_id: uuid.UUID) -> None:
     found = await conn.scalar(select(Project.id).where(Project.id == project_id))
     if found is None:
         raise InvalidInput(f"Projeto não encontrado: {project_id}.")
+
+
+async def load_columns(conn: AsyncConnection, project_id: uuid.UUID) -> dict[str, tuple[int, str]]:
+    """Chave da coluna → (posição no quadro, nome atual); a menor posição entre os quadros do projeto."""
+    found: dict[str, tuple[int, str]] = {}
+    rows = await conn.execute(
+        select(BoardColumn.key, BoardColumn.position, BoardColumn.name)
+        .join(KanbanBoard, KanbanBoard.id == BoardColumn.board_id)
+        .where(KanbanBoard.project_id == project_id)
+        .order_by(BoardColumn.position, BoardColumn.key, BoardColumn.name)
+    )
+    for row in rows:
+        found.setdefault(row.key, (_count(row.position), row.name))
+    return found
 
 
 async def load_executions(conn: AsyncConnection, params: Params) -> list[Execution]:
@@ -588,23 +602,107 @@ def lanes(steps: Iterable[Step]) -> tuple[list[Step], list[Step]]:
     return main, sub
 
 
-def plain_tool_keys(step: Step) -> list[Key]:
-    return [(tool_category(name, target), False, False) for name, target in step.tools]
+OUTSIDE_REPO = "(fora do repo)"
+# Taxas de releitura do estudo da #501 (linha de base): por coluna, e o total (1.916 de 6.492 arquivos).
+STUDY_BASELINE = {"todo": "0.1", "doing": "53.1", "review": "56.8", "staging": "49.0"}
+STUDY_BASELINE_TOTAL = {"lidos": 6492, "relidos": 1916, "taxa": "29.5"}
+NO_COLUMN = "(sem coluna)"
 
 
-def origin_input(executions: Sequence[Execution]) -> dict[str, dict[Key, float]]:
-    """Por provedor, o consumo de entrada de cada origem (só execuções com passos informados)."""
-    totals: dict[str, dict[Key, float]] = {}
+@dataclass
+class ReadCounts:
+    """Pares (execução, arquivo distinto) lidos e relidos, nos dois métodos."""
+
+    read_files: int = 0
+    reread_files: int = 0
+    read_all: int = 0
+    reread_all: int = 0
+
+
+@dataclass
+class ReadAnalysis:
+    """O que uma passada sobre as execuções, em ordem, apura: origem da entrada e releitura."""
+
+    origin: dict[str, dict[Key, float]] = field(default_factory=dict)
+    columns: dict[str, ReadCounts] = field(default_factory=dict)
+    terminal_reads: int = 0
+    terminal_reads_with_path: int = 0
+    without_card: int = 0
+
+
+def file_tool_path(name: str, target: str | None) -> str | None:
+    """O arquivo lido por uma ferramenta de arquivo; None sem alvo ou fora do repositório (identidade desconhecida)."""
+    if name not in FILE_READ_TOOLS or not target or target == OUTSIDE_REPO:
+        return None
+    return target.removeprefix("./")
+
+
+def execution_reads(execution: Execution) -> tuple[set[str], set[str], int, int]:
+    """Arquivos distintos lidos por ferramentas de arquivo e por terminal, e as leituras por terminal (total, com caminho).
+
+    Conta as ferramentas de todos os passos: o alvo é informado mesmo quando os tokens do passo não são."""
+    by_tool: set[str] = set()
+    by_terminal: set[str] = set()
+    terminal = with_path = 0
+    for step in execution.steps:
+        for name, target in step.tools:
+            if (path := file_tool_path(name, target)) is not None:
+                by_tool.add(path)
+            elif (paths := terminal_read_paths(name, target)) is not None:
+                terminal += 1
+                if paths:
+                    with_path += 1
+                    by_terminal.update(path.removeprefix("./") for path in paths)
+    return by_tool, by_terminal, terminal, with_path
+
+
+def analyze(executions: Sequence[Execution]) -> ReadAnalysis:
+    """Uma passada, na ordem das execuções (por card, a ordem do histórico), para a origem da entrada e a releitura.
+
+    Para cada card, o histórico do período são os arquivos lidos pelas execuções anteriores dele: nos dois métodos
+    (só ferramentas de arquivo, e ampliado com a leitura por terminal)."""
+    result = ReadAnalysis()
+    seen_files: dict[uuid.UUID, set[str]] = {}
+    seen_all: dict[uuid.UUID, set[str]] = {}
     for execution in executions:
+        before_files = seen_files.get(execution.card_id, set()) if execution.card_id is not None else set()
+        before_all = seen_all.get(execution.card_id, set()) if execution.card_id is not None else set()
+        by_tool, by_terminal, terminal, with_path = execution_reads(execution)
+        all_files = by_tool | by_terminal
+        result.terminal_reads += terminal
+        result.terminal_reads_with_path += with_path
+        if execution.card_id is None:
+            result.without_card += 1
+        elif by_tool or by_terminal:
+            counts = result.columns.setdefault(execution.stage_key or NO_COLUMN, ReadCounts())
+            counts.read_files += len(by_tool)
+            counts.reread_files += len(by_tool & before_files)
+            counts.read_all += len(all_files)
+            counts.reread_all += len(all_files & before_all)
+
+        def keys(step: Step, before_files: set[str] = before_files, before_all: set[str] = before_all) -> list[Key]:
+            found: list[Key] = []
+            for name, target in step.tools:
+                category = tool_category(name, target)
+                in_files = in_all = False
+                if category == "leitura_arquivo" and (path := file_tool_path(name, target)) is not None:
+                    in_files, in_all = path in before_files, path in before_all
+                elif category == "leitura_terminal" and (paths := terminal_read_paths(name, target)):
+                    in_all = all(path.removeprefix("./") in before_all for path in paths)
+                found.append((category, in_files, in_all))
+            return found
+
         main, sub = lanes(execution.steps)
-        if not main and not sub:
-            continue
-        acc = totals.setdefault(execution.provider, defaultdict(float))
-        weights = input_weights(execution.provider)
-        for lane, is_sub in ((main, False), (sub, True)):
-            for key, value in allocate_input(lane, weights, plain_tool_keys, subagent=is_sub).items():
-                acc[key] += value
-    return totals
+        if main or sub:
+            acc = result.origin.setdefault(execution.provider, defaultdict(float))
+            weights = input_weights(execution.provider)
+            for lane, is_sub in ((main, False), (sub, True)):
+                for key, value in allocate_input(lane, weights, keys, subagent=is_sub).items():
+                    acc[key] += value
+        if execution.card_id is not None:
+            seen_files.setdefault(execution.card_id, set()).update(by_tool)
+            seen_all.setdefault(execution.card_id, set()).update(all_files)
+    return result
 
 
 def origin_rows(by_key: dict[Key, float]) -> list[dict[str, Any]]:
@@ -620,9 +718,8 @@ def origin_rows(by_key: dict[Key, float]) -> list[dict[str, Any]]:
     ]
 
 
-def origin_report(executions: Sequence[Execution]) -> dict[str, Any]:
+def origin_report(executions: Sequence[Execution], totals: dict[str, dict[Key, float]]) -> dict[str, Any]:
     measured = [execution for execution in executions if any(step.reported for step in execution.steps)]
-    totals = origin_input(executions)
     providers = []
     for key in PROVIDERS:
         by_key = totals.get(key)
@@ -644,6 +741,75 @@ def origin_report(executions: Sequence[Execution]) -> dict[str, Any]:
         "execucoes_medidas": len(measured),
         "execucoes_sem_passos_informados": len(executions) - len(measured),
         "provedores": providers,
+    }
+
+
+# ---------- releitura por card ----------
+
+
+def rate(reread: int, read: int) -> str:
+    return percent(reread, read)
+
+
+def reread_report(analysis: ReadAnalysis, columns: dict[str, tuple[int, str]]) -> dict[str, Any]:
+    """A releitura por coluna nos dois métodos, ao lado da linha de base do estudo, e a parcela da entrada relida."""
+    ordered = sorted(analysis.columns, key=lambda key: (columns.get(key, (10**9, ""))[0], key))
+    rows = []
+    for key in ordered:
+        counts = analysis.columns[key]
+        rows.append(
+            {
+                "coluna": key,
+                "nome": columns[key][1] if key in columns else key,
+                "metodo_arquivos": {
+                    "lidos": counts.read_files, "relidos": counts.reread_files,
+                    "taxa": rate(counts.reread_files, counts.read_files),
+                },
+                "metodo_ampliado": {
+                    "lidos": counts.read_all, "relidos": counts.reread_all,
+                    "taxa": rate(counts.reread_all, counts.read_all),
+                },
+                "linha_de_base_do_estudo": STUDY_BASELINE.get(key),
+            }
+        )
+    total = ReadCounts(
+        sum(c.read_files for c in analysis.columns.values()),
+        sum(c.reread_files for c in analysis.columns.values()),
+        sum(c.read_all for c in analysis.columns.values()),
+        sum(c.reread_all for c in analysis.columns.values()),
+    )
+    tokens = []
+    for key in PROVIDERS:
+        by_key = analysis.origin.get(key)
+        if not by_key:
+            continue
+        everything = sum(by_key.values())
+        tokens.append(
+            {
+                "chave": key,
+                "nome": PROVIDERS[key],
+                "metodo_arquivos_percentual": percent(sum(v for (_, in_files, _), v in by_key.items() if in_files), everything),
+                "metodo_ampliado_percentual": percent(sum(v for (_, _, in_all), v in by_key.items() if in_all), everything),
+            }
+        )
+    return {
+        "execucoes_sem_card": analysis.without_card,
+        "colunas": rows,
+        "total": {
+            "metodo_arquivos": {
+                "lidos": total.read_files, "relidos": total.reread_files, "taxa": rate(total.reread_files, total.read_files),
+            },
+            "metodo_ampliado": {
+                "lidos": total.read_all, "relidos": total.reread_all, "taxa": rate(total.reread_all, total.read_all),
+            },
+        },
+        "linha_de_base_do_estudo": {**STUDY_BASELINE, "total": STUDY_BASELINE_TOTAL},
+        "leituras_por_terminal": {
+            "total": analysis.terminal_reads,
+            "com_caminho": analysis.terminal_reads_with_path,
+            "cobertura_percentual": percent(analysis.terminal_reads_with_path, analysis.terminal_reads),
+        },
+        "entrada_relida": tokens,
     }
 
 
@@ -729,9 +895,12 @@ def provider_totals(executions: Sequence[Execution]) -> list[dict[str, Any]]:
     return rows
 
 
-def build_report(params: Params, executions: Sequence[Execution]) -> dict[str, Any]:
+def build_report(
+    params: Params, executions: Sequence[Execution], columns: dict[str, tuple[int, str]] | None = None
+) -> dict[str, Any]:
     """O relatório inteiro como dados (a fonte única do Markdown e do JSON)."""
     costs = [execution.cost_usd for execution in executions if execution.cost_usd is not None]
+    analysis = analyze(executions)
     report: dict[str, Any] = {
         "projeto": str(params.project_id),
         "periodo": {
@@ -757,7 +926,8 @@ def build_report(params: Params, executions: Sequence[Execution]) -> dict[str, A
             "com_passos": sum(1 for execution in executions if execution.steps_reported),
             "com_origem": sum(1 for execution in executions if execution.origin_reported),
         },
-        "origem_da_entrada": origin_report(executions),
+        "origem_da_entrada": origin_report(executions, analysis.origin),
+        "releitura": reread_report(analysis, columns or {}),
         "primeiro_turno": first_turn_report(executions),
         "saida_encadeada": chained_report(executions),
         "handoff_consumido": handoff_report(executions),
@@ -809,6 +979,57 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _reread_markdown(reread: dict[str, Any]) -> list[str]:
+    lines = ["", "## Releitura por card", ""]
+    rows = []
+    for row in reread["colunas"]:
+        baseline = row["linha_de_base_do_estudo"]
+        rows.append(
+            [
+                row["nome"],
+                row["metodo_arquivos"]["lidos"], row["metodo_arquivos"]["relidos"], row["metodo_arquivos"]["taxa"],
+                row["metodo_ampliado"]["lidos"], row["metodo_ampliado"]["relidos"], row["metodo_ampliado"]["taxa"],
+                baseline if baseline is not None else "-",
+            ]
+        )
+    total = reread["total"]
+    base = reread["linha_de_base_do_estudo"]["total"]
+    rows.append(
+        [
+            "**Total**",
+            total["metodo_arquivos"]["lidos"], total["metodo_arquivos"]["relidos"], total["metodo_arquivos"]["taxa"],
+            total["metodo_ampliado"]["lidos"], total["metodo_ampliado"]["relidos"], total["metodo_ampliado"]["taxa"],
+            f"{base['taxa']} ({base['relidos']} de {base['lidos']})",
+        ]
+    )
+    lines += _table(
+        ["Coluna", "Lidos (arquivos)", "Relidos (arquivos)", "% (arquivos)", "Lidos (ampliado)", "Relidos (ampliado)",
+         "% (ampliado)", "Linha de base do estudo (%)"],
+        rows,
+    )
+    terminal = reread["leituras_por_terminal"]
+    lines += [
+        "",
+        "Método “arquivos”: só `Read`, `read_file` e `view_file`. Método “ampliado”: também `cat`, `sed`, `head`, "
+        "`tail`, `nl` e `rtk read` pelo terminal.",
+        f"Leituras por terminal: {terminal['total']}; com caminho registrado: {terminal['com_caminho']} "
+        f"({terminal['cobertura_percentual']}%). Sem caminho, a leitura não entra no método ampliado.",
+        f"Execuções sem card (execução apagada), fora desta medida: {reread['execucoes_sem_card']}.",
+    ]
+    if reread["entrada_relida"]:
+        lines += [
+            "",
+            *_table(
+                ["Provedor", "Entrada em arquivos relidos, método arquivos (%)", "Método ampliado (%)"],
+                [
+                    [row["nome"], row["metodo_arquivos_percentual"], row["metodo_ampliado_percentual"]]
+                    for row in reread["entrada_relida"]
+                ],
+            ),
+        ]
+    return lines
+
+
 def _study_markdown(report: dict[str, Any]) -> list[str]:
     origin = report["origem_da_entrada"]
     lines = [
@@ -832,6 +1053,7 @@ def _study_markdown(report: dict[str, Any]) -> list[str]:
             "",
             f"Leitura de código (total): {provider['leitura_de_codigo_percentual']}%",
         ]
+    lines += _reread_markdown(report["releitura"])
     lines += ["", "## Primeiro turno", ""]
     if report["primeiro_turno"]:
         lines += _table(
@@ -873,7 +1095,8 @@ async def run(engine: AsyncEngine, params: Params) -> dict[str, Any]:
     async with open_readonly(engine) as conn:
         await require_project(conn, params.project_id)
         executions = await load_executions(conn, params)
-    return build_report(params, executions)
+        columns = await load_columns(conn, params.project_id)
+    return build_report(params, executions, columns)
 
 
 def main(argv: Sequence[str] | None = None, *, engine: AsyncEngine | None = None) -> int:
