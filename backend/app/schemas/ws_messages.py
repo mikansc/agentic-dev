@@ -291,7 +291,7 @@ class AgentRunFinished(_Msg):
     # extracted and validated; the cloud validates it again before keeping it.
     # v19: the dict may carry `refs`, the agent references the runner already checked (same shape as HandoffRefs).
     handoff: dict[str, Any] | None = None
-    # v19: size in characters of the handoff body the runner extracted; absent on older runners.
+    # v19: size in characters of the handoff section delivered in the prompt (after the cut); absent on older runners.
     handoff_chars: int | None = Field(default=None, ge=0)
     # Feature 039: only when the runner saw a valid `<agent_status>` block. `outcome="error"` means the
     # declared verdict stopped the chain; `status`/`error` carry the same failure. Absent when no block.
@@ -547,7 +547,7 @@ class JobDispatch(_Msg):
     previous_output: str | None = None
     # Feature 027: the last step must end with a valid <handoff> block (the runner adds the instruction).
     produce_handoff: bool = False
-    # Newest handoff of the last other column that produced one; the runner shows it to step 0 only.
+    # Newest handoff of the last other column that produced one; the runner shows it to every agent of the chain.
     handoff: DispatchHandoff | None = None
     # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
     setup_command: str | None = None

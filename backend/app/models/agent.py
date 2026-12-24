@@ -194,11 +194,11 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     outcome: Mapped[AgentRunOutcome | None] = mapped_column(str_enum(AgentRunOutcome), default=None)
     outcome_reason: Mapped[str | None] = mapped_column(Text, default=None)
     # Feature 027: the validated handoff the last step of a producing column returned (it becomes a
-    # CardHandoff version only if the job succeeds), and the version step 0 received. The latter is a
+    # CardHandoff version only if the job succeeds), and the version each run of a consuming job received. The latter is a
     # plain reference: card_handoffs already points here, and both only go away with the card.
     produced_handoff: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     consumed_handoff_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
-    # Size in characters of the handoff step 0 consumed (epic 3d19367b); NULL for older runs.
+    # Size in characters of the handoff section the run received, as delivered after the cut (epic 3d19367b); NULL for older runs.
     consumed_handoff_chars: Mapped[int | None] = mapped_column(Integer, default=None)
     # The run this one re-executes, set explicitly on card re-runs (registro de chamadas, D6).
     retry_of_run_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -224,7 +224,7 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     usages: Mapped[list["UsageRecord"]] = relationship(
         viewonly=True, lazy="raise", foreign_keys="UsageRecord.agent_run_id", order_by="UsageRecord.attempt_index"
     )
-    # The handoff version step 0 received (feature 027); loaded only by readers that show it.
+    # The handoff version the run received (feature 027); loaded only by readers that show it.
     consumed_handoff: Mapped["CardHandoff | None"] = relationship(
         viewonly=True, lazy="raise", primaryjoin="foreign(AgentRun.consumed_handoff_id) == CardHandoff.id"
     )

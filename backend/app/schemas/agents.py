@@ -248,7 +248,7 @@ class RunWarning(BaseModel):
 
 
 class ConsumedHandoffRead(BaseModel):
-    """The handoff version a run's first agent received (feature 027)."""
+    """The handoff version a run received (feature 027)."""
 
     model_config = ConfigDict(from_attributes=True)
 
