@@ -28,6 +28,8 @@ código sugere erro de leitura: o parser repassa o que o stream traz. Enquanto o
 vazio, a conclusão vale como provisória e **não há correção de parser**: a marca “não informado” cobre os passos
 zerados. Ativar sempre `--include-partial-messages`, alterar schema e editar o UC036 estão fora do escopo do card.
 
+A conclusão também está no `docs/use-cases/UC036 - Inspecionar Chamadas de Agente e Realizar Triagem de Economia.md` (FA05); atualize os dois quando a captura for preenchida.
+
 ## Roteiro de captura (quem opera a instância)
 
 Regras: repositório e saída bruta só em diretório temporário fora do repositório do produto; nenhum conteúdo
