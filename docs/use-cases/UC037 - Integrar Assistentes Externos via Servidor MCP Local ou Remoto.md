@@ -63,6 +63,7 @@
 
 ## 8. Regras de Negócio
 - **RN01:** Todas as 79 operações do servidor MCP reutilizam exatamente as mesmas regras de negócio da API REST `/api/v1`, sem acesso direto ao banco de dados.
+- **RN10:** As descrições de `set_column_handoff`, `run_card_agent`, `restart_card_agent` e `get_card_handoff` informam que todos os agentes da coluna consumidora recebem o handoff com as referências; `update_card_handoff` herda as referências da versão anterior e recusa `refs` (`422 handoff_refs_read_only`).
 - **RN02:** O transporte HTTP `/mcp` aceita exclusivamente requisições `POST` stateless com resposta JSON (`GET /mcp` não abre stream SSE permanente).
 - **RN03:** Listagens são paginadas e campos textuais longos são limitados a `20.000` caracteres por resposta para preservar o contexto do assistente.
 - **RN04:** Operações irreversíveis expostas no MCP (`archive_epic`, `delete_agent`, `delete_card`, `discard_idea`) exigem `confirm=true`, e o início do refinamento (`start_idea_refinement`) também.

@@ -4,7 +4,7 @@ export const HINT_INITIAL = 'A coluna inicial não troca handoff';
 export const HINT_NO_AGENTS = 'Adicione ao menos um agente para produzir handoff';
 
 export const HELP_PRODUCES = 'Ao terminar, a coluna gera um resumo com decisões, pendências e riscos.';
-export const HELP_CONSUMES = 'O primeiro agente da coluna recebe o resumo da coluna anterior.';
+export const HELP_CONSUMES = 'Todos os agentes da coluna recebem o handoff da última coluna que produziu, com as referências.';
 
 /** Name of the preset agent offered as the review column's first step (backend agent_presets.PR_WRITER). */
 export const PR_WRITER_NAME = 'PR writer';

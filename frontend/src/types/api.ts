@@ -48,7 +48,7 @@ export interface BoardColumn {
   auto_advance: boolean;
   /** Handoff between columns (feature 027): the last agent leaves a summary for the next consuming column. */
   handoff_produces: boolean;
-  /** The first agent receives the handoff of the last other column that produced one. */
+  /** Every agent of the column receives the handoff of the last other column that produced one. */
   handoff_consumes: boolean;
   active_cards: number;
 }
@@ -1179,7 +1179,7 @@ export interface AgentRun {
   usage?: RunUsage | null;
   /** The call recorded for this run (registro de chamadas, D7); null or absent when the run has no usage loaded. */
   usage_record_id?: string | null;
-  /** The handoff version the run's first agent received (feature 027). */
+  /** The handoff version the run's agent received (feature 027). */
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
   /** Fallback triggered for this step (epic f80aaa16, D5); never carries the primary's logs. */
   fallback?: AgentRunFallback | null;

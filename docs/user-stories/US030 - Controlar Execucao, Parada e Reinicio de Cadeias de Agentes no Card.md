@@ -43,7 +43,7 @@
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry`, `restart_step` e `run_step` executam sempre que solicitados pelo usuário, com a flag ligada ou desligada, **exceto** em cards `type = "epic"` (vinculados ou eventuais registros legados sem épico), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false`, `can_run = false` e controles ocultos no `LogViewer`).
-- **RN02:** Reinícios parciais (`start_index > 0`) nunca reenviam o handoff da coluna anterior, pois este pertence exclusivamente ao passo `0`.
+- **RN02:** Em coluna que consome handoff, reinícios parciais (`start_index > 0`) e Play entregam o handoff completo, com as referências, ao passo executado, como a cadeia inteira; sem handoff disponível o card falha com "Handoff indisponível".
 - **RN03:** Compare-and-set no banco impede dois jobs simultâneos para o mesmo card (`409 card_busy`).
 - **RN04 (Play):** `run_step` só aceita passos sem run recente válido (`not_run`, `skipped`, `cancelled`); `success`, `failed`, `running` e `pending` retornam `409 step_not_runnable`. A interface só exibe **Reiniciar** em passos `success`/`failed`; em `cancelled`/`not_run`/`skipped` o botão fica oculto mesmo com `can_restart = true` (`frontend/src/components/runs/CardChain.tsx:96`, D12).
 

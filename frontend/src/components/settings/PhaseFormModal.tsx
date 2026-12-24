@@ -11,7 +11,7 @@ export interface PhaseFormValues {
   auto_advance?: boolean;
   /** Columns only (AD-94): the column ends with a summary for the next one. */
   handoff_produces?: boolean;
-  /** Columns only (AD-94): the first agent gets the summary of the previous column. */
+  /** Columns only (AD-94): every agent gets the handoff (with references) of the last producing column. */
   handoff_consumes?: boolean;
 }
 
