@@ -106,6 +106,7 @@ from app.models import (
     TokenScope,
     UsageRecord,
     UsageRecordModel,
+    UsageRecordPromptParts,
     UsageRecordStep,
     UsageSource,
     UsageState,
@@ -135,6 +136,7 @@ _SEED_TOKEN_TTL = timedelta(days=30)
 # Ordem de exclusão no `--reset`: dependentes antes das tabelas que eles referenciam.
 # Coberta por teste contra `Base.metadata.tables` (ver `tests/test_seed.py`).
 RESET_ORDER: tuple[str, ...] = (
+    "usage_record_prompt_parts",
     "usage_record_steps",
     "usage_record_models",
     "usage_triages",
@@ -2340,6 +2342,16 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 cache_read_tokens=500,
                 text_chars=1_800,
                 tools=[{"name": "Bash", "count": 2}],
+            ),
+            UsageRecordPromptParts(
+                usage_record_id=usage_run.id,
+                scheme=1,
+                agent_chars=420,
+                card_chars=1_300,
+                epic_chars=360,
+                instructions_chars=2_100,
+                handoff_chars=900,
+                chained_chars=0,
             ),
             UsageTriage(
                 project_id=context.projects["p1"].id,
