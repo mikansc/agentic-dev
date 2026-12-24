@@ -317,7 +317,7 @@ class HandoffDiscardReason(BaseModel):
 
 
 class HandoffChars(BaseModel):
-    """Size in characters of the handoff consumed by step 0 of the runs; null values without samples."""
+    """Size in characters of the handoff consumed by the runs (one sample per run, every step receives the handoff); null values without samples."""
 
     samples: int
     median: float | None
