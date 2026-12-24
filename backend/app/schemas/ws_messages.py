@@ -53,7 +53,7 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # v19 adds `handoff.refs` and `handoff_chars` to AGENT_RUN_FINISHED, `handoff_system_refs` to JOB_FINISHED and the
 # optional `reason` of a run warning (epic 3d19367b, D6). A runner below 19 would never send them, so the cloud
 # refuses it on connect (close 4426) and the minimum rises to 19. Deploy Runner 19 before the backend.
-MIN_RUNNER_PROTOCOL_VERSION = 14
+MIN_RUNNER_PROTOCOL_VERSION = 19
 RUNNER_PROTOCOL_VERSION = 19
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]

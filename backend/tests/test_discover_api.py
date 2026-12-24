@@ -27,7 +27,9 @@ from app.models.mixins import utcnow
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
 from app.services.discover_envelope import TRANSCRIPT_CUT_MARKER, TRANSCRIPT_LIMIT
 from app.services.orchestrator import orchestrator
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION
 from tests.conftest import (
+    simulate_protocol,
     ADMIN_LOGIN,
     finish_discover_turn,
     get_user,
@@ -1025,10 +1027,12 @@ def test_start_with_an_outdated_runner_on_a_multi_repository_project_is_refused(
                 "token": project["runner_token"],
                 "runner_name": "v15-machine",
                 "repos": ["acme/api", "acme/web"],
-                "protocol_version": 15,
+                "protocol_version": MIN_RUNNER_PROTOCOL_VERSION,
             }
         )
-        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        reply = ws.receive_json()
+        assert reply["type"] == "RUNNER_REGISTERED"
+        simulate_protocol(reply["runner_id"], 15)  # the minimum is 19: an older runner is simulated
         sync_runner(ws)
         response = start(client, idea)
         sent = dispatches(ws)
