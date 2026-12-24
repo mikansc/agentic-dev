@@ -6,6 +6,7 @@ column of the card's board (research R5), shown to its first agent only.
 """
 
 import uuid
+from typing import Literal, get_args
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -122,6 +123,10 @@ def _stored_refs(handoff: CardHandoff) -> HandoffRefs | None:
     return None if handoff.refs is None else HandoffRefs.model_validate(handoff.refs)
 
 
+AgentRefsStatus = Literal["accepted", "discarded", "absent", "recovered"]
+AGENT_REFS_STATUSES: frozenset[str] = frozenset(get_args(AgentRefsStatus))
+
+
 async def _next_version(session: AsyncSession, card_id: uuid.UUID, column_key: str) -> int:
     current = await session.scalar(
         select(func.max(CardHandoff.version)).where(
@@ -141,10 +146,12 @@ async def create_version(
     agent_run_id: uuid.UUID | None = None,
     edited_by: uuid.UUID | None = None,
     refs: HandoffRefs | None = None,
-    agent_refs_status: str | None = None,
+    agent_refs_status: AgentRefsStatus | None = None,
 ) -> CardHandoff:
     """Saves version max + 1 of (card, column) and commits (R9). The card row is locked meanwhile; the
     unique key backs it where the lock is ignored (SQLite), with one retry."""
+    if agent_refs_status is not None and agent_refs_status not in AGENT_REFS_STATUSES:
+        raise ValueError(f"agent_refs_status must be one of {sorted(AGENT_REFS_STATUSES)} or None")
     for attempt in range(2):
         await session.execute(select(TaskCard.id).where(TaskCard.id == card.id).with_for_update())
         handoff = CardHandoff(

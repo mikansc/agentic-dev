@@ -4,6 +4,7 @@ from typing import Any
 
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -178,3 +179,16 @@ def test_dispatch_carries_refs(client: TestClient) -> None:
     first, second = run_db(work)
     assert first is not None and first.pr_url == REFS["pr_url"]
     assert second is None
+
+
+def test_valid_agent_refs_status_is_stored(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    for status in ("accepted", "discarded", "absent", "recovered", None):
+        assert _stored(_save(card["id"], None, status))[1] == status
+
+
+def test_invalid_agent_refs_status_is_rejected(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    for status in ("bogus", "", "ACCEPTED"):
+        with pytest.raises(ValueError, match="agent_refs_status"):
+            _save(card["id"], None, status)  # type: ignore[arg-type]
