@@ -413,7 +413,7 @@ def test_an_empty_period_reports_zeros(
 ) -> None:
     data = report(capsys, project["id"])
     assert data["totais"] == {"execucoes": 0, "custo_usd": "0.00", "sem_custo": 0, "tokens_entrada": 0, "tokens_saida": 0}
-    assert data["cobertura"] == {"execucoes": 0, "com_passos": 0, "com_origem": 0}
+    assert data["cobertura"] == {"execucoes": 0, "com_passos": 0, "com_origem": 0, "com_partes_do_prompt": 0}
     assert all(row["execucoes"] == 0 for row in data["provedores"])
 
 
@@ -720,3 +720,153 @@ def test_reread_tokens_are_the_share_of_input_that_reread_reads_account_for(
     # relido responde por 1.000 de cada um dos dois últimos turnos = 2.000 de 5.000. Total geral: 5.200.
     assert tokens == [{"chave": "gemini_agy", "nome": "Gemini (AGY)", "metodo_arquivos_percentual": "38.5",
                        "metodo_ampliado_percentual": "38.5"}]
+
+
+# ---------- medidas novas ----------
+
+
+def part_sizes(scheme: int = 1, **sizes: int) -> dict[str, int]:
+    names = ("agent", "card", "epic", "instructions", "handoff", "chained")
+    return {"scheme": scheme, **{f"{name}_chars": sizes.get(name, 0) for name in names}}
+
+
+def test_main_vs_subagents_by_provider_and_by_agent_only_over_instrumented_calls(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    seed_call(pid, cid, agent_name="Review - Orquestrador", cost="1.00",
+              steps=[step((10, 5, 100, 0), origin="main"), step((30, 15, 300, 0), origin="subagent")])
+    seed_call(pid, cid, agent_name="Dev", cost="2.00",
+              steps=[step((10, 5, 100, 0), origin="main"), step((10, 5, 100, 0), origin="main")])
+    seed_call(pid, cid, agent_name="Dev", snapshot=AGY, steps=[step((10, 5, 100, 0)), step((10, 5, 100, 0))])  # sem origem
+    seed_call(pid, cid, agent_name="Dev")  # sem passos
+
+    split = report(capsys, pid)["principal_x_subagentes"]
+
+    assert split["cobertura"] == {"medidas": 2, "execucoes": 4, "percentual": "50.0", "medida": True}
+    # Claude pesa entrada + 0,1 cache lido + 1,25 cache escrito + 5 saída: o orquestrador tem 900 (principal) e 2.700
+    # (subagente) unidades de 3.600, e o US$ 1,00 se divide em 0,25 e 0,75; o Dev tem só o principal.
+    assert split["provedores"] == [
+        {
+            "chave": "claude", "nome": "Claude", "execucoes": 2,
+            "passos_principal": 3, "passos_subagentes": 1,
+            "entrada_principal": 330, "entrada_subagentes": 330,
+            "saida_principal": 15, "saida_subagentes": 15,
+            "percentual_entrada_subagentes": "50.0",
+            "custo_estimado_principal_usd": "2.25", "custo_estimado_subagentes_usd": "0.75",
+        }
+    ]
+    assert [(row["agente"], row["execucoes"], row["passos_subagentes"], row["percentual_entrada_subagentes"],
+             row["custo_estimado_subagentes_usd"]) for row in split["agentes"]] == [
+        ("Review - Orquestrador", 1, 1, "75.0", "0.75"),
+        ("Dev", 1, 0, "0.0", "0.00"),  # zero de subagente numa chamada informada é dado real
+    ]
+
+
+def test_unreported_steps_are_counted_by_provider_and_left_out_of_the_other_step_measures(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    seed_call(pid, cid, steps=[step((10, 5, 100, 0), [("Read", "a.py")]), step((0, 0, 0, 0))])
+    seed_call(pid, cid, snapshot=OPENROUTER, steps=[step((0, 0, 0, 0))] * 3)
+    seed_call(pid, cid, snapshot=OPENROUTER)  # sem passos: fora da medida
+
+    data = report(capsys, pid)
+
+    assert data["passos_nao_informados"]["cobertura"] == {"medidas": 2, "execucoes": 3, "percentual": "66.7", "medida": True}
+    assert [
+        (r["chave"], r["execucoes"], r["passos"], r["passos_nao_informados"], r["percentual"],
+         r["execucoes_com_algum"], r["execucoes_com_todos"])
+        for r in data["passos_nao_informados"]["provedores"]
+    ] == [("claude", 1, 2, 1, "50.0", 1, 0), ("openrouter", 1, 3, 3, "100.0", 1, 1)]
+    assert data["origem_da_entrada"]["execucoes_medidas"] == 1  # a execução toda zerada não entra
+    assert [row["chave"] for row in data["origem_da_entrada"]["provedores"]] == ["claude"]
+
+
+def test_prompt_parts_are_summarized_per_scheme_and_never_mixed(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    for agent, card_chars, instructions in ((100, 10, 50), (200, 10, 50), (300, 10, 50)):
+        seed_call(pid, cid, parts=part_sizes(1, agent=agent, card=card_chars, instructions=instructions))
+    seed_call(pid, cid, parts=part_sizes(2, agent=1000, epic=500))
+    seed_call(pid, cid)  # sem tamanhos: fora da medida
+
+    parts = report(capsys, pid)["partes_do_prompt"]
+
+    assert parts["cobertura"] == {"medidas": 4, "execucoes": 5, "percentual": "80.0", "medida": True}
+    assert [(group["scheme"], group["execucoes"]) for group in parts["esquemas"]] == [(1, 3), (2, 1)]
+    first = parts["esquemas"][0]
+    assert first["total"] == {"mediana": 260, "p90": 360}
+    assert {p["parte"]: (p["mediana"], p["p90"], p["percentual_do_total"]) for p in first["partes"]} == {
+        "agent": (200, 300, "76.9"),
+        "card": (10, 10, "3.8"),
+        "epic": (0, 0, "0.0"),
+        "instructions": (50, 50, "19.2"),
+        "handoff": (0, 0, "0.0"),
+        "chained": (0, 0, "0.0"),
+    }
+    second = parts["esquemas"][1]
+    assert second["total"] == {"mediana": 1500, "p90": 1500}
+    assert {p["parte"]: p["percentual_do_total"] for p in second["partes"]}["epic"] == "33.3"
+
+
+@pytest.mark.parametrize("with_calls", [False, True], ids=["no-calls", "calls-without-instrumentation"])
+def test_a_period_without_measured_calls_says_so_with_zero_coverage(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str], with_calls: bool
+) -> None:
+    if with_calls:
+        seed_call(project["id"], card["id"])
+    total = 1 if with_calls else 0
+
+    data = report(capsys, project["id"])
+    markdown = measure(capsys, project["id"])[1]
+
+    for name in ("principal_x_subagentes", "passos_nao_informados", "partes_do_prompt"):
+        assert data[name]["cobertura"] == {"medidas": 0, "execucoes": total, "percentual": "0.0", "medida": False}
+    assert data["principal_x_subagentes"]["provedores"] == data["passos_nao_informados"]["provedores"] == []
+    assert data["partes_do_prompt"]["esquemas"] == []
+    assert markdown.count(f"Cobertura 0 de {total} execuções: sem chamadas medidas") == 3
+
+
+# ---------- só agregados, sem superfície nova ----------
+
+
+def test_the_report_has_only_aggregates_never_prompts_responses_paths_or_handoff_text(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    secret_handoff = seed_handoff(pid, cid, {"summary": "SEGREDO-HANDOFF", "decisions": ["SEGREDO-HANDOFF-2"],
+                                             "pending": [], "risks": []})
+    seed_call(
+        pid, cid,
+        snapshot={**CLAUDE, "prompt": "SEGREDO-PROMPT"},
+        chained_input="SEGREDO-ENCADEADO",
+        consumed_handoff_id=secret_handoff,
+        steps=[step((10, 5, 100, 0), [("Read", "src/SEGREDO-CAMINHO.py"), ("Bash", "cat src/SEGREDO-CAMINHO-2.py")])],
+        parts=part_sizes(1, agent=10),
+    )
+    seed_call(pid, cid, steps=[step((10, 5, 100, 0), [("Read", "src/SEGREDO-CAMINHO.py")])])
+
+    outputs = [measure(capsys, pid)[1], measure(capsys, pid, "--format", "json")[1]]
+
+    for output in outputs:
+        assert "SEGREDO" not in output
+    # O caminho foi lido e contou como releitura: só o número sai.
+    assert reread_rows(json.loads(outputs[1]))["doing"][0] == (2, 1, "50.0")
+
+
+def test_the_analysis_is_not_exposed_by_the_app() -> None:
+    from pathlib import Path
+
+    from app.main import create_app
+
+    paths = {getattr(route, "path", "") for route in create_app().routes}
+    assert not any("remeasure" in path or "remedi" in path for path in paths)
+    app_dir = Path(remeasure.__file__).parents[1]
+    importers = [
+        str(path.relative_to(app_dir))
+        for path in sorted(app_dir.rglob("*.py"))
+        if "analysis" not in path.parts and "app.analysis" in path.read_text(encoding="utf-8")
+    ]
+    assert importers == []

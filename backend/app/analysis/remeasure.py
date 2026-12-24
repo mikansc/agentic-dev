@@ -25,7 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from app.core.config import get_settings
-from app.models import AgentRun, BoardColumn, CardHandoff, KanbanBoard, Project, ProviderProfile, UsageRecord, UsageRecordModel, UsageRecordStep
+from app.models import AgentRun, BoardColumn, CardHandoff, KanbanBoard, Project, ProviderProfile, UsageRecord, UsageRecordModel, UsageRecordPromptParts, UsageRecordStep
 from app.models.enums import UsageSource
 from app.services.local_days import LocalDayOutOfRangeError, load_timezone, local_day_range
 
@@ -210,6 +210,10 @@ class Execution:
     chained_chars: int | None = None
     handoff_chars: int | None = None
     steps: list[Step] = field(default_factory=list)
+    # Passos e tokens por origem, só com `origin_reported` (D4); None quando a origem não foi identificada.
+    by_origin: dict[str, dict[str, int]] | None = None
+    # Tamanhos das partes do prompt (`scheme`, e os caracteres de cada parte); None sem medição (D8).
+    prompt_parts: dict[str, int] | None = None
 
     @property
     def total_input(self) -> int:
@@ -327,6 +331,9 @@ async def load_executions(conn: AsyncConnection, params: Params) -> list[Executi
             UsageRecord.cost_usd,
             UsageRecord.steps_reported,
             UsageRecord.origin_reported,
+            UsageRecord.main_steps,
+            UsageRecord.subagent_steps,
+            *(getattr(UsageRecord, f"{side}_{name}") for side in ORIGIN_SIDES for name in TOKEN_NAMES),
             UsageRecord.source,
             AgentRun.card_id,
             AgentRun.agent_snapshot,
@@ -345,6 +352,7 @@ async def load_executions(conn: AsyncConnection, params: Params) -> list[Executi
         if record.consumed_handoff_id is not None:
             handoff_ids[execution.id] = record.consumed_handoff_id
     await _attach_steps(conn, params, executions)
+    await _attach_prompt_parts(conn, params, executions)
     await _attach_handoff_chars(conn, executions, handoff_ids)
     return executions
 
@@ -417,6 +425,36 @@ def handoff_chars(content: Any) -> int:
     return total
 
 
+ORIGIN_SIDES = ("main", "subagent")
+TOKEN_NAMES = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+PROMPT_PARTS: dict[str, str] = {
+    "agent": "Agente",
+    "card": "Card",
+    "epic": "Épico",
+    "instructions": "Instruções",
+    "handoff": "Handoff",
+    "chained": "Saída encadeada",
+}
+
+
+async def _attach_prompt_parts(conn: AsyncConnection, params: Params, executions: Sequence[Execution]) -> None:
+    by_id = {execution.id: execution for execution in executions}
+    rows = await conn.execute(
+        select(
+            UsageRecordPromptParts.usage_record_id,
+            UsageRecordPromptParts.scheme,
+            *(getattr(UsageRecordPromptParts, f"{name}_chars") for name in PROMPT_PARTS),
+        )
+        .join(UsageRecord, UsageRecord.id == UsageRecordPromptParts.usage_record_id)
+        .where(*_universe(params))
+    )
+    for row in rows:
+        by_id[row.usage_record_id].prompt_parts = {
+            "scheme": _count(row.scheme),
+            **{name: _count(getattr(row, f"{name}_chars")) for name in PROMPT_PARTS},
+        }
+
+
 def _execution(row: Any, recorded_models: list[str], profiles: dict[str, str]) -> Execution:
     source = row.source.value if isinstance(row.source, UsageSource) else str(row.source)
     return Execution(
@@ -438,6 +476,15 @@ def _execution(row: Any, recorded_models: list[str], profiles: dict[str, str]) -
         origin_reported=bool(row.origin_reported),
         provider=classify_provider(source, _count(row.attempt_index) or 1, row.agent_snapshot, recorded_models, profiles),
         chained_chars=_count(row.chained_chars) or None,
+        by_origin=(
+            {
+                side: {"steps": _count(getattr(row, f"{side}_steps"))}
+                | {name: _count(getattr(row, f"{side}_{name}")) for name in TOKEN_NAMES}
+                for side in ORIGIN_SIDES
+            }
+            if row.origin_reported
+            else None
+        ),
     )
 
 
@@ -871,6 +918,125 @@ def handoff_report(executions: Sequence[Execution]) -> dict[str, Any]:
     }
 
 
+# ---------- medidas novas: só execuções instrumentadas ----------
+
+
+def coverage(measured: int, total: int) -> dict[str, Any]:
+    """Quantas execuções a medida cobre; sem nenhuma, a medida não existe (“sem chamadas medidas”)."""
+    return {"medidas": measured, "execucoes": total, "percentual": percent(measured, total), "medida": measured > 0}
+
+
+def cost_units(provider: str, tokens: dict[str, int]) -> int:
+    """Unidades de preço, exatas (em 1/20 de token de entrada): `input + 0,1 cache lido + 1,25 cache escrito + 5 saída`
+    no Claude; soma de tokens nos demais."""
+    if provider == "claude":
+        return (
+            tokens["input_tokens"] * 20 + tokens["cache_read_tokens"] * 2 + tokens["cache_write_tokens"] * 25
+            + tokens["output_tokens"] * 100
+        )
+    return sum(tokens[name] for name in TOKEN_NAMES)
+
+
+def _origin_row(executions: Sequence[Execution]) -> dict[str, Any]:
+    totals = {side: {"steps": 0, **{name: 0 for name in TOKEN_NAMES}} for side in ORIGIN_SIDES}
+    cost = {side: Decimal(0) for side in ORIGIN_SIDES}
+    for execution in executions:
+        assert execution.by_origin is not None
+        for side in ORIGIN_SIDES:
+            for name, value in execution.by_origin[side].items():
+                totals[side][name] += value
+        units = {side: cost_units(execution.provider, execution.by_origin[side]) for side in ORIGIN_SIDES}
+        if execution.cost_usd is not None and sum(units.values()) > 0:
+            for side in ORIGIN_SIDES:
+                cost[side] += execution.cost_usd * Decimal(units[side]) / Decimal(sum(units.values()))
+
+    def entry(side: str) -> int:
+        return totals[side]["input_tokens"] + totals[side]["cache_read_tokens"] + totals[side]["cache_write_tokens"]
+
+    return {
+        "execucoes": len(executions),
+        "passos_principal": totals["main"]["steps"],
+        "passos_subagentes": totals["subagent"]["steps"],
+        "entrada_principal": entry("main"),
+        "entrada_subagentes": entry("subagent"),
+        "saida_principal": totals["main"]["output_tokens"],
+        "saida_subagentes": totals["subagent"]["output_tokens"],
+        "percentual_entrada_subagentes": percent(entry("subagent"), entry("main") + entry("subagent")),
+        "custo_estimado_principal_usd": money(cost["main"]),
+        "custo_estimado_subagentes_usd": money(cost["subagent"]),
+    }
+
+
+def main_vs_subagents_report(executions: Sequence[Execution]) -> dict[str, Any]:
+    measured = [execution for execution in executions if execution.by_origin is not None]
+    providers = [
+        {"chave": key, "nome": PROVIDERS[key], **_origin_row(own)}
+        for key in PROVIDERS
+        if (own := [execution for execution in measured if execution.provider == key])
+    ]
+    agents: dict[str, list[Execution]] = defaultdict(list)
+    for execution in measured:
+        agents[execution.agent_name].append(execution)
+    rows = [{"agente": name, **_origin_row(own)} for name, own in agents.items()]
+    rows.sort(key=lambda row: (-(row["entrada_principal"] + row["entrada_subagentes"]), row["agente"]))
+    return {"cobertura": coverage(len(measured), len(executions)), "provedores": providers, "agentes": rows}
+
+
+def unreported_steps_report(executions: Sequence[Execution]) -> dict[str, Any]:
+    with_steps = [execution for execution in executions if execution.steps]
+    providers = []
+    for key in PROVIDERS:
+        own = [execution for execution in with_steps if execution.provider == key]
+        if not own:
+            continue
+        steps = sum(len(execution.steps) for execution in own)
+        unreported = sum(1 for execution in own for step in execution.steps if not step.reported)
+        providers.append(
+            {
+                "chave": key,
+                "nome": PROVIDERS[key],
+                "execucoes": len(own),
+                "passos": steps,
+                "passos_nao_informados": unreported,
+                "percentual": percent(unreported, steps),
+                "execucoes_com_algum": sum(1 for e in own if any(not step.reported for step in e.steps)),
+                "execucoes_com_todos": sum(1 for e in own if all(not step.reported for step in e.steps)),
+            }
+        )
+    return {"cobertura": coverage(len(with_steps), len(executions)), "provedores": providers}
+
+
+def prompt_parts_report(executions: Sequence[Execution]) -> dict[str, Any]:
+    measured = [execution for execution in executions if execution.prompt_parts is not None]
+    schemes: dict[int, list[dict[str, int]]] = defaultdict(list)
+    for execution in measured:
+        assert execution.prompt_parts is not None
+        schemes[execution.prompt_parts["scheme"]].append(execution.prompt_parts)
+    out = []
+    for scheme in sorted(schemes):  # cada delimitação é um grupo à parte: nunca misturadas
+        own = schemes[scheme]
+        totals = [sum(item[name] for name in PROMPT_PARTS) for item in own]
+        grand = sum(totals)
+        out.append(
+            {
+                "scheme": scheme,
+                "execucoes": len(own),
+                "partes": [
+                    {
+                        "parte": name,
+                        "nome": label,
+                        "mediana": percentile([item[name] for item in own], 50),
+                        "p90": percentile([item[name] for item in own], 90),
+                        "percentual_do_total": percent(sum(item[name] for item in own), grand),
+                    }
+                    for name, label in PROMPT_PARTS.items()
+                ],
+                "total": {"mediana": percentile(totals, 50), "p90": percentile(totals, 90)},
+            }
+        )
+    return {"cobertura": coverage(len(measured), len(executions)), "esquemas": out}
+
+
 # ---------- relatório ----------
 
 
@@ -925,12 +1091,16 @@ def build_report(
             "execucoes": len(executions),
             "com_passos": sum(1 for execution in executions if execution.steps_reported),
             "com_origem": sum(1 for execution in executions if execution.origin_reported),
+            "com_partes_do_prompt": sum(1 for execution in executions if execution.prompt_parts is not None),
         },
         "origem_da_entrada": origin_report(executions, analysis.origin),
         "releitura": reread_report(analysis, columns or {}),
         "primeiro_turno": first_turn_report(executions),
         "saida_encadeada": chained_report(executions),
         "handoff_consumido": handoff_report(executions),
+        "principal_x_subagentes": main_vs_subagents_report(executions),
+        "passos_nao_informados": unreported_steps_report(executions),
+        "partes_do_prompt": prompt_parts_report(executions),
     }
     return report
 
@@ -974,7 +1144,9 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Execuções do período: {report['cobertura']['execucoes']}",
         f"- Com passos registrados: {report['cobertura']['com_passos']}",
         f"- Com origem do passo (principal × subagente): {report['cobertura']['com_origem']}",
+        f"- Com tamanho das partes do prompt: {report['cobertura']['com_partes_do_prompt']}",
         *_study_markdown(report),
+        *_new_markdown(report),
     ]
     return "\n".join(lines) + "\n"
 
@@ -1025,6 +1197,51 @@ def _reread_markdown(reread: dict[str, Any]) -> list[str]:
                     [row["nome"], row["metodo_arquivos_percentual"], row["metodo_ampliado_percentual"]]
                     for row in reread["entrada_relida"]
                 ],
+            ),
+        ]
+    return lines
+
+
+def _coverage_line(cover: dict[str, Any]) -> str:
+    if not cover["medida"]:
+        return f"Cobertura 0 de {cover['execucoes']} execuções: sem chamadas medidas (medida não disponível)."
+    return f"Cobertura: {cover['medidas']} de {cover['execucoes']} execuções ({cover['percentual']}%)."
+
+
+def _new_markdown(report: dict[str, Any]) -> list[str]:
+    split, unreported, parts = report["principal_x_subagentes"], report["passos_nao_informados"], report["partes_do_prompt"]
+    lines = ["", "## Principal × subagentes", "", _coverage_line(split["cobertura"])]
+    headers = ["Passos (principal)", "Passos (subagentes)", "Entrada (principal)", "Entrada (subagentes)",
+               "% entrada subagentes", "Custo estimado principal (US$)", "Custo estimado subagentes (US$)"]
+
+    def cells(row: dict[str, Any]) -> list[Any]:
+        return [row["execucoes"], row["passos_principal"], row["passos_subagentes"], row["entrada_principal"],
+                row["entrada_subagentes"], row["percentual_entrada_subagentes"], row["custo_estimado_principal_usd"],
+                row["custo_estimado_subagentes_usd"]]
+
+    if split["provedores"]:
+        lines += ["", *_table(["Provedor", "Execuções", *headers], [[r["nome"], *cells(r)] for r in split["provedores"]])]
+        lines += ["", *_table(["Agente", "Execuções", *headers], [[r["agente"], *cells(r)] for r in split["agentes"]])]
+    lines += ["", "## Passos não informados pelo provedor", "", _coverage_line(unreported["cobertura"])]
+    if unreported["provedores"]:
+        lines += [
+            "",
+            *_table(
+                ["Provedor", "Execuções", "Passos", "Não informados", "%", "Execuções com algum", "Execuções com todos"],
+                [[r["nome"], r["execucoes"], r["passos"], r["passos_nao_informados"], r["percentual"],
+                  r["execucoes_com_algum"], r["execucoes_com_todos"]] for r in unreported["provedores"]],
+            ),
+        ]
+    lines += ["", "## Tamanho das partes do prompt (caracteres)", "", _coverage_line(parts["cobertura"])]
+    for scheme in parts["esquemas"]:
+        lines += [
+            "",
+            f"### scheme {scheme['scheme']} ({scheme['execucoes']} execuções; total: mediana {scheme['total']['mediana']}, "
+            f"p90 {scheme['total']['p90']})",
+            "",
+            *_table(
+                ["Parte", "Mediana", "p90", "% do total"],
+                [[p["nome"], p["mediana"], p["p90"], p["percentual_do_total"]] for p in scheme["partes"]],
             ),
         ]
     return lines
