@@ -1,7 +1,6 @@
 """HandoffContent accepts exactly what the runner's extract_handoff accepts (feature 027, research R1/R2).
 
-The cases in contracts/handoff-cases.json are the single source of format cases; the runner still reads its own
-copy (runner/tests/fixtures/handoff_cases.json) until the card that checks references in the Runner migrates it.
+The cases in contracts/handoff-cases.json are the single source of format cases; the runner runs the same file.
 A case may carry `refs`: what the `refs` key of the agent's block must give (AgentHandoffRefs).
 """
 

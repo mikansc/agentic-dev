@@ -1779,7 +1779,7 @@ class Executor:
                     warnings.append({"code": "handoff_system_refs_failed", "detail": detail})
                     await log("system", f"⚠ Referências do sistema não levantadas: {detail}\n")
             try:
-                return {"handoff": extract_handoff(parser.output)}
+                return {"handoff": extract_handoff(parser.output).content}
             except HandoffError as first_exc:
                 first_reason = str(first_exc)
                 last_reason = first_reason
@@ -1812,7 +1812,7 @@ class Executor:
                     )
                 else:
                     try:
-                        extracted = extract_handoff(retry_parser.output)
+                        extracted = extract_handoff(retry_parser.output).content
                     except HandoffError as retry_exc:
                         last_reason = str(retry_exc)
                     else:

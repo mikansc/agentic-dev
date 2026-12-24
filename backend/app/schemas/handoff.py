@@ -1,7 +1,7 @@
 """Handoff between Kanban columns (feature 027, ADR-0017).
 
 The runner validates the same content with stdlib (`agentic_runner/handoff.py`); both run the cases
-in `contracts/handoff-cases.json` (the runner still reads its own copy until its card migrates).
+in `contracts/handoff-cases.json`.
 
 References (epic 3d19367b, D1/D4) live beside `HandoffContent`, never inside it: only pointers (path, sha, url,
 check result), never file content, snippets, diffs or logs.
