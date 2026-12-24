@@ -160,6 +160,70 @@ def test_filters_and_validation(client: TestClient, setup: dict[str, Any]) -> No
     assert client.get(URL, params={**PERIOD, "from": "2026-12-30"}).status_code == 422
 
 
+def add_handoff(s: dict[str, Any], column: str, version: int, *, run_id: uuid.UUID | None = None, board: str | None = None,
+                project: str | None = None, card: int = 0) -> None:
+    async def work(session: AsyncSession) -> None:
+        session.add(
+            CardHandoff(
+                project_id=uuid.UUID(project or s["project"]["id"]), card_id=uuid.UUID(s["cards"][card]["id"]),
+                board_id=uuid.UUID(board or s["board"]["id"]), column_key=column, version=version, content={},
+                origin=HandoffOrigin.HUMAN, agent_run_id=run_id, created_at=DAY,
+            )
+        )
+
+    run_db(work)
+
+
+def run_id_of(s: dict[str, Any], column: str) -> uuid.UUID:
+    async def work(session: AsyncSession) -> uuid.UUID:
+        stmt = select(AgentRun.id).where(AgentRun.target == column, AgentRun.card_id == uuid.UUID(s["cards"][0]["id"]))
+        return (await session.scalars(stmt)).one()
+
+    return run_db(work)
+
+
+def test_versions_by_agent_join_the_run_agent(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "doing")
+    run = run_id_of(setup, "doing")
+    add_handoff(setup, "doing", 1, run_id=run)
+    add_handoff(setup, "doing", 2, run_id=run)
+    add_handoff(setup, "doing", 3)  # saved by a human: no run, no agent
+    by_agent = {a["agent_id"]: a for a in metrics(client)["doing"]["versions_by_agent"]}
+    assert by_agent[setup["agent"]["id"]] == {"agent_id": setup["agent"]["id"], "agent_name": "Coder", "versions": 2}
+    assert by_agent[None]["versions"] == 1
+
+
+def test_project_filter_keeps_its_own_runs_and_versions(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "doing")
+    add_handoff(setup, "doing", 1)
+    doing = metrics(client, project_id=setup["project"]["id"])["doing"]
+    assert (doing["executions"], doing["versions"]) == (1, 1)
+
+
+def test_removed_column_falls_back_to_its_key(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "ghost")
+    add_job(setup, "doing")
+    result = metrics(client)
+    assert result["ghost"]["column_name"] == "ghost"
+    assert result["doing"]["column_name"] != "doing"
+
+
+def test_several_boards_are_separate_rows(client: TestClient, setup: dict[str, Any]) -> None:
+    other = client.post(f"/api/v1/projects/{setup['project']['id']}/boards", json={"name": "Spec", "prefix": "SPEC"}).json()
+    add_job(setup, "doing")
+    add_job({**setup, "board": other}, "doing")
+    response = client.get(URL, params=PERIOD).json()["columns"]
+    assert sorted(c["board_id"] for c in response) == sorted([setup["board"]["id"], other["id"]])
+    assert [c["executions"] for c in response] == [1, 1]
+    assert metrics(client, board_id=other["id"])["doing"]["board_id"] == other["id"]
+
+
+def test_job_with_only_skipped_runs_is_an_execution(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "doing", status="skipped")
+    doing = metrics(client)["doing"]
+    assert (doing["executions"], doing["failures"]) == (1, 0)
+
+
 def test_many_cards_do_not_overflow_the_bound_parameters(client: TestClient, setup: dict[str, Any]) -> None:
     """33k cards with runs in the period: a materialized IN list would pass SQLite's 32766-variable limit."""
     project, board = uuid.UUID(setup["project"]["id"]), uuid.UUID(setup["board"]["id"])
