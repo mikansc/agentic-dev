@@ -387,7 +387,7 @@ def test_a_failing_step_record_does_not_break_the_run(monkeypatch: pytest.Monkey
     def boom(*args: Any) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("agentic_runner.tools.agent_output.summarize_target", boom)
+    monkeypatch.setattr("agentic_runner.tools.agent_output.describe_target", boom)
     parser = AgentOutputParser(REPO)
     feed(parser, message("m1", use("Bash", "t", command="ls"), input_tokens=4),
          {"type": "result", "subtype": "success", "result": "ok"})

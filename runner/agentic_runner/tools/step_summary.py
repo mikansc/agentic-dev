@@ -8,6 +8,7 @@ import logging
 import os
 import re
 from pathlib import Path
+from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 logger = logging.getLogger(__name__)
@@ -39,9 +40,49 @@ FILE_PATH_FIELDS: dict[str, tuple[str, ...]] = {
     "grep_search": ("DirectoryPath", "SearchDirectory", "SearchPath", "path"),
 }
 OUTSIDE_REPO = "(fora do repo)"
+# Longest recorded target; a command that reads many files is cut at a whole path (ADR D1).
+MAX_TOOL_TARGET_CHARS = 200
 
 # Shell builtins that only set the stage for the real command (`cd x && pytest` is a `pytest` step).
 PREFIX_PROGRAMS = frozenset({"cd", "export", "pushd"})
+
+# Programs whose operands are files they read, keyed by how they appear (`rtk read` is two words).
+READ_PROGRAMS = frozenset({"cat", "sed", "head", "tail", "nl", "rtk read"})
+
+
+class _OptionSpec(NamedTuple):
+    short_values: frozenset[str]  # short options that take a value, separate or attached (`-n 5`, `-n5`)
+    long_values: frozenset[str]  # long options that take a separate value (`--lines 5`; `--lines=5` is one word)
+
+
+# Options whose value must not be mistaken for a file. An unlisted value option would leak its argument (RNF-01).
+_OPTION_SPECS: dict[str, _OptionSpec] = {
+    "cat": _OptionSpec(frozenset(), frozenset()),
+    "head": _OptionSpec(frozenset("nc"), frozenset({"lines", "bytes"})),
+    "tail": _OptionSpec(
+        frozenset("ncs"), frozenset({"lines", "bytes", "pid", "sleep-interval", "max-unchanged-stats"})
+    ),
+    "nl": _OptionSpec(
+        frozenset("bdfhilnsvw"),
+        frozenset(
+            {
+                "body-numbering",
+                "section-delimiter",
+                "footer-numbering",
+                "header-numbering",
+                "line-increment",
+                "join-blank-lines",
+                "number-format",
+                "number-separator",
+                "starting-line-number",
+                "number-width",
+            }
+        ),
+    ),
+    "sed": _OptionSpec(frozenset("efl"), frozenset({"expression", "file", "line-length"})),
+    "rtk read": _OptionSpec(frozenset("lm"), frozenset({"level", "max-lines", "head-lines", "tail-lines"})),
+}
+_BSD_SED_SUFFIX = re.compile(r"^\.[A-Za-z0-9_.~-]*$")
 
 _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SUBCOMMAND = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -53,30 +94,51 @@ _SEPARATORS = frozenset({"&&", ";"})
 _STOPPERS = frozenset({"||", "|&", "|", "&", ";;", "(", ")"})
 
 
+@dataclass(frozen=True)
+class TargetSummary:
+    """What a tool call targeted; `truncated` when the summary had to leave something out to fit the cap."""
+
+    text: str
+    truncated: bool = False
+
+
 def summarize_target(name: str, tool_input: Any, repo: Path | None) -> str | None:
     """The target of a tool call, or None when only the tool's name is recorded."""
+    summary = describe_target(name, tool_input, repo)
+    return None if summary is None else summary.text
+
+
+def describe_target(name: str, tool_input: Any, repo: Path | None) -> TargetSummary | None:
+    """`summarize_target` plus whether the summary was cut."""
     if not isinstance(tool_input, dict):
         return None
     if name == "Bash":
-        return summarize_command(tool_input.get("command"))
+        return describe_command(tool_input.get("command"), repo)
     if name == "run_command":
-        return summarize_command(tool_input.get("CommandLine") or tool_input.get("command"))
+        return describe_command(tool_input.get("CommandLine") or tool_input.get("command"), repo)
     if (fields := FILE_PATH_FIELDS.get(name)) is not None:
         for field in fields:
             if isinstance(path := tool_input.get(field), str) and path:
-                return relative_to_repo(path, repo)
+                return TargetSummary(relative_to_repo(path, repo))
     return None
 
 
-def summarize_command(command: Any) -> str | None:
-    """`cd x && FOO=1 git commit -m "x" && git push` → `git commit`: the first real command's program and, for known CLIs, subcommand."""
+def summarize_command(command: Any, repo: Path | None = None) -> str | None:
+    """`cd x && FOO=1 git commit -m "x" && git push` → `git commit`; `cat src/a.py` → `cat src/a.py`."""
+    summary = describe_command(command, repo)
+    return None if summary is None else summary.text
+
+
+def describe_command(command: Any, repo: Path | None = None) -> TargetSummary | None:
+    """The first real command's program and, for known CLIs, subcommand; for reads, the files read."""
     if not isinstance(command, str):
         return None
     try:
         segments = _segments(command)
     except Exception:  # noqa: BLE001 - best effort (ADR D10): fall back to the first-line reading
         logger.warning("Could not segment a shell command; using its first line", exc_info=True)
-        return _legacy_summary(command)
+        legacy = _legacy_summary(command)
+        return None if legacy is None else TargetSummary(legacy)
     first_prefix: str | None = None
     for words in segments:
         words = _without_assignments(words)
@@ -86,8 +148,87 @@ def summarize_command(command: Any) -> str | None:
         if program in PREFIX_PROGRAMS:
             first_prefix = first_prefix or program
             continue
-        return _program_with_subcommand(program, words)
-    return first_prefix
+        return _describe_segment(program, words, repo)
+    return None if first_prefix is None else TargetSummary(first_prefix)
+
+
+def _describe_segment(program: str, words: list["_Word"], repo: Path | None) -> TargetSummary:
+    summary = _program_with_subcommand(program, words)
+    if summary in READ_PROGRAMS:
+        try:
+            if (read := _describe_read(summary, words, repo)) is not None:
+                return read
+        except Exception:  # noqa: BLE001 - best effort (ADR D10): without the files, the program still tells
+            logger.warning("Could not read the files of a %s command", summary, exc_info=True)
+    return TargetSummary(summary)
+
+
+def _describe_read(program: str, words: list["_Word"], repo: Path | None) -> TargetSummary | None:
+    """`program path…` for a file-reading command; None (program only) when any operand can't be known."""
+    if repo is None:
+        return None
+    args = words[2:] if program == "rtk read" else words[1:]
+    operands = _read_operands(program, args)
+    if not operands or any(word.dynamic for word in operands):
+        return None
+    paths = list(dict.fromkeys(relative_to_repo(word.text, repo) for word in operands))
+    return _fit(program, paths)
+
+
+def _read_operands(program: str, args: list["_Word"]) -> list["_Word"]:
+    """The files among a reader's arguments: no options, option values, `sed` script or stdin marker."""
+    spec = _OPTION_SPECS[program]
+    is_sed = program == "sed"
+    operands: list[_Word] = []
+    script_given = options_done = False
+    i = 0
+    while i < len(args):
+        word = args[i]
+        i += 1
+        text = word.text
+        if options_done or not text.startswith("-") or text == "-":
+            if text != "-":  # a lone `-` is stdin
+                operands.append(word)
+        elif text == "--":
+            options_done = True
+        elif text.startswith("--"):
+            name, equals, _ = text[2:].partition("=")
+            if is_sed and name in ("expression", "file"):
+                script_given = True
+            if name in spec.long_values and not equals:
+                i += 1
+        else:
+            cluster = text[1:]
+            for j, option in enumerate(cluster):
+                if is_sed and option == "i":
+                    # GNU keeps the backup suffix attached (`-i.bak`); BSD takes it as the next word.
+                    if j == len(cluster) - 1 and i < len(args) and _is_bsd_sed_suffix(args[i]):
+                        i += 1
+                    break
+                if option in spec.short_values:
+                    script_given = script_given or (is_sed and option in "ef")
+                    if j == len(cluster) - 1:
+                        i += 1
+                    break
+    if is_sed and not script_given and operands:
+        operands.pop(0)  # the first operand is the script
+    return operands
+
+
+def _is_bsd_sed_suffix(word: "_Word") -> bool:
+    return word.text == "" or bool(_BSD_SED_SUFFIX.match(word.text))
+
+
+def _fit(program: str, paths: list[str]) -> TargetSummary:
+    """`program p1 p2 …` within the cap: whole paths only, the rest counted as ` (+N)`."""
+    text = f"{program} {' '.join(paths)}"
+    if len(text) <= MAX_TOOL_TARGET_CHARS:
+        return TargetSummary(text)
+    for kept in range(len(paths) - 1, 0, -1):
+        text = f"{program} {' '.join(paths[:kept])} (+{len(paths) - kept})"
+        if len(text) <= MAX_TOOL_TARGET_CHARS:
+            return TargetSummary(text, truncated=True)
+    return TargetSummary(f"{program} (+{len(paths)})", truncated=True)
 
 
 def _program_with_subcommand(program: str, words: list["_Word"]) -> str:

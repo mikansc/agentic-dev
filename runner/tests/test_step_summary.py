@@ -2,7 +2,15 @@ from pathlib import Path
 
 import pytest
 
-from agentic_runner.tools.step_summary import OUTSIDE_REPO, summarize_command, summarize_target
+from agentic_runner.tools.step_summary import (
+    MAX_TOOL_TARGET_CHARS,
+    OUTSIDE_REPO,
+    TargetSummary,
+    describe_command,
+    describe_target,
+    summarize_command,
+    summarize_target,
+)
 
 REPO = Path("/work/repo")
 
@@ -64,6 +72,133 @@ def test_bash_keeps_program_and_known_subcommand_only(command: object, expected:
 )
 def test_prefixes_are_skipped_up_to_the_real_command(command: str, expected: str | None) -> None:
     assert summarize_command(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cat pasta/arquivo.py", "cat pasta/arquivo.py"),
+        ("cat -n pasta/arquivo.py", "cat pasta/arquivo.py"),
+        ("cat /work/repo/src/a.py", "cat src/a.py"),
+        ("cd x && cat src/a.py", "cat src/a.py"),
+        ("cat a.py b.py", "cat a.py b.py"),
+        ("cat a.py a.py ./a.py", "cat a.py"),
+        ("sed -n '1,40p' arq", "sed arq"),
+        ("sed -n 1,40p arq", "sed arq"),
+        ("sed 's/a/b/g' arq", "sed arq"),
+        ("sed -e 's/a/b/' -e 's/c/d/' a b", "sed a b"),
+        ("sed --expression='p' a", "sed a"),
+        ("sed --expression p a", "sed a"),
+        ("sed -f script.sed a", "sed a"),
+        ("sed -ne p a", "sed a"),
+        ("sed -i.bak 's/a/b/' a", "sed a"),
+        ("sed -i 's/a/b/' a", "sed a"),
+        ("sed -i '' 's/a/b/' a", "sed a"),
+        ("sed -i .bak 's/a/b/' a", "sed a"),
+        ("sed -E -n '1,5p' -- a", "sed a"),
+        ("head -n 20 a.py", "head a.py"),
+        ("head -n20 a.py", "head a.py"),
+        ("head -20 a.py", "head a.py"),
+        ("head --lines 5 a.py", "head a.py"),
+        ("head --lines=5 a.py", "head a.py"),
+        ("head -qn 5 a.py b.py", "head a.py b.py"),
+        ("tail -f -n +5 log.txt", "tail log.txt"),
+        ("tail -c 100 a.py", "tail a.py"),
+        ("nl -ba -w 3 a.py", "nl a.py"),
+        ("nl -b a -s : a.py", "nl a.py"),
+        ("rtk read src/a.py", "rtk read src/a.py"),
+        ("rtk read -l aggressive -m 50 src/a.py", "rtk read src/a.py"),
+        ("rtk read --head-lines 10 --tail-lines 5 -n src/a.py src/b.py", "rtk read src/a.py src/b.py"),
+        ("cat a.py > saida.txt", "cat a.py"),
+        ("cat a.py >> saida.txt 2>&1", "cat a.py"),
+        ("cat > arquivo", "cat"),
+        ("cat >> arquivo", "cat"),
+        ("cat < entrada.txt", "cat"),
+        ("cat <<EOF\ntexto\nEOF", "cat"),
+        ("cat a.py | head -5", "cat a.py"),
+        ("cat a.py && echo ok", "cat a.py"),
+        ("cat 'com espaco.py'", "cat com espaco.py"),
+        ("cat /etc/hosts", "cat (fora do repo)"),
+        ("cat /etc/hosts /etc/passwd", "cat (fora do repo)"),
+        ("cat a.py /etc/hosts", "cat a.py (fora do repo)"),
+        ("cat ../outro/x", "cat (fora do repo)"),
+        ("cat", "cat"),
+        ("cat -", "cat"),
+        ("cat -n", "cat"),
+        ("head -n", "head"),
+        ("sed -n '1p'", "sed"),
+        ("rtk read", "rtk read"),
+        ("rtk git status", "rtk git"),
+    ],
+)
+def test_reading_commands_show_the_files_and_nothing_else(command: str, expected: str) -> None:
+    assert summarize_command(command, REPO) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat $ARQ",
+        'cat "$DIR/a.py"',
+        "cat `ls`",
+        "cat $(ls)",
+        "cat src/*.py",
+        "cat a?.py",
+        "cat a[12].py",
+        "cat {a,b}.py",
+        "cat ~/a.py",
+        "cat a.py $ARQ",
+        "sed -n 1p *.py",
+    ],
+)
+def test_a_dynamic_operand_reduces_the_target_to_the_program(command: str) -> None:
+    assert summarize_command(command, REPO) == command.split()[0]
+
+
+def test_quoted_and_escaped_literals_are_not_dynamic() -> None:
+    assert summarize_command("cat 'a*b.py' 'x$y'", REPO) == "cat a*b.py x$y"
+    assert summarize_command("cat a\\ b.py", REPO) == "cat a b.py"
+    assert summarize_command("cat a~b", REPO) == "cat a~b"
+    assert summarize_command("cat \\$X", REPO) == "cat $X"
+
+
+def test_a_value_option_does_not_leak_its_argument() -> None:
+    assert summarize_command("head -n $N a.py", REPO) == "head a.py"
+    assert summarize_command("sed -n \"${A},${B}p\" a.py", REPO) == "sed a.py"
+
+
+def test_many_files_are_listed_up_to_the_cap_by_whole_paths() -> None:
+    names = [f"src/modulo_{i:02d}.py" for i in range(30)]
+    summary = describe_command("cat " + " ".join(names), REPO)
+    assert summary is not None and summary.truncated is True
+    assert len(summary.text) <= MAX_TOOL_TARGET_CHARS
+    shown, _, rest = summary.text.partition(" (+")
+    kept = shown.split()[1:]
+    assert kept == names[: len(kept)]  # whole paths, in order
+    assert rest == f"{len(names) - len(kept)})"
+    # One more path would not have fit.
+    assert len(f"cat {' '.join(names[: len(kept) + 1])} (+{len(names) - len(kept) - 1})") > MAX_TOOL_TARGET_CHARS
+
+
+def test_files_right_at_the_cap_are_not_marked() -> None:
+    path = "d/" + "x" * 194  # "cat " + path is exactly 200 chars
+    exact = describe_command(f"cat {path}", REPO)
+    assert exact == TargetSummary(f"cat {path}", truncated=False) and len(exact.text) == MAX_TOOL_TARGET_CHARS
+    over = describe_command(f"cat {path}y", REPO)
+    assert over == TargetSummary("cat (+1)", truncated=True)
+
+
+def test_the_files_are_unknown_without_a_repository() -> None:
+    assert summarize_command("cat a.py", None) == "cat"
+
+
+def test_a_failure_reading_the_files_keeps_the_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.tools.step_summary._read_operands", boom)
+    assert summarize_command("cd x && cat a.py", REPO) == "cat"
+    assert describe_target("Bash", {"command": "sed -n 1p a.py"}, REPO) == TargetSummary("sed")
 
 
 def test_lexer_failure_falls_back_to_the_first_line_program(monkeypatch: pytest.MonkeyPatch) -> None:
