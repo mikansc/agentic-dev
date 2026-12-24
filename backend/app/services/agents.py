@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.agent_actions import get_catalog
 from app.core.harnesses import get_harness
 from app.models import (
     PROJECT_SCOPE_TARGETS,
@@ -211,10 +212,25 @@ def _validate_fallback_against_primary(
         )
 
 
+def _validate_actions(actions: list[str]) -> None:
+    """Each name must be a selectable action of the catalog: one error per name, located at its index (D10)."""
+    catalog = get_catalog()
+    selectable, blocked = catalog.selectable, catalog.blocked_names
+    errors = []
+    for index, name in enumerate(actions):
+        if name in selectable:
+            continue
+        kind = "blocked" if name in blocked else "unknown"
+        errors.append({"loc": ["body", "actions", index], "msg": f"{kind} action: {name}"})
+    if errors:
+        raise ValidationFailed("Invalid actions", errors=errors)
+
+
 async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: AgentCreate) -> Agent:
     target_project_id = None if data.is_global else project_id
     await _ensure_name_free(session, target_project_id, data.name)
     command = _normalize_command(data.command)
+    _validate_actions(data.actions)
     entry = await _find_model(session, data.model_id)
     _validate_effort(entry, data.effort)
     if command is not None:
@@ -257,6 +273,8 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
     changes = {k: v for k, v in changes.items() if v is not None or k in nullable}
     if "command" in changes:
         changes["command"] = _normalize_command(changes["command"])
+    if "actions" in changes:
+        _validate_actions(changes["actions"])
     target_project_id = None if promoting else agent.project_id
     final_name = changes.get("name", agent.name)
     if promoting or ("name" in changes and changes["name"] != agent.name):
