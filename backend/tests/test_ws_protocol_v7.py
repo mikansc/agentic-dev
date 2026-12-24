@@ -12,13 +12,13 @@ from app.models.enums import JobKind
 from app.schemas.slot_queue import SlotQueueItem
 from app.schemas.ws_messages import (
     RUNNER_PROTOCOL_VERSION,
-    RunStep,
     EpicAdrFile,
     EpicDispatch,
     EpicFinished,
     JobDispatch,
     JobFinished,
     RunnerConfig,
+    RunStep,
     SlotQueueEvent,
     WorktreeRelease,
     WorktreeSync,
@@ -390,7 +390,6 @@ def test_step_origin_is_kept_when_known_and_absent_means_unknown() -> None:
 @pytest.mark.parametrize("value", ["Main", "", "agent", 3, True, ["main"], {"a": 1}])
 def test_an_invalid_step_origin_becomes_unknown_without_rejecting_the_message(value: Any) -> None:
     assert _step_origins(value, "subagent") == [None, "subagent"]
-
 
 
 def test_a_step_with_origin_is_accepted_by_the_schema_of_an_instance_without_it() -> None:
