@@ -18,6 +18,7 @@ import {
   type GitHubRepoOptions,
   type GitHubRepository,
   type GitHubRepositoryList,
+  type HandoffRefs,
   type HarnessInfo,
   type Idea,
   type IdeaContext,
@@ -594,4 +595,20 @@ export function makeNote(overrides: Partial<Note> = {}): Note {
     archived_at: null,
     ...overrides,
   };
+}
+
+/** Handoff references; `files` is generated when `fileCount` is given (alternating changed and read). */
+export function makeHandoffRefs(overrides: Partial<HandoffRefs> & { fileCount?: number } = {}): HandoffRefs {
+  const { fileCount, ...rest } = overrides;
+  const files =
+    fileCount === undefined
+      ? []
+      : Array.from({ length: fileCount }, (_, i) => ({
+          path: `src/modulo/arquivo-${i}.ts`,
+          access: i % 2 === 0 ? ('changed' as const) : ('read' as const),
+          change: i % 2 === 0 ? ('modified' as const) : null,
+          previous_path: null,
+          note: null,
+        }));
+  return { files, commits: [], pr_url: null, checks: [], ...rest };
 }

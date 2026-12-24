@@ -1209,6 +1209,8 @@ export interface HandoffFileRef {
 export interface HandoffCommitRef {
   sha: string;
   note: string | null;
+  /** Link to the commit in the card's repository; only in reads, null when it cannot be derived. */
+  url?: string | null;
 }
 
 export interface HandoffCheckRef {

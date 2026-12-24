@@ -225,6 +225,16 @@ class HandoffAuthor(BaseModel):
     github_login: str | None
 
 
+class CardHandoffCommitRead(HandoffCommitRef):
+    """A commit as the UI reads it: `url` is derived from the card's repository, never stored (D8)."""
+
+    url: str | None = None
+
+
+class CardHandoffRefsRead(HandoffRefs):
+    commits: list[CardHandoffCommitRead] = []  # type: ignore[assignment]
+
+
 class CardHandoffRead(BaseModel):
     id: uuid.UUID
     column_key: str
@@ -235,7 +245,7 @@ class CardHandoffRead(BaseModel):
     edited_by: HandoffAuthor | None
     created_at: datetime
     content: HandoffContent
-    refs: HandoffRefs | None = None
+    refs: CardHandoffRefsRead | None = None
 
 
 class CardHandoffVersionItem(BaseModel):
