@@ -1,4 +1,4 @@
-import type { UsageAgentOption, UsageAgentRow, UsageRunStatus, UsageState } from '../../types/api';
+import type { CallStepOrigin, UsageAgentOption, UsageAgentRow, UsageRunStatus, UsageState } from '../../types/api';
 
 /** Shown next to every dollar value: the CLI's estimate is not what a subscription is billed. */
 export const ESTIMATE_LABEL = 'custo estimado (preço de API)';
@@ -28,3 +28,24 @@ export const RUN_STATUS_LABELS: Record<UsageRunStatus, string> = { success: 'Suc
 export function callStatusLabel(status: string): string {
   return RUN_STATUS_LABELS[status as UsageRunStatus] ?? status;
 }
+
+/** Shown in place of "0" when the provider sent no token counter for a step. */
+export const NOT_REPORTED_LABEL = 'não informado pelo provedor';
+export const UNIDENTIFIED_ORIGIN_LABEL = 'origem não identificada';
+export const ORIGIN_LABELS: Record<CallStepOrigin, string> = { main: 'agente principal', subagent: 'subagente' };
+
+/** Who made a step; a step without an origin is unidentified, never assumed to be the main agent. */
+export function originLabel(origin: CallStepOrigin | null): string {
+  return origin === null ? UNIDENTIFIED_ORIGIN_LABEL : ORIGIN_LABELS[origin];
+}
+
+export const PARTIAL_SPLIT_NOTE =
+  'Divisão parcial: a chamada chegou ao limite de passos coletados, então a divisão cobre só parte dela.';
+export const UNIDENTIFIED_SPLIT_NOTE =
+  'Não foi possível saber quem fez estes passos. Os tokens somam só os passos coletados e podem não fechar com o total da chamada.';
+
+export const stepCount = (n: number) => (n === 1 ? '1 passo' : `${n} passos`);
+
+/** "N passos sem tokens informados pelo provedor", for the steps whose four counters came zero. */
+export const stepsWithoutTokensLabel = (n: number) =>
+  `${stepCount(n)} sem tokens informados pelo provedor`;

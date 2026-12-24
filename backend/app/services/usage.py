@@ -45,6 +45,8 @@ from app.schemas.usage import (
     CallSort,
     EpicUsageRead,
     Granularity,
+    OriginBucket,
+    OriginSplit,
     RunModelUsageRead,
     SortOrder,
     TokenTotals,
@@ -1145,8 +1147,12 @@ async def get_call(session: AsyncSession, project_id: uuid.UUID, call_id: uuid.U
     )
     if record is None:
         raise NotFoundError("Call not found")
-    steps = await session.scalars(
-        select(UsageRecordStep).where(UsageRecordStep.usage_record_id == record.id).order_by(UsageRecordStep.position)
+    steps = list(
+        await session.scalars(
+            select(UsageRecordStep)
+            .where(UsageRecordStep.usage_record_id == record.id)
+            .order_by(UsageRecordStep.position)
+        )
     )
     return AgentCallDetail(
         **_call_read(record),
@@ -1158,7 +1164,46 @@ async def get_call(session: AsyncSession, project_id: uuid.UUID, call_id: uuid.U
                 tokens=_token_totals([getattr(step, name) for name in TOKEN_FIELDS]),
                 text_chars=step.text_chars,
                 tools=[AgentCallStepTool(name=tool["name"], target=tool.get("target")) for tool in step.tools],
+                # A call whose origin was not reported is unidentified as a whole, whatever its steps hold (D13).
+                origin=step.origin if record.origin_reported else None,
+                tokens_reported=any(getattr(step, name) > 0 for name in TOKEN_FIELDS),
             )
             for step in steps
         ],
+        origin_split=_origin_split(record, steps),
+    )
+
+
+def _origin_split(record: UsageRecord, steps: Sequence[UsageRecordStep]) -> OriginSplit | None:
+    """The per-origin summary of a call (epic f8e061c6, D5): null without per-step detail or without steps (D12).
+
+    A reported call reads the counters stored when it was recorded; an unreported one sums its steps into the
+    unidentified bucket, which may not add up to the call's total (the steps can be capped)."""
+    if not record.steps_reported or not steps:
+        return None
+    partial = (record.steps_count or 0) >= MAX_RUN_STEPS
+    if record.origin_reported:
+        return OriginSplit(
+            reported=True,
+            partial=partial,
+            main=_origin_bucket(record, "main"),
+            subagent=_origin_bucket(record, "subagent"),
+            unidentified=None,
+        )
+    return OriginSplit(
+        reported=False,
+        partial=partial,
+        main=None,
+        subagent=None,
+        unidentified=OriginBucket(
+            steps=len(steps),
+            tokens=_token_totals([sum(getattr(step, name) for step in steps) for name in TOKEN_FIELDS]),
+        ),
+    )
+
+
+def _origin_bucket(record: UsageRecord, side: str) -> OriginBucket:
+    return OriginBucket(
+        steps=getattr(record, f"{side}_steps") or 0,
+        tokens=_token_totals([getattr(record, f"{side}_{name}") or 0 for name in TOKEN_FIELDS]),
     )
