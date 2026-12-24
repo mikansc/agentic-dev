@@ -7,7 +7,7 @@ import { makeCard, makeHandoffRefs } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardHandoff as Handoff, CardHandoffs } from '../../types/api';
 import { REPORTED_BY_AGENT } from './HandoffReferences';
-import { CardHandoff, EMPTY_NO_HANDOFF, EMPTY_NO_PRODUCERS, RUNNING_CONFLICT } from './CardHandoff';
+import { CardHandoff, EMPTY_NO_HANDOFF, EMPTY_NO_PRODUCERS, REFS_KEPT, RUNNING_CONFLICT } from './CardHandoff';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -245,6 +245,29 @@ describe('CardHandoff', () => {
       expect(await screen.findByText('Login pronto')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Referências/ })).not.toBeInTheDocument();
       expect(screen.getByText(/v2 · humano · Ana/)).toBeInTheDocument();
+    });
+
+    it('warns in the edit form that the references are kept, only when the version has them', async () => {
+      withRefs(refs);
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Editar/ }));
+      expect(screen.getByRole('status')).toHaveTextContent(REFS_KEPT);
+    });
+
+    it('does not warn when editing a version without references', async () => {
+      withRefs(null);
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Editar/ }));
+      expect(screen.getByRole('textbox', { name: 'Resumo' })).toBeInTheDocument();
+      expect(screen.queryByText(REFS_KEPT)).not.toBeInTheDocument();
+    });
+
+    it('does not warn when creating a handoff from scratch', async () => {
+      vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs({ columns: [] }));
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Criar handoff/ }));
+      expect(screen.getByRole('textbox', { name: 'Resumo' })).toBeInTheDocument();
+      expect(screen.queryByText(REFS_KEPT)).not.toBeInTheDocument();
     });
 
     it('shows content and refs in the JSON view, still collapsed', async () => {

@@ -39,6 +39,7 @@ export const SECTIONS: { field: ListField; title: string }[] = [
 export const RUNNING_CONFLICT = 'O card está em execução; tente quando terminar.';
 export const EMPTY_NO_PRODUCERS = 'Nenhuma coluna deste quadro produz handoff.';
 export const EMPTY_NO_HANDOFF = 'Nenhum handoff ainda.';
+export const REFS_KEPT = 'As referências desta versão serão mantidas na nova versão; só os textos são editáveis.';
 
 const EMPTY: HandoffContent = { summary: '', decisions: [], pending: [], risks: [] };
 
@@ -91,12 +92,15 @@ function Formatted({ content }: { content: HandoffContent }) {
 function HandoffForm({
   initial,
   columns,
+  refsKept = false,
   onCancel,
   onSave,
 }: {
   initial: HandoffContent;
   /** Columns to choose from when creating a handoff; omitted when editing one column. */
   columns?: { key: string; name: string }[];
+  /** The version being edited has references: the new one keeps them (D7). */
+  refsKept?: boolean;
   onCancel: () => void;
   onSave: (columnKey: string | null, content: HandoffContent) => Promise<void>;
 }) {
@@ -132,6 +136,7 @@ function HandoffForm({
 
   return (
     <Stack as="form" $gap={2} aria-label="Editar handoff" onSubmit={(e) => (e.preventDefault(), void submit())}>
+      {refsKept && <Notice $tone="info" role="status">{REFS_KEPT}</Notice>}
       {columns && (
         <Label>
           Coluna
@@ -251,6 +256,7 @@ export function CardHandoff({ card }: { card: TaskCard }) {
     return (
       <HandoffForm
         initial={column.latest.content}
+        refsKept={column.latest.refs != null}
         onCancel={() => setMode('view')}
         onSave={(_, content) => save(column.column_key, content)}
       />
