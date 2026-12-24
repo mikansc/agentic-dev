@@ -31,6 +31,50 @@ def test_bash_keeps_program_and_known_subcommand_only(command: object, expected:
     assert summarize_command(command) == expected
 
 
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cd x && pytest", "pytest"),
+        ("cd x; pytest -q", "pytest"),
+        ("export A=1 && cd x && pushd y && uv run pytest", "uv run"),
+        ("pushd x && make test", "make test"),
+        ("cd a && cd b ; export C=1 ; npm test", "npm test"),
+        ("cd x\npytest", "pytest"),
+        ("cd x\n\nexport A=1\ngit status", "git status"),
+        ("cd x && \\\n  pytest", "pytest"),
+        ("# nota\ncd x && pytest", "pytest"),
+        ("cd x # entra\nls", "ls"),
+        ("cd pasta", "cd"),
+        ("export FOO=1", "export"),
+        ("cd a && export B=1", "cd"),
+        ("git status && cd x && ls", "git status"),
+        ("cd x | pytest", "cd"),
+        ("cd x && pytest | tee out", "pytest"),
+        ("FOO=1 cd x && BAR=2 pytest", "pytest"),
+        ("cd 'a b' && pytest", "pytest"),
+        ("(cd x && pytest)", None),
+        ('git commit -m "a; b && c"', "git commit"),
+        ("pytest -q > out.txt 2>&1", "pytest"),
+        ("pytest 2>/dev/null &", "pytest"),
+        ("cd x || pytest", "cd"),
+        ("ls", "ls"),
+        ("rg -n foo src", "rg"),
+        ("rtk git status", "rtk git"),
+    ],
+)
+def test_prefixes_are_skipped_up_to_the_real_command(command: str, expected: str | None) -> None:
+    assert summarize_command(command) == expected
+
+
+def test_lexer_failure_falls_back_to_the_first_line_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(_command: str) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.tools.step_summary._tokenize", boom)
+    assert summarize_command("FOO=1 git commit -m x && git push") == "git commit"
+    assert summarize_command("cd x && pytest") == "cd"  # the old reading, never an error
+
+
 def test_unknown_program_never_records_its_arguments() -> None:
     assert summarize_command("curl -H 'Authorization: x' https://a.b") == "curl"
     assert summarize_command("mytool secret-arg") == "mytool"
