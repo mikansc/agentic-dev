@@ -53,7 +53,9 @@ coluna consumidora). Antes de ligar a Doing, liste os cards da Doing e, para cad
   "decisions": [], "pending": [], "risks": []}}`, ou a tool MCP `update_card_handoff`. `summary` é obrigatório e
   não vazio; as listas podem ser vazias. Resumo curto do que já foi feito basta. Só funciona com a To Do já
   produzindo (passo 1) e com o card fora de execução.
-- **Voltar o card para a To Do**, para que a execução da To Do produza o handoff e o card avance de novo.
+- **Voltar o card para a To Do**, para que a execução da To Do produza o handoff e o card avance de novo. Isso também
+  conta como retrabalho nas métricas (D10, execução em coluna anterior à execução anterior do card), o que é
+  esperado durante a ativação.
 
 ### 3. Ligar `handoff_consumes` na Doing
 
@@ -76,7 +78,7 @@ volta ao anterior. Não há dado a reverter.
 
 ## Linha de base
 
-Mede o quadro **antes** da ativação, de **02/12/2026 a 23/12/2026** (21 dias), com a consulta do endpoint de
+Mede o quadro **antes** da ativação, de **02/12/2026 a 23/12/2026** (22 dias, contagem inclusiva), com a consulta do endpoint de
 métricas (D9):
 
 ```
