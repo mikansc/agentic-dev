@@ -17,6 +17,7 @@ from agentic_runner.executor import (
     truncate_section,
 )
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, render_handoff
+from agentic_runner.tools import git as git_tools
 from agentic_runner.tools.agent_output import AgentOutputParser, merge_usage
 from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import ANTHROPIC_PREFIX, PROJECT_ID, Recorder, card_job, git
@@ -584,3 +585,68 @@ async def test_handoff_chars_is_reported_on_every_run_and_absent_without_handoff
     plain = Recorder()
     await Executor(repo.parent, plain).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
     assert "handoff_chars" not in plain.of("AGENT_RUN_FINISHED")[0]
+
+
+COMMIT_AND_EMIT = (
+    "mkdir -p .agentic-tmp && echo t > .agentic-tmp/out.txt && echo a > a.txt && echo b > b.txt "
+    "&& git add a.txt b.txt && git -c user.email=t@e.com -c user.name=T commit -qm one "
+    "&& echo c > c.txt && git add c.txt && git -c user.email=t@e.com -c user.name=T commit -qm two "
+    "&& echo dirty > dirty.txt && " + emits(CONTENT)
+)
+
+
+async def test_system_refs_cover_what_was_committed_and_the_pr(repo: Path, fake_gh: Any) -> None:
+    fake_gh.update(prs={"feature/abc-setup": {"url": "https://github.com/acme/demo/pull/9", "state": "OPEN"}})
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": COMMIT_AND_EMIT, "can_write": True}], produce_handoff=True)
+    )
+    done = rec.of("JOB_FINISHED")[0]
+    assert done["status"] == "success"
+    refs = done["handoff_system_refs"]
+    assert sorted(f["path"] for f in refs["files"]) == ["a.txt", "b.txt", "c.txt"]
+    assert {f["access"] for f in refs["files"]} == {"changed"} and {f["change"] for f in refs["files"]} == {"created"}
+    assert len(refs["commits"]) == 2 and all(len(c["sha"]) == 40 for c in refs["commits"])
+    assert refs["pr_url"] == "https://github.com/acme/demo/pull/9"
+    assert rec.of("AGENT_RUN_FINISHED")[0]["warnings"] == []
+    assert all(call[:2] == ["pr", "view"] for call in fake_gh.calls)
+
+
+async def test_system_refs_are_empty_without_commits_or_pr_and_survey_runs_once(repo: Path, fake_gh: Any) -> None:
+    rec = Recorder()
+    steps_ = [{"name": "A", "command": "echo ok"}, {"name": "B", "command": emits(CONTENT)}]
+    await Executor(repo.parent, rec).run_card_job(card_job(steps_, produce_handoff=True))
+    assert rec.of("JOB_FINISHED")[0]["handoff_system_refs"] == {}
+    assert len(fake_gh.calls) == 1  # one survey for the whole job, none for the first step
+
+
+async def test_system_refs_only_on_producing_columns_that_succeed(repo: Path, fake_gh: Any) -> None:
+    plain = Recorder()
+    await Executor(repo.parent, plain).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert "handoff_system_refs" not in plain.of("JOB_FINISHED")[0]
+    failed = Recorder()
+    await Executor(repo.parent, failed).run_card_job(
+        card_job([{"name": "A", "command": "echo nope; exit 3"}], produce_handoff=True)
+    )
+    assert failed.of("JOB_FINISHED")[0]["status"] == "failed"
+    assert "handoff_system_refs" not in failed.of("JOB_FINISHED")[0]
+    assert fake_gh.calls == []
+
+
+async def test_survey_failure_keeps_the_column_and_warns_in_portuguese(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def boom(*_: Any, **__: Any) -> str:
+        raise git_tools.GitError("git merge-base falhou")
+
+    monkeypatch.setattr(git_tools, "merge_base", boom)
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": emits(CONTENT)}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success" and run["handoff"] == CONTENT
+    assert [w["code"] for w in run["warnings"]] == ["handoff_system_refs_failed"]
+    assert run["warnings"][0]["detail"].startswith("Não foi possível levantar arquivos, commits e PR do card")
+    done = rec.of("JOB_FINISHED")[0]
+    assert done["status"] == "success" and "handoff_system_refs" not in done
