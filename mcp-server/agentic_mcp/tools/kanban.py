@@ -415,7 +415,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Lê o handoff (resumo, decisões, pendências e riscos) que as colunas deixaram para um card. Sem "
             "column_key, devolve a versão mais recente de cada coluna (com o histórico de versões) e as colunas "
-            "produtoras do quadro; com column_key, a mais recente dela; com column_key e version, aquela versão."
+            "produtoras do quadro; com column_key, a mais recente dela; com column_key e version, aquela versão. "
+            "Cada versão traz `refs` (arquivos, commits, PR e checks), ou null quando não há referências."
         ),
     )
     async def get_card_handoff(
@@ -445,7 +446,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Grava uma nova versão do handoff de uma coluna do card (o card não pode estar em execução; senão, "
             "conflito/card_running). A coluna precisa produzir handoff. A próxima coluna que consome handoff "
-            "recebe a versão mais recente. Também cria a primeira versão, destravando uma coluna consumidora."
+            "recebe a versão mais recente. Também cria a primeira versão, destravando uma coluna consumidora. Não há "
+            "parâmetro de referências: a nova versão mantém as `refs` da versão anterior da coluna (sem "
+            "anterior, nasce sem) e enviá-las é recusado (validacao/handoff_refs_read_only)."
         ),
     )
     async def update_card_handoff(
