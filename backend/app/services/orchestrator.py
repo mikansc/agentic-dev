@@ -61,7 +61,7 @@ from app.models import (
 from app.models.enums import AgentRunOutcome, JobKind, ModelHarness
 from app.models.mixins import utcnow
 from app.schemas.agents import AgentRunRead, FallbackInfo, FallbackSpec, RunWarning, StepSpec
-from app.schemas.handoff import HandoffContent
+from app.schemas.handoff import AgentHandoffRefs, HandoffContent
 from app.schemas.slot_queue import SlotQueueItem, SlotQueueRead
 from app.schemas.task_card import TaskCardRead
 from app.schemas.ws_messages import (
@@ -2620,7 +2620,17 @@ class Orchestrator:
             if msg.handoff is not None and msg.status == "success":
                 # The runner validated the block; the cloud does not trust it blindly (feature 027, R4).
                 try:
-                    run.produced_handoff = HandoffContent.model_validate(msg.handoff).model_dump()
+                    produced = HandoffContent.model_validate(msg.handoff).model_dump()
+                    # The agent's references ride along until the column ends, when the system's are merged in
+                    # (epic 3d19367b, D15); an invalid block drops them, never the handoff (D16).
+                    if msg.handoff.get("refs") is not None:
+                        try:
+                            produced["refs"] = AgentHandoffRefs.model_validate(msg.handoff["refs"]).model_dump(
+                                mode="json"
+                            )
+                        except ValidationError:
+                            produced["refs_discarded"] = True
+                    run.produced_handoff = produced
                 except ValidationError as exc:
                     run.status = AgentRunStatus.FAILED
                     run.error = f"Invalid handoff: {exc.errors()[0]['msg']}"
@@ -2860,6 +2870,8 @@ class Orchestrator:
                 # Before the auto-advance below, so the next column already finds it (feature 027, R4).
                 produced = next((r for r in all_runs if r.produced_handoff is not None), None)
                 normalized_run: AgentRun | None = None
+                agent_refs: AgentHandoffRefs | None = None
+                agent_refs_status: handoff_service.AgentRefsStatus = "absent"
                 if produced is None or produced.produced_handoff is None:
                     if last_run is None:
                         card.status = CardStatus.FAILED
@@ -2910,7 +2922,14 @@ class Orchestrator:
                     ]
                     produced = last_run
                     normalized_run = last_run
+                    agent_refs_status = "recovered"  # only the system's references: the text is not trusted
+                else:
+                    agent_refs, agent_refs_status = handoff_service.agent_refs_of(produced.produced_handoff)
                 assert produced.produced_handoff is not None
+                # The Runner's survey is the truth for files, commits and PR; the card's PR stands in (D3).
+                refs = handoff_service.merge_refs(
+                    handoff_service.parse_system_refs(msg.handoff_system_refs), agent_refs, card.pr_url
+                )
                 handoff = await handoff_service.create_version(
                     session,
                     card,
@@ -2918,6 +2937,8 @@ class Orchestrator:
                     HandoffContent.model_validate(produced.produced_handoff),
                     origin=HandoffOrigin.AGENT,
                     agent_run_id=produced.id,
+                    refs=refs,
+                    agent_refs_status=agent_refs_status,
                 )
                 if normalized_run is not None:
                     await self._broadcast_runs(card.project_id, [normalized_run])

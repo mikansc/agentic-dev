@@ -1729,11 +1729,37 @@ class Executor:
             await log("system", f"⛔ {format_denials(denials, cwd, requires_write)}\n")
         return retry_parser
 
-    def _handoff_finisher(self, job: dict[str, Any], cwd: Path, log: Log) -> StepFinisher | None:
+    @staticmethod
+    async def collect_system_refs(job: dict[str, Any], cwd: Path) -> dict[str, Any]:
+        """What the column committed, from git and `gh` (epic 3d19367b, D2): `files` changed since the base
+        branch, `commits` and the branch's `pr_url`; keys without a value are left out. Uncommitted changes and
+        `.agentic-tmp/` never count. Raises GitError when the base branch cannot be compared."""
+        base = job["base_branch"]
+        await git.fetch_base(cwd, base)
+        since = await git.merge_base(cwd, base)
+        files = await git.changed_files(cwd, since)
+        commits = await git.commits_since(cwd, since)
+        pr_url = await github.pull_request_url(cwd, job["branch_name"])
+        refs: dict[str, Any] = {}
+        if files:
+            refs["files"] = [{"access": "changed", **entry} for entry in files]
+        if commits:
+            refs["commits"] = [{"sha": sha} for sha in commits]
+        if pr_url:
+            refs["pr_url"] = pr_url
+        return refs
+
+    def _handoff_finisher(
+        self, job: dict[str, Any], cwd: Path, log: Log, collected: dict[str, Any] | None = None
+    ) -> StepFinisher | None:
         """For a producing column: extracts the last step's `<handoff>`, retrying once read-only via `--resume`
-        if needed, or forwards `handoff=None` with `handoff_unparsed` so the backend can normalize it."""
+        if needed, or forwards `handoff=None` with `handoff_unparsed` so the backend can normalize it.
+
+        Also surveys the system references once, when the last step ends well, into `collected["refs"]` (for
+        JOB_FINISHED); a failure only adds the `handoff_system_refs_failed` warning (D2, RNF-01)."""
         if not job.get("produce_handoff"):
             return None
+        collected = collected if collected is not None else {}
 
         async def finish(
             step: dict[str, Any],
@@ -1744,6 +1770,14 @@ class Executor:
         ) -> dict[str, Any]:
             if not is_last_step(job, step):
                 return {}
+            if "refs" not in collected:
+                try:
+                    collected["refs"] = await self.collect_system_refs(job, cwd)
+                except Exception as exc:  # noqa: BLE001 - a survey failure never fails the column
+                    detail = redact_secrets(str(exc), step_secrets)
+                    logger.warning("System references of job %s not collected: %s", job.get("job_id"), detail)
+                    warnings.append({"code": "handoff_system_refs_failed", "detail": detail})
+                    await log("system", f"⚠ Referências do sistema não levantadas: {detail}\n")
             try:
                 return {"handoff": extract_handoff(parser.output)}
             except HandoffError as first_exc:
@@ -1851,6 +1885,7 @@ class Executor:
         log = LogCoalescer(self.emit, {"task_id": task_id, "job_id": job_id})
 
         result: dict[str, Any] = {"type": "JOB_FINISHED", "task_id": task_id, "job_id": job_id}
+        collected: dict[str, Any] = {}  # the system references the producing column's last step surveyed
         clone: Path | None = None
         try:
             await self._supersede(str(job_id), supersedes)
@@ -1871,9 +1906,11 @@ class Executor:
                         job,
                         lambda step, chained, warnings: build_card_prompt(job, step, chained, warnings),
                         log,
-                        self._handoff_finisher(job, path, log),
+                        self._handoff_finisher(job, path, log, collected),
                         cwd=path,
                     )
+                    if collected.get("refs") is not None:
+                        result["handoff_system_refs"] = collected["refs"]
                     result.update(
                         status="success",
                         commit_hash=await git.head_commit(path),

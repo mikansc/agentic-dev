@@ -185,3 +185,83 @@ async def push(path: Path, branch: str) -> None:
 async def pull_ff_only(path: Path, branch: str) -> None:
     """Brings the branch up to `origin/<branch>`, refusing anything but a fast-forward."""
     await _git(path, "pull", "--quiet", "--ff-only", "origin", branch)
+
+
+# ---------- references of a finished column (epic 3d19367b, D2/D3) ----------
+
+REFS_LIST_MAX = 500  # same cap as the cloud's HandoffRefs lists
+_REFS_TMP_DIR = ".agentic-tmp"
+_CHANGE_BY_STATUS = {"A": "created", "M": "modified", "T": "modified", "D": "deleted", "R": "renamed", "C": "created"}
+_SHA = re.compile(r"^[0-9a-f]{40,64}$")
+
+
+async def fetch_base(repo: Path, base: str) -> bool:
+    """`git fetch origin <base>` on a best-effort basis: a failure (offline, no remote) only means the local
+    ref is used as it is."""
+    code, _ = await run_capture(["git", "fetch", "--quiet", "origin", base], repo)
+    return code == 0
+
+
+async def merge_base(repo: Path, base: str) -> str:
+    """The commit where HEAD left `base`: against `origin/<base>` when it exists, else the local `<base>`."""
+    for ref in (f"origin/{base}", base):
+        if await branch_exists(repo, f"{ref}^{{commit}}"):
+            return (await _git(repo, "merge-base", ref, "HEAD")).strip()
+    raise GitError(f"Branch alvo {base!r} não encontrado para comparar")
+
+
+def _safe_ref_path(path: str) -> bool:
+    rel = PurePosixPath(path)
+    if not path or rel.is_absolute() or ".." in rel.parts or "\\" in path or any(ord(c) < 32 for c in path):
+        return False
+    return rel.parts[0] != _REFS_TMP_DIR
+
+
+def parse_name_status(raw: str) -> list[dict[str, str]]:
+    """Entries of `git diff --name-status -M -z`: `{path, change[, previous_path]}`, in git's order.
+
+    Anything that is not a committed repository file is left out: `.agentic-tmp/`, absolute paths, `..`.
+    """
+    fields = raw.split("\0")
+    entries: list[dict[str, str]] = []
+    i = 0
+    while i < len(fields):
+        status = fields[i]
+        i += 1
+        if not status:
+            continue
+        kind = status[0]
+        paths = 2 if kind in "RC" else 1
+        if i + paths > len(fields):
+            break
+        names = fields[i : i + paths]
+        i += paths
+        change = _CHANGE_BY_STATUS.get(kind)
+        if change is None or not all(_safe_ref_path(n) for n in names[-1:]):
+            continue
+        entry = {"path": names[-1], "change": change}
+        if kind == "R":
+            if not _safe_ref_path(names[0]):
+                entry = {"path": names[-1], "change": "created"}
+            else:
+                entry["previous_path"] = names[0]
+        entries.append(entry)
+    return entries
+
+
+async def changed_files(repo: Path, since: str) -> list[dict[str, str]]:
+    """Files committed on HEAD since `since` (`git diff --name-status -M`), capped at REFS_LIST_MAX, each
+    checked against `git ls-files` so a path that is not a tracked file of the repository never leaves it."""
+    entries = parse_name_status(await _git(repo, "diff", "--name-status", "-M", "-z", since, "HEAD"))[:REFS_LIST_MAX]
+    alive = [e["path"] for e in entries if e["change"] != "deleted"]
+    tracked: set[str] = set()
+    if alive:
+        out = await _git(repo, "ls-files", "-z", "--", *alive)
+        tracked = {p for p in out.split("\0") if p}
+    return [e for e in entries if e["change"] == "deleted" or e["path"] in tracked]
+
+
+async def commits_since(repo: Path, since: str) -> list[str]:
+    """Full shas of the commits on HEAD after `since`, oldest first, capped at REFS_LIST_MAX."""
+    out = await _git(repo, "rev-list", "--reverse", f"{since}..HEAD")
+    return [sha for sha in out.split() if _SHA.match(sha)][:REFS_LIST_MAX]
