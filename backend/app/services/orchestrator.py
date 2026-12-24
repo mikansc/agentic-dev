@@ -2623,13 +2623,18 @@ class Orchestrator:
                     produced = HandoffContent.model_validate(msg.handoff).model_dump()
                     # The agent's references ride along until the column ends, when the system's are merged in
                     # (epic 3d19367b, D15); an invalid block drops them, never the handoff (D16).
-                    if msg.handoff.get("refs") is not None:
+                    # The runner may already have dropped them (`handoff_refs_discarded` warning, D4/D8).
+                    if any(w.code == handoff_service.REFS_DISCARDED_CODE for w in msg.warnings):
+                        produced["refs_discarded"] = True
+                    elif msg.handoff.get("refs") is not None:
                         try:
                             produced["refs"] = AgentHandoffRefs.model_validate(msg.handoff["refs"]).model_dump(
                                 mode="json"
                             )
-                        except ValidationError:
+                        except ValidationError as refs_exc:
+                            # Never marks the run as failed: only the references go, with a visible warning.
                             produced["refs_discarded"] = True
+                            run.warnings = [*(run.warnings or []), handoff_service.refs_discarded_warning(refs_exc)]
                     run.produced_handoff = produced
                 except ValidationError as exc:
                     run.status = AgentRunStatus.FAILED

@@ -172,6 +172,32 @@ def agent_refs_of(produced: dict[str, Any] | None) -> tuple[AgentHandoffRefs | N
         return None, "discarded"
 
 
+REFS_DISCARDED_CODE = "handoff_refs_discarded"
+_REF_ERROR_PT = {
+    "path is empty": "caminho vazio",
+    "path is too long": "caminho longo demais",
+    "path has control characters": "caminho com caracteres de controle",
+    "path has a backslash": "caminho com barra invertida",
+    "path is absolute": "caminho absoluto",
+    "path leaves the repository root": "caminho fora do repositório",
+}
+
+
+def refs_discarded_warning(exc: ValidationError, limit: int = 3) -> dict[str, str]:
+    """The `handoff_refs_discarded` warning for references that fail the format check in the cloud (pt-BR, D12):
+    each item (`files[0].path`) with its reason, the same shape the Runner's own warning has."""
+    shown: list[str] = []
+    for error in exc.errors()[:limit]:
+        item = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error["loc"]).lstrip(".") or "refs"
+        reason = str(error["msg"]).removeprefix("Value error, ")
+        shown.append(f"{item}: {_REF_ERROR_PT.get(reason, reason)}")
+    more = len(exc.errors()) - limit
+    if more > 0:
+        shown.append(f"+{more} outras")
+    detail = f"Referências do agente descartadas (formato inválido; conferido na plataforma): {'; '.join(shown)}"
+    return {"code": REFS_DISCARDED_CODE, "detail": detail, "reason": "format"}
+
+
 def merge_refs(system: HandoffRefs | None, agent: AgentHandoffRefs | None, pr_url: str | None = None) -> HandoffRefs:
     """Fuses what the Runner collected with what the agent declared (epic 3d19367b, D3).
 
