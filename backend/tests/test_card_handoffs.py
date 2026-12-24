@@ -259,3 +259,31 @@ def _stored_by_version(card_id: str, version: int) -> tuple[object, str | None]:
         return row.refs, row.agent_refs_status
 
     return run_db(work)
+
+
+def test_refs_in_the_body_are_refused(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    url = f"/api/v1/cards/{card['id']}/handoffs"
+    bodies = [
+        {"column_key": "doing", "content": CONTENT, "refs": REFS},
+        {"column_key": "doing", "content": CONTENT, "refs": None},
+        {"column_key": "doing", "content": {**CONTENT, "refs": REFS}},
+    ]
+    for body in bodies:
+        response = client.post(url, json=body)
+        assert response.status_code == 422, body
+        data = response.json()
+        assert data["code"] == "handoff_refs_read_only"
+        assert data["detail"] == "As referências do handoff não são editáveis; a nova versão mantém as da versão anterior."
+    assert client.get(url).json()["columns"] == []
+
+
+def test_other_extra_content_fields_stay_ignored(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    assert _post(client, card, extra="x").status_code == 201
+
+
+def test_openapi_documents_the_refs_refusal(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()
+    responses = schema["paths"]["/api/v1/cards/{card_id}/handoffs"]["post"]["responses"]
+    assert "handoff_refs_read_only" in responses["422"]["description"]

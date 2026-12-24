@@ -24,6 +24,7 @@ from pydantic import (
 )
 
 from app.models.enums import COLUMN_KEY_MAX, HandoffOrigin
+from app.services.errors import HandoffRefsReadOnlyError
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -273,8 +274,25 @@ class CardHandoffsRead(BaseModel):
     columns: list[CardHandoffColumnRead]
 
 
+HANDOFF_REFS_READ_ONLY = "As referências do handoff não são editáveis; a nova versão mantém as da versão anterior."
+
+
 class CardHandoffCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refs_read_only(cls, data: Any) -> Any:
+        """Refuses `refs` at the top or inside `content` (even null) with the `handoff_refs_read_only` code (D7).
+
+        Raised as a DomainError, not a ValueError, so the API answers with `code` at the top of the 422."""
+        if isinstance(data, dict):
+            content = data.get("content")
+            if "refs" in data or (isinstance(content, dict) and "refs" in content):
+                raise HandoffRefsReadOnlyError(
+                    HANDOFF_REFS_READ_ONLY, errors=[{"loc": ["body", "refs"], "msg": "handoff_refs_read_only"}]
+                )
+        return data
 
     column_key: Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
     content: HandoffContent
