@@ -59,7 +59,7 @@ from app.schemas.usage import (
     UsageSummaryRead,
     UsageTotals,
 )
-from app.schemas.ws_messages import RunUsage
+from app.schemas.ws_messages import MAX_RUN_STEPS, RunUsage
 from app.services.errors import NotFoundError, ValidationFailed
 from app.services.local_days import load_timezone, local_day_range
 
@@ -140,13 +140,16 @@ def turn_stage(idea_kind: IdeaKind) -> Stage:
     return TECHNICAL_STAGE if idea_kind == IdeaKind.TECHNICAL else DISCOVER_STAGE
 
 
-def _origin_counters(steps: Sequence[Any] | None) -> dict[str, Any]:
+def _origin_counters(steps: Sequence[Any] | None, truncated: bool = False) -> dict[str, Any]:
     """The per-origin columns of a call (epic f8e061c6, D4, D20): steps and tokens made by the main agent and by subagents.
 
     Reported only for a call that has steps and whose every step has an origin: one step of unknown origin makes the
-    whole call unidentified, since its share could not be told. Then `origin_reported` is false and the counters stay
-    NULL. Computed once, when the call is recorded: the steps are never edited afterwards."""
+    whole call unidentified, since its share could not be told. So does a call whose steps the runner cut at its cap
+    (`truncated` with `MAX_RUN_STEPS` steps): the dropped steps' origin is unknown. Then `origin_reported` is false and
+    the counters stay NULL. Computed once, when the call is recorded: the steps are never edited afterwards."""
     if not steps or any(step.origin is None for step in steps):
+        return {"origin_reported": False}
+    if truncated and len(steps) >= MAX_RUN_STEPS:
         return {"origin_reported": False}
     counters: dict[str, Any] = {"origin_reported": True}
     for side in ("main", "subagent"):
@@ -157,10 +160,10 @@ def _origin_counters(steps: Sequence[Any] | None) -> dict[str, Any]:
     return counters
 
 
-def _origin_counters_safely(steps: Sequence[Any] | None) -> dict[str, Any]:
+def _origin_counters_safely(steps: Sequence[Any] | None, truncated: bool = False) -> dict[str, Any]:
     """`_origin_counters`, but a failure only leaves the call unidentified: it never loses the call (ADR D10, D21)."""
     try:
-        return _origin_counters(steps)
+        return _origin_counters(steps, truncated)
     except Exception:
         logger.warning("Could not compute the origin of the steps of a call", exc_info=True)
         return {"origin_reported": False}
@@ -279,7 +282,7 @@ async def record_usage(
         steps_count=len(steps) if steps is not None else None,
         mechanical_steps=sum(_is_mechanical(step) for step in steps) if steps is not None else None,
         tool_call_count=sum(len(step.tools) for step in steps) if steps is not None else None,
-        **_origin_counters_safely(steps),
+        **_origin_counters_safely(steps, usage is not None and usage.truncated),
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:

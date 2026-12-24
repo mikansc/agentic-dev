@@ -59,7 +59,9 @@ O parser do Claude sempre envia a chave (`null` quando desconhecida); o `agy` n�
 |---|---|---|
 | antigo (sem `origin`) | novo | Aceito; a chamada fica com `origin_reported = false` |
 | novo | antigo | `origin` ignorado (`extra="ignore"`) |
-| novo | novo | `origin` gravado por passo; `origin_reported = true` só se todos os passos têm origem |
+| novo | novo | `origin` gravado por passo; `origin_reported = true` só se todos os passos têm origem e os passos não foram cortados no limite |
+
+Passos cortados: quando o Runner corta os passos em `MAX_STEPS` (500) e liga `usage.truncated`, a origem dos passos descartados é desconhecida. O backend trata como não identificada (`origin_reported = false`, contadores `NULL`) a chamada com `truncated = true` e 500 passos (`MAX_RUN_STEPS`); com menos de 500 passos, `truncated` vem só do corte de tools ou alvos e a origem continua valendo.
 
 Persistência (`backend/alembic/versions/0059_usage_step_origin.py`): `usage_record_steps.origin` e, em `usage_records`, `origin_reported`, `main_steps`, `subagent_steps` e os contadores de tokens `main_*` e `subagent_*`, calculados uma vez, na inserção (`backend/app/services/usage.py`, `record_usage`). Sem preenchimento retroativo; chamadas da Plataforma e do `agy` ficam com `origin_reported = false`. A origem ainda não é exibida na API nem no painel.
 

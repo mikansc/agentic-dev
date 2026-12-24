@@ -1201,6 +1201,25 @@ def test_one_step_without_origin_makes_the_whole_call_unidentified(client: TestC
     assert [step_.origin for step_ in steps_of(record.id)] == ["main", None, "subagent"]
 
 
+def test_a_call_whose_steps_were_cut_at_the_cap_is_not_identified(client: TestClient) -> None:
+    """The runner keeps only the first 500 steps and sets `truncated`: the split of the rest is unknown."""
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**usage_of(*[made("main", 1)] * 500), "truncated": True})
+    [record] = records()
+    assert (record.steps_count, record.origin_reported) == (500, False)
+    assert all(value is None for value in counters_of(record).values())
+    assert {step_.origin for step_ in steps_of(record.id)} == {"main"}
+
+
+def test_a_call_truncated_below_the_step_cap_keeps_its_origin(client: TestClient) -> None:
+    """`truncated` also covers cut tools and targets: with fewer than 500 steps, no step was dropped."""
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**usage_of(made("main", 1), made("subagent", 2)), "truncated": True})
+    [record] = records()
+    assert record.origin_reported is True
+    assert (record.main_steps, record.subagent_steps, record.subagent_input_tokens) == (1, 1, 2)
+
+
 def test_an_invalid_origin_does_not_reject_the_run_and_leaves_the_step_unknown(client: TestClient) -> None:
     project, _, job = card_run(client)
     finish_run(client, project["id"], job, usage=usage_of(made("main", 1), made("Subagente", 2), made(7, 3)), output="done")
