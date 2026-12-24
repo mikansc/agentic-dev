@@ -334,6 +334,8 @@ def test_comparison_uses_the_window_before_the_switch_with_the_same_volume(clien
     text = make_report(report.Options(original="Orig", copy="Copy", project=str(seed.project_id)))
     section = text.split("## Comparação original × cópia")[1]
     assert "as 2 últimas execuções do original" in section
+    assert "antes da troca, no mesmo projeto." in section
+    assert "Troca em 2026-12-10 09:00 (America/Sao_Paulo)." in section
     assert "| original `Orig` | 2 | 2026-12-08…2026-12-09 | 5.000 | 0 | 0 | 5.000 |" in section
     assert "| cópia `Copy` | 2 | 2026-12-10…2026-12-11 | 2.000 | 0 | 0 | 2.000 |" in section
 

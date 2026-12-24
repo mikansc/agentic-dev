@@ -472,8 +472,8 @@ async def section_comparison(session: AsyncSession, loaded: Loaded, options: Opt
     return [
         "## Comparação original × cópia",
         "",
-        f"Troca em {switch:%Y-%m-%d %H:%M}Z. Referência: as {volume} últimas execuções do original antes da troca,"
-        f" — {scope}.{note}",
+        f"Troca em {switch.astimezone(options.tz):%Y-%m-%d %H:%M} ({options.tz.key}). Referência: as {volume} últimas execuções do original antes da troca,"
+        f" {scope}.{note}",
         "",
         *_table(["Lado", "Execuções", "Janela", "Total", "Entrada", "Leitura de cache", "Gravação de cache"], rows),
     ]
