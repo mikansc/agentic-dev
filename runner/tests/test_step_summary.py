@@ -9,6 +9,7 @@ from agentic_runner.tools.step_summary import (
     TargetSummary,
     describe_command,
     describe_target,
+    folder_after,
     summarize_command,
     summarize_target,
 )
@@ -335,3 +336,134 @@ def test_agy_tools_are_summarized() -> None:
     assert summarize_target("find_by_name", {"SearchDirectory": "/work/repo/tests"}, REPO) == "tests"
     assert summarize_target("grep_search", {"SearchPath": "/work/repo/app"}, REPO) == "app"
     assert summarize_target("grep_search", {"Query": "foo"}, REPO) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "start", "expected"),
+    [
+        ("cd backend", None, Path("backend")),
+        ("cd backend && pytest", None, Path("backend")),
+        ("cd backend; ls", None, Path("backend")),
+        ("cd backend\nls", None, Path("backend")),
+        ("cd a && cd b", None, Path("a/b")),
+        ("cd a/b && cd ..", None, Path("a")),
+        ("cd backend", Path("src"), Path("src/backend")),
+        ("cd ..", Path("src"), None),
+        ("cd /work/repo/src", None, Path("src")),
+        ("cd /work/repo", Path("src"), None),
+        ("cd -P -- src", None, Path("src")),
+        ("export A=1 && cd src && ls", None, Path("src")),
+        ("FOO=1 cd src", None, Path("src")),
+        ("pushd src", None, Path("src")),
+        ("pushd -n src", None, None),
+        ("cd src > /dev/null 2>&1", None, Path("src")),
+        ("ls", Path("src"), Path("src")),
+        ("ls", None, None),
+        ("cd src && pytest | tee out.txt", None, Path("src")),
+        ("cd src && cat a.py | head", None, Path("src")),
+        ("cd src && echo cd x", None, Path("src")),
+        ("git cd x", None, None),
+        ("cd src <<< dados", None, Path("src")),
+        ("cat <<EOF\nolá\nEOF", Path("src"), Path("src")),
+        ("cd src && cat <<EOF\nolá\nEOF", None, Path("src")),
+    ],
+)
+def test_the_folder_after_a_static_cd_is_relative_to_the_repository(
+    command: str, start: Path | None, expected: Path | None
+) -> None:
+    assert folder_after(command, REPO, start) == expected
+
+
+@pytest.mark.parametrize("command", ["cd ../..", "cd /etc", "cd src && cd /tmp", "cd /work/other", "cd /work/repo/../x"])
+def test_a_cd_out_of_the_repository_goes_back_to_the_root(command: str) -> None:
+    assert folder_after(command, REPO, Path("src")) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd $DIR",
+        'cd "$(git rev-parse --show-toplevel)"',
+        "cd ~/x",
+        "cd src/*",
+        "cd",
+        "cd -",
+        "cd src && cd $DIR",
+        "pushd",
+        "pushd +1",
+        "popd",
+        "cd a && popd",
+    ],
+)
+def test_a_dynamic_or_unreadable_cd_leaves_the_folder_unknown(command: str) -> None:
+    assert folder_after(command, REPO, None) is UNKNOWN_DIR
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd src | tee x",
+        "ls | cd src",
+        "cd src || echo falhou",
+        "ls || cd src",
+        "cd src &",
+        "ls & cd src",
+        "(cd src && ls)",
+        "echo $(cd src && pwd)",
+        "if cd src; then ls; fi",
+        "for d in a b; do cd $d; done",
+        "while true; do cd src; done",
+        "{ cd src; }",
+        "builtin cd src",
+        "command cd src",
+        "cat <<EOF\ncd src\nEOF",
+        "cd a && cat <<'EOF'\nfoo\ncd b\nEOF",
+        "time cd src",
+        "if [ -d x ]; then echo hi; cd src; fi",
+        "if test -d src\nthen\n  cd src\nfi",
+        "for f in a b; do\n  cd src\ndone",
+        "while true\ndo\n  ls\n  cd src\ndone",
+        "until false; do ls; cd src; done",
+        "if true; then if true; then ls; fi; cd src; fi",
+        "if true; then ls; else\n  cd src\nfi",
+        "{ ls; cd src; }",
+    ],
+)
+def test_a_cd_that_may_not_move_this_shell_leaves_the_folder_unknown(command: str) -> None:
+    assert folder_after(command, REPO, None) is UNKNOWN_DIR
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "if [ -d x ]; then ls; fi; cd src",
+        "for f in a b; do\n  ls\ndone\ncd src",
+        "if true; then if true; then ls; fi; fi\ncd src",
+        "echo if; cd src",
+    ],
+)
+def test_a_cd_after_a_closed_block_still_moves_the_folder(command: str) -> None:
+    assert folder_after(command, REPO, None) == Path("src")
+
+
+def test_an_unknown_folder_becomes_known_only_by_a_static_absolute_cd() -> None:
+    assert folder_after("ls", REPO, UNKNOWN_DIR) is UNKNOWN_DIR
+    assert folder_after("cd src", REPO, UNKNOWN_DIR) is UNKNOWN_DIR
+    assert folder_after("cd /work/repo/src", REPO, UNKNOWN_DIR) == Path("src")
+    assert folder_after("cd /work/repo", REPO, UNKNOWN_DIR) is None
+
+
+def test_the_folder_stays_put_without_a_command_or_a_repository() -> None:
+    assert folder_after(None, REPO, Path("src")) == Path("src")
+    assert folder_after("cd x", None, Path("src")) == Path("src")
+
+
+def test_a_failure_following_the_folder_leaves_it_unknown_only_when_a_cd_is_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.tools.step_summary._tokenize", boom)
+    assert folder_after("cd x", REPO, None) is UNKNOWN_DIR
+    assert folder_after("pytest", REPO, Path("src")) == Path("src")
