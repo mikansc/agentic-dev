@@ -42,6 +42,9 @@ dele: cada CLI usa o login local da máquina.
 - As permissões de leitura/escrita da política de comandos são traduzidas para os controles nativos de cada
   CLI; em qualquer execução somente leitura, o runner continua revertendo ao final o que o agente tiver
   alterado no repositório.
+- Em coluna que consome handoff, todo agente da cadeia recebe o handoff completo no prompt, com a seção **Referências**
+  quando há referências, seja qual for o passo de partida (cadeia inteira, reinício, Play); o corte geral de
+  100 000 caracteres vale para a seção.
 - Os turnos de Discover e a recuperação de handoff retomam a sessão do próprio CLI (`--resume`). Ao trocar
   o harness no meio de uma conversa, a sessão anterior é descartada e o turno começa com o histórico.
 

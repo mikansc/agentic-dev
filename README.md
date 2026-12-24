@@ -430,13 +430,20 @@ backend, que tenta normalizá-la via `Instructor` + `LiteLLM` (`handoff_normaliz
 somente quando irrecuperável a execução e o card ficam `failed`. O mesmo normalizador multi-provedor atua como
 fallback em fechamentos de PRD e blocos estruturados do Discover, decisões do Refinamento Técnico e Geração de
 Cards (`envelope_normalized`). Se a cadeia terminar com handoff válido, uma nova versão é gravada no card. Uma coluna consumidora
-entrega ao seu **primeiro** agente a versão mais recente da última outra coluna que produziu; sem nenhuma, o
-card fica `failed` ("Handoff indisponível") e nenhum job é enviado. A aba **Handoff** do card mostra as versões
+entrega a **todos** os seus agentes, em qualquer ponto de partida (cadeia inteira, "Tentar novamente", reinício de
+passo e Play), a versão mais recente da última outra coluna que produziu, com as **referências** (arquivos alterados e
+lidos, commits, PR, testes e lint; a seção só entra quando existem); sem nenhuma versão, o card fica `failed`
+("Handoff indisponível") e nenhum job é enviado. O agente produtor pode declarar arquivos lidos e checks no bloco
+`<handoff>`; referências inválidas usam a mesma nova tentativa e, se persistirem, são descartadas com aviso
+(`handoff_refs_discarded`) sem derrubar a coluna. Edições à mão e pelo MCP herdam as referências e recusam `refs`
+(`handoff_refs_read_only`). A aba **Handoff** do card mostra as versões
 e permite editar ou criar uma (gera uma versão humana, só com o card parado). Ao ligar o consumo na Review, a
 tela oferece o agente **PR writer**, que reescreve o corpo do PR a partir do handoff. Pelo MCP:
 `get_card_handoff` e `update_card_handoff`. Requer runner com protocolo 5 ou superior. Decisões registradas em
 [`specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`](specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md) e
-[`specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`](specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md).
+[`specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`](specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md);
+as referências e a entrega a todos os agentes estão em
+[`specs/040-handoff-references/spec.md`](specs/040-handoff-references/spec.md).
 
 ### Veredito do agente
 
@@ -868,7 +875,7 @@ próprio campo é recusado com `validacao` antes de chamar a API; as demais regr
 interface web), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
 `produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
-primeiro passo). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
+primeiro passo; todos os agentes da coluna consumidora recebem o handoff com as referências). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
 card fica em `get_card_handoff` e `update_card_handoff`. As operações de entregas e fases foram removidas com a
 feature 029.
 
