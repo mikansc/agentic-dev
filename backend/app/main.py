@@ -15,6 +15,7 @@ from agentic_mcp.http import McpHttpApp, build_http_app
 
 from app.api import websocket
 from app.api.v1 import (
+    agent_actions,
     agent_call_groups,
     agent_calls,
     agents,
@@ -192,6 +193,7 @@ def create_app() -> FastAPI:
         boards.router,
         agents.router,
         harnesses.router,
+        agent_actions.router,
         models.router,
         provider_profiles.router,
         epics.router,

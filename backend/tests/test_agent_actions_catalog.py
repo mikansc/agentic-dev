@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.core.agent_actions import CATALOG_PATH, AgentActionsError, get_catalog, load_catalog, parse_catalog
 
@@ -100,3 +101,31 @@ def test_the_image_copies_the_catalog_where_the_loader_reads_it() -> None:
     assert copy_line is not None
     # The code lands in /app/app/core/agent_actions.py: parents[3] is the filesystem root.
     assert copy_line.group(2) == "/" + CATALOG_PATH.relative_to(REPO_ROOT).as_posix()
+
+
+def test_get_agent_actions_returns_groups_actions_and_blocked_with_reason(client: TestClient) -> None:
+    resp = client.get("/api/v1/agent-actions")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    groups = {group["id"]: group for group in body["groups"]}
+    assert list(groups) == ["consulta", "cards", "movimentacao", "execucao", "epicos", "discover", "notas"]
+    assert groups["cards"] == {"id": "cards", "label": "Cards", "actions": ["create_card", "update_card", "update_card_handoff"]}
+    assert "list_agent_actions" in groups["consulta"]["actions"]
+    blocked = {item["name"]: item["reason"] for item in body["blocked"]}
+    assert len(blocked) == 21
+    assert blocked["delete_card"] == "irreversivel"
+    assert blocked["update_agent"] == "configuracao"
+    assert blocked["approve_epic"] == "aprovacao"
+    assert {reason["id"] for reason in body["reasons"]} == {"irreversivel", "configuracao", "aprovacao"}
+    listed = {name for group in body["groups"] for name in group["actions"]}
+    assert listed.isdisjoint(blocked)
+
+
+def test_get_agent_actions_requires_sign_in(anonymous_client: TestClient) -> None:
+    assert anonymous_client.get("/api/v1/agent-actions").status_code == 401
+
+
+def test_the_openapi_document_tags_the_route(client: TestClient) -> None:
+    schema = client.get("/openapi.json").json()
+    assert schema["paths"]["/api/v1/agent-actions"]["get"]["tags"] == ["agent-actions"]
+    assert "agent-actions" in {tag["name"] for tag in schema["tags"]}
