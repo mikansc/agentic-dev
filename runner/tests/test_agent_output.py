@@ -306,11 +306,11 @@ def test_one_step_per_message_id_with_tokens_text_and_tools() -> None:
     )
     assert steps_of(parser) == [
         {"position": 1, "model": "claude-opus-5-5", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 30,
-         "cache_write_tokens": 40, "text_chars": 5,
+         "cache_write_tokens": 40, "text_chars": 5, "origin": None,
          "tools": [{"name": "Bash", "target": "git commit"}, {"name": "Read", "target": "a.py"},
                    {"name": "Skill", "target": None}]},
         {"position": 2, "model": "claude-haiku-5-5", "input_tokens": 1, "output_tokens": 0, "cache_read_tokens": 0,
-         "cache_write_tokens": 0, "text_chars": 0, "tools": [{"name": "Read", "target": "(fora do repo)"}]},
+         "cache_write_tokens": 0, "text_chars": 0, "origin": None, "tools": [{"name": "Read", "target": "(fora do repo)"}]},
     ]
 
 
@@ -949,3 +949,93 @@ def test_malformed_user_events_are_ignored(event: dict[str, Any]) -> None:
     assert feed(parser, event) == [None]
     feed(parser, bash("m1", "t1", "cat a.py"))
     assert targets_of(parser) == ["cat a.py"]
+
+
+# ---------- the origin of a step: main agent or subagent (ADR D3, D10) ----------
+
+
+def origins_of(parser: AgentOutputParser) -> list[str | None]:
+    return [step["origin"] for step in steps_of(parser)]
+
+
+def made_by(parent: Any, event: dict[str, Any]) -> dict[str, Any]:
+    return event | {"parent_tool_use_id": parent}
+
+
+def test_a_null_parent_is_the_main_agent_and_a_tool_use_id_is_a_subagent() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        made_by(None, message("m1", use("Task", "task1", prompt="x"), input_tokens=1)),
+        made_by("task1", message("m2", use("Read", "t2", file_path="a.py"), input_tokens=2)),
+        made_by(None, message("m3", text("done"), input_tokens=3)),
+    )
+    assert origins_of(parser) == ["main", "subagent", "main"]
+
+
+def test_interleaved_parallel_subagents_each_keep_their_own_origin() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        made_by(None, message("m1", use("Task", "taskA", prompt="a"), use("Task", "taskB", prompt="b"), input_tokens=1)),
+        made_by("taskA", message("a1", use("Read", "ta1", file_path="a.py"), input_tokens=1)),
+        made_by("taskB", message("b1", use("Read", "tb1", file_path="b.py"), input_tokens=1)),
+        made_by("taskA", message("a2", text("A"), input_tokens=1)),
+        made_by("taskB", message("b2", text("B"), input_tokens=1)),
+        made_by(None, message("m2", text("all done"), input_tokens=1)),
+    )
+    assert origins_of(parser) == ["main", "subagent", "subagent", "subagent", "subagent", "main"]
+
+
+def test_the_events_of_one_message_keep_a_single_origin() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        made_by("task1", message("m1", text("hello"), input_tokens=1)),
+        made_by("task1", message("m1", use("Read", "t1", file_path="a.py"), input_tokens=1)),
+    )
+    assert origins_of(parser) == ["subagent"]
+
+
+@pytest.mark.parametrize("parent", [ABSENT, "", "   ", 7, True, ["task1"], {"id": "task1"}])
+def test_a_missing_or_invalid_parent_leaves_the_origin_unknown(parent: Any) -> None:
+    parser = AgentOutputParser(REPO)
+    event = message("m1", text("hello"), input_tokens=1)
+    feed(parser, event if parent is ABSENT else made_by(parent, event))
+    assert origins_of(parser) == [None]
+
+
+def test_a_later_event_can_tell_the_origin_the_first_one_did_not() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        message("m1", text("hello"), input_tokens=1),
+        made_by("task1", message("m1", use("Read", "t1", file_path="a.py"), input_tokens=1)),
+    )
+    assert origins_of(parser) == ["subagent"]
+
+
+def test_the_origin_survives_the_complete_usage_and_the_merge_of_two_runs() -> None:
+    first, second = AgentOutputParser(REPO), AgentOutputParser(REPO)
+    result = {"type": "result", "subtype": "success", "result": "ok", "usage": {"input_tokens": 1}}
+    feed(first, made_by(None, message("m1", text("a"), input_tokens=1)), made_by("t", message("m2", text("b"), input_tokens=1)), result)
+    feed(second, message("m3", text("c"), input_tokens=1), made_by(None, message("m4", text("d"), input_tokens=1)), result)
+    merged = merge_usage(first.usage, second.usage)
+    assert merged is not None
+    assert [(step["position"], step["origin"]) for step in merged["steps"]] == [(1, "main"), (2, "subagent"), (3, None), (4, "main")]
+
+
+def test_a_failure_reading_the_origin_keeps_the_step_and_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(_event: dict[str, Any]) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.tools.agent_output._step_origin", boom)
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        made_by("task1", message("m1", use("Read", "t1", file_path="a.py"), input_tokens=5)),
+        {"type": "result", "subtype": "success", "result": "ok"},
+    )
+    assert origins_of(parser) == [None]
+    assert steps_of(parser)[0]["input_tokens"] == 5
+    assert parser.output == "ok"
