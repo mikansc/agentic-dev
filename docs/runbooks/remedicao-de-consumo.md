@@ -113,7 +113,8 @@ inicial” da origem da entrada.
 
 Execuções com `agent_runs.chained_input` não vazio (só o tamanho em caracteres é lido): quantidade, percentual das
 execuções, mediana, p90 e máximo, e a parcela estimada da entrada = `caracteres / 4 × passos informados` somados,
-divididos pelos tokens de entrada de todas as execuções (estimativa de 4 caracteres por token).
+divididos pelos tokens de entrada (`input + cache_read + cache_write`) dos passos informados, ambos só nas execuções
+com ao menos um passo informado (estimativa de 4 caracteres por token).
 
 ### Handoff consumido
 
