@@ -193,7 +193,7 @@ describe('CardHandoff', () => {
 
     const withRefs = (r: typeof refs | null, extra: Partial<Handoff> = {}) =>
       vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(
-        handoffs({ columns: [{ ...handoffs().columns[0], latest: handoff({ refs: r, ...extra }) }] }),
+        handoffs({ columns: handoffs().columns.map((c) => ({ ...c, latest: handoff({ refs: r, ...extra }) })) }),
       );
 
     it('is collapsed by default and shows every group when opened', async () => {
