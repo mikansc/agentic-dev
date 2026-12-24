@@ -1522,7 +1522,8 @@ async def test_custom_command_reports_no_usage(repo: Path) -> None:
 
 async def test_cancelled_step_reports_partial_usage(repo: Path, tmp_path: Path) -> None:
     script = tmp_path / "events.jsonl"
-    event = {"type": "assistant", "message": {"id": "m1", "model": "m", "usage": {"input_tokens": 10, "output_tokens": 20},
+    event = {"type": "assistant", "parent_tool_use_id": None,
+             "message": {"id": "m1", "model": "m", "usage": {"input_tokens": 10, "output_tokens": 20},
                                               "content": [{"type": "text", "text": "working"},
                                                           {"type": "tool_use", "id": "t1", "name": "Bash",
                                                            "input": {"command": 'git commit -m "texto"'}}]}}
@@ -1540,7 +1541,7 @@ async def test_cancelled_step_reports_partial_usage(repo: Path, tmp_path: Path) 
     # CA-05: the steps collected before the cut are sent too.
     assert run["usage"]["steps"] == [
         {"position": 1, "model": "m", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 0,
-         "cache_write_tokens": 0, "text_chars": 7, "tools": [{"name": "Bash", "target": "git commit"}]}
+         "cache_write_tokens": 0, "text_chars": 7, "origin": "main", "tools": [{"name": "Bash", "target": "git commit"}]}
     ]
 
 

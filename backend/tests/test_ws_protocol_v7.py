@@ -18,6 +18,7 @@ from app.schemas.ws_messages import (
     JobDispatch,
     JobFinished,
     RunnerConfig,
+    RunStep,
     SlotQueueEvent,
     WorktreeRelease,
     WorktreeSync,
@@ -369,3 +370,37 @@ def test_usage_with_steps_is_parsed_and_unknown_fields_are_ignored() -> None:
 def test_unknown_output_kind_is_dropped_instead_of_failing_the_message() -> None:
     usage = _finished({"state": "complete", "output_kind": "yaml"}).usage
     assert usage is not None and usage.output_kind is None
+
+
+def _step_origins(*origins: Any) -> list[str | None]:
+    usage = _finished(
+        {"state": "complete", "steps": [{"model": "claude-opus-5-5", **({} if o is _ABSENT else {"origin": o})} for o in origins]}
+    ).usage
+    assert usage is not None and usage.steps is not None
+    return [step.origin for step in usage.steps]
+
+
+_ABSENT = object()
+
+
+def test_step_origin_is_kept_when_known_and_absent_means_unknown() -> None:
+    assert _step_origins("main", "subagent", None, _ABSENT) == ["main", "subagent", None, None]
+
+
+@pytest.mark.parametrize("value", ["Main", "", "agent", 3, True, ["main"], {"a": 1}])
+def test_an_invalid_step_origin_becomes_unknown_without_rejecting_the_message(value: Any) -> None:
+    assert _step_origins(value, "subagent") == [None, "subagent"]
+
+
+def test_a_step_with_origin_is_accepted_by_the_schema_of_an_instance_without_it() -> None:
+    """New runner, old instance: the previous `RunStep` (no `origin`) ignores the key, as every additive field."""
+    from pydantic import ConfigDict, create_model
+
+    previous = create_model(
+        "PreviousRunStep",
+        __config__=ConfigDict(extra="ignore"),
+        **{name: (field.annotation, field) for name, field in RunStep.model_fields.items() if name != "origin"},
+    )
+    step = previous.model_validate({"model": "claude-opus-5-5", "input_tokens": 3, "origin": "subagent"})
+    assert (step.input_tokens, hasattr(step, "origin")) == (3, False)
+    assert RunStep.model_config.get("extra") == "ignore"

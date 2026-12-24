@@ -95,6 +95,20 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
     steps_count: Mapped[int | None] = mapped_column(Integer, default=None)
     mechanical_steps: Mapped[int | None] = mapped_column(Integer, default=None)
     tool_call_count: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Who made the steps (epic f8e061c6, D4). `origin_reported` is true only when the call has steps and every one has an
+    # origin (main agent or subagent); then the counters below are set, once, when the call is recorded. Otherwise they
+    # stay NULL: older runners, other harnesses, platform calls and calls with a step of unknown origin.
+    origin_reported: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    main_steps: Mapped[int | None] = mapped_column(Integer, default=None)
+    subagent_steps: Mapped[int | None] = mapped_column(Integer, default=None)
+    main_input_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    main_output_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    main_cache_read_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    main_cache_write_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    subagent_input_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    subagent_output_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    subagent_cache_read_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    subagent_cache_write_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
 
     models: Mapped[list["UsageRecordModel"]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True, order_by="UsageRecordModel.model", lazy="selectin"
@@ -132,6 +146,8 @@ class UsageRecordStep(UUIDPrimaryKey, Base):
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     text_chars: Mapped[int | None] = mapped_column(BigInteger, default=None)
     tools: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    # `main` or `subagent`; NULL when the runner did not say (older runners, other harnesses).
+    origin: Mapped[str | None] = mapped_column(String(16), default=None)
 
 
 class UsageTriage(UUIDPrimaryKey, Timestamps, Base):

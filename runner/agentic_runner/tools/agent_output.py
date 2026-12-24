@@ -12,7 +12,8 @@ the `assistant` events seen so far ("partial", cost unknown). Other output repor
 Alongside the totals it records one step per assistant message (ADR D3, D4): model, the four token
 kinds, the size of its text and the tools it called, never the text itself (RF-06). The steps are
 deduplicated by `message.id` and are not guaranteed to add up to the `result` totals, which also count
-the calls of subagents.
+the calls of subagents. Each step also says who made it, `origin` (`main`, `subagent` or null when the stream
+doesn't say), read from the event's `parent_tool_use_id` (ADR D3).
 
 A relative path read by a shell command is shown from the folder the command ran in. Within a command that is
 the `cd` before it; between commands, only the main agent's shell is followed (ADR D2): the folder a `cd` left
@@ -41,6 +42,10 @@ REDACTED = "***"
 # Caps of the per-step record (ADR D3); beyond them the excess is cut and the usage is marked `truncated`.
 MAX_STEPS = 500
 MAX_STEP_TOOLS = 20
+
+# Who made a step (ADR D3): the main agent, or a subagent it launched.
+ORIGIN_MAIN = "main"
+ORIGIN_SUBAGENT = "subagent"
 
 # Bounds of the permission_denied warning: it lists what was denied without flooding the run history.
 MAX_DENIALS_LISTED = 20
@@ -189,7 +194,12 @@ class AgentOutputParser:
                 key = str(message.get("id") or f"anonymous-{len(self._message_usage)}")
                 self._message_usage[key] = (str(message.get("model") or "unknown"), message["usage"])
                 try:
-                    self._collect_step(key, message, _is_main_agent(event))
+                    origin = _step_origin(event)
+                except Exception:  # noqa: BLE001 - best effort (ADR D10): the step is kept, without origin
+                    logger.warning("Could not read the origin of a step", exc_info=True)
+                    origin = None
+                try:
+                    self._collect_step(key, message, _is_main_agent(event), origin)
                 except Exception:  # noqa: BLE001 - the step record never fails a run (D21)
                     logger.warning("Could not record a step of the agent's output", exc_info=True)
             lines: list[str] = []
@@ -255,15 +265,25 @@ class AgentOutputParser:
         return None
 
 
-    def _collect_step(self, key: str, message: dict[str, Any], main_agent: bool = False) -> None:
+    def _collect_step(
+        self, key: str, message: dict[str, Any], main_agent: bool = False, origin: str | None = None
+    ) -> None:
         """Records (or updates) the step of an assistant message; Claude Code emits one event per content block."""
         step = self._steps.get(key)
         if step is None:
             if len(self._steps) >= MAX_STEPS:
                 self._steps_truncated = True
                 return
-            step = {"position": len(self._steps) + 1, "model": str(message.get("model") or "unknown"), "text_chars": 0, "tools": []}
+            step = {
+                "position": len(self._steps) + 1,
+                "model": str(message.get("model") or "unknown"),
+                "text_chars": 0,
+                "tools": [],
+                "origin": origin,
+            }
             self._steps[key] = step
+        elif step.get("origin") is None:
+            step["origin"] = origin  # a later event of the message may be the first to say who made it
         # The usage is repeated on each event of the message; the last one wins.
         step.update(_tokens(message["usage"], TOKEN_FIELDS))
         seen = self._tool_ids.setdefault(key, set())
@@ -507,6 +527,22 @@ def _is_main_agent(event: dict[str, Any]) -> bool:
     An event without the field (another version of the stream) is left to the root, as before.
     """
     return "parent_tool_use_id" in event and event["parent_tool_use_id"] is None
+
+
+def _step_origin(event: dict[str, Any]) -> str | None:
+    """Who made a step (ADR D3): `main` when the event's `parent_tool_use_id` is null, `subagent` when it names a call.
+
+    Absent, of another type or empty (another version of the stream) is unknown, `None`: the call is then reported
+    without origin instead of guessing.
+    """
+    if "parent_tool_use_id" not in event:
+        return None
+    parent = event["parent_tool_use_id"]
+    if parent is None:
+        return ORIGIN_MAIN
+    if isinstance(parent, str) and parent.strip():
+        return ORIGIN_SUBAGENT
+    return None
 
 
 def _event(line: str) -> dict[str, Any] | None:

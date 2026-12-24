@@ -98,10 +98,16 @@ MAX_STEP_TOOLS = 20
 MAX_TOOL_TARGET_CHARS = 200
 
 OutputKind = Literal["json", "markdown", "text"]
+StepOrigin = Literal["main", "subagent"]
 
 
 def _output_kind(value: Any) -> str | None:
     return value if value in ("json", "markdown", "text") else None
+
+
+def _step_origin(value: Any) -> str | None:
+    """Who made a step; anything but `main` or `subagent` is unknown and never rejects the message (ADR D10)."""
+    return value if isinstance(value, str) and value in ("main", "subagent") else None
 
 
 class RunStepTool(BaseModel):
@@ -126,6 +132,9 @@ class RunStep(BaseModel):
     cache_write_tokens: TokenCount = 0
     text_chars: TokenCount = 0
     tools: list[RunStepTool] = Field(default_factory=list)
+    # Additive (epic f8e061c6 D3, no protocol bump): `main` or `subagent`; None for older runners, other harnesses or a
+    # value this version doesn't know.
+    origin: Annotated[StepOrigin | None, BeforeValidator(_step_origin)] = None
 
 
 class RunUsage(BaseModel):
