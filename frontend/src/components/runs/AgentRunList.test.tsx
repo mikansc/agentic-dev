@@ -154,6 +154,20 @@ describe('AgentRunList', () => {
     expect(screen.getByText(/O handoff recebido era longo demais/)).toBeInTheDocument();
   });
 
+  it('shows the handoff version each run received, and nothing for a run without one', () => {
+    const runs = [
+      makeRun({ id: 'r1', consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 } }),
+      makeRun({ id: 'r2', consumed_handoff: { id: 'h2', column_key: 'doing', version: 3 } }),
+      makeRun({ id: 'r3', consumed_handoff: null }),
+    ];
+    renderWithProviders(<AgentRunList runs={runs} />);
+    const received = screen.getAllByTestId('consumed-handoff');
+    expect(received.map((el) => el.textContent?.trim())).toEqual([
+      'Recebeu handoff de Doing (v2)',
+      'Recebeu handoff de Doing (v3)',
+    ]);
+  });
+
   it('displays clear Portuguese labels for structured output recovery warnings', () => {
     const run = makeRun({
       status: 'success',

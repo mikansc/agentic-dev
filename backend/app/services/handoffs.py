@@ -6,6 +6,7 @@ column of the card's board (research R5), shown to every agent of the chain (epi
 """
 
 import logging
+import re
 import uuid
 from typing import Any, Literal, get_args
 
@@ -14,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CardHandoff, CardStatus, HandoffOrigin, TaskCard, User
+from app.models import CardHandoff, ProjectRepository, CardStatus, HandoffOrigin, TaskCard, User
 from app.schemas.handoff import (
     REF_LIST_MAX,
     AgentHandoffRefs,
@@ -22,8 +23,10 @@ from app.schemas.handoff import (
     HandoffCommitRef,
     HandoffFileRef,
     CardHandoffColumnRead,
+    CardHandoffCommitRead,
     CardHandoffCreate,
     CardHandoffRead,
+    CardHandoffRefsRead,
     CardHandoffsRead,
     CardHandoffVersionItem,
     DispatchHandoff,
@@ -266,6 +269,44 @@ async def broadcast(handoff: CardHandoff) -> None:
 # ---------- reading and human edits (US3) ----------
 
 
+_SSH_SCP = re.compile(r"^[\w.-]+@([\w.-]+):(?!//)(.+)$")
+_SSH_URL = re.compile(r"^ssh://(?:[\w.-]+@)?([\w.-]+)(?::\d+)?/(.+)$", re.I)
+_HTTP_URL = re.compile(r"^(https?)://(?:[^/@\s]+@)?([^/\s]+)/(.+)$", re.I)
+
+
+def commit_url(repo_url: str | None, sha: str) -> str | None:
+    """Link to a commit of the card's repository: SSH forms become https, http(s) keeps its scheme (local
+    mock), `.git` and trailing `/` are dropped. Unknown formats give None; the sha stays visible."""
+    if not repo_url:
+        return None
+    raw = repo_url.strip()
+    if m := _SSH_SCP.match(raw) or _SSH_URL.match(raw):
+        scheme, host, path = "https", m.group(1), m.group(2)
+    elif m := _HTTP_URL.match(raw):
+        scheme, host, path = m.group(1).lower(), m.group(2), m.group(3)
+    else:
+        return None
+    path = path.split("?")[0].split("#")[0].strip("/").removesuffix(".git").strip("/")
+    return f"{scheme}://{host}/{path}/commit/{sha}" if path else None
+
+
+async def _repo_url(session: AsyncSession, card: TaskCard) -> str | None:
+    if card.repository_id is None:
+        return None
+    repository = card.repository or await session.get(ProjectRepository, card.repository_id)
+    return repository.repo_url if repository is not None else None
+
+
+def _read_refs(refs: HandoffRefs | None, repo_url: str | None) -> CardHandoffRefsRead | None:
+    if refs is None:
+        return None
+    data = refs.model_dump()
+    data["commits"] = [
+        CardHandoffCommitRead(**c, url=commit_url(repo_url, c["sha"])) for c in data["commits"]
+    ]
+    return CardHandoffRefsRead.model_validate(data)
+
+
 async def _read(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> CardHandoffRead:
     author = await session.get(User, handoff.edited_by) if handoff.edited_by else None
     return CardHandoffRead(
@@ -278,7 +319,7 @@ async def _read(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> 
         edited_by=HandoffAuthor.model_validate(author) if author is not None else None,
         created_at=handoff.created_at,
         content=HandoffContent.model_validate(handoff.content),
-        refs=_stored_refs(handoff),
+        refs=_read_refs(_stored_refs(handoff), await _repo_url(session, card)),
     )
 
 

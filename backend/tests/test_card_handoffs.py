@@ -192,3 +192,29 @@ def test_invalid_agent_refs_status_is_rejected(client: TestClient) -> None:
     for status in ("bogus", "", "ACCEPTED"):
         with pytest.raises(ValueError, match="agent_refs_status"):
             _save(card["id"], None, status)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("repo_url", "expected"),
+    [
+        ("https://github.com/a/b", "https://github.com/a/b/commit/abcdef1"),
+        ("https://github.com/a/b.git/", "https://github.com/a/b/commit/abcdef1"),
+        ("git@github.com:a/b.git", "https://github.com/a/b/commit/abcdef1"),
+        ("ssh://git@github.com/a/b.git", "https://github.com/a/b/commit/abcdef1"),
+        ("http://localhost:3000/a/b.git", "http://localhost:3000/a/b/commit/abcdef1"),
+        ("/tmp/local/repo", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_commit_url_normalizes_repo_url(repo_url: str | None, expected: str | None) -> None:
+    assert handoff_service.commit_url(repo_url, "abcdef1") == expected
+
+
+def test_commit_read_carries_url_of_card_repository(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    _save(card["id"], parse_refs(REFS), "accepted")
+    read = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()
+    [commit] = read["refs"]["commits"]
+    assert commit["sha"] == "abcdef1"
+    assert commit["url"].startswith("https://github.com/") and commit["url"].endswith("/commit/abcdef1")
