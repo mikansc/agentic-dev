@@ -22,6 +22,7 @@ import {
   Text,
   TextArea,
 } from '../ui';
+import { HandoffReferences } from './HandoffReferences';
 
 type ListField = 'decisions' | 'pending' | 'risks';
 
@@ -305,11 +306,12 @@ export function CardHandoff({ card }: { card: TaskCard }) {
       )}
       {raw ? (
         <CodeBlock data-testid="handoff-json" $maxHeight={320} $wrap>
-          {JSON.stringify(shown.content, null, 2)}
+          {JSON.stringify(shown.refs ? { content: shown.content, refs: shown.refs } : shown.content, null, 2)}
         </CodeBlock>
       ) : (
         <Formatted content={shown.content} />
       )}
+      <HandoffReferences key={`${column.column_key}:${shown.version}`} refs={shown.refs} />
       <div>
         <Button type="button" $variant="ghost" aria-expanded={showVersions} onClick={() => setShowVersions((v) => !v)}>
           Versões ({column.versions.length})
