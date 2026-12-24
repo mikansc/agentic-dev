@@ -208,6 +208,34 @@ async def test_generate_cards_runs_in_the_epic_workspace_without_setup_command(
     assert not (ws_path / "repo" / "should_not_run.txt").exists()
 
 
+async def test_generate_cards_usage_has_no_prompt_parts(
+    repo: Path, remote: Path, other: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    """Only card executions measure their prompt (epic f8e061c6, D8): card generation reports usage without sizes."""
+    push_feature_branch(other)
+    result_event = json.dumps({
+        "type": "result", "subtype": "success", "is_error": False, "result": "{}",
+        "usage": {"input_tokens": 5, "output_tokens": 2}, "total_cost_usd": 0.01,
+        "modelUsage": {"claude-sonnet-4-6": {"inputTokens": 5, "outputTokens": 2, "costUSD": 0.01}},
+    })
+    rec = Recorder()
+    job = epic_job(
+        "generate_cards",
+        epic_id=EPIC_ID,
+        feature_branch=BRANCH,
+        repositories=[
+            {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "acme/repo", "folder": "repo"}
+        ],
+        steps=steps({"name": "Gerador", "command": f"echo '{result_event}'"}),
+        context={"prd": "# PRD", "decisions": [], "scope": "all", "existing_cards": []},
+    )
+    await executor(repo, tmp_path, rec).run_epic_job(job)
+
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert run["usage"]["input_tokens"] == 5
+    assert "prompt_parts" not in run["usage"]
+
+
 async def test_the_workspace_builder_mounts_the_epic_generation_layout(
     repo: Path, remote: Path, other: Path, tmp_path: Path
 ) -> None:

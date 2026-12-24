@@ -1,12 +1,16 @@
 """Sizes of the card prompt's parts (epic f8e061c6, D8): the prompt stays byte for byte the same and each part is
 measured with the fixed delimitation `scheme: 1`."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+import agentic_runner.executor as executor_module
 from agentic_runner.executor import (
+    FALLBACK_CONTINUATION_INSTRUCTION,
     MAX_CHAIN_CHARS,
+    Executor,
     PROMPT_PART_NAMES,
     WRITE_AGENT_INSTRUCTION,
     build_card_prompt,
@@ -19,7 +23,8 @@ from agentic_runner.executor import (
 )
 from agentic_runner.handoff import HANDOFF_INSTRUCTION, render_handoff
 from agentic_runner.verdict import VERDICT_INSTRUCTION
-from tests.conftest import card_job
+from tests.conftest import Recorder, card_job
+from tests.test_executor_handoff import FakeHandoffClaude, stream_turn
 
 HANDOFF = {
     "column_key": "todo",
@@ -124,3 +129,86 @@ def test_truncated_handoff_counts_what_is_sent() -> None:
     built = card_job(job["specs"], **job["extra"])
     sizes = sizes_of(built, built["steps"][0])
     assert sizes["handoff"] == MAX_CHAIN_CHARS
+
+
+# ---------- what the runner reports with each attempt ----------
+
+WIRE_KEYS = {"scheme", *PROMPT_PART_NAMES}
+RATE_LIMITED = {"stderr": "API Error: 429 rate limit exceeded", "events": stream_turn("limit"), "exit_code": 1}
+FALLBACK = {"model": "fallback-model", "title": "Fallback", "harness": "claude", "effort": None}
+
+
+def prompt_sent(fake: FakeHandoffClaude, call: int) -> str:
+    return str(fake.calls()[call]["prompt"])
+
+
+async def test_usage_of_a_card_step_carries_the_sizes_of_the_prompt_parts(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeHandoffClaude(tmp_path, monkeypatch, plan=[{"events": stream_turn("done")}])
+    job = card_job([{"name": "Dev", "prompt": "abc", "skills": ["x"]}], epic=EPIC)
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(job)
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert prompt_sent(fake, 0) == frozen_build_card_prompt(job, job["steps"][0], None, [])
+    parts = run["usage"]["prompt_parts"]
+    assert set(parts) == WIRE_KEYS
+    assert parts["scheme"] == 1
+    assert parts["agent"] == 3
+    assert parts["epic"] == len(render_epic_context(EPIC, "main"))
+    assert parts["instructions"] == len("Allowed skills: x") + len(VERDICT_INSTRUCTION)
+    assert parts["handoff"] == parts["chained"] == 0
+
+
+async def test_card_without_epic_reports_the_epic_part_as_zero(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeHandoffClaude(tmp_path, monkeypatch, plan=[{"events": stream_turn("done")}])
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(card_job([{"name": "Dev"}]))
+
+    parts = rec.of("AGENT_RUN_FINISHED")[0]["usage"]["prompt_parts"]
+    assert parts["epic"] == 0
+    assert parts["card"] > 0
+
+
+async def test_each_attempt_reports_its_own_parts_and_the_continuation_counts_as_instructions(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeHandoffClaude(
+        tmp_path, monkeypatch, plan=[RATE_LIMITED, {"events": stream_turn("done", session_id="sess-fb")}]
+    )
+    rec = Recorder()
+    job = card_job([{"name": "Dev", "can_write": True, "model": "primary-model", "fallback": FALLBACK}])
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(job)
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["fallback"]["status"] == "success"
+    primary, fallback = run["primary_attempt"]["usage"]["prompt_parts"], run["usage"]["prompt_parts"]
+    assert prompt_sent(fake, 1) == prompt_sent(fake, 0) + "\n\n" + FALLBACK_CONTINUATION_INSTRUCTION
+    assert primary["instructions"] == len(WRITE_AGENT_INSTRUCTION) + len(VERDICT_INSTRUCTION)
+    assert fallback["instructions"] == primary["instructions"] + len(FALLBACK_CONTINUATION_INSTRUCTION)
+    assert {k: v for k, v in fallback.items() if k != "instructions"} == {
+        k: v for k, v in primary.items() if k != "instructions"
+    }
+
+
+async def test_a_failure_measuring_the_parts_leaves_the_field_out_and_the_run_goes_on(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_segments: Any) -> dict[str, int]:
+        raise RuntimeError("simulated")
+
+    monkeypatch.setattr(executor_module, "prompt_part_sizes", broken)
+    fake = FakeHandoffClaude(tmp_path, monkeypatch, plan=[{"events": stream_turn("done")}])
+    job = card_job([{"name": "Dev"}])
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(job)
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert "prompt_parts" not in run["usage"]
+    assert prompt_sent(fake, 0) == frozen_build_card_prompt(job, job["steps"][0], None, [])
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+
