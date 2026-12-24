@@ -419,10 +419,31 @@ def test_a_dynamic_or_unreadable_cd_leaves_the_folder_unknown(command: str) -> N
         "cat <<EOF\ncd src\nEOF",
         "cd a && cat <<'EOF'\nfoo\ncd b\nEOF",
         "time cd src",
+        "if [ -d x ]; then echo hi; cd src; fi",
+        "if test -d src\nthen\n  cd src\nfi",
+        "for f in a b; do\n  cd src\ndone",
+        "while true\ndo\n  ls\n  cd src\ndone",
+        "until false; do ls; cd src; done",
+        "if true; then if true; then ls; fi; cd src; fi",
+        "if true; then ls; else\n  cd src\nfi",
+        "{ ls; cd src; }",
     ],
 )
 def test_a_cd_that_may_not_move_this_shell_leaves_the_folder_unknown(command: str) -> None:
     assert folder_after(command, REPO, None) is UNKNOWN_DIR
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "if [ -d x ]; then ls; fi; cd src",
+        "for f in a b; do\n  ls\ndone\ncd src",
+        "if true; then if true; then ls; fi; fi\ncd src",
+        "echo if; cd src",
+    ],
+)
+def test_a_cd_after_a_closed_block_still_moves_the_folder(command: str) -> None:
+    assert folder_after(command, REPO, None) == Path("src")
 
 
 def test_an_unknown_folder_becomes_known_only_by_a_static_absolute_cd() -> None:

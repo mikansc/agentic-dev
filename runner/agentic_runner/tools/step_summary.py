@@ -184,6 +184,10 @@ _FOLDER_PROGRAMS = frozenset({"cd", "pushd", "popd"})
 _SHELL_KEYWORDS = frozenset(
     {"if", "then", "else", "elif", "while", "until", "for", "do", "case", "time", "!", "{", "builtin", "command"}
 )
+# Reserved words that open and close a block: a `cd` anywhere between them may not run, or run many times.
+_BLOCK_OPENERS = frozenset({"if", "while", "until", "for", "select", "case", "{"})
+_BLOCK_CLOSERS = frozenset({"fi", "done", "esac", "}"})
+_RESERVED_WORDS = _SHELL_KEYWORDS | _BLOCK_OPENERS | _BLOCK_CLOSERS
 _FOLDER_WORD = re.compile(r"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])")
 _HEREDOC = re.compile(r"(?<!<)<<(?!<)")
 
@@ -193,7 +197,8 @@ def folder_after(command: Any, repo: Path | None, cwd: CurrentDir = None) -> Cur
 
     The answer is a path relative to the repository (None for the root itself, and for a folder outside it,
     where Claude Code resets the shell), or UNKNOWN_DIR when it can't be told: a dynamic `cd`, a `cd` that is
-    conditional, piped, grouped or in the body of a here-document. Only a static, absolute `cd` makes an
+    conditional (even in its own line inside an `if`/`for`/`while`/`case` block), piped, grouped or in the
+    body of a here-document. Only a static, absolute `cd` makes an
     unknown folder known again.
     """
     if not isinstance(command, str) or repo is None:
@@ -208,12 +213,14 @@ def folder_after(command: Any, repo: Path | None, cwd: CurrentDir = None) -> Cur
 def _folder_after(command: str, repo: Path, cwd: CurrentDir) -> CurrentDir:
     base = _start_dir(repo, cwd)
     conditional = False  # after a pipe, `||`, `&` or parenthesis, what runs may not change this shell's folder
+    depth = 0  # how many `if`/`for`/`while`/`case`/`{` blocks the current command sits in
     for words, ender in _split(_tokenize(command)):
         words = _without_assignments(words)
         if words:
+            depth = _block_depth(words, depth)
             program = os.path.basename(words[0].text) or words[0].text
             if program in _FOLDER_PROGRAMS:
-                if conditional or (ender is not None and ender.kind == "stop"):
+                if conditional or depth > 0 or (ender is not None and ender.kind == "stop"):
                     return UNKNOWN_DIR
                 base = UNKNOWN_DIR if program == "popd" else _after_prefix(program, words, base)
             elif program in _SHELL_KEYWORDS and any(word.text in _FOLDER_PROGRAMS for word in words):
@@ -223,6 +230,18 @@ def _folder_after(command: str, repo: Path, cwd: CurrentDir) -> CurrentDir:
     if (heredoc := _HEREDOC.search(command)) is not None and _FOLDER_WORD.search(command, heredoc.end()):
         return UNKNOWN_DIR  # the lexer reads a here-document's body as commands
     return _relative_to(repo, base)
+
+
+def _block_depth(words: list["_Word"], depth: int) -> int:
+    """The block depth after the reserved words leading a command (`then if`, `fi`, `done`...)."""
+    for word in words:
+        if word.text not in _RESERVED_WORDS:
+            break
+        if word.text in _BLOCK_OPENERS:
+            depth += 1
+        elif word.text in _BLOCK_CLOSERS:
+            depth = max(depth - 1, 0)
+    return depth
 
 
 def _relative_to(repo: Path, folder: Path | _UnknownDir) -> CurrentDir:
