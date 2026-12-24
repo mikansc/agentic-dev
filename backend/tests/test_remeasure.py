@@ -1,0 +1,391 @@
+"""Remedição de consumo somente leitura (épico f8e061c6, D9): `python -m app.analysis.remeasure`."""
+
+import asyncio
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.analysis import remeasure
+from app.core.database import db
+from app.models import (
+    AgentRun,
+    AgentRunStatus,
+    PipelineScope,
+    UsageRecord,
+    UsageRecordModel,
+    UsageRecordPromptParts,
+    UsageRecordStep,
+)
+from app.services.usage import _origin_counters
+from tests.conftest import chain_card, make_project, run_db
+
+TZ = "America/Sao_Paulo"
+DAY = datetime(2026, 12, 10, 15, 0, tzinfo=UTC)  # 12:00 em São Paulo
+PERIOD = ["--from", "2026-12-02", "--to", "2026-12-23", "--tz", TZ]
+
+CLAUDE = {"harness": "claude", "model": "claude-opus-5-5"}
+AGY = {"harness": "agy", "model": "gemini-3-pro"}
+OPENROUTER = {"harness": "claude", "model": "z-ai/glm-4.6"}
+
+
+def step(
+    tokens: tuple[int, int, int, int] = (10, 5, 100, 0),
+    tools: list[tuple[str, str | None]] | None = None,
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Um passo: (entrada, saída, cache lido, cache escrito) e as ferramentas (nome, alvo)."""
+    return {"tokens": tokens, "tools": tools or [], "origin": origin}
+
+
+def seed_call(
+    project_id: str,
+    card_id: str | None = None,
+    *,
+    at: datetime = DAY,
+    created_at: datetime | None = None,
+    attempt: int = 1,
+    column: str = "doing",
+    agent_name: str = "Dev",
+    snapshot: dict[str, Any] | None = CLAUDE,
+    tokens: tuple[int, int, int, int] = (100, 50, 1000, 200),
+    cost: str | None = "1.00",
+    source: str = "card",
+    models: list[str] | None = None,
+    steps: list[dict[str, Any]] | None = None,
+    chained_input: str | None = None,
+    consumed_handoff_id: uuid.UUID | None = None,
+    parts: dict[str, int] | None = None,
+    run_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """Grava uma execução (`AgentRun` + `UsageRecord`) como o orquestrador a deixa; devolve o id da chamada."""
+    record_id = uuid.uuid4()
+    run_uuid = run_id or uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        if card_id is not None and await session.get(AgentRun, run_uuid) is None:
+            session.add(
+                AgentRun(
+                    id=run_uuid,
+                    project_id=uuid.UUID(project_id),
+                    job_id=uuid.uuid4(),
+                    card_id=uuid.UUID(card_id),
+                    scope=PipelineScope.COLUMN,
+                    target=column,
+                    step_index=0,
+                    agent_snapshot=snapshot or {},
+                    chained_input=chained_input,
+                    consumed_handoff_id=consumed_handoff_id,
+                    status=AgentRunStatus.SUCCESS,
+                )
+            )
+            await session.flush()
+        origin = _origin_counters([SimpleNamespace(origin=s["origin"], **_token_fields(s)) for s in steps]) if steps else {}
+        record = UsageRecord(
+            id=record_id,
+            agent_run_id=run_uuid if card_id else None,
+            attempt_index=attempt,
+            project_id=uuid.UUID(project_id),
+            source=source,
+            agent_name=agent_name,
+            run_status="success",
+            occurred_at=at,
+            state="complete" if cost is not None else "partial",
+            input_tokens=tokens[0],
+            output_tokens=tokens[1],
+            cache_read_tokens=tokens[2],
+            cache_write_tokens=tokens[3],
+            cost_usd=Decimal(cost) if cost is not None else None,
+            stage_kind="column",
+            stage_key=column,
+            stage_label=column.title(),
+            steps_reported=bool(steps),
+            steps_count=len(steps) if steps else None,
+            **origin,
+        )
+        if created_at is not None:
+            record.created_at = created_at
+        for model in models or []:
+            record.models.append(UsageRecordModel(model=model))
+        session.add(record)
+        await session.flush()
+        for position, item in enumerate(steps or []):
+            session.add(
+                UsageRecordStep(
+                    usage_record_id=record_id,
+                    position=position,
+                    model="m",
+                    tools=[{"name": name, "target": target} for name, target in item["tools"]],
+                    origin=item["origin"],
+                    **_token_fields(item),
+                )
+            )
+        if parts is not None:
+            session.add(UsageRecordPromptParts(usage_record_id=record_id, **parts))
+
+    run_db(work)
+    return record_id
+
+
+def _token_fields(item: dict[str, Any]) -> dict[str, int]:
+    input_tokens, output_tokens, cache_read, cache_write = item["tokens"]
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+    }
+
+
+@pytest.fixture
+def project(client: TestClient) -> dict[str, Any]:
+    return make_project(client, name="Alpha", repo_url="https://github.com/acme/alpha")
+
+
+@pytest.fixture
+def card(client: TestClient, project: dict[str, Any]) -> dict[str, Any]:
+    return chain_card(client, project["id"], status="success")
+
+
+def measure(
+    capsys: pytest.CaptureFixture[str], project_id: str, *extra: str, period: list[str] | None = None
+) -> tuple[int, str, str]:
+    """Roda a linha de comando contra o banco do teste; devolve (código, stdout, stderr)."""
+    capsys.readouterr()
+    argv = ["--project", project_id, *(period or PERIOD), *extra]
+    code = remeasure.main(argv, engine=db.engine)
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def report(capsys: pytest.CaptureFixture[str], project_id: str, *extra: str, period: list[str] | None = None) -> Any:
+    code, out, err = measure(capsys, project_id, "--format", "json", *extra, period=period)
+    assert (code, err) == (0, "")
+    return json.loads(out)
+
+
+def provider(data: dict[str, Any], key: str) -> dict[str, Any]:
+    found = [row for row in data["provedores"] if row["chave"] == key]
+    assert len(found) == 1, key
+    row: dict[str, Any] = found[0]
+    return row
+
+
+# ---------- universo e provedores ----------
+
+
+def test_totals_by_provider_follow_the_snapshot_harness_and_model(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    seed_call(pid, cid, snapshot=CLAUDE, tokens=(100, 50, 1000, 200), cost="1.50")
+    seed_call(pid, cid, snapshot=CLAUDE, tokens=(10, 5, 100, 20), cost="0.25")
+    seed_call(pid, cid, snapshot=AGY, tokens=(1000, 10, 0, 0), cost="2.00")
+    seed_call(pid, cid, snapshot=OPENROUTER, tokens=(0, 0, 0, 0), cost="0.10")
+    seed_call(pid, cid, snapshot=CLAUDE, tokens=(1, 1, 1, 1), cost=None)
+
+    data = report(capsys, pid)
+
+    assert data["totais"] == {
+        "execucoes": 5,
+        "custo_usd": "3.85",
+        "sem_custo": 1,
+        "tokens_entrada": 1300 + 130 + 1000 + 0 + 3,
+        "tokens_saida": 66,
+    }
+    assert provider(data, "claude") | {"nome": ""} == {
+        "chave": "claude", "nome": "", "execucoes": 3, "custo_usd": "1.75", "sem_custo": 1,
+        "tokens_entrada": 1433, "tokens_saida": 56,
+    }
+    assert (provider(data, "gemini_agy")["execucoes"], provider(data, "gemini_agy")["custo_usd"]) == (1, "2.00")
+    assert (provider(data, "openrouter")["execucoes"], provider(data, "openrouter")["custo_usd"]) == (1, "0.10")
+    assert [row["chave"] for row in data["provedores"]] == ["claude", "gemini_agy", "openrouter"]
+
+
+def test_the_universe_is_card_executions_of_the_project_in_the_local_period_before_the_cutoff(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = make_project(client, name="Beta", repo_url="https://github.com/acme/beta")
+    other_card = chain_card(client, other["id"], status="success")
+    pid, cid = project["id"], card["id"]
+    seed_call(pid, cid)  # dentro
+    seed_call(pid, cid, at=datetime(2026, 12, 2, 2, 59, tzinfo=UTC))  # 1º/12 23:59 em São Paulo: antes do período
+    seed_call(pid, cid, at=datetime(2026, 12, 2, 3, 0, tzinfo=UTC))  # 2/12 00:00 em São Paulo: dentro
+    seed_call(pid, cid, at=datetime(2026, 12, 24, 2, 59, tzinfo=UTC))  # 23/12 23:59 em São Paulo: dentro
+    seed_call(pid, cid, at=datetime(2026, 12, 24, 3, 0, tzinfo=UTC))  # 24/12 00:00 em São Paulo: fora
+    seed_call(pid, None, source="epic")  # outra origem
+    seed_call(pid, None, source="backend")
+    seed_call(other["id"], other_card["id"])  # outro projeto
+
+    assert report(capsys, pid)["totais"]["execucoes"] == 3
+
+
+def test_the_recorded_before_cutoff_drops_later_records_and_is_printed(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    cutoff = datetime(2026, 12, 23, 23, 18, 14, tzinfo=UTC)
+    seed_call(pid, cid, created_at=cutoff - timedelta(seconds=1))
+    seed_call(pid, cid, created_at=cutoff)
+    seed_call(pid, cid, created_at=cutoff + timedelta(hours=1))
+
+    data = report(capsys, pid, "--recorded-before", "2026-12-23T20:18:14-03:00")  # o mesmo instante, em outro fuso
+
+    assert data["totais"]["execucoes"] == 1
+    assert data["corte_registrado_antes_de"] == "2026-12-23T23:18:14Z"
+    _, markdown, _ = measure(capsys, pid, "--recorded-before", "2026-12-23T23:18:14Z")
+    assert "Corte (`--recorded-before`): 2026-12-23T23:18:14Z" in markdown
+    assert "sem corte" in measure(capsys, pid)[1]
+    assert report(capsys, pid)["corte_registrado_antes_de"] is None
+
+
+@pytest.mark.parametrize(
+    ("source", "attempt", "snapshot", "models", "profiles", "expected"),
+    [
+        ("backend", 1, CLAUDE, [], {}, "plataforma"),
+        ("card", 1, CLAUDE, [], {}, "claude"),
+        ("card", 1, {"model": "sonnet[1m]"}, [], {}, "claude"),  # snapshot antigo, sem harness: claude
+        ("card", 1, {"harness": "claude"}, [], {}, "claude"),
+        ("card", 1, AGY, [], {}, "gemini_agy"),
+        ("card", 1, {"harness": "litellm", "model": "gpt"}, [], {}, "plataforma"),
+        ("card", 1, OPENROUTER, [], {}, "openrouter"),
+        ("card", 1, {"harness": "claude", "model": "anthropic/claude-sonnet-5"}, [], {}, "openrouter"),
+        ("card", 1, {**CLAUDE, "provider_profile_id": "p1"}, [], {"p1": "openrouter"}, "openrouter"),
+        ("card", 1, {**OPENROUTER, "provider_profile_id": "p1"}, [], {"p1": "anthropic"}, "claude"),
+        ("card", 1, {**CLAUDE, "provider_profile_id": "gone"}, [], {}, "claude"),
+        # A tentativa 2 usa o fallback do snapshot.
+        ("card", 2, {**CLAUDE, "fallback_harness": "agy", "fallback_model": "gemini"}, [], {}, "gemini_agy"),
+        ("card", 2, {**CLAUDE, "fallback_model": "z-ai/glm-4.6"}, [], {}, "openrouter"),
+        ("card", 1, {**CLAUDE, "fallback_harness": "agy"}, [], {}, "claude"),
+        # Sem snapshot (execução apagada): os modelos registrados.
+        ("card", 1, {}, [], {}, "nao_classificado"),
+        ("card", 1, None, ["claude-opus-5-5", "claude-haiku-5-5"], {}, "claude"),
+        ("card", 1, {}, ["claude-opus-5-5", "z-ai/glm-4.6"], {}, "openrouter"),
+    ],
+)
+def test_classify_provider(
+    source: str, attempt: int, snapshot: Any, models: list[str], profiles: dict[str, str], expected: str
+) -> None:
+    assert remeasure.classify_provider(source, attempt, snapshot, models, profiles) == expected
+
+
+def test_a_run_without_snapshot_is_classified_by_the_models_recorded_on_the_call(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_call(project["id"], None, snapshot=None, models=["z-ai/glm-4.6"])
+    seed_call(project["id"], card["id"], snapshot={}, models=[])
+    data = report(capsys, project["id"])
+    assert provider(data, "openrouter")["execucoes"] == 1
+    assert provider(data, "nao_classificado")["execucoes"] == 1
+
+
+# ---------- somente leitura e determinismo ----------
+
+
+def snapshot_of_tables() -> dict[str, Any]:
+    async def work(session: AsyncSession) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for table in ("usage_records", "usage_record_steps", "usage_record_models", "usage_record_prompt_parts",
+                      "agent_runs", "projects", "task_cards", "provider_profiles"):
+            out[table] = (await session.execute(text(f"SELECT * FROM {table} ORDER BY 1"))).all()  # noqa: S608
+        return out
+
+    return run_db(work)
+
+
+def test_two_runs_over_the_same_data_print_the_same_numbers_and_change_no_row(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_call(project["id"], card["id"], steps=[step(tools=[("Read", "a.py")]), step((10, 5, 150, 0))])
+    seed_call(project["id"], card["id"], snapshot=AGY)
+    before = snapshot_of_tables()
+
+    first = measure(capsys, project["id"])
+    second = measure(capsys, project["id"])
+    first_json = measure(capsys, project["id"], "--format", "json")
+    second_json = measure(capsys, project["id"], "--format", "json")
+
+    assert first[0] == 0 and first == second
+    assert first_json[0] == 0 and first_json == second_json
+    assert snapshot_of_tables() == before
+
+
+def test_the_analysis_connection_refuses_writes(client: TestClient, project: dict[str, Any], card: dict[str, Any]) -> None:
+    record_id = seed_call(project["id"], card["id"])
+
+    async def attempt() -> int:
+        assert db.engine is not None
+        async with remeasure.open_readonly(db.engine) as conn:
+            assert await conn.scalar(select(func.count()).select_from(UsageRecord)) == 1  # lê normalmente
+            with pytest.raises(DBAPIError, match="readonly|read-only"):
+                await conn.execute(text("UPDATE usage_records SET agent_name = 'x'"))
+            with pytest.raises(DBAPIError, match="readonly|read-only"):
+                await conn.execute(text("DELETE FROM usage_records"))
+        # O modo não vaza para a próxima conexão do mesmo engine.
+        async with db.engine.begin() as writable:
+            await writable.execute(text("UPDATE usage_records SET agent_name = 'novo'"))
+        async with db.engine.connect() as reader:
+            return int(await reader.scalar(select(func.count()).select_from(UsageRecord).where(UsageRecord.id == record_id)) or 0)
+
+    assert asyncio.run(attempt()) == 1
+
+
+# ---------- entrada inválida e período sem dados ----------
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--project", "nao-e-uuid", *PERIOD], "UUID"),
+        (["--project", str(uuid.uuid4()), *PERIOD], "Projeto não encontrado"),
+        (["--project", "{pid}", "--from", "2026-13-01", "--to", "2026-12-23", "--tz", TZ], "--from"),
+        (["--project", "{pid}", "--from", "2026-12-02", "--to", "23/12/2026", "--tz", TZ], "--to"),
+        (["--project", "{pid}", "--from", "20261202", "--to", "2026-12-23", "--tz", TZ], "AAAA-MM-DD"),
+        (["--project", "{pid}", "--from", "2026-12-23", "--to", "2026-12-02", "--tz", TZ], "depois de --to"),
+        (["--project", "{pid}", "--from", "2026-12-02", "--to", "2026-12-23", "--tz", "Marte/Olympus"], "Fuso desconhecido"),
+        (["--project", "{pid}", *PERIOD, "--recorded-before", "2026-12-23T23:18:14"], "com fuso"),
+        (["--project", "{pid}", *PERIOD, "--recorded-before", "ontem"], "--recorded-before"),
+        (["--project", "{pid}", *PERIOD, "--format", "xml"], "--format"),
+        (["--project", "{pid}", "--from", "2026-12-02"], "obrigatórios ausentes"),
+        ([], "obrigatórios ausentes"),
+    ],
+)
+def test_invalid_input_exits_2_with_a_clear_message_and_no_report(
+    client: TestClient, project: dict[str, Any], capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+) -> None:
+    capsys.readouterr()
+    code = remeasure.main([item.replace("{pid}", project["id"]) for item in argv], engine=db.engine)
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert captured.err.startswith("Erro: ") and message in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_a_database_failure_exits_1_without_a_partial_report(
+    client: TestClient, project: dict[str, Any], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: Any, **__: Any) -> list[Any]:
+        raise RuntimeError("conexão perdida")
+
+    monkeypatch.setattr(remeasure, "load_executions", broken)
+    code, out, err = measure(capsys, project["id"])
+    assert (code, out) == (1, "")
+    assert "conexão perdida" in err
+
+
+def test_an_empty_period_reports_zeros(
+    client: TestClient, project: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = report(capsys, project["id"])
+    assert data["totais"] == {"execucoes": 0, "custo_usd": "0.00", "sem_custo": 0, "tokens_entrada": 0, "tokens_saida": 0}
+    assert data["cobertura"] == {"execucoes": 0, "com_passos": 0, "com_origem": 0}
+    assert all(row["execucoes"] == 0 for row in data["provedores"])
