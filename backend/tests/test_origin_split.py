@@ -1,13 +1,18 @@
 """Tokens by origin in the per-agent table and in the groups of candidates (epic f8e061c6, D5, D10-D15; RF-14 to RF-19)."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.conftest import make_project
+from app.core.database import db
+from app.services import candidates
+from app.services import usage as usage_service
+from tests.conftest import make_project, run_db
 from tests.test_agent_call_groups import AT, add_call
 
 RANGE = {"from": "2026-10-01", "to": "2026-10-30", "tz": "UTC"}
@@ -185,3 +190,51 @@ def test_group_split_follows_the_period_but_the_origin_since_does_not(client: Te
 def test_groups_without_any_identified_call_have_no_origin_since(client: TestClient, project: dict[str, Any]) -> None:
     add_call(project["id"])
     assert group_list(client, project["id"])["origin_since"] is None
+
+
+# ---------- cost of reading (RNF-05) ----------
+
+
+def statements_of(work: Any) -> list[str]:
+    """The SQL one reading sends, captured on the shared engine and always detached afterwards."""
+    sent: list[str] = []
+
+    def record(*args: Any) -> None:
+        sent.append(str(args[2]).lower())
+
+    async def measured(session: AsyncSession) -> None:
+        assert db.engine is not None
+        event.listen(db.engine.sync_engine, "before_cursor_execute", record)
+        try:
+            await work(session)
+        finally:
+            event.remove(db.engine.sync_engine, "before_cursor_execute", record)
+
+    run_db(measured)
+    return sent
+
+
+def read_both(project_id: str) -> Any:
+    async def work(session: AsyncSession) -> None:
+        await usage_service.summarize(
+            session, date_from=date(2026, 10, 1), date_to=date(2026, 10, 30), tz_name="UTC", project_id=uuid.UUID(project_id)
+        )
+        await candidates.list_groups(session, uuid.UUID(project_id), date_from=date(2026, 10, 1), date_to=date(2026, 10, 30))
+
+    return work
+
+
+def test_splitting_by_origin_reads_only_the_call_columns_and_adds_no_query_per_call(
+    client: TestClient, project: dict[str, Any]
+) -> None:
+    reported_call(project["id"], 1, 1)
+    few = statements_of(read_both(project["id"]))
+    for _ in range(30):
+        reported_call(project["id"], 1, 1)
+        add_call(project["id"], input_tokens=3)
+    many = statements_of(read_both(project["id"]))
+    # The reading does not grow with the calls, and the steps (the big table) are never read.
+    assert len(many) == len(few)
+    assert not [sql for sql in many if "usage_record_steps" in sql]
+    # The split is computed in SQL with FILTER over the call columns.
+    assert any("filter" in sql or "case when" in sql for sql in many if "main_input_tokens" in sql)
