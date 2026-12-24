@@ -39,6 +39,7 @@ const empty: AgentInput = {
   model_id: null,
   prompt: '',
   skills: [],
+  actions: [],
   command: null,
   can_write: false,
   effort: null,
@@ -49,7 +50,7 @@ const empty: AgentInput = {
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   if (!agent) return empty;
-  const { name, description, model_id, prompt, skills, command, can_write, effort, is_global } = agent;
+  const { name, description, model_id, prompt, skills, actions, command, can_write, effort, is_global } = agent;
   // A custom command replaces the LLM, so it never carries a fallback (backend `_normalize_command`).
   const fallback = command?.trim()
     ? { fallback_model_id: null, fallback_effort: null }
@@ -62,11 +63,13 @@ function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
     model_id,
     prompt,
     skills,
+    actions,
     command,
     can_write,
     effort: duplicate ? duplicateEffort(effort, agent.model?.available_efforts) : effort,
     ...fallback,
-    is_global: duplicate ? false : is_global,
+    // A copy of a global agent is born global (epic 1cc2aba3, D13).
+    is_global,
   };
 }
 

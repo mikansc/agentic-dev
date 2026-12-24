@@ -207,6 +207,8 @@ export interface AgentInput {
   model_id: string | null;
   prompt: string;
   skills: string[];
+  /** MCP operations the agent selected (catalog names); empty by default (epic 1cc2aba3, D4). */
+  actions: string[];
   command: string | null;
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
@@ -224,6 +226,8 @@ export interface Agent extends AgentInput {
   is_global: boolean;
   model: ModelRef | null;
   fallback_model: ModelRef | null;
+  /** Read only: written by the rollout, never by the API. */
+  rollout_summary?: Record<string, unknown> | null;
   version: number;
   usage_count: number;
   created_at: string;
@@ -252,6 +256,7 @@ export interface AgentSummary {
   name: string;
   model: ModelRef | null;
   skills: string[];
+  actions?: string[];
   can_write: boolean;
   is_global?: boolean;
 }

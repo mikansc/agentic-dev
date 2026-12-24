@@ -28,6 +28,7 @@ describe('AgentForm', () => {
       model,
       prompt: 'Implemente a tarefa do card',
       skills: ['code', 'git'],
+      actions: ['get_card', 'list_epics'],
       can_write: true,
     });
 
@@ -63,6 +64,7 @@ describe('AgentForm', () => {
         model_id: 'opus',
         prompt: 'Implemente a tarefa do card',
         skills: ['code', 'git'],
+        actions: ['get_card', 'list_epics'],
         command: null,
         can_write: true,
         effort: null,
@@ -444,7 +446,7 @@ describe('AgentForm', () => {
       expect(onClose).toHaveBeenCalled();
     });
 
-    it('starts with Agente global unchecked when duplicating a global agent and preserves other fields', async () => {
+    it('keeps Agente global checked when duplicating a global agent and preserves other fields', async () => {
       const model = makeModel({ id: 'opus', title: 'Opus Principal' });
       const globalAgent = makeAgent({
         id: 'a-global',
@@ -455,6 +457,7 @@ describe('AgentForm', () => {
         model,
         prompt: 'Desenhe a solução',
         skills: ['arch', 'docs'],
+        actions: ['get_card'],
         can_write: false,
       });
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
@@ -462,8 +465,7 @@ describe('AgentForm', () => {
       renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={onClose} />);
 
       const toggle = screen.getByLabelText('Agente global');
-      expect(toggle).not.toBeChecked();
-      expect(toggle).toBeEnabled();
+      expect(toggle).toBeChecked();
       expect(screen.getByLabelText('Nome')).toHaveValue('Arquiteto - duplicado');
       expect(screen.getByLabelText('Descrição')).toHaveValue('Define arquitetura');
       expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Desenhe a solução');
@@ -479,7 +481,8 @@ describe('AgentForm', () => {
           model_id: 'opus',
           prompt: 'Desenhe a solução',
           skills: ['arch', 'docs'],
-          is_global: false,
+          actions: ['get_card'],
+          is_global: true,
         }),
       );
       expect(onClose).toHaveBeenCalled();

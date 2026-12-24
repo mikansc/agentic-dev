@@ -104,6 +104,7 @@ describe('AgentCatalog', () => {
       model_id: null,
       prompt: 'Gather requirements',
       skills: ['docs', 'search'],
+      actions: [],
       command: null,
       can_write: false,
       effort: null,
@@ -236,6 +237,7 @@ describe('AgentCatalog', () => {
       model: makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' }),
       prompt: 'Implemente a tarefa do card',
       skills: ['code', 'git'],
+      actions: ['get_card'],
       can_write: true,
     });
 
@@ -280,6 +282,7 @@ describe('AgentCatalog', () => {
         model_id: 'opus',
         prompt: 'Implemente a tarefa do card',
         skills: ['code', 'git'],
+        actions: ['get_card'],
         command: null,
         can_write: true,
         effort: null,
