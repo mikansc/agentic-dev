@@ -166,7 +166,7 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
           </div>
           <div>
             <dt>Tokens</dt>
-            <dd>
+            <dd data-testid="call-tokens">
               {formatTokens(call.tokens.total)} <Muted>({breakdown(call.tokens)})</Muted>
             </dd>
           </div>

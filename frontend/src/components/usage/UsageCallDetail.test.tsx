@@ -103,7 +103,9 @@ describe('UsageCallDetail', () => {
     expect(steps[1]).toHaveTextContent('não informado pelo provedor');
     expect(steps[1]).not.toHaveTextContent('0 tokens');
     expect(screen.getByTestId('call-cost')).toHaveTextContent('US$ 0,42');
-    expect(screen.getByText('4 mil', { exact: false })).toBeInTheDocument();
+    expect(screen.getByTestId('call-tokens')).toHaveTextContent(
+      '4 mil (in 1 mil · out 1 mil · cache r 1 mil · cache w 1 mil)',
+    );
   });
 
   it('shows only the summarized target of a command, never its arguments (CA-04)', async () => {
