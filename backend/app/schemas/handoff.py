@@ -45,6 +45,7 @@ class HandoffContent(BaseModel):
 REF_NOTE_MAX = 200
 REF_PATH_MAX = 1024
 REF_URL_MAX = 2048
+REF_LIST_MAX = 500
 REF_CHECK_NAME_MAX = 200
 HANDOFF_NOTE_TRUNCATED = "handoff_note_truncated"
 
@@ -172,10 +173,10 @@ class HandoffCheckRef(AgentCheckRef):
 class HandoffRefs(_RefBase):
     """Pointers a handoff leaves for the next column (RF-01..RF-03). Empty structures are stored as NULL."""
 
-    files: list[HandoffFileRef] = []
-    commits: list[HandoffCommitRef] = []
+    files: Annotated[list[HandoffFileRef], Field(max_length=REF_LIST_MAX)] = []
+    commits: Annotated[list[HandoffCommitRef], Field(max_length=REF_LIST_MAX)] = []
     pr_url: str | None = None
-    checks: list[HandoffCheckRef] = []
+    checks: Annotated[list[HandoffCheckRef], Field(max_length=REF_LIST_MAX)] = []
 
     @field_validator("pr_url")
     @classmethod

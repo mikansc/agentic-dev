@@ -143,3 +143,12 @@ def test_refs_carry_no_content_fields() -> None:
     models = (HandoffRefs, HandoffFileRef, HandoffCommitRef, HandoffCheckRef)
     fields = {name for model in models for name in model.model_fields}
     assert not fields & {"content", "snippet", "diff", "log", "output"}
+
+
+def test_refs_lists_are_capped() -> None:
+    from app.schemas.handoff import REF_LIST_MAX, HandoffRefs
+
+    ok = [{"sha": "abcdef1"}] * REF_LIST_MAX
+    assert len(HandoffRefs.model_validate({"commits": ok}).commits) == REF_LIST_MAX
+    with pytest.raises(ValidationError):
+        HandoffRefs.model_validate({"commits": ok + [{"sha": "abcdef1"}]})
