@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AgentRun, AgentRunStatus, CardHandoff, HandoffOrigin, PipelineScope
@@ -157,3 +158,24 @@ def test_filters_and_validation(client: TestClient, setup: dict[str, Any]) -> No
     assert metrics(client, board_id=setup["board"]["id"])["doing"]["executions"] == 1
     assert client.get(URL, params={**PERIOD, "tz": "Nope/Zone"}).status_code == 422
     assert client.get(URL, params={**PERIOD, "from": "2026-12-30"}).status_code == 422
+
+
+def test_many_cards_do_not_overflow_the_bound_parameters(client: TestClient, setup: dict[str, Any]) -> None:
+    """33k cards with runs in the period: a materialized IN list would pass SQLite's 32766-variable limit."""
+    project, board = uuid.UUID(setup["project"]["id"]), uuid.UUID(setup["board"]["id"])
+
+    async def work(session: AsyncSession) -> None:
+        await session.execute(
+            insert(AgentRun),
+            [
+                {
+                    "project_id": project, "job_id": uuid.uuid4(), "card_id": uuid.uuid4(), "board_id": board,
+                    "scope": PipelineScope.COLUMN, "target": "doing", "step_index": 0, "status": AgentRunStatus.SUCCESS,
+                    "created_at": DAY,
+                }
+                for _ in range(33_000)
+            ],
+        )
+
+    run_db(work)
+    assert metrics(client)["doing"]["executions"] == 33_000

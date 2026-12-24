@@ -111,15 +111,15 @@ async def handoff_metrics(
             stmt = stmt.where(AgentRun.board_id == board_id)
         return stmt
 
+    # Cards with a run in the period, as a subquery (never a materialized IN list, which hits the bound-parameter limit).
     in_range = scoped(select(AgentRun.card_id).where(AgentRun.created_at >= start, AgentRun.created_at < end))
-    cards = set((await session.scalars(in_range)).all())
     # The card's whole history, so a return to an earlier column is seen against the execution before the period.
     rows = (
-        (await session.execute(scoped(select(*run_columns).where(AgentRun.card_id.in_(cards)))
-                               .order_by(AgentRun.created_at, AgentRun.step_index))).all()
-        if cards
-        else []
-    )
+        await session.execute(
+            scoped(select(*run_columns).where(AgentRun.card_id.in_(in_range.scalar_subquery())))
+            .order_by(AgentRun.created_at, AgentRun.step_index)
+        )
+    ).all()
     jobs: dict[uuid.UUID, _Job] = {}
     for row in rows:
         started = row.created_at if row.created_at.tzinfo else row.created_at.replace(tzinfo=UTC)  # SQLite drops the zone
