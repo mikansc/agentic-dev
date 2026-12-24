@@ -121,7 +121,7 @@ def test_parse_run_fails_without_a_step_or_with_a_bad_exit_code(tmp_path: Path) 
 def test_measure_isolates_each_part_and_never_touches_the_original_repo(
     fake_claude: Path, repo: Path, tmp_path: Path
 ) -> None:
-    results, _ = mft.measure(repo, claude_bin=str(fake_claude), access="read", model=None, repeat=2, work_dir=tmp_path / "work")
+    results, _ = mft.measure(repo, claude_bin=str(fake_claude), access="read", model=None, repeat=2, work_dir=tmp_path / "work", include_mechanisms=False)
     got = {name: mft.med(mft.totals(results, name)) for name in ("full", "no_actions", "no_skills", "no_instructions", "bare")}
     # Total = 3 + 10 + gravação: base 1000, +500 skills, +300 ações, +200 instruções.
     assert got == {"full": 2013, "no_actions": 1713, "no_skills": 1513, "no_instructions": 1813, "bare": 1013}
@@ -134,7 +134,7 @@ def test_measure_isolates_each_part_and_never_touches_the_original_repo(
 
 
 def test_runs_are_interleaved_and_use_a_clean_environment(fake_claude: Path, repo: Path, tmp_path: Path) -> None:
-    mft.measure(repo, claude_bin=str(fake_claude), access="read", model=None, repeat=2, work_dir=tmp_path / "work")
+    mft.measure(repo, claude_bin=str(fake_claude), access="read", model=None, repeat=2, work_dir=tmp_path / "work", include_mechanisms=False)
     logged = calls(tmp_path)
     order = []
     for call in logged:
@@ -180,3 +180,63 @@ def test_main_fails_when_no_run_is_valid(
     monkeypatch.setenv("FAKE_UNSUPPORTED", "--verbose")
     assert mft.main(["--repo", str(repo), "--claude-bin", str(fake_claude), "--repeat", "1", "--work-dir", str(tmp_path / "w")]) == 2
     assert "nenhuma execução válida" in capsys.readouterr().err
+
+
+# ---------- Variantes dos mecanismos (D7 e D10) ----------
+
+
+def variant(name: str) -> object:
+    return next(v for v in mft.MECHANISM_VARIANTS if v.name == name)
+
+
+def test_mechanism_variants_build_the_experimental_flags(tmp_path: Path) -> None:
+    prompt = tmp_path / "p.txt"
+    overrides = mft.build_argv("claude", variant("skill_overrides"), access="read", model=None, skill_names=["a", "b"])
+    settings = json.loads(overrides[overrides.index("--settings") + 1])
+    assert settings == {"skillOverrides": {"a": "off", "b": "off"}}
+    appended = mft.build_argv("claude", variant("append_prompt_file"), access="read", model=None, prompt_file=prompt)
+    assert appended[appended.index("--append-system-prompt-file") + 1] == str(prompt)
+    replaced = mft.build_argv("claude", variant("system_prompt_file"), access="read", model=None, prompt_file=prompt)
+    assert replaced[replaced.index("--system-prompt-file") + 1] == str(prompt)
+    dynamic = mft.build_argv("claude", variant("exclude_dynamic"), access="read", model=None)
+    assert "--exclude-dynamic-system-prompt-sections" in dynamic
+
+
+def test_report_records_the_mechanism_conclusions(fake_claude: Path, repo: Path, tmp_path: Path) -> None:
+    results, names = mft.measure(repo, claude_bin=str(fake_claude), access="read", model=None, repeat=1, work_dir=tmp_path / "w")
+    assert names == ["foo"]
+    text = mft.render(results, version="9", access="read", requested_model=None, repeat=1, skill_names=names)
+    section = text.split("## Mecanismos do épico (D7 e D10)")[1]
+    assert "`skill_overrides`: suportado" in section and "validado (nenhuma skill listada)" in section
+    assert "`append_prompt_file`: suportado" in section and "`exclude_dynamic`: suportado" in section
+    assert "| `skill_overrides` — D7" in text
+
+
+def test_unsupported_flag_is_reported_not_fatal(
+    fake_claude: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_UNSUPPORTED", "--exclude-dynamic-system-prompt-sections")
+    results, names = mft.measure(repo, claude_bin=str(fake_claude), access="read", model=None, repeat=1, work_dir=tmp_path / "w")
+    section = mft.render(results, version="9", access="read", requested_model=None, repeat=1, skill_names=names).split(
+        "## Mecanismos do épico (D7 e D10)"
+    )[1]
+    assert "`exclude_dynamic`: **não suportado/inválido** (código 1): error: unknown option" in section
+    assert "`append_prompt_file`: suportado" in section
+
+
+def test_skill_overrides_without_a_skills_field_is_indeterminate(tmp_path: Path) -> None:
+    ok = mft.RunResult("skill_overrides", True, 0, first_step=(1, 1, 1), init={})
+    mid = {v.name: None for v in (*mft.CORE_VARIANTS, *mft.MECHANISM_VARIANTS)}
+    lines = mft.mechanism_lines([ok], mid, ["foo"])
+    assert "indeterminado" in lines[0]
+
+
+def test_skill_overrides_that_leave_skills_listed_are_not_validated() -> None:
+    ok = mft.RunResult("skill_overrides", True, 0, first_step=(1, 1, 1), init={"skills": ["foo"]})
+    mid = {v.name: None for v in (*mft.CORE_VARIANTS, *mft.MECHANISM_VARIANTS)}
+    assert "não validado (ainda listadas: foo)" in mft.mechanism_lines([ok], mid, ["foo"])[0]
+
+
+def test_skip_mechanisms_runs_only_the_five_core_variants(fake_claude: Path, repo: Path, tmp_path: Path) -> None:
+    results, _ = mft.measure(repo, claude_bin=str(fake_claude), access="read", model=None, repeat=1, work_dir=tmp_path / "w", include_mechanisms=False)
+    assert {r.variant for r in results} == {v.name for v in mft.CORE_VARIANTS}

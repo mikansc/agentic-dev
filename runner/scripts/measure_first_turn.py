@@ -9,6 +9,9 @@ Roda o `claude -p` real com um prompt mínimo numa worktree descartável, com as
     no_instructions   CLAUDE.md e AGENTS.md removidos só na cópia
     bare              as três coisas juntas (a base do Claude)
 
+e as variantes que validam mecanismos do épico: `skill_overrides` (D7), `append_prompt_file`,
+`exclude_dynamic` e `system_prompt_file` (D10), com a saída registrada ("suportado" ou "não suportado/inválido").
+
 O primeiro passo da saída é lido com o `AgentOutputParser` do
 runner; o peso de cada variante é a mediana de `input + cache_read + cache_write` desse passo.
 
@@ -72,7 +75,12 @@ CORE_VARIANTS = (
     Variant("no_instructions", "sem instruções permanentes", strip_instructions=True),
     Variant("bare", "base do Claude", deny_actions=True, disable_skills=True, strip_instructions=True),
 )
-MECHANISM_VARIANTS: tuple[Variant, ...] = ()
+MECHANISM_VARIANTS = (
+    Variant("skill_overrides", "D7: skillOverrides desliga as skills", needs_skill_names=True),
+    Variant("append_prompt_file", "D10: --append-system-prompt-file", needs_prompt_file="--append-system-prompt-file"),
+    Variant("exclude_dynamic", "D10: --exclude-dynamic-system-prompt-sections", extra_flags=("--exclude-dynamic-system-prompt-sections",)),
+    Variant("system_prompt_file", "D10: --system-prompt-file", needs_prompt_file="--system-prompt-file"),
+)
 
 
 @dataclass
