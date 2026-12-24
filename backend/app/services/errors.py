@@ -572,6 +572,12 @@ class HandoffColumnNotProducerError(ValidationFailed):
     code = "handoff_column_not_producer"
 
 
+class HandoffRefsReadOnlyError(ValidationFailed):
+    """References sent in a handoff write: they are not editable, a human version keeps the previous ones (D7)."""
+
+    code = "handoff_refs_read_only"
+
+
 # ---------- technical epic (feature 029) ----------
 
 
