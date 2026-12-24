@@ -651,3 +651,204 @@ async def test_survey_failure_keeps_the_column_and_warns_in_portuguese(
     assert "Referências do sistema não levantadas" in rec.output()
     done = rec.of("JOB_FINISHED")[0]
     assert done["status"] == "success" and "handoff_system_refs" not in done
+
+
+# --- Agent references: format, existence and the single retry (epic 3d19367b, D4) ---------------------------
+
+LOGIN = "def login():\n    return True\n"
+
+
+def block(refs: Any, content: dict[str, Any] = CONTENT) -> str:
+    return "Done.\n<handoff>" + json.dumps({**content, "refs": refs}) + "</handoff>"
+
+
+def refs_of(*paths: str, note: str | None = None) -> dict[str, Any]:
+    return {"files": [{"path": p, **({"note": note} if note else {})} for p in paths]}
+
+
+def commit_in_main(repo: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+
+
+def emitting(text: str) -> str:
+    return "printf '%s' " + shlex.quote(text)
+
+
+def resumable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *texts: str) -> FakeHandoffClaude:
+    """A fake agent whose first turn commits login.py and answers `texts[0]`; the next turns only answer."""
+    plan: list[dict[str, Any]] = []
+    for i, text in enumerate(texts):
+        turn = {"events": stream_turn(text, session_id="sess-r", msg_id=f"m{i}")}
+        if i == 0:
+            turn.update(write_files={"login.py": LOGIN}, commit_message="feat: login")
+        plan.append(turn)
+    return FakeHandoffClaude(tmp_path, monkeypatch, plan=plan)
+
+
+async def run_resumable(repo: Path, fake: FakeHandoffClaude) -> tuple[Recorder, dict[str, Any]]:
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(
+        card_job([{"name": "Dev", "can_write": True}], produce_handoff=True)
+    )
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    return rec, rec.of("AGENT_RUN_FINISHED")[0]
+
+
+async def test_valid_refs_ride_with_the_handoff_and_notes_are_cut_with_a_warning(repo: Path) -> None:
+    long_note = "n" * 250
+    command = "echo a > a.txt && git add a.txt && git commit -qm one && " + emitting(
+        block(
+            {
+                "files": [{"path": "a.txt", "note": long_note}, {"path": "./a.txt"}],
+                "checks": [{"name": "pytest", "result": "not_run"}],
+            }
+        )
+    )
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": command, "can_write": True}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["handoff"]["refs"] == {
+        "files": [{"path": "a.txt", "note": "n" * 200}, {"path": "a.txt", "note": None}],
+        "checks": [{"name": "pytest", "result": "not_run", "note": None}],
+    }
+    assert [w["code"] for w in run["warnings"]] == ["handoff_note_truncated"]
+    assert "200" in run["warnings"][0]["detail"]
+
+
+async def test_removed_and_renamed_files_are_valid_references(repo: Path) -> None:
+    commit_in_main(repo, {"old.txt": "o\n", "was.txt": "same content here\n" * 5})
+    command = (
+        "git rm -q old.txt && git mv was.txt now.txt && git commit -qm move && "
+        + emitting(block(refs_of("old.txt", "was.txt", "now.txt")))
+    )
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": command, "can_write": True}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert [f["path"] for f in run["handoff"]["refs"]["files"]] == ["old.txt", "was.txt", "now.txt"]
+    assert run["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    ("path", "setup"),
+    [
+        ("ghost.txt", "true"),  # does not exist (also what a file of another repository looks like)
+        ("loose.txt", "echo l > loose.txt"),  # exists, never versioned
+        ("pkg", "mkdir pkg && echo p > pkg/m.txt && git add pkg && git commit -qm pkg"),  # a folder
+        ("A.TXT", "echo a > a.txt && git add a.txt && git commit -qm a"),  # exact match, no case folding
+    ],
+)
+async def test_nonexistent_untracked_folder_and_wrong_case_are_discarded_without_a_resumable_session(
+    repo: Path, path: str, setup: str
+) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": f"{setup} && " + emitting(block(refs_of(path))), "can_write": True}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success" and run["handoff"] == CONTENT  # text kept, references dropped
+    (warning,) = run["warnings"]
+    assert warning["code"] == "handoff_refs_discarded" and warning["reason"] == "existence"
+    assert f"files[0]: '{path}' não é um arquivo versionado deste repositório" in warning["detail"]
+    assert "não havia como pedir correção" in warning["detail"]
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+
+
+async def test_format_problem_without_a_session_is_discarded_with_reason_format(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": emitting(block(refs_of("/etc/passwd")))}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["handoff"] == CONTENT
+    assert run["warnings"][0]["reason"] == "format" and "caminho absoluto" in run["warnings"][0]["detail"]
+
+
+async def test_invalid_reference_gets_the_single_retry_with_the_reason_and_the_fix_is_kept(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixed = {"files": [{"path": "login.py", "note": "entrypoint"}], "checks": [{"name": "pytest", "result": "passed"}]}
+    fake = resumable(tmp_path, monkeypatch, block(refs_of("nope.py")), block(fixed))
+    rec, run = await run_resumable(repo, fake)
+    calls = fake.calls()
+    assert len(calls) == 2  # one model call beyond the answer itself
+    assert calls[1]["resume"] == "sess-r" and calls[1]["can_write_env"] == "0"
+    assert "invalid references: files[0]: 'nope.py' is not a file tracked by git" in calls[1]["prompt"]
+    assert run["handoff"]["refs"] == {
+        "files": [{"path": "login.py", "note": "entrypoint"}],
+        "checks": [{"name": "pytest", "result": "passed", "note": None}],
+    }
+    assert [w["code"] for w in run["warnings"]] == ["handoff_retried"]
+    assert run["output"].endswith("</handoff>") and "login.py" in run["output"]
+
+
+async def test_reference_that_persists_after_the_retry_is_discarded_and_the_column_goes_on(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = resumable(tmp_path, monkeypatch, block(refs_of("nope.py")), block(refs_of("still-nope.py")), block(refs_of("login.py")))
+    rec, run = await run_resumable(repo, fake)
+    assert len(fake.calls()) == 2  # never a second retry
+    assert run["handoff"] == CONTENT
+    (warning,) = run["warnings"]
+    assert warning["code"] == "handoff_refs_discarded" and warning["reason"] == "existence"
+    assert "persistiu após a nova tentativa" in warning["detail"] and "still-nope.py" in warning["detail"]
+    assert "Referências do agente descartadas" in rec.output()
+
+
+async def test_text_retry_that_returns_invalid_references_keeps_the_text_without_a_second_attempt(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = "Done.\n<handoff>" + json.dumps({"summary": "S", "decisions": []}) + "</handoff>"
+    fake = resumable(tmp_path, monkeypatch, broken, block({"files": "a.py"}), block(refs_of("login.py")))
+    rec, run = await run_resumable(repo, fake)
+    assert len(fake.calls()) == 2
+    assert run["handoff"] == CONTENT
+    assert [w["code"] for w in run["warnings"]] == ["handoff_retried", "handoff_refs_discarded"]
+    assert run["warnings"][1]["reason"] == "format" and "files: files não é uma lista" in run["warnings"][1]["detail"]
+
+
+async def test_invalid_reference_whose_retry_loses_the_text_keeps_the_original_text(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = resumable(tmp_path, monkeypatch, block(refs_of("nope.py")), "no block this time")
+    _, run = await run_resumable(repo, fake)
+    assert run["handoff"] == CONTENT
+    assert [w["code"] for w in run["warnings"]] == ["handoff_refs_discarded"]
+    assert "persistiu após a nova tentativa" in run["warnings"][0]["detail"]
+
+
+async def test_valid_references_cost_no_retry(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = resumable(tmp_path, monkeypatch, block(refs_of("login.py", note="the entrypoint")))
+    _, run = await run_resumable(repo, fake)
+    assert len(fake.calls()) == 1
+    assert run["handoff"]["refs"]["files"] == [{"path": "login.py", "note": "the entrypoint"}]
+    assert run["warnings"] == []
+
+
+async def test_references_are_not_checked_when_they_are_absent(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": emits(CONTENT)}], produce_handoff=True))
+    assert rec.of("AGENT_RUN_FINISHED")[0]["handoff"] == CONTENT
+
+
+async def test_unlistable_tracked_files_discard_without_retry(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def boom(*_: Any, **__: Any) -> set[str]:
+        raise git_tools.GitError("git ls-files falhou")
+
+    monkeypatch.setattr(git_tools, "tracked_files", boom)
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": emitting(block(refs_of("a.py")))}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["handoff"] == CONTENT and run["status"] == "success"
+    assert run["warnings"][0]["reason"] == "unverifiable"
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
