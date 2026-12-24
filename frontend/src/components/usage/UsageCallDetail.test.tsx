@@ -54,16 +54,36 @@ describe('UsageCallDetail', () => {
     expect(steps[2]).not.toHaveTextContent('agente principal');
   });
 
-  it('shows every step of an old call as unidentified, whatever the provider', async () => {
+  it('shows an old call as unidentified and its zeroed step as "não informado pelo provedor", whatever the provider', async () => {
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
     vi.spyOn(api, 'getAgentCall').mockResolvedValue(
       makeAgentCallDetail({
-        steps: [makeAgentCallStep({ position: 0, origin: null }), makeAgentCallStep({ position: 1, origin: null })],
-        origin_split: null,
+        steps: [
+          makeAgentCallStep({ position: 0, origin: null, model: 'gpt-5.1', tokens: zero, tokens_reported: false }),
+          makeAgentCallStep({ position: 1, origin: null, model: 'gpt-5.1' }),
+        ],
+        // What the backend returns for an old call with steps: one unidentified bucket.
+        origin_split: makeOriginSplit({
+          reported: false,
+          main: null,
+          subagent: null,
+          unidentified: makeOriginBucket(2, 1000),
+        }),
       }),
     );
     render();
     const steps = await screen.findAllByTestId('call-step');
     steps.forEach((step) => expect(step).toHaveTextContent('origem não identificada'));
+    expect(steps[0]).toHaveTextContent('gpt-5.1');
+    expect(steps[0]).toHaveTextContent('não informado pelo provedor');
+    expect(steps[0]).not.toHaveTextContent('0 tokens');
+    expect(steps[1]).toHaveTextContent('1 mil tokens');
+    expect(steps[1]).not.toHaveTextContent('não informado pelo provedor');
+    const summary = screen.getByLabelText('Passos por origem');
+    expect(within(summary).getAllByTestId('origin-line').map((line) => line.textContent)).toEqual([
+      '2 passos de origem não identificada · 1 mil tokens',
+    ]);
+    expect(within(summary).getByText('1 passo sem tokens informados pelo provedor')).toBeInTheDocument();
   });
 
   it('marks only the steps with no counters as "não informado pelo provedor" and keeps the call total and cost', async () => {
