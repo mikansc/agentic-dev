@@ -241,7 +241,7 @@ class RunWarning(BaseModel):
 
     @model_serializer(mode="wrap")
     def _omit_empty_reason(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        data = handler(self)
+        data: dict[str, Any] = handler(self)
         if data.get("reason") is None:
             data.pop("reason", None)
         return data
