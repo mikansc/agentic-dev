@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CardHandoff, HandoffOrigin, TaskCard
@@ -218,3 +219,43 @@ def test_commit_read_carries_url_of_card_repository(client: TestClient) -> None:
     [commit] = read["refs"]["commits"]
     assert commit["sha"] == "abcdef1"
     assert commit["url"].startswith("https://github.com/") and commit["url"].endswith("/commit/abcdef1")
+
+
+def test_human_edit_inherits_refs_and_keeps_the_previous_version(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    _save(card["id"], parse_refs(REFS), "accepted")
+    created = _post(client, card, summary="Edited").json()
+    assert (created["version"], created["origin"]) == (2, "human")
+    assert created["refs"]["pr_url"] == REFS["pr_url"]
+    assert created["refs"]["files"][0]["path"] == "src/a.py"
+    assert [c["sha"] for c in created["refs"]["commits"]] == ["abcdef1"]
+    previous = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()
+    assert previous["content"]["summary"] == CONTENT["summary"] and previous["refs"]["pr_url"] == REFS["pr_url"]
+    # The status of the agent's references does not travel to the human version.
+    [(_, first_status), (_, second_status)] = [_stored_by_version(card["id"], v) for v in (1, 2)]
+    assert (first_status, second_status) == ("accepted", None)
+    third = _post(client, card, summary="Again").json()
+    assert third["refs"]["pr_url"] == REFS["pr_url"]
+
+
+def test_human_edit_without_refs_stays_without_refs(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    assert _post(client, card).json()["refs"] is None
+    assert _post(client, card, summary="Edited").json()["refs"] is None
+
+
+def test_human_edit_inherits_only_from_the_same_column(client: TestClient) -> None:
+    _, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_produces": True}})
+    _save(card["id"], parse_refs(REFS), "accepted")
+    assert _post(client, card, column="review").json()["refs"] is None
+
+
+def _stored_by_version(card_id: str, version: int) -> tuple[object, str | None]:
+    async def work(session: AsyncSession) -> tuple[object, str | None]:
+        row = await session.scalar(
+            select(CardHandoff).where(CardHandoff.card_id == uuid.UUID(card_id), CardHandoff.version == version)
+        )
+        assert row is not None
+        return row.refs, row.agent_refs_status
+
+    return run_db(work)

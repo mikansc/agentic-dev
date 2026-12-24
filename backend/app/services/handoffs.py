@@ -365,6 +365,17 @@ async def get_version(session: AsyncSession, card: TaskCard, column_key: str, ve
     return await _read(session, card, handoff)
 
 
+async def _latest_refs(session: AsyncSession, card_id: uuid.UUID, column_key: str) -> HandoffRefs | None:
+    """References of the newest version of (card, column): a human edit keeps them (D7); None without one."""
+    latest = await session.scalar(
+        select(CardHandoff)
+        .where(CardHandoff.card_id == card_id, CardHandoff.column_key == column_key)
+        .order_by(CardHandoff.version.desc())
+        .limit(1)
+    )
+    return None if latest is None else _stored_refs(latest)
+
+
 async def create_human(
     session: AsyncSession, card: TaskCard, data: CardHandoffCreate, user_id: uuid.UUID | None
 ) -> CardHandoffRead:
@@ -383,6 +394,7 @@ async def create_human(
         data.content,
         origin=HandoffOrigin.HUMAN,
         edited_by=user_id,
+        refs=await _latest_refs(session, card.id, data.column_key),
     )
     await broadcast(handoff)
     return await _read(session, card, handoff)
