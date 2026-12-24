@@ -41,7 +41,8 @@ def test_job_dispatch_carries_handoff() -> None:
     }
     data = _dispatch(produce_handoff=True, handoff=handoff).model_dump(mode="json")
     assert data["produce_handoff"] is True
-    assert data["handoff"] == handoff
+    # `refs` is always serialized (null when the version has none); the runner ignores keys it does not know.
+    assert data["handoff"] == {**handoff, "refs": None}
 
 
 def test_agent_run_finished_accepts_handoff() -> None:

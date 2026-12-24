@@ -24,7 +24,8 @@ from app.schemas.handoff import (
     stored_refs,
 )
 
-CASES: list[dict[str, Any]] = json.loads((Path(__file__).resolve().parents[2] / "contracts" / "handoff-cases.json").read_text(encoding="utf-8"))
+CASES_FILE = Path(__file__).resolve().parents[2] / "contracts" / "handoff-cases.json"
+CASES: list[dict[str, Any]] = json.loads(CASES_FILE.read_text(encoding="utf-8"))
 
 
 def _parse(output: str) -> dict[str, Any]:
