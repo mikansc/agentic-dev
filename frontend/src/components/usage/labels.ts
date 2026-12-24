@@ -38,3 +38,14 @@ export const ORIGIN_LABELS: Record<CallStepOrigin, string> = { main: 'agente pri
 export function originLabel(origin: CallStepOrigin | null): string {
   return origin === null ? UNIDENTIFIED_ORIGIN_LABEL : ORIGIN_LABELS[origin];
 }
+
+export const PARTIAL_SPLIT_NOTE =
+  'Divisão parcial: a chamada chegou ao limite de passos coletados, então a divisão cobre só parte dela.';
+export const UNIDENTIFIED_SPLIT_NOTE =
+  'Não foi possível saber quem fez estes passos. Os tokens somam só os passos coletados e podem não fechar com o total da chamada.';
+
+export const stepCount = (n: number) => (n === 1 ? '1 passo' : `${n} passos`);
+
+/** "N passos sem tokens informados pelo provedor", for the steps whose four counters came zero. */
+export const stepsWithoutTokensLabel = (n: number) =>
+  `${stepCount(n)} sem tokens informados pelo provedor`;
