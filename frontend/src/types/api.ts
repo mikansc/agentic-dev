@@ -1194,6 +1194,36 @@ export interface HandoffContent {
 
 export type HandoffOrigin = 'agent' | 'human';
 
+/** References a handoff leaves (epic 3d19367b): pointers only, never file content, diffs or logs. */
+export type HandoffFileChange = 'created' | 'modified' | 'deleted' | 'renamed';
+export type HandoffCheckResult = 'passed' | 'failed' | 'not_run';
+
+export interface HandoffFileRef {
+  path: string;
+  access: 'read' | 'changed';
+  change: HandoffFileChange | null;
+  previous_path: string | null;
+  note: string | null;
+}
+
+export interface HandoffCommitRef {
+  sha: string;
+  note: string | null;
+}
+
+export interface HandoffCheckRef {
+  name: string;
+  result: HandoffCheckResult;
+  note: string | null;
+}
+
+export interface HandoffRefs {
+  files: HandoffFileRef[];
+  commits: HandoffCommitRef[];
+  pr_url: string | null;
+  checks: HandoffCheckRef[];
+}
+
 export interface CardHandoff {
   id: string;
   column_key: ColumnKey;
@@ -1204,6 +1234,8 @@ export interface CardHandoff {
   edited_by: { id: string; name: string | null; github_login: string | null } | null;
   created_at: string;
   content: HandoffContent;
+  /** null when the version has no references, and for versions saved before they existed. */
+  refs: HandoffRefs | null;
 }
 
 export interface CardHandoffColumn {

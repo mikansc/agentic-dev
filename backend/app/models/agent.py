@@ -198,6 +198,8 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     # plain reference: card_handoffs already points here, and both only go away with the card.
     produced_handoff: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     consumed_handoff_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    # Size in characters of the handoff step 0 consumed (epic 3d19367b); NULL for older runs.
+    consumed_handoff_chars: Mapped[int | None] = mapped_column(Integer, default=None)
     # The run this one re-executes, set explicitly on card re-runs (registro de chamadas, D6).
     retry_of_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_runs.id", ondelete="SET NULL"), default=None

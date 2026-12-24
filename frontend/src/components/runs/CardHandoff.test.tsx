@@ -25,6 +25,7 @@ function handoff(overrides: Partial<Handoff> = {}): Handoff {
     edited_by: { id: 'u1', name: 'Ana', github_login: 'ana' },
     created_at: '2026-10-30T14:02:00Z',
     content: { summary: 'Login pronto', decisions: ['JWT'], pending: ['Testes de UI'], risks: [] },
+    refs: null,
     ...overrides,
   };
 }

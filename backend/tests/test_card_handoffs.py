@@ -2,9 +2,16 @@
 
 from typing import Any
 
-from fastapi.testclient import TestClient
+import uuid
 
-from tests.conftest import get_user, set_card
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import CardHandoff, HandoffOrigin, TaskCard
+from app.schemas.handoff import HandoffContent, HandoffRefs, parse_refs
+from app.services import handoffs as handoff_service
+from tests.conftest import get_user, run_db, set_card
 from tests.test_handoff_dispatch import CONTENT, _setup
 
 FLAGS = {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}}
@@ -89,3 +96,99 @@ def test_human_version_unblocks_a_consumer_and_is_broadcast(client: TestClient) 
 def test_unknown_card_is_not_found(client: TestClient) -> None:
     response = client.get("/api/v1/cards/00000000-0000-0000-0000-000000000000/handoffs")
     assert response.status_code == 404
+
+
+REFS = {
+    "files": [{"path": "src/a.py", "access": "changed", "change": "modified"}],
+    "commits": [{"sha": "abcdef1"}],
+    "pr_url": "https://github.com/a/b/pull/1",
+    "checks": [{"name": "pytest", "result": "passed"}],
+}
+
+
+def _save(card_id: str, refs: HandoffRefs | None, status: str | None) -> uuid.UUID:
+    async def work(session: AsyncSession) -> uuid.UUID:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        saved = await handoff_service.create_version(
+            session,
+            card,
+            "doing",
+            HandoffContent.model_validate(CONTENT),
+            origin=HandoffOrigin.AGENT,
+            refs=refs,
+            agent_refs_status=status,
+        )
+        return saved.id
+
+    return run_db(work)
+
+
+def _stored(handoff_id: uuid.UUID) -> tuple[object, str | None]:
+    async def work(session: AsyncSession) -> tuple[object, str | None]:
+        row = await session.get(CardHandoff, handoff_id)
+        assert row is not None
+        return row.refs, row.agent_refs_status
+
+    return run_db(work)
+
+
+def test_handoff_without_refs_reads_null(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    assert _post(client, card).json()["refs"] is None
+    latest = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["columns"][0]["latest"]
+    assert latest["refs"] is None
+    assert client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()["refs"] is None
+
+
+def test_refs_are_saved_and_read(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    saved = _save(card["id"], parse_refs(REFS), "accepted")
+    stored, status = _stored(saved)
+    parsed = parse_refs(REFS)
+    assert parsed is not None and stored == parsed.model_dump(mode="json")
+    assert status == "accepted"
+    read = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()
+    assert read["refs"]["pr_url"] == REFS["pr_url"]
+    assert read["refs"]["files"][0]["path"] == "src/a.py"
+    assert "agent_refs_status" not in read
+
+
+def test_empty_refs_are_stored_as_null(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    saved = _save(card["id"], HandoffRefs(), "absent")
+    assert _stored(saved) == (None, "absent")
+    assert client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()["refs"] is None
+
+
+def test_dispatch_carries_refs(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    with_refs = _save(card["id"], parse_refs(REFS), None)
+    without = _save(card["id"], None, None)
+
+    async def work(session: AsyncSession) -> tuple[HandoffRefs | None, HandoffRefs | None]:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        a = await session.get(CardHandoff, with_refs)
+        b = await session.get(CardHandoff, without)
+        assert a is not None and b is not None
+        return (await handoff_service.to_dispatch(session, row, a)).refs, (
+            await handoff_service.to_dispatch(session, row, b)
+        ).refs
+
+    first, second = run_db(work)
+    assert first is not None and first.pr_url == REFS["pr_url"]
+    assert second is None
+
+
+def test_valid_agent_refs_status_is_stored(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    for status in ("accepted", "discarded", "absent", "recovered", None):
+        assert _stored(_save(card["id"], None, status))[1] == status
+
+
+def test_invalid_agent_refs_status_is_rejected(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    for status in ("bogus", "", "ACCEPTED"):
+        with pytest.raises(ValueError, match="agent_refs_status"):
+            _save(card["id"], None, status)  # type: ignore[arg-type]

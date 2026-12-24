@@ -2,7 +2,8 @@
 
 The last agent of a producing column ends its answer with a `<handoff>{json}</handoff>` block; the
 runner extracts and validates it here, stdlib only. The cloud validates the same content again with
-Pydantic (`backend/app/schemas/handoff.py`); both run the cases in `tests/fixtures/handoff_cases.json`.
+Pydantic (`backend/app/schemas/handoff.py`); both run the format cases of `contracts/handoff-cases.json` (the runner
+tests still read a copy, `tests/fixtures/handoff_cases.json`, until the Runner card migrates it).
 """
 
 import json

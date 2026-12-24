@@ -179,7 +179,13 @@ def test_producing_column_saves_a_version_the_consumer_receives(client: TestClie
         review = _move(client, runner, card, "review")
     assert review is not None
     assert review["produce_handoff"] is False
-    assert review["handoff"] == {"column_key": "doing", "column_name": "Doing", "version": 1, "content": CONTENT}
+    assert review["handoff"] == {
+        "column_key": "doing",
+        "column_name": "Doing",
+        "version": 1,
+        "content": CONTENT,
+        "refs": None,
+    }
     first = _first_run(review["job_id"])
     assert first.consumed_handoff_id is not None
 
