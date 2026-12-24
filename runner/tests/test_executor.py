@@ -904,7 +904,20 @@ with open(os.environ["FAKE_CLAUDE_LOG"], "a") as log:
                           "env_prompt": os.environ.get("AGENTIC_PROMPT")}) + "\n")
 resume = args[args.index("--resume") + 1] if "--resume" in args else None
 usage = {"input_tokens": 10, "output_tokens": 20}
+
+
+def shell(message_id, tool_id, command):
+    """A Bash call of the main agent and its successful result, like Claude Code's stream."""
+    print(json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+        "id": message_id, "model": "m", "usage": usage,
+        "content": [{"type": "tool_use", "id": tool_id, "name": "Bash", "input": {"command": command}}]}}), flush=True)
+    print(json.dumps({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tool_id, "content": "ok"}]}}), flush=True)
+
+
 if resume == "gone":
+    if os.environ.get("FAKE_CLAUDE_SHELL"):
+        shell("m0", "t0", "cd backend")
     if os.environ.get("FAKE_CLAUDE_USAGE"):
         print(json.dumps({"type": "assistant", "message": {"id": "m0", "model": "m", "content": [], "usage": usage}}), flush=True)
     print("No conversation found with session ID: gone", file=sys.stderr)
@@ -917,6 +930,8 @@ if "WRITE" in prompt:
             open(os.path.join(child, "scribble.txt"), "w").write("x")
             open(os.path.join(child, "README.md"), "w").write("hacked")
 session = resume or "new-session"
+if os.environ.get("FAKE_CLAUDE_SHELL"):
+    shell("m1", "t1", "cat a.py")
 for event in (
     {"type": "system", "subtype": "init", "session_id": session},
     {"type": "assistant", "message": {"content": [{"type": "text", "text": "thinking"}],
@@ -1547,6 +1562,19 @@ async def test_discover_retry_sums_both_attempts(repo: Path, tmp_path: Path, mon
     assert (finished["usage"]["state"], finished["usage"]["input_tokens"], finished["usage"]["cost_usd"]) == ("partial", 20, None)
     # The steps of both attempts are concatenated and renumbered.
     assert [step["position"] for step in finished["usage"]["steps"]] == [1, 2]
+
+
+async def test_a_replayed_discover_turn_starts_again_at_the_root(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lost session's `cd backend` must not leak into the replayed turn's own parser (ADR D2)."""
+    monkeypatch.setenv("FAKE_CLAUDE_SHELL", "1")
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(session_id="gone"))
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert finished["session_reset"] is True
+    targets = [tool["target"] for step in finished["usage"]["steps"] for tool in step["tools"]]
+    assert targets == ["cd", "cat a.py"]
 
 
 def test_card_prompt_uses_the_column_and_board_names_when_sent() -> None:
