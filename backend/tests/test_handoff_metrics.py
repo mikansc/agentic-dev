@@ -1,0 +1,159 @@
+"""GET /usage/handoff-metrics: executions, failures and rework by column (epic 3d19367b, D9/D10)."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import AgentRun, AgentRunStatus, CardHandoff, HandoffOrigin, PipelineScope
+from app.models.enums import AgentRunOutcome
+from tests.conftest import default_board, make_agent, make_project, run_db
+
+URL = "/api/v1/usage/handoff-metrics"
+DAY = datetime(2026, 12, 10, 12, tzinfo=UTC)
+PERIOD = {"from": "2026-12-02", "to": "2026-12-23", "tz": "UTC"}
+
+
+@pytest.fixture
+def setup(client: TestClient) -> dict[str, Any]:
+    project = make_project(client, name="Metrics", repo_url="https://github.com/acme/metrics")
+    agent = make_agent(client, project["id"], name="Coder")
+    board = default_board(client, project["id"])
+    cards = [client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": f"Card {i}"}).json() for i in range(2)]
+    return {"project": project, "agent": agent, "board": board, "cards": cards}
+
+
+def add_job(
+    s: dict[str, Any],
+    column: str,
+    *,
+    card: int = 0,
+    at: datetime = DAY,
+    status: str = "success",
+    outcome: str | None = None,
+    error: str | None = None,
+    isolated: bool = False,
+    retry: bool = False,
+    warnings: list[dict[str, str]] | None = None,
+    chars: int | None = None,
+) -> None:
+    async def work(session: AsyncSession) -> None:
+        retry_of = None
+        if retry:
+            retry_of = AgentRun(
+                project_id=uuid.UUID(s["project"]["id"]), job_id=uuid.uuid4(), card_id=uuid.UUID(s["cards"][card]["id"]),
+                scope=PipelineScope.COLUMN, target=column, step_index=0, status=AgentRunStatus.FAILED,
+                created_at=datetime(2026, 11, 1, tzinfo=UTC),
+            )
+            session.add(retry_of)
+            await session.flush()
+        session.add(
+            AgentRun(
+                project_id=uuid.UUID(s["project"]["id"]), job_id=uuid.uuid4(), card_id=uuid.UUID(s["cards"][card]["id"]),
+                board_id=uuid.UUID(s["board"]["id"]), scope=PipelineScope.COLUMN, target=column, step_index=0,
+                agent_id=uuid.UUID(s["agent"]["id"]), agent_snapshot={"name": "Coder"}, status=AgentRunStatus(status),
+                outcome=AgentRunOutcome(outcome) if outcome else None, error=error, isolated=isolated,
+                retry_of_run_id=retry_of.id if retry_of else None, warnings=warnings or [],
+                consumed_handoff_chars=chars, created_at=at,
+            )
+        )
+
+    run_db(work)
+
+
+def metrics(client: TestClient, **extra: str) -> dict[str, dict[str, Any]]:
+    response = client.get(URL, params={**PERIOD, **extra})
+    assert response.status_code == 200, response.text
+    return {c["column_key"]: c for c in response.json()["columns"]}
+
+
+def test_failure_definition(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "doing", status="success")
+    add_job(setup, "doing", status="failed", outcome="error", error="boom")  # failed with outcome=error: verdict
+    add_job(setup, "doing", status="failed", outcome=None, error="crash")  # no outcome: counts
+    add_job(setup, "doing", status="failed", outcome="error", error="Invalid handoff: missing")  # irrecoverable
+    add_job(setup, "doing", status="cancelled")
+    doing = metrics(client)["doing"]
+    assert doing["executions"] == 4
+    assert doing["failures"] == 2
+    assert doing["failures_per_100"] == 50.0
+    assert doing["unrecoverable"] == 1
+
+
+def test_review_error_verdict_is_not_a_failure(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "review", status="success", outcome="error")
+    review = metrics(client)["review"]
+    assert (review["executions"], review["failures"]) == (1, 0)
+
+
+def test_play_and_open_jobs_are_not_executions(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "doing", isolated=True)
+    add_job(setup, "doing", status="running")
+    add_job(setup, "doing", status="cancelled")
+    assert metrics(client) == {}
+
+
+def test_retry_and_column_return_are_rework(client: TestClient, setup: dict[str, Any]) -> None:
+    t = DAY
+    add_job(setup, "doing", at=t)
+    add_job(setup, "review", at=t + timedelta(hours=1))
+    add_job(setup, "doing", at=t + timedelta(hours=2))  # sent back from review
+    add_job(setup, "doing", at=t + timedelta(hours=3), retry=True)  # retry, same column: counted once
+    result = metrics(client)
+    assert result["doing"]["executions"] == 3  # the retry's origin ran before the period
+    assert result["doing"]["rework"] == 2
+    assert result["doing"]["rework_per_card"] == 2.0
+
+
+def test_column_return_sees_the_execution_before_the_period(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "review", at=datetime(2026, 11, 20, tzinfo=UTC))
+    add_job(setup, "doing", at=DAY)
+    assert metrics(client)["doing"]["rework"] == 1
+
+
+def test_aggregations(client: TestClient, setup: dict[str, Any]) -> None:
+    for chars in (100, 200, 300, 400, 1000):
+        add_job(setup, "review", chars=chars, card=1)
+    add_job(
+        setup, "review", warnings=[{"code": "handoff_refs_discarded", "reason": "too_many"}, {"code": "handoff_retried"},
+                                   {"code": "handoff_refs_discarded"}],
+    )
+    project, board, card = setup["project"], setup["board"], setup["cards"][0]
+
+    async def work(session: AsyncSession) -> None:
+        for version, (status, refs) in enumerate(
+            [("accepted", {"files": [{"path": "a.py", "access": "read"}]}), ("discarded", None)], start=1
+        ):
+            session.add(
+                CardHandoff(
+                    project_id=uuid.UUID(project["id"]), card_id=uuid.UUID(card["id"]), board_id=uuid.UUID(board["id"]),
+                    column_key="review", version=version, content={}, origin=HandoffOrigin.HUMAN, refs=refs,
+                    agent_refs_status=status, created_at=DAY,
+                )
+            )
+
+    run_db(work)
+    review = metrics(client)["review"]
+    assert review["consumed_chars"] == {"samples": 5, "median": 300, "p90": 1000, "max": 1000}
+    assert review["discards_by_reason"] == [{"reason": "too_many", "count": 1}, {"reason": "unknown", "count": 1}]
+    assert review["retries"] == 1
+    assert (review["versions"], review["accepted_pct"], review["files_read_pct"]) == (2, 50.0, 50.0)
+    assert review["versions_by_agent"] == [{"agent_id": None, "agent_name": None, "versions": 2}]
+
+
+def test_local_days_follow_tz(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "doing", at=datetime(2026, 12, 3, 2, tzinfo=UTC))  # Dec 2 at 23:00 in São Paulo
+    one_day = {"from": "2026-12-02", "to": "2026-12-02"}
+    assert metrics(client, **one_day, tz="America/Sao_Paulo")["doing"]["executions"] == 1
+    assert "doing" not in metrics(client, **one_day, tz="UTC")
+
+
+def test_filters_and_validation(client: TestClient, setup: dict[str, Any]) -> None:
+    add_job(setup, "doing")
+    assert metrics(client, project_id=str(uuid.uuid4())) == {}
+    assert metrics(client, board_id=setup["board"]["id"])["doing"]["executions"] == 1
+    assert client.get(URL, params={**PERIOD, "tz": "Nope/Zone"}).status_code == 422
+    assert client.get(URL, params={**PERIOD, "from": "2026-12-30"}).status_code == 422
