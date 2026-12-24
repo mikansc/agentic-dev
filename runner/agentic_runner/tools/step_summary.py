@@ -178,6 +178,63 @@ def describe_command(command: Any, repo: Path | None = None, cwd: CurrentDir = N
     return None if first_prefix is None else TargetSummary(first_prefix)
 
 
+# Programs that move the shell's folder; `popd` returns to a folder the parser never saw.
+_FOLDER_PROGRAMS = frozenset({"cd", "pushd", "popd"})
+# A command starting with one of these may run a `cd` conditionally, in a loop or in a block.
+_SHELL_KEYWORDS = frozenset(
+    {"if", "then", "else", "elif", "while", "until", "for", "do", "case", "time", "!", "{", "builtin", "command"}
+)
+_FOLDER_WORD = re.compile(r"(?<![\w./-])(?:cd|pushd|popd)(?![\w./-])")
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)")
+
+
+def folder_after(command: Any, repo: Path | None, cwd: CurrentDir = None) -> CurrentDir:
+    """Where the shell stands after `command`, which started at `cwd` (None is the repository root).
+
+    The answer is a path relative to the repository (None for the root itself, and for a folder outside it,
+    where Claude Code resets the shell), or UNKNOWN_DIR when it can't be told: a dynamic `cd`, a `cd` that is
+    conditional, piped, grouped or in the body of a here-document. Only a static, absolute `cd` makes an
+    unknown folder known again.
+    """
+    if not isinstance(command, str) or repo is None:
+        return cwd
+    try:
+        return _folder_after(command, repo, cwd)
+    except Exception:  # noqa: BLE001 - best effort (ADR D10): without the folder, the next command shows only its program
+        logger.warning("Could not follow the folder of a shell command", exc_info=True)
+        return UNKNOWN_DIR if _FOLDER_WORD.search(command) else cwd
+
+
+def _folder_after(command: str, repo: Path, cwd: CurrentDir) -> CurrentDir:
+    base = _start_dir(repo, cwd)
+    conditional = False  # after a pipe, `||`, `&` or parenthesis, what runs may not change this shell's folder
+    for words, ender in _split(_tokenize(command)):
+        words = _without_assignments(words)
+        if words:
+            program = os.path.basename(words[0].text) or words[0].text
+            if program in _FOLDER_PROGRAMS:
+                if conditional or (ender is not None and ender.kind == "stop"):
+                    return UNKNOWN_DIR
+                base = UNKNOWN_DIR if program == "popd" else _after_prefix(program, words, base)
+            elif program in _SHELL_KEYWORDS and any(word.text in _FOLDER_PROGRAMS for word in words):
+                return UNKNOWN_DIR
+        if ender is not None and ender.kind == "stop":
+            conditional = True
+    if (heredoc := _HEREDOC.search(command)) is not None and _FOLDER_WORD.search(command, heredoc.end()):
+        return UNKNOWN_DIR  # the lexer reads a here-document's body as commands
+    return _relative_to(repo, base)
+
+
+def _relative_to(repo: Path, folder: Path | _UnknownDir) -> CurrentDir:
+    if isinstance(folder, _UnknownDir):
+        return folder
+    for root in (repo, repo.resolve()):
+        if folder.is_relative_to(root):
+            relative = folder.relative_to(root)
+            return relative if relative != Path(".") else None
+    return None
+
+
 def _start_dir(repo: Path | None, cwd: CurrentDir) -> Path | _UnknownDir:
     if isinstance(cwd, _UnknownDir):
         return cwd
@@ -340,6 +397,7 @@ class _Word(NamedTuple):
 
 class _Op(NamedTuple):
     kind: str  # "sep" | "stop" | "redir"
+    text: str = ""
 
 
 def _segments(command: str) -> list[list[_Word]]:
@@ -348,9 +406,19 @@ def _segments(command: str) -> list[list[_Word]]:
     Stops at the first pipe, `||`, `&` or parenthesis. The target of every redirection is dropped.
     """
     segments: list[list[_Word]] = []
+    for words, ender in _split(_tokenize(command)):
+        segments.append(words)
+        if ender is not None and ender.kind == "stop":
+            break
+    return segments
+
+
+def _split(tokens: list[_Word | _Op]) -> list[tuple[list[_Word], _Op | None]]:
+    """Each command's words with the operator that ended it (None for the last); redirection targets are dropped."""
+    commands: list[tuple[list[_Word], _Op | None]] = []
     current: list[_Word] = []
     skip_target = False
-    for token in _tokenize(command):
+    for token in tokens:
         if isinstance(token, _Word):
             if skip_target:
                 skip_target = False
@@ -360,12 +428,10 @@ def _segments(command: str) -> list[list[_Word]]:
         skip_target = token.kind == "redir"
         if token.kind == "redir":
             continue
-        segments.append(current)
+        commands.append((current, token))
         current = []
-        if token.kind == "stop":
-            return segments
-    segments.append(current)
-    return segments
+    commands.append((current, None))
+    return commands
 
 
 def _tokenize(command: str) -> list[_Word | _Op]:
@@ -429,7 +495,7 @@ def _tokenize(command: str) -> list[_Word | _Op]:
                 in_word = False
             flush()
             kind = "sep" if op in _SEPARATORS else "stop" if op in _STOPPERS else "redir"
-            tokens.append(_Op(kind))
+            tokens.append(_Op(kind, op))
             i = match.end()
         else:
             if char in "$`*?[{" or (char == "~" and not in_word):
