@@ -23,12 +23,10 @@ def _finished(**extra: object) -> dict[str, object]:
     }
 
 
-def test_protocol_is_18_and_the_minimum_stays_14() -> None:
-    # Feature 039: a runner below 14 would ignore an error verdict, silently advancing a rejected PR (FR-027).
-    # v15 (session_id/active_jobs), v16 (repository_id), v17 (fallback, epic f80aaa16) and v18 (idea_context, epic a3d8de89) are additive, so v14
-    # runners remain accepted with the old behavior.
-    assert RUNNER_PROTOCOL_VERSION == 18
-    assert MIN_RUNNER_PROTOCOL_VERSION == 14
+def test_protocol_is_19_and_the_minimum_is_19() -> None:
+    # Feature 039 raised the minimum to 14 (FR-027); v19 (epic 3d19367b, D6) raised it again to 19.
+    assert RUNNER_PROTOCOL_VERSION == 19
+    assert MIN_RUNNER_PROTOCOL_VERSION == 19
 
 
 def test_agent_run_finished_accepts_the_new_fields() -> None:

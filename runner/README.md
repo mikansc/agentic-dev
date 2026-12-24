@@ -164,8 +164,16 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 18; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
-recusados no registro (close `4426`). Atualize com `uv sync` e rode `agentic-runner setup`.
+O runner fala o protocolo 19; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
+recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
+Atualize com `uv sync` e rode `agentic-runner setup`.
+
+**Ordem de implantação:** publique e atualize o Runner 19 em todas as máquinas antes de implantar o backend que
+sobe o mínimo para 19. Se o backend subir primeiro, todo Runner anterior é recusado até a atualização; o
+rollback é voltar o backend para o mínimo anterior.
+
+O protocolo 19 acrescenta as referências do handoff: `handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`,
+`handoff_system_refs` em `JOB_FINISHED` e o `reason` opcional dos avisos de execução (campos opcionais).
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,

@@ -12,7 +12,9 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CloneStatus, ProjectRepository
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION
 from tests.conftest import (
+    simulate_protocol,
     RUNNER_REPOS,
     issue_token,
     machine_online,
@@ -67,10 +69,12 @@ def _v15_machine(client: TestClient, name: str, repos: list[str]) -> Iterator[An
                 "runner_name": name,
                 "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
                 "repos": repos,
-                "protocol_version": 15,
+                "protocol_version": MIN_RUNNER_PROTOCOL_VERSION,
             }
         )
-        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        reply = ws.receive_json()
+        assert reply["type"] == "RUNNER_REGISTERED"
+        simulate_protocol(reply["runner_id"], 15)  # the minimum is 19: an older runner is simulated
         yield ws
 
 
