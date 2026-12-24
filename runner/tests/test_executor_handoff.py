@@ -14,8 +14,9 @@ from agentic_runner.executor import (
     Executor,
     build_card_prompt,
     render_command,
+    truncate_section,
 )
-from agentic_runner.handoff import HANDOFF_INSTRUCTION
+from agentic_runner.handoff import HANDOFF_INSTRUCTION, render_handoff
 from agentic_runner.tools.agent_output import AgentOutputParser, merge_usage
 from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import ANTHROPIC_PREFIX, PROJECT_ID, Recorder, card_job, git
@@ -159,12 +160,62 @@ def test_instruction_only_for_the_last_step_of_a_producing_column() -> None:
     assert last_prompt.endswith(VERDICT_INSTRUCTION)
 
 
-def test_consumed_handoff_only_for_step_zero() -> None:
-    job = card_job([{"name": "A"}, {"name": "B"}], handoff=HANDOFF)
-    first, second = job["steps"]
-    assert "## Handoff da coluna Doing" in build_card_prompt(job, first)
-    assert "### Decisões\n- JWT" in build_card_prompt(job, first)
-    assert "Handoff da coluna" not in build_card_prompt(job, second)
+REFS = {
+    "files": [
+        {"path": "src/a.py", "access": "changed", "change": "modified", "note": "entrada"},
+        {"path": "src/old.py", "access": "changed", "change": "deleted"},
+        {"path": "src/new.py", "access": "changed", "change": "renamed", "previous_path": "src/prev.py"},
+        {"path": "docs/x.md", "access": "read", "note": "contexto"},
+    ],
+    "commits": [{"sha": "abcdef1234567890"}],
+    "pr_url": "https://github.com/o/r/pull/1",
+    "checks": [{"name": "pytest", "result": "failed", "note": "2 falhas"}],
+}
+GUIDANCE = "Comece pelos arquivos listados; leia outros só se precisar."
+
+
+def test_consumed_handoff_reaches_every_step() -> None:
+    job = card_job([{"name": "A"}, {"name": "B"}, {"name": "C"}, {"name": "D"}], handoff=HANDOFF)
+    for step in job["steps"]:
+        prompt = build_card_prompt(job, step)
+        assert "## Handoff da coluna Doing" in prompt
+        assert "### Decisões\n- JWT" in prompt
+
+
+def test_refs_section_and_guidance_reach_every_step() -> None:
+    job = card_job([{"name": "A"}, {"name": "B"}], handoff={**HANDOFF, "refs": REFS})
+    for step in job["steps"]:
+        prompt = build_card_prompt(job, step)
+        assert "### Referências" in prompt and GUIDANCE in prompt
+        assert "#### Alterados\n- src/a.py — entrada\n- src/old.py (removido)\n- src/prev.py → src/new.py (renomeado)" in prompt
+        assert "#### Lidos e relevantes\n- docs/x.md — contexto" in prompt
+        assert "#### Commits\n- abcdef1" in prompt and "abcdef12" not in prompt
+        assert "#### Pull request\n- https://github.com/o/r/pull/1" in prompt
+        assert "#### Testes e lint\n- pytest: falhou — 2 falhas" in prompt
+
+
+@pytest.mark.parametrize("refs", [None, {}, {"files": [], "commits": [], "pr_url": None, "checks": []}])
+def test_no_refs_means_no_section_and_no_guidance(refs: dict[str, Any] | None) -> None:
+    job = card_job([{"name": "A"}, {"name": "B"}], handoff={**HANDOFF, "refs": refs})
+    for step in job["steps"]:
+        prompt = build_card_prompt(job, step)
+        assert "## Handoff da coluna Doing" in prompt
+        assert "Referências" not in prompt and GUIDANCE not in prompt
+
+
+def test_long_file_list_is_delivered_whole_below_the_cut() -> None:
+    files = [{"path": f"src/mod{i}.py", "access": "read"} for i in range(500)]
+    job = card_job([{"name": "A"}], handoff={**HANDOFF, "refs": {"files": files}})
+    warnings: list[dict[str, str]] = []
+    prompt = build_card_prompt(job, job["steps"][0], None, warnings)
+    assert "- src/mod0.py" in prompt and "- src/mod499.py" in prompt and warnings == []
+
+
+def test_truncate_section_does_not_repeat_the_same_warning() -> None:
+    warnings: list[dict[str, str]] = []
+    truncate_section("x" * (MAX_CHAIN_CHARS + 1), warnings, "handoff_truncated", "Handoff")
+    truncate_section("x" * (MAX_CHAIN_CHARS + 1), warnings, "handoff_truncated", "Handoff")
+    assert len(warnings) == 1
 
 
 def test_columns_without_handoff_keep_the_same_prompt() -> None:
@@ -511,7 +562,7 @@ async def test_first_agent_receives_the_handoff_section(repo: Path) -> None:
             handoff=HANDOFF,
         )
     )
-    assert [r["output"] for r in rec.of("AGENT_RUN_FINISHED")] == ["1", "0"]
+    assert [r["output"] for r in rec.of("AGENT_RUN_FINISHED")] == ["1", "1"]
 
 
 async def test_long_handoff_is_truncated_with_warning(repo: Path) -> None:
@@ -521,3 +572,15 @@ async def test_long_handoff_is_truncated_with_warning(repo: Path) -> None:
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["status"] == "success"
     assert [w["code"] for w in run["warnings"]] == ["handoff_truncated"]
+    assert run["handoff_chars"] == MAX_CHAIN_CHARS
+
+
+async def test_handoff_chars_is_reported_on_every_run_and_absent_without_handoff(repo: Path) -> None:
+    rec = Recorder()
+    steps = [{"name": "A", "command": "echo ok"}, {"name": "B", "command": "echo ok"}]
+    await Executor(repo.parent, rec).run_card_job(card_job(steps, handoff=HANDOFF))
+    expected = len(render_handoff(HANDOFF))
+    assert [r["handoff_chars"] for r in rec.of("AGENT_RUN_FINISHED")] == [expected, expected]
+    plain = Recorder()
+    await Executor(repo.parent, plain).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert "handoff_chars" not in plain.of("AGENT_RUN_FINISHED")[0]

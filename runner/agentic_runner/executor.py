@@ -524,8 +524,8 @@ def build_card_prompt(
         parts.append(WRITE_AGENT_INSTRUCTION)
     if step.get("skills"):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
-    # Feature 027: only the chain's first agent gets the previous column's handoff.
-    if job.get("handoff") and step["step_index"] == 0:
+    # Epic 3d19367b, D5: every agent of the consuming column gets the whole handoff, wherever the run starts.
+    if job.get("handoff"):
         section = render_handoff(job["handoff"])
         parts.append(truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
     if chained is not None:
@@ -535,6 +535,13 @@ def build_card_prompt(
     # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
     parts.append(VERDICT_INSTRUCTION)
     return "\n\n".join(p for p in parts if p)
+
+
+def consumed_handoff_chars(job: dict[str, Any]) -> int | None:
+    """Size of the handoff section as delivered to each step (after the cut); None when the job has no handoff."""
+    if not job.get("handoff"):
+        return None
+    return min(len(render_handoff(job["handoff"])), MAX_CHAIN_CHARS)
 
 
 def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
@@ -746,7 +753,10 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
 def truncate_section(text: str, warnings: list[dict[str, str]], code: str, label: str) -> str:
     if len(text) <= MAX_CHAIN_CHARS:
         return text
-    warnings.append({"code": code, "detail": f"{label} truncated from {len(text)} to {MAX_CHAIN_CHARS} characters"})
+    warning = {"code": code, "detail": f"{label} truncated from {len(text)} to {MAX_CHAIN_CHARS} characters"}
+    # A fallback attempt rebuilds the prompt: the same warning is not repeated.
+    if warning not in warnings:
+        warnings.append(warning)
     return text[:MAX_CHAIN_CHARS]
 
 
@@ -1388,6 +1398,7 @@ class Executor:
         cwd: Path,
         workspace: PlanningWorkspace | None = None,
         force_read_only: bool = False,
+        handoff_chars: int | None = None,
     ) -> str:
         """Runs one step in `cwd` (the job's worktree, or a planning workspace) and reports it; returns its
         final answer or raises."""
@@ -1403,6 +1414,8 @@ class Executor:
             "skills_called": [],
             "output": "",
         }
+        if handoff_chars is not None:
+            result["handoff_chars"] = handoff_chars
         await flush_log(log)
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         parsers: list[OutputParser] = []
@@ -1791,6 +1804,7 @@ class Executor:
     ) -> str:
         # A chain restarted from step N > 0 starts with the saved output of step N-1 (protocol 3).
         answer: str | None = job.get("previous_output")
+        handoff_chars = consumed_handoff_chars(job)
         for step in job["steps"]:
             answer = await self._run_step(
                 str(job["job_id"]),
@@ -1802,6 +1816,7 @@ class Executor:
                 cwd=cwd,
                 workspace=workspace,
                 force_read_only=force_read_only,
+                handoff_chars=handoff_chars,
             )
         return answer or ""
 
