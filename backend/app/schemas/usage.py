@@ -298,3 +298,52 @@ class AgentCallGroupRead(BaseModel):
 
 class AgentCallGroupList(BaseModel):
     items: list[AgentCallGroupRead]
+
+
+# ---------- handoff metrics (epic 3d19367b, D9/D10) ----------
+
+
+class HandoffAgentVersions(BaseModel):
+    """Handoff versions one agent recorded in a column; `agent_id` is None for human edits."""
+
+    agent_id: uuid.UUID | None
+    agent_name: str | None
+    versions: int
+
+
+class HandoffDiscardReason(BaseModel):
+    reason: str
+    count: int
+
+
+class HandoffChars(BaseModel):
+    """Size in characters of the handoff consumed by step 0 of the runs; null values without samples."""
+
+    samples: int
+    median: float | None
+    p90: int | None
+    max: int | None
+
+
+class HandoffColumnMetrics(BaseModel):
+    board_id: uuid.UUID | None
+    column_key: str
+    column_name: str
+    executions: int
+    failures: int
+    failures_per_100: float | None
+    rework: int
+    rework_per_card: float | None
+    versions: int
+    versions_by_agent: list[HandoffAgentVersions]
+    accepted_pct: float | None
+    files_read_pct: float | None
+    discards_by_reason: list[HandoffDiscardReason]
+    retries: int
+    unrecoverable: int
+    consumed_chars: HandoffChars
+
+
+class HandoffMetricsRead(BaseModel):
+    range: UsageRange
+    columns: list[HandoffColumnMetrics]
