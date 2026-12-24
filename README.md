@@ -516,8 +516,21 @@ na conta). O consumo é sempre do projeto aberto, sem filtro de projeto. Os filt
 
 - **Cartões**: custo estimado, tokens (input, output, cache read e cache write), número de runs e custo médio por run.
 - **Gráfico**: custo ou tokens por dia (por semana ou mês em períodos maiores), empilhado pelos 5 agentes que mais gastaram.
-- **Tabela por agente**: "Agente · Projeto", com o custo médio de cada versão do agente.
+- **Tabela por agente**: "Agente · Projeto", com o custo médio de cada versão do agente e os tokens por origem
+  (**Agente principal**, **Subagentes** e **Origem não identificada**). Chamadas gravadas antes da captura da origem,
+  da Plataforma ou sem dados de uso ficam fora da divisão; quando o período tem chamadas assim, a aba avisa
+  "Divisão por origem disponível desde <data>". A coluna não identificada soma os totais dessas chamadas, então a
+  soma das colunas pode diferir de **Tokens**; o selo `parcial` marca chamadas cortadas no limite de 500 passos.
 - **Quebra por modelo**: o modelo que de fato rodou.
+- **Candidatos à economia** e **chamadas**: grupos de chamadas por etapa e agente, com os mesmos tokens por origem,
+  sinais de economia e triagem. O detalhe de uma chamada lista os passos, com o selo de origem de cada um e o
+  arquivo lido por `cat`/`sed`/`head`/`tail` (os prefixos `cd` são pulados); passo em que o provedor não enviou
+  nenhum contador mostra "não informado pelo provedor" (caso do OpenRouter, conclusão provisória em
+  [`docs/runbooks/openrouter-tokens-por-passo.md`](docs/runbooks/openrouter-tokens-por-passo.md)).
+
+O tamanho em caracteres das seis partes do prompt de cada execução de card também é gravado (sem conteúdo e sem
+tela), para a análise de remedição somente leitura
+(`uv run python -m app.analysis.remeasure`, ver [`docs/runbooks/remedicao-de-consumo.md`](docs/runbooks/remedicao-de-consumo.md)).
 
 O detalhe do card mostra o consumo de cada run e o total do card.
 
