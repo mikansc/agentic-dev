@@ -408,6 +408,20 @@ def test_a_database_failure_exits_1_without_a_partial_report(
     assert "conexão perdida" in err
 
 
+def test_a_failure_prints_one_line_without_the_connection_details(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_settings() -> Any:
+        raise ValueError("configuração inválida\ninput_value={'database_url': 'postgresql://user:SEGREDO@host/db'}")
+
+    monkeypatch.setattr(remeasure, "get_settings", broken_settings)
+    capsys.readouterr()
+    code = remeasure.main(["--project", str(uuid.uuid4()), *PERIOD])
+    captured = capsys.readouterr()
+    assert (code, captured.out) == (1, "")
+    assert captured.err == "Erro: a análise falhou (ValueError): configuração inválida\n"
+
+
 def test_an_empty_period_reports_zeros(
     client: TestClient, project: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:

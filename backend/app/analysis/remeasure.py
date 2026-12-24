@@ -1341,7 +1341,9 @@ def main(argv: Sequence[str] | None = None, *, engine: AsyncEngine | None = None
         print(f"Erro: {error}", file=sys.stderr)
         return EXIT_INVALID_INPUT
     except Exception as error:  # qualquer falha termina sem relatório parcial e sem traceback com dados
-        print(f"Erro: a análise falhou ({type(error).__name__}): {error}", file=sys.stderr)
+        # Só a primeira linha: o detalhe de erros de configuração e de banco pode trazer a URL de conexão.
+        detail = (str(error).splitlines() or [""])[0][:200]
+        print(f"Erro: a análise falhou ({type(error).__name__}): {detail}", file=sys.stderr)
         return EXIT_FAILURE
     sys.stdout.write(output)
     return EXIT_OK
