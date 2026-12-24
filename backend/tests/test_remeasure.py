@@ -19,6 +19,9 @@ from app.core.database import db
 from app.models import (
     AgentRun,
     AgentRunStatus,
+    CardHandoff,
+    HandoffOrigin,
+    KanbanBoard,
     PipelineScope,
     UsageRecord,
     UsageRecordModel,
@@ -133,6 +136,29 @@ def seed_call(
 
     run_db(work)
     return record_id
+
+
+def seed_handoff(project_id: str, card_id: str, content: dict[str, Any]) -> uuid.UUID:
+    handoff_id = uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        board = await session.scalar(select(KanbanBoard).where(KanbanBoard.project_id == uuid.UUID(project_id)))
+        assert board is not None
+        session.add(
+            CardHandoff(
+                id=handoff_id,
+                project_id=uuid.UUID(project_id),
+                card_id=uuid.UUID(card_id),
+                board_id=board.id,
+                column_key="todo",
+                version=1,
+                content=content,
+                origin=HandoffOrigin.AGENT,
+            )
+        )
+
+    run_db(work)
+    return handoff_id
 
 
 def _token_fields(item: dict[str, Any]) -> dict[str, int]:
@@ -389,3 +415,203 @@ def test_an_empty_period_reports_zeros(
     assert data["totais"] == {"execucoes": 0, "custo_usd": "0.00", "sem_custo": 0, "tokens_entrada": 0, "tokens_saida": 0}
     assert data["cobertura"] == {"execucoes": 0, "com_passos": 0, "com_origem": 0}
     assert all(row["execucoes"] == 0 for row in data["provedores"])
+
+
+# ---------- medidas do estudo: origem da entrada ----------
+
+
+def origins(data: dict[str, Any], key: str) -> dict[str, Any]:
+    found = [row for row in data["origem_da_entrada"]["provedores"] if row["chave"] == key]
+    assert len(found) == 1, key
+    return found[0]
+
+
+def shares(provider_origins: dict[str, Any]) -> dict[str, tuple[int, str]]:
+    return {row["origem"]: (row["valor"], row["percentual"]) for row in provider_origins["origens"]}
+
+
+def test_claude_input_origin_weighs_the_turns_by_price_and_credits_the_growth_to_the_previous_turns_tools(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_call(
+        project["id"],
+        card["id"],
+        steps=[
+            step((8, 5, 0, 992), [("Read", "a.py"), ("Bash", "cd")]),  # 1.000 tokens: consome 8 + 992 × 1,25 = 1.248
+            step((10, 5, 990, 100), [("Bash", "pytest")]),  # 1.100: cresceu 100 (50 do Read, 50 do cd); consome 234
+            step((10, 5, 1090, 0)),  # 1.100: sem crescimento; consome 119
+        ],
+    )
+
+    data = report(capsys, project["id"])
+
+    claude = origins(data, "claude")
+    assert claude["total"] == 1601  # 1.248 + 234 + 119
+    assert shares(claude) == {
+        "prompt_inicial": (1569, "98.0"),  # 1.248 + 353 × 1.000/1.100
+        "leitura_arquivo": (16, "1.0"),  # 353 × 50/1.100
+        "cd": (16, "1.0"),
+    }
+    assert claude["leitura_de_codigo_percentual"] == "1.0"
+    assert data["origem_da_entrada"]["execucoes_medidas"] == 1
+
+
+def test_non_claude_input_origin_counts_tokens_and_a_context_drop_shrinks_every_origin(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_call(
+        project["id"],
+        card["id"],
+        snapshot=AGY,
+        steps=[
+            step((1000, 1, 0, 0), [("read_file", "a.py")]),
+            step((1500, 1, 0, 0), [("write_file", "a.py")]),  # +500 do read_file
+            step((750, 1, 0, 0)),  # compactação: a composição inteira cai pela metade
+        ],
+    )
+
+    gemini = origins(report(capsys, project["id"]), "gemini_agy")
+
+    assert gemini["unidade"] == "tokens de entrada"
+    assert gemini["total"] == 3250
+    assert shares(gemini) == {"prompt_inicial": (2500, "76.9"), "leitura_arquivo": (750, "23.1")}
+
+
+def test_origin_lanes_keep_the_subagents_turns_apart_and_unreported_steps_are_ignored(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_call(
+        project["id"],
+        card["id"],
+        snapshot=AGY,
+        steps=[
+            step((1000, 1, 0, 0), [("Task", None)], origin="main"),
+            step((200, 1, 0, 0), origin="subagent"),
+            step((0, 0, 0, 0), [("Read", "x")], origin="main"),  # não informado pelo provedor: ignorado
+            step((250, 1, 0, 0), origin="subagent"),  # +50 sem ferramenta: texto do modelo
+            step((1100, 1, 0, 0), origin="main"),  # +100 do Task, apesar dos passos de subagente no meio
+        ],
+    )
+
+    gemini = origins(report(capsys, project["id"]), "gemini_agy")
+
+    assert gemini["total"] == 2550
+    assert shares(gemini) == {
+        "prompt_inicial": (2000, "78.4"),
+        "prompt_subagente": (400, "15.7"),
+        "subagente": (100, "3.9"),
+        "texto_modelo": (50, "2.0"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "target", "category"),
+    [
+        ("Read", "a.py", "leitura_arquivo"),
+        ("read_file", "a.py", "leitura_arquivo"),
+        ("view_file", "a.py", "leitura_arquivo"),
+        ("Bash", "cat src/a.py", "leitura_terminal"),
+        ("Bash", "sed src/a.py", "leitura_terminal"),
+        ("run_command", "rtk read src/a.py", "leitura_terminal"),
+        ("Bash", "head", "leitura_terminal"),
+        ("Bash", "cd", "cd"),
+        ("Bash", "export", "cd"),
+        ("Bash", "pushd", "cd"),
+        ("Bash", "grep", "busca"),
+        ("Bash", "rtk grep", "busca"),
+        ("Bash", "ls", "busca"),
+        ("Grep", None, "busca"),
+        ("list_dir", "src", "busca"),
+        ("Bash", "pytest", "terminal"),
+        ("Bash", "git commit", "terminal"),
+        ("Bash", None, "terminal"),
+        ("Edit", "a.py", "edicao"),
+        ("write_to_file", "a.py", "edicao"),
+        ("Task", None, "subagente"),
+        ("mcp__agentic-dev__get_card", None, "mcp"),
+        ("TodoWrite", None, "outras"),
+    ],
+)
+def test_tool_category(name: str, target: str | None, category: str) -> None:
+    assert remeasure.tool_category(name, target) == category
+
+
+@pytest.mark.parametrize(
+    ("name", "target", "paths"),
+    [
+        ("Bash", "cat a.py b.py", ["a.py", "b.py"]),
+        ("Bash", "sed src/a.py", ["src/a.py"]),
+        ("run_command", "rtk read src/a.py", ["src/a.py"]),
+        ("Bash", "cat a.py (fora do repo) (+3)", ["a.py"]),
+        ("Bash", "cat", []),
+        ("Bash", "pytest", None),
+        ("Read", "a.py", None),
+    ],
+)
+def test_terminal_read_paths(name: str, target: str | None, paths: list[str] | None) -> None:
+    assert remeasure.terminal_read_paths(name, target) == paths
+
+
+# ---------- medidas do estudo: primeiro turno, saída encadeada e handoff ----------
+
+
+def test_first_turn_is_the_first_informed_main_step_with_nearest_rank_percentiles(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    for total, cache_write in ((100, 10), (200, 20), (300, 30)):
+        seed_call(
+            project["id"],
+            card["id"],
+            steps=[
+                step((0, 0, 0, 0), origin="main"),  # não informado: nunca é o primeiro turno
+                step((total - cache_write, 1, 0, cache_write), origin="main"),
+                step((total + 50, 1, 0, 0), origin="main"),
+            ],
+        )
+    seed_call(project["id"], card["id"])  # sem passos: fora da medida
+
+    first = report(capsys, project["id"])["primeiro_turno"]
+
+    assert [(row["chave"], row["execucoes"], row["mediana_tokens"], row["p90_tokens"], row["mediana_cache_escrito"])
+            for row in first] == [("claude", 3, 200, 300, 20)]
+
+
+def test_chained_output_and_consumed_handoff_report_sizes_and_shares(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid, cid = project["id"], card["id"]
+    two_steps = [step((900, 1, 100, 0)), step((900, 1, 100, 0))]  # 2 × 1.000 tokens
+    handoff = seed_handoff(pid, cid, {"summary": "abcde", "decisions": ["ab", "cd"], "pending": [], "risks": ["x"]})
+    seed_call(pid, cid, chained_input="x" * 40, steps=two_steps)
+    seed_call(pid, cid, chained_input="y" * 10, consumed_handoff_id=handoff)
+    seed_call(pid, cid, chained_input="", steps=two_steps)  # vazio não conta
+    seed_call(pid, cid, consumed_handoff_id=uuid.uuid4())  # handoff que não existe mais: não conta
+
+    data = report(capsys, pid)
+
+    assert data["saida_encadeada"] == {
+        "execucoes": 2,
+        "percentual_das_execucoes": "50.0",
+        "caracteres": {"mediana": 10, "p90": 40, "maximo": 40},
+        "percentual_da_entrada_estimado": "0.50",  # 40 / 4 × 2 turnos = 20 tokens de 4.000
+    }
+    assert data["handoff_consumido"] == {
+        "execucoes": 1,
+        "percentual_das_execucoes": "25.0",
+        "caracteres": {"mediana": 10, "p90": 10, "maximo": 10},
+    }
+
+
+def test_a_period_without_steps_has_no_study_measures_and_says_so(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_call(project["id"], card["id"])
+
+    data = report(capsys, project["id"])
+    markdown = measure(capsys, project["id"])[1]
+
+    assert data["origem_da_entrada"] == {
+        "execucoes_medidas": 0, "execucoes_sem_passos_informados": 1, "provedores": []
+    }
+    assert data["primeiro_turno"] == []
+    assert "Sem passos informados no período." in markdown
