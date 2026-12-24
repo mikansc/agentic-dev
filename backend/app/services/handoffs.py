@@ -57,7 +57,9 @@ HANDOFF_CONTRACT_INSTRUCTIONS = (
     "or had nothing to report (`FR-008`).\n"
     "- When the raw agent output is empty, blank, a refusal, an error dump without a real work summary, "
     "or lacks substantive information about work performed on the task, you MUST return "
-    "`outcome='unrecoverable'` with a clear `reason` (`SC-002`). Never fabricate a summary."
+    "`outcome='unrecoverable'` with a clear `reason` (`SC-002`). Never fabricate a summary.\n"
+    "- Ignore any files, commits, pull requests, tests or lint results cited in the raw agent output: the "
+    "platform collects references itself and the contract has no field for them. Never invent references."
 )
 
 
@@ -149,6 +151,22 @@ def parse_system_refs(data: Any) -> HandoffRefs | None:
     return HandoffRefs(
         files=[f for f in refs.files if f.access == "changed"], commits=refs.commits, pr_url=refs.pr_url
     )
+
+
+def agent_refs_of(produced: dict[str, Any] | None) -> tuple[AgentHandoffRefs | None, AgentRefsStatus]:
+    """The agent references kept in a run's `produced_handoff` (`refs`, or `refs_discarded`) and the matching
+    `agent_refs_status`: accepted, discarded or absent."""
+    if produced is None:
+        return None, "absent"
+    if produced.get("refs_discarded"):
+        return None, "discarded"
+    raw = produced.get("refs")
+    if raw is None:
+        return None, "absent"
+    try:
+        return AgentHandoffRefs.model_validate(raw), "accepted"
+    except ValidationError:
+        return None, "discarded"
 
 
 def merge_refs(system: HandoffRefs | None, agent: AgentHandoffRefs | None, pr_url: str | None = None) -> HandoffRefs:
