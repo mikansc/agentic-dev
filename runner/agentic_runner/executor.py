@@ -505,36 +505,70 @@ def build_pr_body(description: str, github_issue_number: int | None) -> str:
     return f"{description.rstrip()}\n\nCloses #{github_issue_number}"
 
 
+# Delimitation of the card prompt's parts (epic f8e061c6, D8, `scheme: 1`). Each segment of the prompt belongs to one part:
+# the agent's own prompt (`agent`); the card's title, description and branch/column line (`card`); the epic context
+# (`epic`); the fixed instructions, the allowed skills, the handoff and verdict instructions (`instructions`); the
+# previous column's handoff (`handoff`); and the previous agent's output (`chained`). A section's heading counts in its part.
+PROMPT_PARTS_SCHEME = 1
+PROMPT_PART_NAMES = ("agent", "card", "epic", "instructions", "handoff", "chained")
+
+PromptSegments = list[tuple[str, str]]
+
+
+def build_card_prompt_parts(
+    job: dict[str, Any],
+    step: dict[str, Any],
+    chained: str | None = None,
+    warnings: list[dict[str, str]] | None = None,
+) -> PromptSegments:
+    """The card prompt as ordered `(part, text)` segments; an empty segment is left out. The prompt is their join."""
+    board = f", board: {job['board_name']}" if job.get("board_name") else ""
+    segments: PromptSegments = [
+        ("agent", step.get("prompt") or f"You are {step['name']}."),
+        ("card", f"## Task: {job['title']}"),
+        ("card", job.get("description") or ""),
+        ("card", f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board})."),
+    ]
+    if job.get("epic"):
+        segments.append(("epic", render_epic_context(job["epic"], job["base_branch"])))
+    if step.get("can_write"):
+        segments.append(("instructions", WRITE_AGENT_INSTRUCTION))
+    if step.get("skills"):
+        segments.append(("instructions", "Allowed skills: " + ", ".join(step["skills"])))
+    # Feature 027: only the chain's first agent gets the previous column's handoff.
+    if job.get("handoff") and step["step_index"] == 0:
+        section = render_handoff(job["handoff"])
+        segments.append(
+            ("handoff", truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
+        )
+    if chained is not None:
+        segments.append(("chained", f"## Output of the previous agent\n{chained}"))
+    if job.get("produce_handoff") and is_last_step(job, step):
+        segments.append(("instructions", HANDOFF_INSTRUCTION))
+    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
+    segments.append(("instructions", VERDICT_INSTRUCTION))
+    return [(part, text) for part, text in segments if text]
+
+
+def join_prompt_segments(segments: PromptSegments) -> str:
+    return "\n\n".join(text for _, text in segments)
+
+
+def prompt_part_sizes(segments: PromptSegments) -> dict[str, int]:
+    """Characters of each of the six parts, without the separators between segments; a part that does not apply is 0."""
+    sizes = dict.fromkeys(PROMPT_PART_NAMES, 0)
+    for part, text in segments:
+        sizes[part] += len(text)
+    return sizes
+
+
 def build_card_prompt(
     job: dict[str, Any],
     step: dict[str, Any],
     chained: str | None = None,
     warnings: list[dict[str, str]] | None = None,
 ) -> str:
-    board = f", board: {job['board_name']}" if job.get("board_name") else ""
-    parts = [
-        step.get("prompt") or f"You are {step['name']}.",
-        f"## Task: {job['title']}",
-        job.get("description") or "",
-        f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board}).",
-    ]
-    if job.get("epic"):
-        parts.append(render_epic_context(job["epic"], job["base_branch"]))
-    if step.get("can_write"):
-        parts.append(WRITE_AGENT_INSTRUCTION)
-    if step.get("skills"):
-        parts.append("Allowed skills: " + ", ".join(step["skills"]))
-    # Feature 027: only the chain's first agent gets the previous column's handoff.
-    if job.get("handoff") and step["step_index"] == 0:
-        section = render_handoff(job["handoff"])
-        parts.append(truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
-    if chained is not None:
-        parts.append(f"## Output of the previous agent\n{chained}")
-    if job.get("produce_handoff") and is_last_step(job, step):
-        parts.append(HANDOFF_INSTRUCTION)
-    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
-    parts.append(VERDICT_INSTRUCTION)
-    return "\n\n".join(p for p in parts if p)
+    return join_prompt_segments(build_card_prompt_parts(job, step, chained, warnings))
 
 
 def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
