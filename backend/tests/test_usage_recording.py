@@ -1058,6 +1058,8 @@ def test_epic_usage_and_agent_calls_include_backend_records(client: TestClient) 
             "tokens": {"input": 800, "output": 200, "cache_read": 0, "cache_write": 0, "total": 1000},
             "text_chars": 128,
             "tools": [],
+            "origin": None,
+            "tokens_reported": True,
         }
     ]
 

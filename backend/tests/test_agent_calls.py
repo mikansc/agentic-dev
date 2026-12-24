@@ -79,6 +79,72 @@ def add_call(
     return str(call_id)
 
 
+StepSpec = tuple[str | None, int, int]  # (origin, input tokens, output tokens)
+
+
+def add_origin_call(
+    project_id: str, specs: list[StepSpec], *, reported: bool, at: datetime | None = None, steps_count: int | None = None
+) -> str:
+    """A call with explicit steps; `reported` fills the per-origin counters the way recording does."""
+    call_id = uuid.uuid4()
+    total_in = sum(spec[1] for spec in specs)
+    total_out = sum(spec[2] for spec in specs)
+
+    async def work(session: AsyncSession) -> None:
+        record = UsageRecord(
+            id=call_id,
+            agent_run_id=uuid.uuid4(),
+            project_id=uuid.UUID(project_id),
+            source="card",
+            agent_name="Implementer",
+            run_status="success",
+            occurred_at=at or day(10),
+            state="complete",
+            input_tokens=total_in,
+            output_tokens=total_out,
+            cost_usd=Decimal("1.5"),
+            stage_kind="column",
+            stage_key="doing",
+            stage_label="Doing",
+            steps_reported=True,
+            steps_count=steps_count if steps_count is not None else len(specs),
+            origin_reported=reported,
+        )
+        if reported:
+            for side in ("main", "subagent"):
+                own = [spec for spec in specs if spec[0] == side]
+                setattr(record, f"{side}_steps", len(own))
+                setattr(record, f"{side}_input_tokens", sum(spec[1] for spec in own))
+                setattr(record, f"{side}_output_tokens", sum(spec[2] for spec in own))
+                setattr(record, f"{side}_cache_read_tokens", 0)
+                setattr(record, f"{side}_cache_write_tokens", 0)
+        session.add(record)
+        await session.flush()
+        session.add_all(
+            UsageRecordStep(
+                usage_record_id=call_id,
+                position=position,
+                model="claude-opus-5-5",
+                input_tokens=spec[1],
+                output_tokens=spec[2],
+                text_chars=1,
+                tools=[],
+                origin=spec[0],
+            )
+            for position, spec in enumerate(specs, start=1)
+        )
+
+    run_db(work)
+    return str(call_id)
+
+
+def detail(client: TestClient, project_id: str, call: str) -> dict[str, Any]:
+    response = client.get(f"/api/v1/projects/{project_id}/agent-calls/{call}")
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
 def calls(client: TestClient, project_id: str, **params: Any) -> dict[str, Any]:
     response = client.get(f"/api/v1/projects/{project_id}/agent-calls", params={**PARAMS, **params})
     assert response.status_code == 200, response.text
@@ -186,6 +252,75 @@ def test_detail_has_the_steps_in_order(client: TestClient, project: dict[str, An
     assert first["tools"] == [{"name": "Read", "target": "file1.py"}]
     assert body["steps"][1]["tools"] == []
     assert [m["model"] for m in body["models"]] == ["claude-opus-5-5"]
+
+
+def test_detail_splits_the_steps_by_origin(client: TestClient, project: dict[str, Any]) -> None:
+    call = add_origin_call(
+        project["id"], [("main", 100, 10), ("subagent", 40, 4), ("main", 60, 6), ("subagent", 20, 2)], reported=True
+    )
+    body = detail(client, project["id"], call)
+    assert [step["origin"] for step in body["steps"]] == ["main", "subagent", "main", "subagent"]
+    split = body["origin_split"]
+    assert split["reported"] is True and split["partial"] is False
+    assert split["unidentified"] is None
+    assert split["main"]["steps"] == 2 and split["main"]["tokens"]["total"] == 176
+    assert split["subagent"]["steps"] == 2 and split["subagent"]["tokens"]["total"] == 66
+
+
+def test_detail_without_subagents_keeps_the_real_zero(client: TestClient, project: dict[str, Any]) -> None:
+    call = add_origin_call(project["id"], [("main", 100, 10), ("main", 50, 5)], reported=True)
+    split = detail(client, project["id"], call)["origin_split"]
+    assert split["reported"] is True
+    assert split["subagent"] == {
+        "steps": 0,
+        "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "total": 0},
+    }
+    assert split["main"]["steps"] == 2
+
+
+def test_detail_of_an_unidentified_call_sums_every_step_in_one_bucket(
+    client: TestClient, project: dict[str, Any]
+) -> None:
+    # One step of unknown origin makes the whole call unidentified, even for the steps that do carry an origin.
+    call = add_origin_call(project["id"], [("main", 100, 10), (None, 40, 4), ("subagent", 20, 2)], reported=False)
+    body = detail(client, project["id"], call)
+    assert [step["origin"] for step in body["steps"]] == [None, None, None]
+    split = body["origin_split"]
+    assert split["reported"] is False
+    assert split["main"] is None and split["subagent"] is None
+    assert split["unidentified"]["steps"] == 3 and split["unidentified"]["tokens"]["total"] == 176
+
+
+def test_detail_of_an_old_call_has_no_origin(client: TestClient, project: dict[str, Any]) -> None:
+    call = add_call(project["id"], at=day(10), steps=2, with_steps=True)
+    body = detail(client, project["id"], call)
+    assert [step["origin"] for step in body["steps"]] == [None, None]
+    assert body["origin_split"]["reported"] is False
+    assert body["origin_split"]["unidentified"]["steps"] == 2
+
+
+def test_detail_without_steps_has_no_origin_split(client: TestClient, project: dict[str, Any]) -> None:
+    call = add_call(project["id"], at=day(10), tokens=250)
+    assert detail(client, project["id"], call)["origin_split"] is None
+
+
+def test_detail_flags_the_split_as_partial_from_the_step_cap(client: TestClient, project: dict[str, Any]) -> None:
+    specs: list[StepSpec] = [("main", 1, 1)] * 499
+    just_below = add_origin_call(project["id"], specs, reported=True)
+    at_cap = add_origin_call(project["id"], [*specs, ("subagent", 1, 1)], reported=True)
+    assert detail(client, project["id"], just_below)["origin_split"]["partial"] is False
+    assert detail(client, project["id"], at_cap)["origin_split"]["partial"] is True
+
+
+def test_detail_marks_only_the_steps_without_tokens_and_keeps_total_and_cost(
+    client: TestClient, project: dict[str, Any]
+) -> None:
+    call = add_origin_call(project["id"], [("main", 100, 10), ("subagent", 0, 0), ("main", 0, 5)], reported=True)
+    body = detail(client, project["id"], call)
+    assert [step["tokens_reported"] for step in body["steps"]] == [True, False, True]
+    assert body["tokens"]["total"] == 115
+    assert body["cost_usd"] == 1.5
+    assert body["origin_split"]["subagent"]["steps"] == 1
 
 
 def test_detail_without_steps_flags_it(client: TestClient, project: dict[str, Any]) -> None:

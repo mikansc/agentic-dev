@@ -212,17 +212,48 @@ class AgentCallStepTool(BaseModel):
     target: str | None = None
 
 
+# Declared here, not imported from ws_messages: that module imports this one's neighbours and would close a cycle.
+CallStepOrigin = Literal["main", "subagent"]
+
+
 class AgentCallStepRead(BaseModel):
     position: int
     model: str | None
     tokens: TokenTotals
     text_chars: int | None
     tools: list[AgentCallStepTool]
+    # Null when the origin is unknown: the whole call is then "unidentified" (epic f8e061c6, D13).
+    origin: CallStepOrigin | None = None
+    # False when the provider gave no counter at all (the four are zero); computed on read (epic f8e061c6, D6).
+    tokens_reported: bool = True
+
+
+class OriginBucket(BaseModel):
+    """The steps one origin made in a call and their tokens."""
+
+    steps: int
+    tokens: TokenTotals
+
+
+class OriginSplit(BaseModel):
+    """Who made the steps of a call (epic f8e061c6, D5).
+
+    `reported` is true when every step has an origin: then `main` and `subagent` are set (zero is real data) and
+    `unidentified` is null. Otherwise `unidentified` holds every step and `main`/`subagent` are null. `partial` means
+    the call hit the runner's step cap, so the split covers only the steps it kept."""
+
+    reported: bool
+    partial: bool
+    main: OriginBucket | None
+    subagent: OriginBucket | None
+    unidentified: OriginBucket | None
 
 
 class AgentCallDetail(AgentCallRead):
     models: list[RunModelUsageRead]
     steps: list[AgentCallStepRead]
+    # Null when the call has no per-step detail.
+    origin_split: OriginSplit | None = None
 
 
 # ---------- candidates for savings (registro de chamadas, D8) ----------
