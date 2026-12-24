@@ -17,14 +17,19 @@
 
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Descarte irreversível com confirmação explícita
-- **Dado** uma ideia de produto avulsa (`kind = "product"`, `epic_id IS NULL`) em `status = "refining"` e sem turno ativo,
-- **Quando** o usuário aciona **Descartar ideia** (ou chama MCP `discard_idea` com `confirm=true`),
+- **Dado** uma ideia de produto avulsa (`kind = "product"`, `epic_id IS NULL`) em `status = "awaiting"` (registrada, sem agente acionado) ou `"refining"` e sem turno ativo,
+- **Quando** o usuário aciona **Descartar** e confirma (para ideia aguardando, o diálogo informa que ela ainda não foi enviada ao agente; ou chama MCP `discard_idea` com `confirm=true`),
 - **Então** o sistema atualiza `status = "discarded"` e `discarded_at`, emite `DISCOVER_UPDATED` e substitui a entrada do chat pelo aviso somente leitura `"Ideia descartada: a conversa fica disponível somente para leitura."`.
 
 ### CA02 - Proteção contra bloqueio de épico em revisão de produto
 - **Dado** uma ideia vinculada a um épico cujo produto foi reaberto (`epic_id != null`),
 - **Quando** o usuário tenta descartá-la,
 - **Então** o backend recusa com `409 epic_state` explicando que uma ideia reaberta de um épico precisa ter um novo PRD confirmado.
+
+### CA03 - Descartar na espera, sem acionar o agente
+- **Dado** uma ideia em **Aguardando refinamento** (registrada, com ou sem contexto preparado), sem agente de Discover ou Runner configurados ou não,
+- **Quando** o usuário aciona **Descartar** e confirma,
+- **Então** a ideia é descartada sem criar mensagem nem turno e sem acionar agente ou Runner, o texto e o contexto continuam legíveis somente para leitura, e iniciar, editar ou anexar depois respondem `409 idea_not_refining`; quem estava com a confirmação de **Iniciar refinamento** aberta vê o aviso de que a ideia foi descartada.
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Descarte é permanente e irreversível; todo o histórico de mensagens e `usage_records` permanece preservado somente para leitura.
@@ -35,6 +40,6 @@
 - **CB02 - Ideia já fechada ou descartada (`409 idea_not_refining`) ou conversa técnica (`409 technical_conversation`):** Operação recusada preservando integridade.
 
 ## 7. Definição de Pronto e Evidências de Referência
-- **Critérios de Verificação:** Confirmação UI/MCP, transição para `discarded` somente leitura, broadcast `DISCOVER_UPDATED` e proteção para reaberturas de épico.
+- **Critérios de Verificação:** Confirmação UI/MCP, transição para `discarded` somente leitura (inclusive a partir de `awaiting`, `backend/tests/test_discover_api.py::test_discard_an_awaiting_idea`), broadcast `DISCOVER_UPDATED` e proteção para reaberturas de épico.
 - **Referências no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `frontend/src/components/discover/IdeaSideCard.tsx`, `mcp-server/agentic_mcp/tools/discover.py`.
-- **Specs e ADRs Associados:** `specs/019-product-discover-flow/spec.md`, `docs/adr/a9894e58-D6-produto-em-revisao-como-coluna-epic-prod.md`.
+- **Specs e ADRs Associados:** `specs/019-product-discover-flow/spec.md`, `docs/adr/a9894e58-D6-produto-em-revisao-como-coluna-epic-prod.md`, `docs/adr/a3d8de89-D1-estagio-awaiting-e-registro-sem-disparo.md`.

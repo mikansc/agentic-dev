@@ -392,6 +392,42 @@ class IdeaNotRefiningError(ConflictError):
     code = "idea_not_refining"
 
 
+class IdeaChangedError(ConflictError):
+    """The idea's text or context changed since the revision the caller read (D6): it must read it again."""
+
+    code = "idea_changed"
+
+
+class IdeaNotStartedError(ConflictError):
+    """A conversation action on an idea still `awaiting`: the refinement has not started (D1)."""
+
+    code = "idea_not_started"
+
+
+class IdeaAlreadyStartedError(ConflictError):
+    """Editing the text of an idea whose refinement already started: the text is fixed as its first message."""
+
+    code = "idea_already_started"
+
+
+class IdeaContextLimitError(ConflictError):
+    """The context of the idea already has the maximum of links (D5): nothing more fits until one is removed."""
+
+    code = "idea_context_limit"
+
+
+class LinkInvalidError(ValidationFailed):
+    """The address, title or description of a reference link breaks a rule (D5, D12, D13)."""
+
+    code = "link_invalid"
+
+
+class LinkDuplicateError(ValidationFailed):
+    """The idea already has a link to this address, ignoring the case of scheme and host (D5, D12)."""
+
+    code = "link_duplicate"
+
+
 class TurnInProgressError(ConflictError):
     """One turn at a time per idea (R6)."""
 

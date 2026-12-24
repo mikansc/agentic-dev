@@ -20,6 +20,10 @@ import {
   type GitHubRepositoryList,
   type HarnessInfo,
   type Idea,
+  type IdeaContext,
+  type IdeaFile,
+  type IdeaFileContent,
+  type IdeaLink,
   type IdeaMessage,
   type IdeaTurn,
   type Me,
@@ -513,6 +517,47 @@ export function makeIdeaTurn(overrides: Partial<IdeaTurn> = {}): IdeaTurn {
   };
 }
 
+export function makeIdeaFile(overrides: Partial<IdeaFile> = {}): IdeaFile {
+  return {
+    id: 'f1',
+    name: 'notas.md',
+    char_count: 120,
+    byte_size: 130,
+    created_by: { id: 'u1', email: 'ana@example.com', github_login: 'ana' },
+    created_at: '2026-10-28T10:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeIdeaFileContent(overrides: Partial<IdeaFileContent> = {}): IdeaFileContent {
+  return { ...makeIdeaFile(), content: '# Notas\n\nTexto do arquivo', ...overrides };
+}
+
+export function makeIdeaLink(overrides: Partial<IdeaLink> = {}): IdeaLink {
+  return {
+    id: 'l1',
+    url: 'https://exemplo.com/docs',
+    title: 'Documentação',
+    description: null,
+    created_by: { id: 'u1', email: 'ana@example.com', github_login: 'ana' },
+    created_at: '2026-10-28T10:00:00Z',
+    ...overrides,
+  };
+}
+
+/** The context of `files` and `links`, with the limits of the backend (5 files, 200 000 characters, 10 links). */
+export function makeIdeaContext(files: IdeaFile[] = [], links: IdeaLink[] = []): IdeaContext {
+  return {
+    files,
+    links,
+    limits: {
+      files: { used: files.length, max: 5 },
+      chars: { used: files.reduce((sum, file) => sum + file.char_count, 0), max: 200_000 },
+      links: { used: links.length, max: 10 },
+    },
+  };
+}
+
 export function makeIdea(overrides: Partial<Idea> = {}): Idea {
   return {
     id: 'i1',
@@ -529,6 +574,9 @@ export function makeIdea(overrides: Partial<Idea> = {}): Idea {
     draft: null,
     closed_at: null,
     discarded_at: null,
+    started_at: '2026-10-28T10:00:00Z',
+    context_revision: 0,
+    context: makeIdeaContext(),
     retry_turn_id: null,
     ...overrides,
   };

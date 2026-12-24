@@ -6,7 +6,7 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app.models.discover import IDEA_TEXT_MAX
+from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_LINKS_MAX, IDEA_TEXT_MAX
 from app.models.enums import (
     DiscoverAuthor,
     DiscoverMessageKind,
@@ -15,6 +15,7 @@ from app.models.enums import (
     DiscoverTurnStatus,
     IdeaStatus,
 )
+from app.schemas.user import UserRef
 
 
 def _stripped(value: str) -> str:
@@ -108,6 +109,59 @@ class IdeaSummary(BaseModel):
     has_active_turn: bool
 
 
+class IdeaFileRead(BaseModel):
+    """A file of the context, without its content (D3): the content only leaves through the file endpoint."""
+
+    id: uuid.UUID
+    name: str
+    char_count: int
+    byte_size: int
+    created_by: UserRef | None
+    created_at: datetime
+
+
+class IdeaLinkRead(BaseModel):
+    """A reference link of the context (D3): the address and what the people wrote about it, never its page."""
+
+    id: uuid.UUID
+    url: str
+    title: str | None
+    description: str | None
+    created_by: UserRef | None
+    created_at: datetime
+
+
+class IdeaFileContentRead(IdeaFileRead):
+    """A file of the context with its content: what GET /ideas/{id}/files/{file_id} answers (D3)."""
+
+    content: str
+
+
+class ContextLimit(BaseModel):
+    used: int
+    max: int
+
+
+class ContextLimits(BaseModel):
+    files: ContextLimit
+    chars: ContextLimit
+    links: ContextLimit
+
+
+class IdeaContextRead(BaseModel):
+    """What the idea carries as context, with how much of each limit it uses (D3, D5)."""
+
+    files: list[IdeaFileRead] = Field(default_factory=list)
+    links: list[IdeaLinkRead] = Field(default_factory=list)
+    limits: ContextLimits = Field(
+        default_factory=lambda: ContextLimits(
+            files=ContextLimit(used=0, max=IDEA_FILES_MAX),
+            chars=ContextLimit(used=0, max=IDEA_CONTEXT_CHARS_MAX),
+            links=ContextLimit(used=0, max=IDEA_LINKS_MAX),
+        )
+    )
+
+
 class IdeaRead(IdeaSummary):
     initial_text: str
     messages: list[IdeaMessageRead]  # ordered by seq
@@ -115,6 +169,9 @@ class IdeaRead(IdeaSummary):
     draft: IdeaDraft | None
     closed_at: datetime | None
     discarded_at: datetime | None
+    started_at: datetime | None
+    context_revision: int
+    context: IdeaContextRead = Field(default_factory=IdeaContextRead)
     # The latest turn when it is a failed retryable turn (chat, close or tech_close) of an editable
     # conversation: what "Tentar novamente" retries (D1/D4).
     retry_turn_id: uuid.UUID | None = None
@@ -149,6 +206,68 @@ class IdeaCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: IdeaText
+
+
+class IdeaTextUpdate(BaseModel):
+    """`expected_revision` is the `context_revision` the editor read: a stale one is refused (D6)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: IdeaText
+    expected_revision: int = Field(ge=0)
+
+
+class IdeaStart(BaseModel):
+    """`expected_revision` is the `context_revision` the confirmation summarized: a stale one is refused (D6)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0)
+
+
+# Guards of the payload, not the rules of the files: the service validates those and answers per file (D4).
+IDEA_FILES_PER_REQUEST_MAX = 20
+IDEA_FILE_CONTENT_PAYLOAD_MAX = 1_000_000
+IDEA_FILE_NAME_PAYLOAD_MAX = 1_000
+
+
+class IdeaFileCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(max_length=IDEA_FILE_NAME_PAYLOAD_MAX)
+    content: str = Field(max_length=IDEA_FILE_CONTENT_PAYLOAD_MAX)
+
+
+class IdeaFilesCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    files: list[IdeaFileCreate] = Field(min_length=1, max_length=IDEA_FILES_PER_REQUEST_MAX)
+
+
+# Guards of the payload too: the rules of the address, title and description answer with `link_invalid`.
+IDEA_LINK_URL_PAYLOAD_MAX = 10_000
+IDEA_LINK_TEXT_PAYLOAD_MAX = 5_000
+
+
+class IdeaLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(max_length=IDEA_LINK_URL_PAYLOAD_MAX)
+    title: str | None = Field(default=None, max_length=IDEA_LINK_TEXT_PAYLOAD_MAX)
+    description: str | None = Field(default=None, max_length=IDEA_LINK_TEXT_PAYLOAD_MAX)
+
+
+class IdeaFileRejection(BaseModel):
+    """A file the context did not take, and why: `message` is for the person, `code` for the program."""
+
+    name: str
+    code: str
+    message: str
+
+
+class IdeaFilesAdded(BaseModel):
+    idea: IdeaRead
+    rejected: list[IdeaFileRejection]
 
 
 class IdeaMessageCreate(BaseModel):

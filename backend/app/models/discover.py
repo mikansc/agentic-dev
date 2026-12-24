@@ -27,6 +27,15 @@ from app.models.types import JSONType, str_enum
 
 IDEA_TITLE_MAX = 120
 IDEA_TEXT_MAX = 20_000
+# Limits of an idea's context (epic a3d8de89, D5): the files are Markdown text, counted in code points.
+IDEA_FILES_MAX = 5
+IDEA_CONTEXT_CHARS_MAX = 200_000
+IDEA_FILE_NAME_MAX = 255
+# Reference links (D5): the address is also the key of the unique index, so it is capped in bytes too.
+IDEA_LINKS_MAX = 10
+IDEA_LINK_URL_MAX = 2048
+IDEA_LINK_TITLE_MAX = 120
+IDEA_LINK_DESCRIPTION_MAX = 300
 
 
 class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
@@ -70,6 +79,13 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
     epic_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("epics.id", ondelete="SET NULL"), default=None)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Null until the refinement starts (an `awaiting` idea, or one that predates the two-step flow).
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    started_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    # Bumped by every change to the idea's context, so a concurrent start can detect it (D6).
+    context_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Archived by a restart (technical conversations only): kept for the history and the usage (D1).
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # use_alter: restarts reference ideas too.
@@ -87,8 +103,66 @@ class DiscoverIdea(UUIDPrimaryKey, Timestamps, Base):
         lazy="raise",
     )
 
+    # Metadata only: `content` of each file is deferred, so reading the idea never loads it (D2).
+    files: Mapped[list["DiscoverIdeaFile"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DiscoverIdeaFile.created_at, DiscoverIdeaFile.id",
+        lazy="raise",
+    )
+
+    # Plain metadata, nothing deferred: the link is only text the people read (D2).
+    links: Mapped[list["DiscoverIdeaLink"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DiscoverIdeaLink.created_at, DiscoverIdeaLink.id",
+        lazy="raise",
+    )
+
     def touch(self) -> None:
         self.updated_at = utcnow()
+
+
+class DiscoverIdeaFile(UUIDPrimaryKey, Base):
+    """A Markdown file attached to an `awaiting` idea as context (epic a3d8de89, D2/D4).
+
+    `name_key` is the casefolded name, unique per idea; `char_count` counts code points of `content` (BOM
+    removed) and `byte_size` its UTF-8 bytes."""
+
+    __tablename__ = "discover_idea_files"
+    __table_args__ = (UniqueConstraint("idea_id", "name_key"),)
+
+    idea_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discover_ideas.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(IDEA_FILE_NAME_MAX))
+    name_key: Mapped[str] = mapped_column(String(IDEA_FILE_NAME_MAX * 3))
+    # Deferred and raising: only the file endpoint and the dispatch ask for it, explicitly.
+    content: Mapped[str] = mapped_column(Text, deferred=True, deferred_raiseload=True)
+    char_count: Mapped[int] = mapped_column(Integer)
+    byte_size: Mapped[int] = mapped_column(Integer)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DiscoverIdeaLink(UUIDPrimaryKey, Base):
+    """A reference link attached to an `awaiting` idea as context (epic a3d8de89, D2/D5).
+
+    `url` is what was typed (stripped); `url_key` is the same address with scheme and host in lower case, unique
+    per idea. The product never opens the address: it is only shown to the people."""
+
+    __tablename__ = "discover_idea_links"
+    __table_args__ = (UniqueConstraint("idea_id", "url_key"),)
+
+    idea_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discover_ideas.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(IDEA_LINK_URL_MAX))
+    url_key: Mapped[str] = mapped_column(String(IDEA_LINK_URL_MAX))
+    title: Mapped[str | None] = mapped_column(String(IDEA_LINK_TITLE_MAX), default=None)
+    description: Mapped[str | None] = mapped_column(String(IDEA_LINK_DESCRIPTION_MAX), default=None)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class DiscoverMessage(UUIDPrimaryKey, Base):
@@ -100,9 +174,10 @@ class DiscoverMessage(UUIDPrimaryKey, Base):
     seq: Mapped[int] = mapped_column(Integer)
     author: Mapped[DiscoverAuthor] = mapped_column(str_enum(DiscoverAuthor))
     kind: Mapped[DiscoverMessageKind] = mapped_column(str_enum(DiscoverMessageKind))
-    # text: Markdown; answers: the text sent to the agent (R8); error / prd_status: system text.
+    # text: Markdown; answers: the text sent to the agent (R8); error / prd_status / context: system text.
     body: Mapped[str | None] = mapped_column(Text, default=None)
-    # questions: {questions, answered}; answers: {question_message_id, answers}; prd_status: {status}.
+    # questions: {questions, answered}; answers: {question_message_id, answers}; prd_status: {status};
+    # context: {files: [{id, name, char_count}], links: [{id, url, title}]}, never the content of the files.
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     state: Mapped[DiscoverMessageState] = mapped_column(
         str_enum(DiscoverMessageState), default=DiscoverMessageState.NORMAL

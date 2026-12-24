@@ -259,3 +259,108 @@ describe('provider profiles', () => {
     expect(requests[0]?.url.pathname).toMatch(/\/provider-profiles\/pp1$/);
   });
 });
+
+describe('updateIdeaText', () => {
+  it('patches the idea with the text and the revision the editor read, the fields the API reads', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.updateIdeaText('i1', 'Novo texto', 3);
+    expect(requests[0]?.method).toBe('patch');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ text: 'Novo texto', expected_revision: 3 });
+  });
+});
+
+describe('startIdeaRefinement', () => {
+  it('posts the revision the confirmation summarized to the start route', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 202, statusText: 'Accepted', headers: {}, config };
+    };
+    await api.startIdeaRefinement('i1', 4);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/start$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ expected_revision: 4 });
+  });
+});
+
+describe('getIdeaFile and deleteIdeaFile', () => {
+  function recordRequests() {
+    const requests: { method?: string; url: URL }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost') });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    return requests;
+  }
+
+  it('reads the file of the idea with a GET on its own path', async () => {
+    const requests = recordRequests();
+    await api.getIdeaFile('i1', 'f9');
+    expect(requests.map((r) => [r.method, r.url.pathname.replace(/^.*\/ideas/, '/ideas')])).toEqual([['get', '/ideas/i1/files/f9']]);
+  });
+
+  it('deletes the file of the idea with a DELETE on its own path', async () => {
+    const requests = recordRequests();
+    await api.deleteIdeaFile('i1', 'f9');
+    expect(requests.map((r) => [r.method, r.url.pathname.replace(/^.*\/ideas/, '/ideas')])).toEqual([['delete', '/ideas/i1/files/f9']]);
+  });
+});
+
+describe('addIdeaFiles', () => {
+  it('posts every file in one request, the {files:[{name,content}]} body the API reads', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.addIdeaFiles('i1', [
+      { name: 'a.md', content: '# A' },
+      { name: 'b.markdown', content: 'B' },
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/files$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      files: [
+        { name: 'a.md', content: '# A' },
+        { name: 'b.markdown', content: 'B' },
+      ],
+    });
+  });
+});
+
+describe('idea links', () => {
+  function capture() {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    return requests;
+  }
+
+  it('posts the address, title and description to the links of the idea', async () => {
+    const requests = capture();
+    await api.addIdeaLink('i1', { url: 'https://exemplo.com', title: 'Docs', description: 'Guia' });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/links$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      url: 'https://exemplo.com',
+      title: 'Docs',
+      description: 'Guia',
+    });
+  });
+
+  it('deletes the link by its id under the idea', async () => {
+    const requests = capture();
+    await api.removeIdeaLink('i1', 'l9');
+    expect(requests[0]?.method).toBe('delete');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/links\/l9$/);
+  });
+});

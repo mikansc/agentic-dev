@@ -19,6 +19,11 @@ from agentic_runner.tools.command_policy import CommandPolicy
 # Canonical order of the effort levels the CLI harnesses accept, mirrored from the backend registry (D1/D10).
 CLI_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 
+# Largest prompt (UTF-8 bytes) passed as a command-line argument and in `AGENTIC_PROMPT`. Linux caps each argument
+# and environment string at 128 KiB (MAX_ARG_STRLEN) and macOS caps argv + env at 1 MiB (ARG_MAX), so a larger
+# prompt (e.g. a Discover turn with a big `idea_context`) would make the exec fail with E2BIG: it goes on stdin.
+PROMPT_ARG_MAX_BYTES = 100_000
+
 
 @runtime_checkable
 class OutputParser(Protocol):
@@ -128,6 +133,11 @@ def validate_effort(effort: str | None, levels: Sequence[str]) -> str | None:
     return effort
 
 
+def prompt_via_stdin(prompt: str) -> bool:
+    """Whether `prompt` is too large for argv/env and must reach the agent on stdin."""
+    return len(prompt.encode()) > PROMPT_ARG_MAX_BYTES
+
+
 def binary_available(binary: str) -> bool:
     """Return whether `binary` resolves on `PATH`."""
     return shutil.which(binary) is not None
@@ -140,10 +150,12 @@ __all__ = [
     "MAX_ERROR_DETAIL_CHARS",
     "MAX_STDERR_CHARS",
     "OutputParser",
+    "PROMPT_ARG_MAX_BYTES",
     "REDACTED",
     "StderrBuffer",
     "binary_available",
     "filter_agent_env",
+    "prompt_via_stdin",
     "record_error_details",
     "redact_text",
     "validate_effort",

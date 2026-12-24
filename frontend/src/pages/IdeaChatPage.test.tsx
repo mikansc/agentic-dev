@@ -1,9 +1,20 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate } from '../components/tokens/TokenList';
 import { api } from '../services/api';
-import { emptyPipeline, makeAppSettings, makeEpic, makeIdea, makeIdeaMessage, makeIdeaTurn, makeProject } from '../test/factories';
+import {
+  emptyPipeline,
+  makeAppSettings,
+  makeEpic,
+  makeIdea,
+  makeIdeaContext,
+  makeIdeaFile,
+  makeIdeaLink,
+  makeIdeaMessage,
+  makeIdeaTurn,
+  makeProject,
+} from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Idea, Pipeline } from '../types/api';
 import { IdeaChatPage } from './IdeaChatPage';
@@ -309,6 +320,465 @@ describe('IdeaChatPage', () => {
     expect(discard).toHaveBeenCalledWith('i1');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
+  });
+
+  describe('awaiting the refinement', () => {
+    const awaiting = (overrides: Partial<Idea> = {}) =>
+      makeIdea({
+        status: 'awaiting',
+        messages: [],
+        started_at: null,
+        initial_text: 'Quero exportar\nrelatórios em PDF',
+        ...overrides,
+      });
+
+    it('shows the text highlighted, blocks the chat with the reason and keeps closing unavailable', async () => {
+      renderPage(awaiting());
+      expect(await screen.findByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
+      expect(screen.getByTestId('awaiting-guidance')).toHaveTextContent(/agente ainda não foi acionado/i);
+      expect(screen.getByTestId('awaiting-guidance')).toHaveTextContent(/inicie o refinamento/i);
+      expect(within(card()).getByText('Aguardando refinamento')).toBeInTheDocument();
+      expect(input()).toBeDisabled();
+      expect(screen.getByTestId('chat-input-blocked')).toHaveTextContent(
+        'Inicie o refinamento para conversar com o agente',
+      );
+      expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled();
+      const close = within(card()).getByRole('button', { name: /fechar ideia/i });
+      expect(close).toBeDisabled();
+      expect(close).toHaveAccessibleDescription(/só fica disponível depois que o refinamento começa/i);
+      expect(within(card()).getByRole('button', { name: /^descartar$/i })).toBeEnabled();
+      expect(screen.getByRole('button', { name: /editar/i })).toBeEnabled();
+      expect(screen.queryByRole('log', { name: 'Conversa com o agente' })).not.toBeInTheDocument();
+    });
+
+    it('does not explain the closing of an idea already in refinement, and keeps it enabled', async () => {
+      renderPage(makeIdea());
+      await screen.findByText('Exportar relatórios em PDF');
+      expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeEnabled();
+      expect(screen.queryByTestId('close-unavailable')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+    });
+
+    it('edits the text, updating the title shown in the header and the list', async () => {
+      const update = vi.spyOn(api, 'updateIdeaText').mockResolvedValue(
+        awaiting({ initial_text: 'Importar planilhas', title: 'Importar planilhas', context_revision: 1 }),
+      );
+      const { container } = renderPage(awaiting({ title: 'Quero exportar' }));
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
+      await user.clear(box);
+      await user.click(box);
+      await user.paste('Importar planilhas');
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      expect(update).toHaveBeenCalledWith('i1', 'Importar planilhas', 0);
+      await waitFor(() => expect(screen.getByTestId('idea-initial-text')).toHaveTextContent('Importar planilhas'));
+      expect(within(container.querySelector('header')!).getByRole('heading', { name: 'Importar planilhas' })).toBeInTheDocument();
+    });
+
+    it('shows another participant\'s edit, text and title, without reloading', async () => {
+      const { client, container } = renderPage(awaiting({ title: 'Quero exportar' }));
+      expect(await screen.findByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
+      act(() => {
+        client.setQueryData(
+          ['idea', 'i1'],
+          awaiting({ initial_text: 'Texto novo da outra pessoa', title: 'Texto novo da outra pessoa', context_revision: 1 }),
+        );
+      });
+      expect(await screen.findByTestId('idea-initial-text')).toHaveTextContent('Texto novo da outra pessoa');
+      expect(within(container.querySelector('header')!).getByRole('heading', { name: 'Texto novo da outra pessoa' })).toBeInTheDocument();
+    });
+
+    it('turns to consultation with the draft when the save finds the refinement started', async () => {
+      vi.spyOn(api, 'updateIdeaText').mockRejectedValue(conflict('idea_already_started'));
+      const { client } = renderPage(awaiting());
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
+      await user.clear(box);
+      await user.click(box);
+      await user.paste('Meu rascunho');
+      // The server already moved on: the refetch the failed save asks for reads the started idea.
+      vi.spyOn(api, 'getIdea').mockResolvedValue(makeIdea({ initial_text: 'Quero exportar\nrelatórios em PDF' }));
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      const notice = await screen.findByTestId('idea-edit-lost');
+      expect(screen.getByTestId('idea-lost-draft')).toHaveTextContent('Meu rascunho');
+      expect(notice).toHaveTextContent(/não pode mais ser alterado/i);
+      await waitFor(() => expect(screen.queryByTestId('idea-initial-text')).not.toBeInTheDocument());
+      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+      expect(client.getQueryData<Idea>(['idea', 'i1'])?.status).toBe('refining');
+      await user.click(within(notice).getByRole('button', { name: 'Dispensar aviso' }));
+      expect(screen.queryByTestId('idea-edit-lost')).not.toBeInTheDocument();
+    });
+
+    it('turns to consultation when the update event brings the idea out of awaiting during the edit', async () => {
+      const { client } = renderPage(awaiting());
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
+      await user.clear(box);
+      await user.click(box);
+      await user.paste('Meu rascunho');
+      act(() => {
+        client.setQueryData(['idea', 'i1'], makeIdea({ initial_text: 'Quero exportar\nrelatórios em PDF' }));
+      });
+      expect(await screen.findByTestId('idea-edit-lost')).toBeInTheDocument();
+      expect(screen.getByTestId('idea-lost-draft')).toHaveTextContent('Meu rascunho');
+      expect(screen.queryByRole('textbox', { name: 'Texto da ideia' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the draft and shows the current text when another person changed it during the edit', async () => {
+      vi.spyOn(api, 'updateIdeaText').mockRejectedValue(conflict('idea_changed'));
+      renderPage(awaiting());
+      vi.spyOn(api, 'getIdea').mockResolvedValue(awaiting({ initial_text: 'Texto da outra pessoa', context_revision: 4 }));
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
+      await user.clear(box);
+      await user.click(box);
+      await user.paste('Meu rascunho');
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      expect(await screen.findByTestId('idea-conflict')).toHaveTextContent('Texto da outra pessoa');
+      expect(screen.getByRole('textbox', { name: 'Texto da ideia' })).toHaveValue('Meu rascunho');
+    });
+
+    it('does not offer the discard of a reopened product', async () => {
+      renderPage(awaiting({ epic_id: 'd7' }));
+      await screen.findByTestId('idea-initial-text');
+      expect(within(card()).queryByRole('button', { name: /^descartar$/i })).not.toBeInTheDocument();
+    });
+
+    it('asks for a confirmation that says the agent was never called, then leaves it read-only', async () => {
+      const discard = vi.spyOn(api, 'discardIdea').mockResolvedValue(awaiting({ status: 'discarded' }));
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(within(card()).getByRole('button', { name: /^descartar$/i }));
+      expect(discard).not.toHaveBeenCalled();
+      const dialog = screen.getByRole('dialog', { name: 'Descartar ideia?' });
+      expect(dialog).toHaveTextContent(/ainda não foi enviada ao agente/i);
+      expect(dialog).not.toHaveTextContent(/sai do refinamento/i);
+      await user.click(within(dialog).getByRole('button', { name: 'Descartar ideia' }));
+      expect(discard).toHaveBeenCalledWith('i1');
+      expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
+      expect(screen.queryByLabelText('Mensagem para o agente')).not.toBeInTheDocument();
+    });
+
+    it('keeps the registered text readable once the awaiting idea is discarded', async () => {
+      renderPage(awaiting({ status: 'discarded', discarded_at: '2026-10-29T10:00:00Z' }));
+      expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
+      expect(screen.getByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
+      expect(screen.queryByTestId('awaiting-guidance')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('log', { name: 'Conversa com o agente' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the confirmation of a refining idea for the ones already started', async () => {
+      renderPage(makeIdea());
+      await screen.findByText('Exportar relatórios em PDF');
+      await user.click(within(card()).getByRole('button', { name: /^descartar$/i }));
+      expect(screen.getByRole('dialog', { name: 'Descartar ideia?' })).toHaveTextContent(/sai do refinamento/i);
+    });
+  });
+
+  describe('Iniciar refinamento', () => {
+    const awaiting = (overrides: Partial<Idea> = {}) =>
+      makeIdea({
+        status: 'awaiting',
+        messages: [],
+        started_at: null,
+        initial_text: 'Quero exportar relatórios em PDF',
+        context_revision: 3,
+        ...overrides,
+      });
+    const started = (overrides: Partial<Idea> = {}) =>
+      makeIdea({
+        status: 'refining',
+        initial_text: 'Quero exportar relatórios em PDF',
+        context_revision: 3,
+        messages: [makeIdeaMessage({ author: 'user', body: 'Quero exportar relatórios em PDF' })],
+        active_turn: makeIdeaTurn(),
+        has_active_turn: true,
+        ...overrides,
+      });
+    const refusal = (code: string, extra: object = {}) => {
+      const config = { headers: new AxiosHeaders() };
+      return new AxiosError('409', 'ERR_BAD_REQUEST', config, null, {
+        status: 409,
+        statusText: 'Conflict',
+        headers: {},
+        config,
+        data: { detail: code, code, ...extra },
+      });
+    };
+    const panelStart = () => within(screen.getByRole('region', { name: 'Texto da ideia' })).getByRole('button', { name: 'Iniciar refinamento' });
+    const cardStart = () => within(card()).getByRole('button', { name: 'Iniciar refinamento' });
+    const dialog = () => screen.getByRole('dialog', { name: 'Iniciar refinamento' });
+    const confirm = () => within(dialog()).getByRole('button', { name: 'Iniciar refinamento' });
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+
+    it('offers the start highlighted in the text panel and in the actions of the side card, both enabled', async () => {
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      expect(panelStart()).toBeEnabled();
+      expect(cardStart()).toBeEnabled();
+      expect(screen.queryByTestId('start-unavailable')).not.toBeInTheDocument();
+      expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
+    });
+
+    it('does not offer the start once the refinement began', async () => {
+      renderPage(started());
+      await screen.findByText('Quero exportar relatórios em PDF');
+      expect(screen.queryByRole('button', { name: 'Iniciar refinamento' })).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['the panel', panelStart],
+      ['the side card', cardStart],
+    ])('opens the confirmation from %s without calling the API, and cancelling changes nothing', async (_, button) => {
+      const start = vi.spyOn(api, 'startIdeaRefinement');
+      renderPage(
+        awaiting({
+          context: makeIdeaContext(
+            [makeIdeaFile({ name: 'requisitos.md', byte_size: 2048 })],
+            [makeIdeaLink({ url: 'https://exemplo.com/docs', title: 'Documentação' })],
+          ),
+        }),
+      );
+      await screen.findByTestId('idea-initial-text');
+      await user.click(button());
+      expect(dialog()).toHaveTextContent('Quero exportar relatórios em PDF');
+      expect(dialog()).toHaveTextContent('requisitos.md');
+      expect(dialog()).toHaveTextContent('Documentação');
+      await user.click(within(dialog()).getByRole('button', { name: 'Cancelar' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(start).not.toHaveBeenCalled();
+      expect(screen.getByTestId('idea-initial-text')).toBeInTheDocument();
+    });
+
+    it('starts with the revision of the summary, shows the text as the first message and the agent working', async () => {
+      const start = vi.spyOn(api, 'startIdeaRefinement').mockResolvedValue(started());
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      await user.click(confirm());
+      expect(start).toHaveBeenCalledWith('i1', 3);
+      expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('idea-initial-text')).not.toBeInTheDocument();
+      expect(within(screen.getByRole('log', { name: 'Conversa com o agente' })).getByText('Quero exportar relatórios em PDF')).toBeInTheDocument();
+      expect(within(card()).getByText('Em refinamento')).toBeInTheDocument();
+      expect(screen.queryByTestId('start-notice')).not.toBeInTheDocument();
+    });
+
+    it('disables the confirmation while the request runs, so a double click sends one start', async () => {
+      const answer = deferred<Idea>();
+      const start = vi.spyOn(api, 'startIdeaRefinement').mockReturnValue(answer.promise);
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      await user.dblClick(confirm());
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(confirm()).toBeDisabled();
+      await act(async () => answer.resolve(started()));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the dialog on the new summary when the idea changed, and confirms it with the new revision', async () => {
+      const start = vi
+        .spyOn(api, 'startIdeaRefinement')
+        .mockRejectedValueOnce(refusal('idea_changed'))
+        .mockResolvedValueOnce(started({ context_revision: 4 }));
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      vi.spyOn(api, 'getIdea').mockResolvedValue(
+        awaiting({
+          initial_text: 'Texto novo da outra pessoa',
+          context_revision: 4,
+          context: makeIdeaContext([makeIdeaFile({ name: 'novo.md', byte_size: 100 })]),
+        }),
+      );
+      await user.click(confirm());
+      expect(await within(dialog()).findByTestId('start-changed')).toBeInTheDocument();
+      expect(within(dialog()).getByTestId('start-text')).toHaveTextContent('Texto novo da outra pessoa');
+      expect(dialog()).toHaveTextContent('novo.md');
+      expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
+      expect(start).toHaveBeenCalledTimes(1);
+      await user.click(confirm());
+      expect(start).toHaveBeenLastCalledWith('i1', 4);
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it.each([
+      ['runner_offline', undefined, /Runner offline: conecte um Runner ao projeto/],
+      ['runner_outdated', undefined, /Runner está desatualizado/],
+      ['discover_agent_missing', undefined, /Nenhum agente de Discover configurado/],
+      [
+        'repo_access_denied',
+        { repositories: [{ repo_url: 'https://github.com/acme/api', label: 'acme/api' }] },
+        /Você não tem acesso no GitHub a: acme\/api/,
+      ],
+    ])('shows the %s refusal in the dialog while the idea keeps waiting, untouched', async (code, extra, text) => {
+      vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal(code, extra));
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      await user.click(confirm());
+      expect(await within(dialog()).findByRole('alert')).toHaveTextContent(text);
+      expect(client.getQueryData<Idea>(['idea', 'i1'])?.status).toBe('awaiting');
+      expect(screen.getByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
+      expect(screen.queryByTestId('start-notice')).not.toBeInTheDocument();
+      expect(confirm()).toBeEnabled();
+    });
+
+    it('closes the dialog, warns and turns to consultation when someone else started first', async () => {
+      vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('idea_already_started'));
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      vi.spyOn(api, 'getIdea').mockResolvedValue(started({ active_turn: null, has_active_turn: false }));
+      await user.click(confirm());
+      expect(await screen.findByTestId('start-notice')).toHaveTextContent('Outra pessoa iniciou o refinamento');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByTestId('idea-initial-text')).not.toBeInTheDocument());
+      expect(screen.queryByRole('button', { name: 'Iniciar refinamento' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+      expect(screen.getAllByTestId('start-notice')).toHaveLength(1);
+    });
+
+    it('warns once, without a request of its own, when the update event brings the idea out of awaiting', async () => {
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      act(() => {
+        client.setQueryData(['idea', 'i1'], started());
+      });
+      expect(await screen.findByTestId('start-notice')).toHaveTextContent('Outra pessoa iniciou o refinamento');
+      expect(screen.getAllByTestId('start-notice')).toHaveLength(1);
+    });
+
+    it('closes an open confirmation and warns when the idea starts under it', async () => {
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(cardStart());
+      act(() => {
+        client.setQueryData(['idea', 'i1'], started());
+      });
+      expect(await screen.findByTestId('start-notice')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('does not take its own start for another person\'s when the event arrives before the answer', async () => {
+      const answer = deferred<Idea>();
+      vi.spyOn(api, 'startIdeaRefinement').mockReturnValue(answer.promise);
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      await user.click(confirm());
+      act(() => {
+        client.setQueryData(['idea', 'i1'], started());
+      });
+      await act(async () => answer.resolve(started()));
+      expect(await screen.findByRole('status', { name: 'Pensando…' })).toBeInTheDocument();
+      expect(screen.queryByTestId('start-notice')).not.toBeInTheDocument();
+    });
+
+    it('closes the confirmation and says the idea was discarded when someone discards it meanwhile', async () => {
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      act(() => {
+        client.setQueryData(['idea', 'i1'], awaiting({ status: 'discarded', discarded_at: '2026-10-29T10:00:00Z' }));
+      });
+      expect(await screen.findByTestId('start-notice')).toHaveTextContent('descartada por outra pessoa');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('makes the start unavailable, with guidance, when the project has no discover agent', async () => {
+      const start = vi.spyOn(api, 'startIdeaRefinement');
+      renderPage(awaiting(), { pipeline: pipelineWithDiscover(false) });
+      await screen.findByTestId('idea-initial-text');
+      await waitFor(() => expect(panelStart()).toBeDisabled());
+      expect(cardStart()).toBeDisabled();
+      expect(panelStart()).toHaveAccessibleDescription(/Configure um agente em Propriedades/);
+      expect(cardStart()).toHaveAccessibleDescription(/Configure um agente em Propriedades/);
+      await user.click(panelStart());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it('holds the start while the text edit is open, and gives it back when the edit is cancelled', async () => {
+      renderPage(awaiting());
+      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      expect(panelStart()).toBeDisabled();
+      expect(cardStart()).toBeDisabled();
+      expect(panelStart()).toHaveAccessibleDescription(/Salve ou cancele a edição/);
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+      expect(panelStart()).toBeEnabled();
+      expect(cardStart()).toBeEnabled();
+    });
+
+    it('warns that someone else started it after an idea_changed refusal the person cancelled', async () => {
+      vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('idea_changed'));
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      vi.spyOn(api, 'getIdea').mockResolvedValue(awaiting({ initial_text: 'Texto novo da outra pessoa', context_revision: 4 }));
+      await user.click(confirm());
+      expect(await within(dialog()).findByTestId('start-changed')).toBeInTheDocument();
+      await user.click(within(dialog()).getByRole('button', { name: 'Cancelar' }));
+      act(() => {
+        client.setQueryData(['idea', 'i1'], started({ context_revision: 4 }));
+      });
+      expect(await screen.findByTestId('start-notice')).toHaveTextContent('Outra pessoa iniciou o refinamento');
+    });
+
+    it('warns that someone else started it while the dialog stays open on the summary refreshed by idea_changed', async () => {
+      vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('idea_changed'));
+      const { client } = renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(cardStart());
+      vi.spyOn(api, 'getIdea').mockResolvedValue(awaiting({ context_revision: 4 }));
+      await user.click(confirm());
+      expect(await within(dialog()).findByTestId('start-changed')).toBeInTheDocument();
+      act(() => {
+        client.setQueryData(['idea', 'i1'], started({ context_revision: 4 }));
+      });
+      expect(await screen.findByTestId('start-notice')).toHaveTextContent('Outra pessoa iniciou o refinamento');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('gives the start back after a discover_agent_missing refusal once the pipeline has the agent', async () => {
+      const start = vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('discover_agent_missing'));
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      await user.click(confirm());
+      expect(await within(dialog()).findByRole('alert')).toHaveTextContent(/Nenhum agente de Discover configurado/);
+      await user.click(within(dialog()).getByRole('button', { name: 'Cancelar' }));
+      expect(panelStart()).toBeEnabled();
+      expect(cardStart()).toBeEnabled();
+      expect(panelStart()).not.toHaveAccessibleDescription(/Configure um agente em Propriedades/);
+      await user.click(cardStart());
+      expect(dialog()).toBeInTheDocument();
+      expect(start).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-reads the pipeline after a discover_agent_missing refusal and holds the start while it has no agent', async () => {
+      vi.spyOn(api, 'startIdeaRefinement').mockRejectedValue(refusal('discover_agent_missing'));
+      renderPage(awaiting());
+      await screen.findByTestId('idea-initial-text');
+      await user.click(panelStart());
+      vi.spyOn(api, 'getPipeline').mockResolvedValue(pipelineWithDiscover(false));
+      await user.click(confirm());
+      expect(await within(dialog()).findByRole('alert')).toHaveTextContent(/Nenhum agente de Discover configurado/);
+      await user.click(within(dialog()).getByRole('button', { name: 'Cancelar' }));
+      await waitFor(() => expect(panelStart()).toBeDisabled());
+      expect(cardStart()).toBeDisabled();
+      expect(panelStart()).toHaveAccessibleDescription(/Configure um agente em Propriedades/);
+    });
   });
 
   it('cancels the discard without calling the API', async () => {

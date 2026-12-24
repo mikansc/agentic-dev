@@ -114,6 +114,7 @@ describe('typography primitives', () => {
         $flex={1}
         $whiteSpace="pre-wrap"
         $overflowWrap="anywhere"
+        $align="center"
       >
         falhou
       </Text>,
@@ -129,6 +130,7 @@ describe('typography primitives', () => {
     expect(text).not.toHaveAttribute('$flex');
     expect(text).not.toHaveAttribute('$whiteSpace');
     expect(text).not.toHaveAttribute('$overflowWrap');
+    expect(text).not.toHaveAttribute('$align');
   });
 
   it('Text resets margin to 0 and supports $flex, $whiteSpace and $overflowWrap', () => {
@@ -141,6 +143,12 @@ describe('typography primitives', () => {
     expect(styled).toContain('flex:1');
     expect(styled).toContain('white-space:pre-wrap');
     expect(styled).toContain('overflow-wrap:anywhere');
+  });
+
+  it('Text aligns horizontally only when $align is given', () => {
+    expect(cssOf(<Text $align="center">centro</Text>)).toContain('text-align:center');
+    expect(cssOf(<Text $align="right">direita</Text>)).toContain('text-align:right');
+    expect(cssOf(<Text>herdado</Text>)).not.toContain('text-align');
   });
 
   it('Muted remains a 12px span in the muted text color', () => {

@@ -38,7 +38,8 @@ export function IdeaList({ projectId }: { projectId: string }) {
       <IdeasHeading>Ideias</IdeasHeading>
       {items.length === 0 ? (
         <Muted data-testid="ideas-empty">
-          Nenhuma ideia ainda. Descreva uma ideia acima: o agente faz perguntas sobre ela até virar um PRD, que você
+          Nenhuma ideia ainda. Descreva uma ideia acima e registre-a: ela fica em Aguardando refinamento, sem acionar o
+          agente. Depois, na tela da ideia, inicie o refinamento: o agente faz perguntas até virar um PRD, que você
           revisa e transforma em épico.
         </Muted>
       ) : (
@@ -59,7 +60,7 @@ export function IdeaList({ projectId }: { projectId: string }) {
                 <Text $truncate $flex={1}>
                   {idea.title}
                 </Text>
-                {idea.has_active_turn && <Muted>Pensando…</Muted>}
+                {idea.status === 'refining' && idea.has_active_turn && <Muted>Pensando…</Muted>}
                 <IdeaStatusBadge status={idea.status} />
                 <Muted title={new Date(idea.updated_at).toLocaleString('pt-BR')}>{relativeTime(idea.updated_at)}</Muted>
               </InsetCard>

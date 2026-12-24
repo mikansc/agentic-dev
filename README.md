@@ -79,8 +79,8 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 17 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
-na reconexão e o modelo de fallback dos passos de card) e runners abaixo do protocolo 14 são recusados.
+juntos: o runner fala o protocolo 18 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
+na reconexão, o modelo de fallback dos passos de card e o contexto da ideia no Discover) e runners abaixo do protocolo 14 são recusados.
 
 ### Seed para testes locais
 
@@ -107,7 +107,7 @@ sozinho não exibe nada: é preciso `--reset --print-secrets` (`--reset` apaga o
 tokens). Todos os PATs criados pelo seed expiram em 30 dias.
 
 Os dados de exemplo incluem dois projetos com quadros e agentes, quatro épicos em estágios diferentes
-(um em execução, um preparando, um concluído e um arquivado), cinco ideias no Discover, nove cards com
+(um em execução, um preparando, um concluído e um arquivado), seis ideias no Discover (uma aguardando refinamento), nove cards com
 status variados, três handoffs, execuções com logs, registros de consumo e dois runners. O teste em
 `backend/tests/test_seed.py` garante que o seed cobre todas as tabelas e é idempotente.
 
@@ -205,26 +205,69 @@ por épico (`?epic=<id>`, com um chip para remover o filtro). Pelo MCP, veja as 
 A aba **Discover** do projeto transforma uma ideia num épico por meio de uma conversa de refinamento
 (grilling) com um agente rodando no runner local.
 
-- Descreva a ideia e clique em **Iniciar refinamento**. O chat abre com "Pensando…" enquanto o agente
-  trabalha, e **Interromper** cancela o turno.
+- Descreva a ideia e clique em **Registrar ideia**. Ela é criada em **Aguardando refinamento**, sem Runner,
+  sem agente e sem clone, e a tela da ideia mostra o texto registrado com o chat bloqueado ("Inicie o
+  refinamento para conversar com o agente", `409 idea_not_started`). **Iniciar refinamento** é o único gatilho do
+  agente: abre uma confirmação que resume o texto, os arquivos (nome e tamanho) e os links que o agente vai receber e
+  avisa que depois disso nada disso poderá ser alterado; ao confirmar (`POST /ideas/{id}/start` com
+  `expected_revision`, `202`) a ideia vai a **Em refinamento**, o texto vira a primeira mensagem, uma ideia com
+  arquivos ou links ganha logo depois uma linha discreta "Contexto lido: 2 arquivos e 1 link" (nomes dos arquivos e links em
+  nova aba, sem o conteúdo; fora do transcript do agente e mantida em recomeço, reabertura e nova tentativa) e o agente
+  começa no Runner de quem iniciou, com "Pensando…" enquanto trabalha e **Interromper** para cancelar o turno. Sem agente de
+  Discover o botão fica indisponível, com a orientação; sem Runner online (`409 runner_offline`), com Runner antigo
+  (`409 runner_outdated`) ou sem acesso aos repositórios (`403 repo_access_denied`) o aviso aparece na confirmação e a
+  ideia segue aguardando, intacta; sem clone o turno espera o clone. Se o texto ou o contexto mudaram com a confirmação
+  aberta (`409 idea_changed`) o resumo é atualizado, e quem perdeu um início concorrente (`409 idea_already_started`)
+  vê o aviso e a ideia em modo consulta. Uma ideia aguardando mostra o texto em destaque com a orientação do
+  próximo passo, deixa **Fechar ideia** indisponível (com a explicação) e pode ser **Descartada** com confirmação
+  própria. **Editar** troca o texto e o título na própria tela, com contador de 20 mil caracteres, salvar e
+  cancelar; a edição manda a revisão lida (`PATCH /ideas/{id}`, `expected_revision`) e, se outra pessoa alterou a
+  ideia antes (`409 idea_changed`), a tela mantém o rascunho e mostra o texto atual. Depois que o refinamento
+  começa o texto é fixo (`409 idea_already_started`) e passa a ser a primeira mensagem da conversa. Qualquer
+  participante do projeto pode editar, e os outros navegadores veem a mudança sem recarregar.
+  A seção **Contexto** da barra lateral lista os arquivos anexados e, enquanto a ideia aguarda, deixa **Anexar
+  arquivos Markdown** (`.md`/`.markdown`, até 5 arquivos e 200 mil caracteres no total, com aviso de que o conteúdo vai
+  ao agente, fica visível ao projeto e não deve ter senhas): cada arquivo é validado sozinho (`POST /ideas/{id}/files`),
+  os válidos entram e os recusados voltam com o motivo (`file_format`, `file_empty`, `file_unreadable`,
+  `file_duplicate`, `idea_context_limit`). Depois que o refinamento começa a seção é só de consulta
+  (`409 idea_already_started`), e em telas estreitas ela é recolhível. A parte **Links** guarda até 10 endereços de
+  referência (`http`/`https`, inclusive de sistemas internos), cada um com título e descrição opcionais: **Adicionar
+  link** envia `POST /ideas/{id}/links` e **Remover**, depois de uma confirmação, `DELETE /ideas/{id}/links/{link_id}`,
+  só enquanto a ideia aguarda (`409 idea_already_started` depois). Endereço vazio, de outro protocolo, sem servidor, com
+  usuário ou senha embutidos ou grande demais é recusado como `422 link_invalid`, o repetido (sem diferenciar maiúsculas no esquema e no servidor)
+  como `422 link_duplicate` e o 11º como `409 idea_context_limit`, sempre com o motivo; cada link abre numa nova aba e o
+  produto nunca acessa a página. Não há rota para editar um link: remova e adicione de novo. Ao iniciar, o agente
+  recebe o texto, o conteúdo dos arquivos e os links no campo `idea_context` do `DISCOVER_DISPATCH` (protocolo 18) em
+  todo turno da ideia, também em mensagens, respostas, nova tentativa, recomeço e fechamento; uma ideia com contexto só
+  roda em Runner v18 (`409 runner_outdated`: "Atualize o Local Runner para usar o contexto da ideia"). Uma ideia sem
+  contexto não exige o v18, mas num projeto com mais de um repositório o Runner ainda precisa do protocolo 16, como em
+  qualquer turno do Discover.
 - Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
   marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
   texto livre fica bloqueado.
 - A conversa fica salva e pode ser retomada pela lista de ideias, mesmo de outra máquina: o runner retoma a
-  sessão do agente (`--resume`) e, se ela não existir mais localmente, reenvia o histórico salvo.
+  sessão do agente (`--resume`) e, se ela não existir mais localmente, reenvia o histórico salvo e o contexto da ideia.
+  Se um turno falha, **Tentar novamente** (`POST /ideas/{id}/turns/{turn_id}/retry`) o roda de novo, e **Recomeçar
+  daqui** em uma resposta do agente mostra o impacto (`GET .../restart-preview`) e, ao confirmar (`POST
+  .../restart`), arquiva a resposta e o que veio depois e pede outra ao agente; ambos passam pela mesma prontidão do
+  início (agente, Runner online e protocolo) e a linha de contexto lido é mantida.
 - **Fechar ideia** pede ao agente um PRD (Problema, Objetivos, Usuários, Escopo, Requisitos numerados,
   Critérios de aceite, Decisões e Questões em aberto). Você revisa e edita título, objetivo e PRD, ou volta ao
   chat. Ao confirmar, nasce um épico com o PRD aprovado por você, e a ideia fica **Fechada**, com o chat
-  somente leitura e links nos dois sentidos. Ideias também podem ser **Descartadas**.
+  somente leitura e links nos dois sentidos. Ideias também podem ser **Descartadas**, inclusive em **Aguardando
+  refinamento**, sem acionar agente nem Runner.
 - O agente é o vinculado em **Pipelines → Discover**. Cada projeto recebe um agente "Discover" padrão, que
   pode ser editado. Ele precisa ser somente leitura e não pode ter comando próprio.
-- O agente lê o código numa git worktree dedicada (`<data-dir>/worktrees/<projeto>/discover`, com o
-  data dir padrão na pasta do runner, `~/.agentic-runner`). Essa worktree fica em checkout destacado do branch padrão e é
-  atualizada antes de cada turno. Assim, os turnos não esperam nem interferem nos cards em execução. A conversa
-  técnica dos épicos usa o mesmo mecanismo.
-- Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, use `create_idea`,
-  `send_idea_message`, `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até
-  `active_turn` ficar nulo.
+- O agente lê o código num workspace dedicado, somente leitura (`<data-dir>/workspaces/<projeto>/discover/`, com o
+  data dir padrão na pasta do runner, `~/.agentic-runner`): uma pasta comum com uma git worktree por repositório
+  ativo do projeto, em checkout destacado do branch base e atualizada antes de cada turno. Assim, os turnos não
+  esperam nem interferem nos cards em execução. A conversa técnica dos épicos usa o mesmo mecanismo.
+- Sem runner online, os envios ficam bloqueados (não há fila). Pelo MCP, registre com `create_idea`
+  (a ideia fica aguardando, sem acionar o agente), prepare o contexto, apresente o resumo de `get_idea` e inicie
+  com `start_idea_refinement` e `confirm=true` após o ok do usuário. Esse é um passo extra para assistentes e
+  automações: quem esperava que `create_idea` já iniciasse a conversa precisa acrescentá-lo. Depois use `send_idea_message`,
+  `answer_idea_questions`, `close_idea` e `confirm_idea`, consultando `get_idea` até `active_turn` ficar nulo.
+  Veja a [nota de release](docs/releases/contexto-da-ideia-no-discover.md).
 
 ## Quadros Kanban
 
@@ -694,7 +737,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 72 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 79 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -777,7 +820,7 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (72).** Distribuição por módulo: `read.py` (18), `boards.py` (2), `discover.py` (9),
+**Operações (79).** Distribuição por módulo: `read.py` (18), `boards.py` (2), `discover.py` (16),
 `epics.py` (10), `kanban.py` (14), `config.py` (11), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
@@ -792,8 +835,10 @@ migração `0039` têm `outcome = null`. Elas também trazem `fallback`: resumo 
 `primary_harness`, `primary_effort`, `primary_error`, `primary_logs_available` e `primary_logs_truncated`), sem
 `primary_usage`, `primary_usage_record_id` nem os logs do principal, e `null` quando o fallback não foi acionado;
 os logs da tentativa principal ficam só na interface. `list_agents` e `get_agent` devolvem `fallback_model_id`, `fallback_model` e
-`fallback_effort` de cada agente. Discover: `list_ideas`,
-`get_idea`, `create_idea`, `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
+`fallback_effort` de cada agente. Discover: `list_ideas` (com o estágio `awaiting`),
+`get_idea` (com o contexto e a `context_revision`), `create_idea` (só registra), `update_idea_text`, `add_idea_files`,
+`get_idea_file`, `delete_idea_file`, `add_idea_link`, `delete_idea_link`, `start_idea_refinement` (exige
+`confirm=true`), `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
 `send_technical_message`, `answer_technical_questions`, `close_technical_refinement`, `submit_technical_review`,
 `approve_epic` (com o quadro dos cards, UUID ou prefixo; padrão, o quadro padrão), `retry_epic_preparation` e
@@ -926,7 +971,7 @@ e `WORKTREE_RELEASE` removem as worktrees encerradas e `JOB_DISPATCH` ganha `set
 as fases pelos épicos: saem `STAGE_DISPATCH`/`STAGE_FINISHED`; entram `EPIC_DISPATCH` (ações `prepare`, `update_adrs`,
 `generate_cards`, `finalize_pr` e `check_pr`) e `EPIC_FINISHED`; `JOB_DISPATCH` ganha `epic` e a ação
 `merge_pull_request`, com `base_branch` na feature branch do épico; `JOB_FINISHED` ganha `error_code`, `pr_url` e
-`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). Mensagens: `JOB_DISPATCH`,
+`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). A versão 18 (épico a3d8de89, D8) acrescenta a `DISCOVER_DISPATCH` o campo opcional `idea_context`, com os arquivos e links de uma ideia de produto, que o runner coloca no prompt de toda sessão nova, e eleva o limite das mensagens da nuvem para 8 MiB; uma ideia com contexto só roda em runner v18 (`runner_outdated`). Mensagens: `JOB_DISPATCH`,
 `JOB_CANCEL`, `EPIC_DISPATCH`, `DISCOVER_DISPATCH`, `WORKTREE_SYNC`, `WORKTREE_RELEASE` (nuvem → runner); `HEARTBEAT`,
 `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`, `EPIC_FINISHED`, `DISCOVER_FINISHED` (runner →
 nuvem). A versão 9 (épico 3a00a718, D5) traz o clone pelas propriedades do projeto: `CLONE_REQUEST` (nuvem → runner, sem

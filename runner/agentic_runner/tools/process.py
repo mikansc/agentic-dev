@@ -23,6 +23,14 @@ async def _pump(stream: asyncio.StreamReader, name: str, on_output: OutputCallba
         await on_output(name, text)
 
 
+async def _feed(stream: asyncio.StreamWriter, data: bytes) -> None:
+    """Writes `data` to the process' stdin and closes it; a process that exits without reading it is not an error."""
+    with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+        stream.write(data)
+        await stream.drain()
+        stream.close()
+
+
 async def run_streaming(
     command: str,
     cwd: Path,
@@ -31,10 +39,12 @@ async def run_streaming(
     env: Mapping[str, str] | None = None,
     capture_stdout: list[str] | None = None,
     unset_env: Collection[str] = (),
+    stdin_text: str | None = None,
 ) -> int:
     """Runs a shell command, streaming stdout/stderr line by line. Returns the exit code.
 
-    The process inherits this one's environment, without `unset_env` and with `env` on top.
+    The process inherits this one's environment, without `unset_env` and with `env` on top. Its stdin is
+    `stdin_text` when given (then closed), else empty.
 
     On cancellation the whole process group is terminated (then killed after 5s).
     """
@@ -43,15 +53,17 @@ async def run_streaming(
         cwd=cwd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        stdin=asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.DEVNULL if stdin_text is None else asyncio.subprocess.PIPE,
         env={**{k: v for k, v in os.environ.items() if k not in unset_env}, **(env or {})},
         start_new_session=True,
         limit=LINE_LIMIT,
     )
     assert process.stdout is not None and process.stderr is not None
+    feeders = [] if stdin_text is None or process.stdin is None else [_feed(process.stdin, stdin_text.encode())]
     pumps = asyncio.gather(
         _pump(process.stdout, "stdout", on_output, capture_stdout),
         _pump(process.stderr, "stderr", on_output, None),
+        *feeders,
     )
     try:
         await pumps

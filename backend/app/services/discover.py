@@ -13,13 +13,16 @@ The orchestrator imports this module to finish turns, so this module reaches it 
 `orchestrator()` at call time.
 """
 
+import logging
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.models import (
     DISCOVER_TARGET,
@@ -27,6 +30,8 @@ from app.models import (
     Agent,
     DiscoverAuthor,
     DiscoverIdea,
+    DiscoverIdeaFile,
+    DiscoverIdeaLink,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
@@ -41,15 +46,24 @@ from app.models import (
     PipelineScope,
     PipelineStep,
     UsageRecord,
+    User,
 )
-from app.models.discover import IDEA_TITLE_MAX
+from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_LINKS_MAX, IDEA_TITLE_MAX
 from app.models.mixins import utcnow
 from app.schemas.discover import (
     DiscoverAnswer,
     DiscoverQuestion,
+    ContextLimit,
+    ContextLimits,
     IdeaConfirm,
     IdeaConfirmed,
+    IdeaContextRead,
     IdeaDraft,
+    IdeaFileContentRead,
+    IdeaFileRead,
+    IdeaFileRejection,
+    IdeaFilesAdded,
+    IdeaLinkRead,
     IdeaMessageRead,
     IdeaPage,
     IdeaRead,
@@ -57,10 +71,10 @@ from app.schemas.discover import (
     IdeaTurnRead,
     RestartPreview,
 )
-from app.services import discover_envelope
+from app.services import discover_context, discover_envelope
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
-from app.services.connection_manager import MULTI_REPO_PROTOCOL_VERSION, manager
+from app.services.connection_manager import IDEA_CONTEXT_PROTOCOL_VERSION, MULTI_REPO_PROTOCOL_VERSION, manager
 from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
 from app.services.discover_envelope import (
     DecisionsEnvelope,
@@ -71,11 +85,16 @@ from app.services.discover_envelope import (
     parse_envelope,
     render_answers,
 )
+from app.schemas.user import UserRef
 from app.services.errors import (
     AnswersInvalidError,
     DiscoverAgentMissingError,
+    DomainError,
     EpicStateError,
+    IdeaAlreadyStartedError,
+    IdeaChangedError,
     IdeaNotRefiningError,
+    IdeaNotStartedError,
     MessageNotRestartableError,
     NoDraftError,
     NoRunnerError,
@@ -90,6 +109,8 @@ from app.services.errors import (
 
 if TYPE_CHECKING:
     from app.services.orchestrator import Orchestrator
+
+logger = logging.getLogger(__name__)
 
 PRD_STATUS_TEXT = {"generating": "Gerando PRD…", "ready": "PRD gerado", "failed": "Falha ao gerar o PRD"}
 TECH_STATUS_TEXT = {
@@ -194,11 +215,37 @@ async def discover_step(
 # ---------- preconditions ----------
 
 
+MULTI_REPO_OUTDATED = (
+    "Atualize o Local Runner para a versão mais recente (protocolo v16) para executar planejamento multi-repositório."
+)
+IDEA_CONTEXT_OUTDATED = "Atualize o Local Runner para usar o contexto da ideia"
+
+
+def discover_min_protocol(multi_repo: bool, with_context: bool) -> int | None:
+    """The oldest runner protocol that runs a turn (D16): v18 with the idea's context, v16 with several
+    repositories, the larger of them with both, and any runner otherwise (None)."""
+    needed = [
+        version
+        for needed_by, version in (
+            (with_context, IDEA_CONTEXT_PROTOCOL_VERSION),
+            (multi_repo, MULTI_REPO_PROTOCOL_VERSION),
+        )
+        if needed_by
+    ]
+    return max(needed, default=None)
+
+
+def outdated_runner_message(with_context: bool) -> str:
+    """Why the runner is too old: the context message wins when both reasons apply (D18)."""
+    return IDEA_CONTEXT_OUTDATED if with_context else MULTI_REPO_OUTDATED
+
+
 async def check_discover_ready(
     session: AsyncSession,
     project_id: uuid.UUID,
     kind: IdeaKind = IdeaKind.PRODUCT,
     requested_by: uuid.UUID | None = None,
+    with_context: bool = False,
 ) -> PipelineStep:
     """The project can run a turn of a `kind` conversation now: an agent is linked and a runner is online (R7).
 
@@ -206,18 +253,18 @@ async def check_discover_ready(
     clone lets the turn start and wait for the clone (`waiting_clone`, epic 3a00a718, D2) instead of
     refusing it; with no runner at all it still fails with NoRunnerError (D6).
 
+    `with_context`: the idea has files or links, so the runner must speak protocol 18 (D17); whoever knows the
+    idea computes it with `has_idea_context`.
+
     Checked before creating an idea too, so no idea is left without its first turn.
     """
     step = await discover_step(session, project_id, kind)
     if step is None:
         raise DiscoverAgentMissingError(_PIPELINES[kind][2])
     active_repos = await repository_service.active_repositories(session, project_id)
-    if len(active_repos) > 1 and manager.has_outdated_only(
-        requested_by, min_protocol=MULTI_REPO_PROTOCOL_VERSION
-    ):
-        raise RunnerOutdatedError(
-            "Atualize o Local Runner para a versão mais recente (protocolo v16) para executar planejamento multi-repositório."
-        )
+    min_protocol = discover_min_protocol(len(active_repos) > 1, with_context)
+    if min_protocol is not None and manager.has_outdated_only(requested_by, min_protocol=min_protocol):
+        raise RunnerOutdatedError(outdated_runner_message(with_context))
     if not manager.runners_for(project_id) and not manager.needs_clone(requested_by, project_id):
         raise NoRunnerError(NO_RUNNER)
     return step
@@ -230,6 +277,8 @@ def check_product(idea: DiscoverIdea) -> None:
 
 
 def check_refining(idea: DiscoverIdea) -> None:
+    if idea.status == IdeaStatus.AWAITING:
+        raise IdeaNotStartedError("Inicie o refinamento para conversar com o agente")
     if idea.status != IdeaStatus.REFINING:
         raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
 
@@ -255,7 +304,13 @@ async def check_can_start_turn(
         raise TurnInProgressError("O agente ainda está respondendo")
     if not answering and await pending_questions(session, idea.id) is not None:
         raise QuestionsPendingError("Responda às perguntas pendentes antes de continuar")
-    return await check_discover_ready(session, idea.project_id, idea.kind, requested_by=requested_by)
+    return await check_discover_ready(
+        session,
+        idea.project_id,
+        idea.kind,
+        requested_by=requested_by,
+        with_context=await has_idea_context(session, idea),
+    )
 
 
 # ---------- writes ----------
@@ -616,6 +671,59 @@ async def _can_expose_retry(
     return True
 
 
+async def context_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaContextRead:
+    """The files and links of the idea's context, in the order they were attached, and how much of each limit they use.
+
+    Metadata only: `DiscoverIdeaFile.content` is deferred and raising, so it can never be loaded by accident (D2)."""
+    rows = (
+        await session.execute(
+            select(DiscoverIdeaFile, User)
+            .outerjoin(User, User.id == DiscoverIdeaFile.created_by_id)
+            .where(DiscoverIdeaFile.idea_id == idea_id)
+            .order_by(DiscoverIdeaFile.created_at, DiscoverIdeaFile.id)
+        )
+    ).all()
+    files = [
+        IdeaFileRead(
+            id=file.id,
+            name=file.name,
+            char_count=file.char_count,
+            byte_size=file.byte_size,
+            created_by=UserRef.model_validate(author) if author is not None else None,
+            created_at=file.created_at,
+        )
+        for file, author in rows
+    ]
+    link_rows = (
+        await session.execute(
+            select(DiscoverIdeaLink, User)
+            .outerjoin(User, User.id == DiscoverIdeaLink.created_by_id)
+            .where(DiscoverIdeaLink.idea_id == idea_id)
+            .order_by(DiscoverIdeaLink.created_at, DiscoverIdeaLink.id)
+        )
+    ).all()
+    links = [
+        IdeaLinkRead(
+            id=link.id,
+            url=link.url,
+            title=link.title,
+            description=link.description,
+            created_by=UserRef.model_validate(author) if author is not None else None,
+            created_at=link.created_at,
+        )
+        for link, author in link_rows
+    ]
+    return IdeaContextRead(
+        files=files,
+        links=links,
+        limits=ContextLimits(
+            files=ContextLimit(used=len(files), max=IDEA_FILES_MAX),
+            chars=ContextLimit(used=sum(f.char_count for f in files), max=IDEA_CONTEXT_CHARS_MAX),
+            links=ContextLimit(used=len(links), max=IDEA_LINKS_MAX),
+        ),
+    )
+
+
 async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     """The idea with its ordered messages, active turn and draft (GET /ideas/{id})."""
     idea = await get_idea(session, idea_id)
@@ -631,6 +739,9 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
         draft=idea_draft(idea),
         closed_at=idea.closed_at,
         discarded_at=idea.discarded_at,
+        started_at=idea.started_at,
+        context_revision=idea.context_revision,
+        context=await context_read(session, idea.id),
         retry_turn_id=latest.id if can_retry and latest is not None else None,
     )
 
@@ -807,21 +918,321 @@ async def _broadcast(session: AsyncSession, idea: DiscoverIdea) -> IdeaRead:
 async def create_idea(
     session: AsyncSession, project_id: uuid.UUID, text: str, user_id: uuid.UUID | None = None
 ) -> IdeaRead:
-    """A new idea with the user's first message and its first turn. The turn preconditions are checked
-    first, so no idea is left without a turn."""
+    """Registers an idea `awaiting` its refinement: no message, turn, agent or runner involved (D1)."""
     await project_service.get_project(session, project_id)
-    step = await check_discover_ready(session, project_id, requested_by=user_id)
     idea = DiscoverIdea(
         project_id=project_id,
         title=idea_title(text),
         initial_text=text,
-        status=IdeaStatus.REFINING,
+        status=IdeaStatus.AWAITING,
         created_by_id=user_id,
     )
     session.add(idea)
     await session.flush()
-    message = await add_message(session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=text)
+    return await _broadcast(session, idea)
+
+
+def bump_revision(idea: DiscoverIdea) -> None:
+    """Every change to what the idea says before it starts (text, context) bumps this revision (D6).
+
+    A concurrent edit or start carries the revision it read and is refused when it is stale. Does not touch
+    `updated_at` nor commit: the caller does, under the idea's lock."""
+    idea.context_revision += 1
+
+
+def check_revision(idea: DiscoverIdea, expected_revision: int) -> None:
+    """Refuses (`idea_changed`) a write that read the idea before its text or context changed (D6, D13)."""
+    if idea.context_revision != expected_revision:
+        logger.info(
+            "discover.idea_changed idea=%s expected_revision=%s current_revision=%s",
+            idea.id,
+            expected_revision,
+            idea.context_revision,
+        )
+        raise IdeaChangedError("A ideia foi alterada por outra pessoa: confira o texto atual")
+
+
+async def update_idea_text(
+    session: AsyncSession, idea_id: uuid.UUID, text: str, expected_revision: int
+) -> IdeaRead:
+    """Rewrites the text of an `awaiting` idea, and its title with it, unless someone changed it first (D6).
+
+    Any user may edit: the idea belongs to the project, not to who registered it."""
+    idea = await lock_idea(session, idea_id)
+    check_product(idea)
+    if idea.status == IdeaStatus.REFINING:
+        raise IdeaAlreadyStartedError("O refinamento já começou: o texto da ideia não pode mais ser editado")
+    if idea.status != IdeaStatus.AWAITING:
+        raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
+    check_revision(idea, expected_revision)
+    if text == idea.initial_text:
+        return await get_idea_read(session, idea.id)
+    idea.initial_text = text
+    idea.title = idea_title(text)
+    bump_revision(idea)
+    idea.touch()
+    return await _broadcast(session, idea)
+
+
+def check_context_editable(idea: DiscoverIdea) -> None:
+    """The context only changes while the idea is `awaiting` (D1): afterwards it is what the agent was given."""
+    check_product(idea)
+    if idea.status in (IdeaStatus.REFINING, IdeaStatus.CLOSED):
+        raise IdeaAlreadyStartedError("O refinamento já começou: o contexto da ideia não pode mais ser alterado")
+    if idea.status != IdeaStatus.AWAITING:
+        raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
+
+
+async def has_idea_context(session: AsyncSession, idea: DiscoverIdea) -> bool:
+    """A product idea with at least one file or link: the agent gets `idea_context` in every turn (D14)."""
+    if idea.kind != IdeaKind.PRODUCT:
+        return False
+    files = select(DiscoverIdeaFile.id).where(DiscoverIdeaFile.idea_id == idea.id)
+    links = select(DiscoverIdeaLink.id).where(DiscoverIdeaLink.idea_id == idea.id)
+    return bool(await session.scalar(select(files.exists() | links.exists())))
+
+
+async def add_context_message(session: AsyncSession, idea: DiscoverIdea) -> DiscoverMessage | None:
+    """The discreet system line saying what was read of the idea's context (D9), or None without files and links.
+
+    Metadata only, by explicit columns: `DiscoverIdeaFile.content` is never loaded here nor stored in the
+    message. Files and links come in `(created_at, id)`, the order the confirmation showed (D13)."""
+    if idea.kind != IdeaKind.PRODUCT:
+        return None
+    files = (
+        await session.execute(
+            select(DiscoverIdeaFile.id, DiscoverIdeaFile.name, DiscoverIdeaFile.char_count)
+            .where(DiscoverIdeaFile.idea_id == idea.id)
+            .order_by(DiscoverIdeaFile.created_at, DiscoverIdeaFile.id)
+        )
+    ).all()
+    links = (
+        await session.execute(
+            select(DiscoverIdeaLink.id, DiscoverIdeaLink.url, DiscoverIdeaLink.title)
+            .where(DiscoverIdeaLink.idea_id == idea.id)
+            .order_by(DiscoverIdeaLink.created_at, DiscoverIdeaLink.id)
+        )
+    ).all()
+    if not files and not links:
+        return None
+    return await add_message(
+        session,
+        idea,
+        author=DiscoverAuthor.SYSTEM,
+        kind=DiscoverMessageKind.CONTEXT,
+        body=discover_context.context_read_summary(len(files), len(links)),
+        payload={
+            "files": [{"id": str(f.id), "name": f.name, "char_count": f.char_count} for f in files],
+            "links": [{"id": str(link.id), "url": link.url, "title": link.title} for link in links],
+        },
+    )
+
+
+async def idea_context_text(session: AsyncSession, idea: DiscoverIdea) -> str | None:
+    """DISCOVER_DISPATCH.idea_context: the rendered files and links, or None for a technical conversation and
+    for an idea without context. The only reader of `DiscoverIdeaFile.content` besides the file endpoint; files
+    and links come in `(created_at, id)`, the order the confirmation showed (D13)."""
+    if not await has_idea_context(session, idea):
+        return None
+    files = (
+        await session.scalars(
+            select(DiscoverIdeaFile)
+            .options(undefer(DiscoverIdeaFile.content))
+            .where(DiscoverIdeaFile.idea_id == idea.id)
+            .order_by(DiscoverIdeaFile.created_at, DiscoverIdeaFile.id)
+        )
+    ).all()
+    links = (
+        await session.scalars(
+            select(DiscoverIdeaLink)
+            .where(DiscoverIdeaLink.idea_id == idea.id)
+            .order_by(DiscoverIdeaLink.created_at, DiscoverIdeaLink.id)
+        )
+    ).all()
+    return discover_context.render_idea_context(files, links)
+
+
+async def context_usage(session: AsyncSession, idea_id: uuid.UUID) -> discover_context.ContextUsage:
+    rows = (
+        await session.execute(
+            select(DiscoverIdeaFile.name_key, DiscoverIdeaFile.char_count).where(DiscoverIdeaFile.idea_id == idea_id)
+        )
+    ).all()
+    return discover_context.ContextUsage({key for key, _ in rows}, len(rows), sum(chars for _, chars in rows))
+
+
+async def add_idea_files(
+    session: AsyncSession, idea_id: uuid.UUID, files: list[tuple[str, str]], user_id: uuid.UUID | None = None
+) -> IdeaFilesAdded:
+    """Attaches the valid files of the batch to an `awaiting` idea and reports the others (D4, D5).
+
+    Each file is checked on its own, against the context as the files accepted before it left it; the idea
+    changes (one revision bump, one broadcast) only when at least one file was taken. Neither the name nor
+    the content of a file reaches the log."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    accepted, rejected = discover_context.validate_files(files, await context_usage(session, idea.id))
+    for refusal in rejected:
+        logger.info("discover.context_rejected idea=%s kind=file code=%s", idea.id, refusal.code)
+    rejections = [IdeaFileRejection(name=r.name, code=r.code, message=r.message) for r in rejected]
+    if not accepted:
+        return IdeaFilesAdded(idea=await get_idea_read(session, idea.id), rejected=rejections)
+    created = utcnow()
+    for file in accepted:
+        session.add(
+            DiscoverIdeaFile(
+                id=uuid.uuid4(),
+                idea_id=idea.id,
+                name=file.name,
+                name_key=file.name_key,
+                content=file.content,
+                char_count=file.char_count,
+                byte_size=file.byte_size,
+                created_by_id=user_id,
+                created_at=created,
+            )
+        )
+        # Strictly increasing, so the files keep the order of the batch.
+        created += timedelta(microseconds=1)
+    bump_revision(idea)
+    idea.touch()
+    return IdeaFilesAdded(idea=await _broadcast(session, idea), rejected=rejections)
+
+
+async def add_idea_link(
+    session: AsyncSession,
+    idea_id: uuid.UUID,
+    url: str,
+    title: str | None,
+    description: str | None,
+    user_id: uuid.UUID | None = None,
+) -> IdeaRead:
+    """Attaches a reference link to an `awaiting` idea (D5): one revision bump and one broadcast.
+
+    The address is only stored, never opened (no DNS lookup, no request). A refusal is logged with its code,
+    never with the address, title or description."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    rows = (
+        await session.execute(select(DiscoverIdeaLink.url_key).where(DiscoverIdeaLink.idea_id == idea.id))
+    ).scalars().all()
+    try:
+        link = discover_context.validate_link(url, title, description, set(rows), len(rows))
+    except DomainError as refusal:
+        logger.info("discover.context_rejected idea=%s kind=link code=%s", idea.id, refusal.code)
+        raise
+    session.add(
+        DiscoverIdeaLink(
+            id=uuid.uuid4(),
+            idea_id=idea.id,
+            url=link.url,
+            url_key=link.url_key,
+            title=link.title,
+            description=link.description,
+            created_by_id=user_id,
+            created_at=utcnow(),
+        )
+    )
+    bump_revision(idea)
+    idea.touch()
+    return await _broadcast(session, idea)
+
+
+async def remove_idea_link(session: AsyncSession, idea_id: uuid.UUID, link_id: uuid.UUID) -> IdeaRead:
+    """Removes a link of an `awaiting` idea (D5), whoever attached it: the context belongs to the project."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    link = await session.scalar(
+        select(DiscoverIdeaLink).where(DiscoverIdeaLink.id == link_id, DiscoverIdeaLink.idea_id == idea.id)
+    )
+    if link is None:
+        raise NotFoundError("Link não encontrado")
+    await session.delete(link)
+    bump_revision(idea)
+    idea.touch()
+    return await _broadcast(session, idea)
+
+
+async def get_idea_file(session: AsyncSession, idea_id: uuid.UUID, file_id: uuid.UUID) -> IdeaFileContentRead:
+    """A file of the idea's context with its content, at any stage of the idea (D3).
+
+    The content is the one deferred column, asked for here and only here; a file of another idea is a 404.
+    Nothing about the file reaches the log."""
+    idea = await get_idea(session, idea_id)
+    row = (
+        await session.execute(
+            select(DiscoverIdeaFile, User)
+            .options(undefer(DiscoverIdeaFile.content))
+            .outerjoin(User, User.id == DiscoverIdeaFile.created_by_id)
+            .where(DiscoverIdeaFile.id == file_id, DiscoverIdeaFile.idea_id == idea.id)
+        )
+    ).first()
+    if row is None:
+        raise NotFoundError("Arquivo não encontrado")
+    file, author = row
+    return IdeaFileContentRead(
+        id=file.id,
+        name=file.name,
+        char_count=file.char_count,
+        byte_size=file.byte_size,
+        created_by=UserRef.model_validate(author) if author is not None else None,
+        created_at=file.created_at,
+        content=file.content,
+    )
+
+
+async def delete_idea_file(session: AsyncSession, idea_id: uuid.UUID, file_id: uuid.UUID) -> IdeaRead:
+    """Takes a file out of the context of an `awaiting` idea, which frees its room in the limits (D3).
+
+    Under the idea's lock, so it serializes with an upload and with the start. A file already deleted (or of
+    another idea) is a 404. Only the ids reach the log, never the name or the content."""
+    idea = await lock_idea(session, idea_id)
+    check_context_editable(idea)
+    deleted = await session.execute(
+        delete(DiscoverIdeaFile).where(DiscoverIdeaFile.id == file_id, DiscoverIdeaFile.idea_id == idea.id)
+    )
+    if cast(CursorResult[Any], deleted).rowcount == 0:
+        raise NotFoundError("Arquivo não encontrado")
+    bump_revision(idea)
+    idea.touch()
+    logger.info("discover.context_file_deleted idea=%s file=%s", idea.id, file_id)
+    return await _broadcast(session, idea)
+
+
+async def start_refinement(
+    session: AsyncSession, idea_id: uuid.UUID, expected_revision: int, user_id: uuid.UUID | None = None
+) -> IdeaRead:
+    """Starts the refinement of an `awaiting` idea: the only way the agent is triggered (D7).
+
+    Under the idea's lock the guards run before any write, so a refusal leaves the idea `awaiting` and intact:
+    the stage, the revision the confirmation summarized, then the agent, the runner and the protocol. Afterwards
+    the idea is `refining`, its text is the user's first message, followed by a discreet system line with what
+    was read of the context (D9; none without context), and a chat turn runs on the runners of who started it.
+    The context itself is not touched: it stays what the confirmation showed. A failure after the commit
+    follows the failed-turn path (**Tentar novamente**), as any turn does."""
+    idea = await lock_idea(session, idea_id)
+    check_product(idea)
+    if idea.status in (IdeaStatus.REFINING, IdeaStatus.CLOSED):
+        raise IdeaAlreadyStartedError("O refinamento já começou: outra pessoa iniciou antes")
+    if idea.status != IdeaStatus.AWAITING:
+        raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
+    check_revision(idea, expected_revision)
+    step = await check_discover_ready(
+        session,
+        idea.project_id,
+        idea.kind,
+        requested_by=user_id,
+        with_context=await has_idea_context(session, idea),
+    )
+    idea.status = IdeaStatus.REFINING
+    idea.started_at = utcnow()
+    idea.started_by_id = user_id
+    message = await add_message(
+        session, idea, author=DiscoverAuthor.USER, kind=DiscoverMessageKind.TEXT, body=idea.initial_text
+    )
+    await add_context_message(session, idea)
     turn = await start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
+    logger.info("discover.refinement_started idea=%s user=%s", idea.id, user_id)
     return await _dispatch(session, idea, turn)
 
 
@@ -1052,7 +1463,13 @@ async def restart_from(
     # The new turn runs on the machines of whoever restarted, or of the idea's author without an actor:
     # a turn with no requester would fail with NO_RUNNER.
     requester = actor_id or idea.created_by_id
-    step = await check_discover_ready(session, idea.project_id, idea.kind, requested_by=requester)
+    step = await check_discover_ready(
+        session,
+        idea.project_id,
+        idea.kind,
+        requested_by=requester,
+        with_context=await has_idea_context(session, idea),
+    )
     impact = await restart_impact(session, idea, cut, epic)
     trigger = await _restart_trigger(session, idea, cut)
     round_ = None
@@ -1224,7 +1641,8 @@ async def confirm_idea(
 async def discard_idea(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
     idea = await lock_idea(session, idea_id)
     check_product(idea)
-    check_refining(idea)
+    if idea.status != IdeaStatus.AWAITING:
+        check_refining(idea)
     if idea.epic_id is not None:
         # A reopened product: discarding it would leave the epic's product in review for good (D6).
         raise EpicStateError("A ideia reaberta de um épico não pode ser descartada: confirme o PRD novo")

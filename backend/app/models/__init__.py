@@ -3,7 +3,7 @@ from app.models.audit_event import AuditEvent
 from app.models.board import BoardColumn, KanbanBoard
 from app.models.clone import CloneRequest, RunnerRepoStat
 from app.models.agent import Agent, AgentRun, PipelineStep
-from app.models.discover import DiscoverIdea, DiscoverMessage, DiscoverTurn
+from app.models.discover import DiscoverIdea, DiscoverIdeaFile, DiscoverIdeaLink, DiscoverMessage, DiscoverTurn
 from app.models.discover_restart import DiscoverRestart
 from app.models.epic import Epic
 from app.models.epic_archive import EpicArchiveEvent, EpicDeletion
@@ -96,6 +96,8 @@ __all__ = [
     "DecisionReviewState",
     "DiscoverAuthor",
     "DiscoverIdea",
+    "DiscoverIdeaFile",
+    "DiscoverIdeaLink",
     "DiscoverMessage",
     "DiscoverMessageKind",
     "DiscoverMessageState",

@@ -76,7 +76,17 @@ export type AppTheme = typeof theme;
  * em styled-components como `${down('sm')}`.
  */
 export function down(breakpoint: Breakpoint): string {
-  return `@media (max-width: ${breakpoints[breakpoint]}px)`;
+  return `@media ${maxWidthQuery(breakpoint)}`;
+}
+
+/**
+ * Media query de largura máxima para um breakpoint do tema, sem o `@media`.
+ *
+ * Para `window.matchMedia` (ver `useMediaQuery`), de modo que o JS e o CSS mudem na mesma largura que
+ * `down(breakpoint)`.
+ */
+export function maxWidthQuery(breakpoint: Breakpoint): string {
+  return `(max-width: ${breakpoints[breakpoint]}px)`;
 }
 
 /**

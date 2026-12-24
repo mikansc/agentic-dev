@@ -80,6 +80,7 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   repositoryAccess: [PROJECT],
   githubRepositories: null,
   restartPreview: ['i1', 'm1'],
+  ideaFile: ['i1', 'f1'],
 };
 
 /** Cached data some events rewrite in place (`set`); the other keys hold an opaque marker. */

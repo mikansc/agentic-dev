@@ -1,25 +1,30 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Download, Lightbulb } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath } from '../../routes/paths';
-import { api, errorCode } from '../../services/api';
+import { api } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
-import { Button, ErrorText, Label, Panel, Row, Stack, TextArea } from '../ui';
-import { AgentMissingNotice, isAgentMissing, useDiscoverAgentMissing } from './DiscoverNotices';
+import { Button, ErrorText, Label, Muted, Panel, Row, Stack, TextArea } from '../ui';
+import { AgentMissingNotice, useDiscoverAgentMissing } from './DiscoverNotices';
+import { MAX_IDEA_LENGTH } from './ideaState';
 import type { IdeaSource } from './ideaSources';
 import { ImportIdeasModal } from './ImportIdeasModal';
 
-export const MAX_IDEA_LENGTH = 20_000;
-
-/** Starts a new idea: the text becomes the first message and the agent's first turn starts right away. */
+/**
+ * Registers a new idea `awaiting` its refinement: the agent is not called, so it needs neither a runner nor a
+ * discover agent. Starting the refinement is a separate step on the idea's page.
+ */
 export function IdeaComposer({ projectId, sources }: { projectId: string; sources?: IdeaSource[] }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const agentMissing = useDiscoverAgentMissing(projectId);
   const [text, setText] = useState('');
   const [importing, setImporting] = useState(false);
+  // `isPending` reaches the render a tick late (the query client batches its notifications): a second click in
+  // that gap would register the idea twice.
+  const submitting = useRef(false);
   const create = useMutation({
     mutationFn: () => api.createIdea(projectId, text.trim()),
     onSuccess: (idea) => {
@@ -27,14 +32,18 @@ export function IdeaComposer({ projectId, sources }: { projectId: string; source
       void queryClient.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
       void navigate(ideaPath(projectId, idea.id));
     },
+    onSettled: () => {
+      submitting.current = false;
+    },
   });
-  const missing = agentMissing || isAgentMissing(create.error);
   const length = text.trim().length;
-  const disabled = length === 0 || length > MAX_IDEA_LENGTH || missing || create.isPending;
+  const disabled = length === 0 || length > MAX_IDEA_LENGTH || create.isPending;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!disabled) create.mutate();
+    if (disabled || submitting.current) return;
+    submitting.current = true;
+    create.mutate();
   };
 
   return (
@@ -50,19 +59,19 @@ export function IdeaComposer({ projectId, sources }: { projectId: string; source
             placeholder="Ex.: Quero que o time consiga exportar o relatório de vendas em PDF…"
           />
         </Label>
-        {missing && <AgentMissingNotice projectId={projectId} />}
+        <Muted>
+          Em dois passos: 1. registre a ideia, sem acionar o agente; 2. na tela da ideia, inicie o refinamento quando
+          estiver pronto.
+        </Muted>
+        {agentMissing && <AgentMissingNotice projectId={projectId} informative />}
         {length > MAX_IDEA_LENGTH && <ErrorText>O texto passa de {MAX_IDEA_LENGTH.toLocaleString('pt-BR')} caracteres.</ErrorText>}
-        {create.error && !isAgentMissing(create.error) && (
-          <ErrorText role="alert">
-            {errorCode(create.error) === 'runner_offline' ? 'Runner offline.' : dispatchErrorMessage(create.error)}
-          </ErrorText>
-        )}
+        {create.error && <ErrorText role="alert">{dispatchErrorMessage(create.error)}</ErrorText>}
         <Row $justify="flex-end">
           <Button type="button" onClick={() => setImporting(true)}>
             <Download size={14} aria-hidden /> Importar ideias
           </Button>
           <Button type="submit" $variant="primary" disabled={disabled}>
-            <Lightbulb size={14} aria-hidden /> Iniciar refinamento
+            <Lightbulb size={14} aria-hidden /> Registrar ideia
           </Button>
         </Row>
       </Stack>

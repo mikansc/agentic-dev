@@ -55,6 +55,16 @@ def test_build_command_rejects_unknown_or_dash_effort() -> None:
         adapter.build_command({"name": "A", "model": "m", "effort": "-high"}, "hi", DEFAULT_POLICY)
 
 
+def test_build_command_refuses_a_prompt_too_large_for_argv_before_the_exec() -> None:
+    """R1 (PR 500): `agy -p` has no stdin input, so a prompt above the argv limit fails with a clear message."""
+    adapter = AgyAdapter()
+    step = {"name": "Discover", "model": "m"}
+    fits = "a" * 100_000
+    assert shlex.split(adapter.build_command(step, fits, DEFAULT_POLICY, discover=True))[-1] == fits
+    with pytest.raises(ValueError, match=r"100001 bytes, acima do limite de 100000 bytes .* harness claude"):
+        adapter.build_command(step, fits + "a", DEFAULT_POLICY, discover=True)
+
+
 def test_build_command_read_only_and_discover_flags() -> None:
     adapter = AgyAdapter()
     policy = CommandPolicy(read_allow=(*READ_COMMANDS, "uv run pytest"), read_deny=DEFAULT_POLICY.read_deny)

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
@@ -55,7 +55,7 @@ async function importIssue(issue: GitHubIssue = gitHubIssue()) {
 }
 
 const composer = () => screen.getByLabelText('Descreva sua ideia');
-const start = () => screen.getByRole('button', { name: /iniciar refinamento/i });
+const register = () => screen.getByRole('button', { name: 'Registrar ideia' });
 
 beforeEach(() => {
   vi.restoreAllMocks();
@@ -82,7 +82,10 @@ describe('DiscoverPage', () => {
 
   it('shows an empty state', async () => {
     renderPage();
-    expect(await screen.findByTestId('ideas-empty')).toHaveTextContent(/nenhuma ideia ainda/i);
+    const empty = await screen.findByTestId('ideas-empty');
+    expect(empty).toHaveTextContent(/nenhuma ideia ainda/i);
+    expect(empty).toHaveTextContent(/registre-a/i);
+    expect(empty).toHaveTextContent(/inicie o refinamento/i);
   });
 
   it('opens the chat when an idea is clicked', async () => {
@@ -91,40 +94,83 @@ describe('DiscoverPage', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/i7');
   });
 
-  it('creates an idea and opens its chat', async () => {
+  it('registers an idea and opens its page', async () => {
     const create = vi.spyOn(api, 'createIdea').mockResolvedValue(makeIdea({ id: 'new' }));
     renderPage();
-    const button = await screen.findByRole('button', { name: /iniciar refinamento/i });
+    const button = await screen.findByRole('button', { name: 'Registrar ideia' });
     expect(button).toBeDisabled();
     await user.type(screen.getByLabelText('Descreva sua ideia'), '  Exportar relatórios  ');
     await user.click(button);
     expect(create).toHaveBeenCalledWith('p1', 'Exportar relatórios');
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/new'));
   });
 
-  it('points to Pipelines when no discover agent is linked', async () => {
+  it('informs where to link the discover agent without blocking the registration', async () => {
     renderPage({ pipeline: { ...emptyPipeline(), discover: [] } });
     const link = await screen.findByRole('link', { name: /pipelines → discover/i });
     expect(link).toHaveAttribute('href', '/projects/p1/settings/pipelines');
+    // Registering calls no agent: the notice only informs, and the button stays available.
+    expect(link.closest('[role="status"]')).toHaveTextContent(/você pode registrar a ideia/i);
     await user.type(screen.getByLabelText('Descreva sua ideia'), 'Ideia');
-    expect(screen.getByRole('button', { name: /iniciar refinamento/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Registrar ideia' })).toBeEnabled();
   });
 
-  it('shows the same notice after a 409 discover_agent_missing', async () => {
+  it('registers the idea without a discover agent and opens its page', async () => {
+    const create = vi.spyOn(api, 'createIdea').mockResolvedValue(makeIdea({ id: 'new', status: 'awaiting' }));
+    renderPage({ pipeline: { ...emptyPipeline(), discover: [] } });
+    await user.type(await screen.findByLabelText('Descreva sua ideia'), 'Ideia');
+    await user.click(screen.getByRole('button', { name: 'Registrar ideia' }));
+    expect(create).toHaveBeenCalledWith('p1', 'Ideia');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/new'));
+  });
+
+  it('explains the two steps next to the composer', async () => {
+    renderPage();
+    expect(await screen.findByText(/registre a ideia, sem acionar o agente/i)).toBeInTheDocument();
+    expect(screen.getByText(/na tela da ideia, inicie o refinamento/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /iniciar refinamento/i })).not.toBeInTheDocument();
+  });
+
+  it('registers a single idea when the button is clicked repeatedly', async () => {
+    let resolve: (idea: ReturnType<typeof makeIdea>) => void = () => {};
+    const create = vi.spyOn(api, 'createIdea').mockReturnValue(new Promise((done) => (resolve = done)));
+    renderPage();
+    await user.type(await screen.findByLabelText('Descreva sua ideia'), 'Ideia');
+    const button = screen.getByRole('button', { name: 'Registrar ideia' });
+    await user.dblClick(button);
+    await user.click(button);
+    expect(button).toBeDisabled();
+    expect(create).toHaveBeenCalledTimes(1);
+    resolve(makeIdea({ id: 'new', status: 'awaiting' }));
+    // The location probe renders from the start: wait for its text, not for the element.
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/new'));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the error of a refused registration and keeps the text', async () => {
     const config = { headers: new AxiosHeaders() };
     vi.spyOn(api, 'createIdea').mockRejectedValue(
-      new AxiosError('409', 'ERR_BAD_REQUEST', config, null, {
-        status: 409,
-        statusText: 'Conflict',
+      new AxiosError('403', 'ERR_BAD_REQUEST', config, null, {
+        status: 403,
+        statusText: 'Forbidden',
         headers: {},
         config,
-        data: { detail: 'Sem agente', code: 'discover_agent_missing' },
+        data: { detail: 'Sem acesso', code: 'repo_access_denied' },
       }),
     );
-    renderPage({ pipeline: emptyPipeline() });
+    renderPage();
     await user.type(await screen.findByLabelText('Descreva sua ideia'), 'Ideia');
-    await user.click(screen.getByRole('button', { name: /iniciar refinamento/i }));
-    expect(await screen.findByText(/nenhum agente de discover configurado/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Registrar ideia' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/não tem acesso no github/i);
+    expect(composer()).toHaveValue('Ideia');
+    expect(register()).toBeEnabled();
+  });
+
+  it('lists an awaiting idea with its badge and without "Pensando…"', async () => {
+    renderPage({ items: [summary({ id: 'i3', title: 'Ideia nova', status: 'awaiting' })] });
+    expect(await screen.findByText('Ideia nova')).toBeInTheDocument();
+    expect(screen.getByText('Aguardando refinamento')).toHaveAttribute('data-status', 'awaiting');
+    expect(screen.queryByText('Pensando…')).not.toBeInTheDocument();
   });
 
   it('opens Importar ideias with the issues source and its call to action', async () => {
@@ -170,14 +216,14 @@ describe('DiscoverPage', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('starts the refinement with the imported text after it is edited', async () => {
+  it('registers the idea with the imported text after it is edited', async () => {
     const create = vi.spyOn(api, 'createIdea').mockResolvedValue(makeIdea({ id: 'new' }));
     renderPage();
     await importIssue();
     await user.type(composer(), ' revisado');
-    await user.click(start());
+    await user.click(register());
     expect(create).toHaveBeenCalledWith('p1', `${HEADING}\n\nCorpo da issue revisado`);
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/discover/new');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/discover/new'));
   });
 
   it.each([
@@ -187,27 +233,27 @@ describe('DiscoverPage', () => {
     renderPage();
     await importIssue(gitHubIssue({ body }));
     expect(composer()).toHaveValue(HEADING);
-    expect(start()).toBeEnabled();
+    expect(register()).toBeEnabled();
   });
 
-  it('takes a text over the limit whole and blocks starting until it is reduced', async () => {
+  it('takes a text over the limit whole and blocks registering until it is reduced', async () => {
     const body = 'x'.repeat(20_001);
     renderPage();
     await importIssue(gitHubIssue({ body }));
     expect(composer()).toHaveValue(`${HEADING}\n\n${body}`);
     expect(screen.getByText(/o texto passa de/i)).toBeInTheDocument();
-    expect(start()).toBeDisabled();
+    expect(register()).toBeDisabled();
     await user.clear(composer());
     await user.type(composer(), 'Ideia reduzida');
     expect(screen.queryByText(/o texto passa de/i)).not.toBeInTheDocument();
-    expect(start()).toBeEnabled();
+    expect(register()).toBeEnabled();
   });
 
   it('imports an issue and keeps it in the composer', async () => {
     renderPage();
     await importIssue();
     expect(composer()).toHaveValue(`${HEADING}\n\nCorpo da issue`);
-    expect(start()).toBeEnabled();
+    expect(register()).toBeEnabled();
   });
 
   it('keeps the body as plain text in the composer', async () => {

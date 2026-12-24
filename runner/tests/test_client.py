@@ -10,7 +10,7 @@ import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
 from agentic_runner import __version__
-from agentic_runner.client import PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
+from agentic_runner.client import MAX_MESSAGE_BYTES, PROTOCOL_VERSION, AuthenticationError, RunnerClient, runner_endpoint
 from agentic_runner.executor import Executor
 from agentic_runner.repo_stats import directory_size
 from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, REMOTE, REPO_URL, card_job, git
@@ -85,7 +85,7 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         assert client.executor.on_clone_used == client.sizes.request
         # Protocol 16: repository_id in repository-scoped messages on top of v15 reconnect claims.
         register = fake.registers[0]
-        assert register["protocol_version"] == PROTOCOL_VERSION == 17
+        assert register["protocol_version"] == PROTOCOL_VERSION == 18
         assert register["session_id"] == client.session_id
         assert register["active_jobs"] == []
         assert isinstance(register["harnesses"], list)
@@ -209,8 +209,48 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_17() -> None:
-    assert PROTOCOL_VERSION == 17
+def test_protocol_version_is_18() -> None:
+    assert PROTOCOL_VERSION == 18
+
+
+async def test_accepts_messages_larger_than_the_library_default(repo: Path) -> None:
+    """A DISCOVER_DISPATCH with the idea's context passes 1 MiB (the default limit, which closes with 1009)."""
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0, max_size=MAX_MESSAGE_BYTES) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await asyncio.wait_for(client.registered.wait(), 5)
+        received: list[dict[str, Any]] = []
+        client.executor.submit = received.append  # type: ignore[method-assign]
+        big = {"type": "DISCOVER_DISPATCH", "idea_id": "i-1", "idea_context": "x" * (3 * 1024 * 1024)}
+        await fake.connections[0].send(json.dumps(big))
+        await wait_until(lambda: received)
+        assert len(received[0]["idea_context"]) == 3 * 1024 * 1024
+        assert fake.registrations == 1
+        stop.set()
+        await fake.connections[0].close()
+        await asyncio.wait_for(task, 5)
+
+
+async def test_a_message_over_the_limit_drops_the_connection(repo: Path) -> None:
+    fake = FakeServer()
+    async with serve(fake.handler, "127.0.0.1", 0, max_size=2 * MAX_MESSAGE_BYTES) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = make_client(port, "good", repo)
+        stop = asyncio.Event()
+        task = asyncio.create_task(client.run_forever(stop))
+        await wait_until(lambda: fake.registrations == 1)
+        await fake.connections[0].send("x" * (MAX_MESSAGE_BYTES + 1))
+        await wait_until(lambda: fake.registrations == 2)
+        stop.set()
+        await fake.connections[1].close()
+        await asyncio.wait_for(task, 5)
+
+
+def test_the_message_limit_is_8_mib() -> None:
+    assert MAX_MESSAGE_BYTES == 8 * 1024 * 1024
 
 
 @pytest.mark.parametrize(("max_parallel", "expected"), [(3, 3), (None, 1), (0, 1), ("4", 1)])
@@ -756,7 +796,7 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         register = fake.registers[0]
-        assert register["protocol_version"] == 17
+        assert register["protocol_version"] == 18
         assert register["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]
         stop.set()

@@ -3308,15 +3308,16 @@ class Orchestrator:
         active_repos = await repository_service.active_repositories(session, idea.project_id)
         repo_ids = [r.id for r in active_repos]
         is_multi_repo = len(repo_ids) > 1
-        min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo else None
-        if owner_id is not None and is_multi_repo and self.connections.has_outdated_only(
-            owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
+        idea_context = await discover_service.idea_context_text(session, idea)
+        with_context = idea_context is not None
+        min_protocol = discover_service.discover_min_protocol(is_multi_repo, with_context)
+        if (
+            owner_id is not None
+            and min_protocol is not None
+            and self.connections.has_outdated_only(owner_id, harnesses, min_protocol=min_protocol)
         ):
             await self._fail_discover_job(
-                session,
-                turn.job_id,
-                "Atualize o Local Runner para a versão mais recente (protocolo v16) para executar planejamento multi-repositório.",
-                broadcast=False,
+                session, turn.job_id, discover_service.outdated_runner_message(with_context), broadcast=False
             )
             await self._broadcast_idea_state(session, idea)
             return False
@@ -3369,6 +3370,7 @@ class Orchestrator:
             kind=turn.kind.value,
             conversation_kind=idea.kind.value,
             context=await self._technical_context(session, idea),
+            idea_context=idea_context,
             project_name=project.name,
             base_branch=repository.default_branch,
             session_id=turn.resumed_session_id,
@@ -3452,6 +3454,7 @@ class Orchestrator:
         # for the first one.
         repo_ids = [r.id for r in await repository_service.active_repositories(session, idea.project_id)]
         multi = len(repo_ids) > 1
+        min_protocol = discover_service.discover_min_protocol(multi, await discover_service.has_idea_context(session, idea))
         await self._wait_discover_for_clone(
             session,
             idea,
@@ -3459,7 +3462,7 @@ class Orchestrator:
             owner_id,
             required_harnesses=harnesses,
             repository_ids=repo_ids if multi else None,
-            min_protocol=MULTI_REPO_PROTOCOL_VERSION if multi else None,
+            min_protocol=min_protocol,
         )
 
     async def _technical_context(self, session: AsyncSession, idea: DiscoverIdea) -> dict[str, Any]:

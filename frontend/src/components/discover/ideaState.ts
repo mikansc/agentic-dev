@@ -1,5 +1,6 @@
 import type {
   AnswersPayload,
+  ContextReadPayload,
   Idea,
   IdeaMessage,
   IdeaStatus,
@@ -10,14 +11,26 @@ import type {
 } from '../../types/api';
 
 export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
+  awaiting: 'Aguardando refinamento',
   refining: 'Em refinamento',
   closed: 'Fechada',
   discarded: 'Descartada',
 };
 
+/** Longest idea text the backend accepts (after trimming). */
+export const MAX_IDEA_LENGTH = 20_000;
+
 export const BLOCK_TURN = 'Aguardando o agente…';
 export const BLOCK_QUESTIONS = 'Responda às perguntas acima';
+export const BLOCK_NOT_STARTED = 'Inicie o refinamento para conversar com o agente';
 export const AGENT_MISSING = 'Nenhum agente de Discover configurado';
+
+/** Why **Iniciar refinamento** is unavailable: the project has no agent, or the text is being edited. */
+export type StartBlock = 'agent' | 'editing';
+export const START_BLOCK_TEXT: Record<StartBlock, string> = {
+  agent: 'Sem um agente de Discover no projeto, o refinamento não pode começar. Configure um agente em Propriedades → Pipelines → Discover.',
+  editing: 'Salve ou cancele a edição do texto antes de iniciar o refinamento.',
+};
 
 export const questionsOf = (m: IdeaMessage): QuestionsPayload | null =>
   m.kind === 'questions' && m.payload && 'questions' in m.payload ? m.payload : null;
@@ -27,6 +40,12 @@ export const answersOf = (m: IdeaMessage): AnswersPayload | null =>
 
 export const reviewScopeOf = (m: IdeaMessage): ReviewScopePayload | null =>
   m.kind === 'review_scope' && m.payload && 'items' in m.payload ? m.payload : null;
+
+export const contextReadOf = (m: IdeaMessage): ContextReadPayload | null =>
+  m.kind === 'context' && m.payload && 'files' in m.payload ? m.payload : null;
+
+/** Only `http(s)` addresses become links: anything else is shown as plain text. */
+export const isHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url);
 
 export const prdStatusOf = (m: IdeaMessage): PrdStatus | null =>
   m.kind === 'prd_status' && m.payload && 'status' in m.payload ? (m.payload as PrdStatusPayload).status : null;
@@ -81,6 +100,7 @@ export function answersByQuestion(idea: Idea): Map<string, AnswersPayload> {
 
 /** Why the free-text input is blocked, or null when the user can write. Closed ideas show a banner instead. */
 export function chatBlockReason(idea: Idea): string | null {
+  if (idea.status === 'awaiting') return BLOCK_NOT_STARTED;
   if (idea.active_turn) return BLOCK_TURN;
   if (pendingQuestions(idea)) return BLOCK_QUESTIONS;
   return null;
