@@ -237,6 +237,13 @@ def test_skill_overrides_that_leave_skills_listed_are_not_validated() -> None:
     assert "não validado (ainda listadas: foo)" in mft.mechanism_lines([ok], mid, ["foo"])[0]
 
 
+def test_skill_overrides_without_discovered_skills_is_not_validated() -> None:
+    ok = mft.RunResult("skill_overrides", True, 0, first_step=(1, 1, 1), init={"skills": []})
+    mid = {v.name: None for v in (*mft.CORE_VARIANTS, *mft.MECHANISM_VARIANTS)}
+    line = mft.mechanism_lines([ok], mid, [])[0]
+    assert "não validado" in line and "suportado" not in line and "validado (nenhuma" not in line
+
+
 def test_skip_mechanisms_runs_only_the_five_core_variants(fake_claude: Path, repo: Path, tmp_path: Path) -> None:
     results, _ = mft.measure(repo, claude_bin=str(fake_claude), access="read", model=None, repeat=1, work_dir=tmp_path / "w", include_mechanisms=False)
     assert {r.variant for r in results} == {v.name for v in mft.CORE_VARIANTS}

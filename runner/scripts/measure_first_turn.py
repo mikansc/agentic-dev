@@ -308,6 +308,12 @@ def mechanism_lines(results: Sequence[RunResult], mid: dict[str, int | None], sk
             reason = next((r.stderr for r in runs if r.stderr), "sem saída")
             lines.append(f"- `{v.name}`: **não suportado/inválido** (código {runs[0].exit_code}): {reason}")
             continue
+        if v.needs_skill_names and not skill_names:
+            lines.append(
+                f"- `{v.name}`: **não validado**: nenhuma skill foi descoberta, então a variante rodou sem override"
+                " e a medição não vale para o mecanismo"
+            )
+            continue
         delta = _delta(mid[v.name], mid["full"])
         detail = f"mediana {_fmt(mid[v.name])} ({'+' if (delta or 0) > 0 else ''}{_fmt(delta)} vs completa)"
         if v.needs_skill_names:
