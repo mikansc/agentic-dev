@@ -274,8 +274,9 @@ def _read_operands(program: str, args: list["_Word"]) -> list["_Word"]:
         else:
             cluster = text[1:]
             for j, option in enumerate(cluster):
-                if is_sed and option == "i":
-                    # GNU keeps the backup suffix attached (`-i.bak`); BSD takes it as the next word.
+                if is_sed and option in "iI":
+                    # GNU keeps the backup suffix attached (`-i.bak`); BSD takes it as the next word,
+                    # for both `-i` and its macOS twin `-I`.
                     if j == len(cluster) - 1 and i < len(args) and _is_bsd_sed_suffix(args[i]):
                         i += 1
                     break
