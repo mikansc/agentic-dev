@@ -50,8 +50,11 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # idea, put in the prompt of a new session, and WebSocket messages of up to 8 MiB. A runner below 18 would ignore
 # it and the agent would answer without the context, so the cloud refuses a turn with context when the owner has
 # none at 18 or more (`runner_outdated`); an idea without context runs on any runner. The minimum stays 14.
+# v19 adds `handoff.refs` and `handoff_chars` to AGENT_RUN_FINISHED, `handoff_system_refs` to JOB_FINISHED and the
+# optional `reason` of a run warning (epic 3d19367b, D6). A runner below 19 would never send them, so the cloud
+# refuses it on connect (close 4426) and the minimum rises to 19. Deploy Runner 19 before the backend.
 MIN_RUNNER_PROTOCOL_VERSION = 14
-RUNNER_PROTOCOL_VERSION = 18
+RUNNER_PROTOCOL_VERSION = 19
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
@@ -226,6 +229,9 @@ class JobFinished(_Msg):
     error_code: Literal["merge_conflict", "pr_failed", "clone_missing"] | None = None
     pr_url: str | None = None
     pr_merged: bool | None = None
+    # v19 (epic 3d19367b, D6): the system references (PR, issue, files, commits, checks) the runner collected
+    # for the card; a dict so a malformed value never drops the message; consumers revalidate with `parse_refs`.
+    handoff_system_refs: dict[str, Any] | None = None
 
 
 class EpicFinished(_Msg):
@@ -283,7 +289,10 @@ class AgentRunFinished(_Msg):
     usage: RunUsage | None = None
     # Feature 027: only on the last step of a producing column, status "success" — the block the runner
     # extracted and validated; the cloud validates it again before keeping it.
+    # v19: the dict may carry `refs`, the agent references the runner already checked (same shape as HandoffRefs).
     handoff: dict[str, Any] | None = None
+    # v19: size in characters of the handoff body the runner extracted; absent on older runners.
+    handoff_chars: int | None = Field(default=None, ge=0)
     # Feature 039: only when the runner saw a valid `<agent_status>` block. `outcome="error"` means the
     # declared verdict stopped the chain; `status`/`error` carry the same failure. Absent when no block.
     outcome: Literal["success", "error"] | None = None

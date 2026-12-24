@@ -235,6 +235,16 @@ class RunWarning(BaseModel):
         "write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated", "effort_ignored"
     ] | str
     detail: str = ""
+    # v19: why the warning was raised, when the runner says so. Omitted from the dump when absent, so the
+    # warnings stored and sent before v19 keep their exact shape.
+    reason: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_reason(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("reason") is None:
+            data.pop("reason", None)
+        return data
 
 
 class ConsumedHandoffRead(BaseModel):
