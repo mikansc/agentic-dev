@@ -10,7 +10,7 @@
 ## 2. História de Usuário
 > **Como** membro coordenando cadeias multi-colunas no Kanban,
 > **Quero** que colunas produtoras gerem resumos estruturados versionados (`summary`, `decisions`, `pending`, `risks`) — com recuperação automática contra falhas de formatação e possibilidade de revisão humana — e que colunas consumidoras recebam esse contexto automaticamente,
-> **Para que** o agente da próxima etapa (como o `PR writer` na Review) herde decisões e pendências reais sem perda do trabalho ou commits já feitos.
+> **Para que** todos os agentes da próxima etapa (como o `PR writer`, o Mapeador, o Corretor e o Juiz na Review) herdem, com as referências a arquivos, commits, PR, testes e lint, decisões e pendências reais sem perda do trabalho ou commits já feitos.
 
 ## 3. Contexto e Motivação
 - Prompts longos ou mudanças de coluna fazem agentes perder contexto ou esquecer a tag `<handoff>`; recuperar em duas camadas (retomada `--resume` no Runner + normalização `Instructor`/`LiteLLM` no backend) evita retrabalho sem nunca inventar conteúdo (`specs/027-kanban-column-handoff`, `specs/034-structured-output-recovery`).
@@ -19,7 +19,7 @@
 ### CA01 - Produção e consumo automáticos entre colunas
 - **Dado** uma coluna com `handoff_produces = true` e uma coluna posterior no quadro com `handoff_consumes = true`,
 - **Quando** o último agente da coluna produtora conclui emitindo um bloco `<handoff>` válido (e o card avança/entra na consumidora),
-- **Então** o backend salva uma nova versão imutável em `card_handoffs` (`origin = "agent"`), emite `CARD_HANDOFF`, e no despacho da coluna consumidora entrega a versão mais recente da última outra coluna produtora ao passo `0` gravando `runs[0].consumed_handoff_id`.
+- **Então** o backend salva uma nova versão imutável em `card_handoffs` (`origin = "agent"`), emite `CARD_HANDOFF`, e no despacho da coluna consumidora entrega a versão mais recente da última outra coluna produtora a **todos** os passos da cadeia, com a seção **Referências** quando houver, gravando `consumed_handoff_id` em cada corrida.
 
 ### CA02 - Recuperação em duas camadas sem perder commits ou inventar dados
 - **Dado** uma saída final do último passo sem `<handoff>` válido em coluna produtora,
@@ -38,8 +38,9 @@
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Versões em `card_handoffs` são estritamente imutáveis (append-only por `(card_id, column_key)`).
-- **RN02:** Uma coluna consumidora nunca lê handoff produzido por ela própria; lê apenas a última versão da última outra coluna produtora do mesmo quadro (exceto injeção automática de `merge_conflict`).
-- **RN03:** Se a coluna `handoff_consumes = true` iniciar sem nenhum handoff prévio, o card falha imediatamente antes de entrar na fila de vagas.
+- **RN02:** Uma coluna consumidora nunca lê handoff produzido por ela própria; lê apenas a última versão da última outra coluna produtora do mesmo quadro, e a entrega a todos os agentes da cadeia, inclusive em Play e reinício de passo (exceto injeção automática de `merge_conflict`).
+- **RN03:** Se a coluna `handoff_consumes = true` iniciar sem nenhum handoff prévio, o card falha imediatamente antes de entrar na fila de vagas ("Handoff indisponível"), inclusive em Play ou reinício de passo `N > 0`.
+- **RN04:** Edições à mão e pelo MCP mantêm as referências da versão anterior e recusam `refs` enviado (`422 handoff_refs_read_only`).
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Edição manual durante execução (`409 card_running`) ou em coluna não produtora (`422 handoff_column_not_producer`):** Bloqueadas mantendo consistência.
@@ -48,4 +49,4 @@
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Schema `<handoff>`, Camada 1 (`--resume` read-only), Camada 2 (`Instructor`+`LiteLLM`), preservação de PR/commit em falhas, histórico de versões e edição humana/MCP.
 - **Referências no Código:** `backend/app/api/v1/cards.py`, `backend/app/services/handoffs.py`, `backend/app/services/structured_output.py`, `runner/agentic_runner/handoff.py`, `frontend/src/components/runs/CardHandoff.tsx`.
-- **Specs e ADRs Associados:** `specs/027-kanban-column-handoff/spec.md`, `specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`, `specs/034-structured-output-recovery/spec.md`, `specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`.
+- **Specs e ADRs Associados:** `specs/027-kanban-column-handoff/spec.md`, `specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`, `specs/034-structured-output-recovery/spec.md`, `specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`, `specs/040-handoff-references/spec.md`, `specs/040-handoff-references/adr-0025-handoff-references.md`.
