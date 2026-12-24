@@ -1,0 +1,590 @@
+"""Relatório de base do primeiro turno dos agentes (épico 1cc2aba3, D1 e D14, etapa 1).
+
+Lê `usage_records` e `usage_record_steps` e imprime Markdown com o peso do primeiro turno (posição 1) dos
+passos de coluna que rodaram no Claude. Não grava nada: no PostgreSQL a transação é somente leitura e termina
+em rollback; a URL do banco nunca é impressa.
+
+Uso, a partir de `backend/` (com o `.env` apontando para o banco a medir):
+
+    uv run python -m app.scripts.first_turn_report \\
+        --period antes=2026-12-01:2026-12-10 --period depois=2026-12-11:2026-12-20 [--tz America/Sao_Paulo] \\
+        [--agent NOME ...] [--project NOME_OU_UUID]
+
+Códigos de saída: 0 ok; 2 argumento inválido (data, fuso, período) ou erro de uso, sem traceback.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+import uuid
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from statistics import mean, median
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.database import db
+from app.models import Agent, AgentRun, KanbanBoard, PipelineScope, TaskCard, UsageRecord, UsageRecordStep
+from app.models.enums import AgentRunOutcome, AgentRunStatus, UsageSource, UsageState
+from app.services.errors import ValidationFailed
+from app.services.local_days import load_timezone, local_day_range
+
+DEFAULT_TZ = "America/Sao_Paulo"
+CLAUDE = "claude"
+ALL_PERIODS = "tudo"
+
+
+class ReportError(Exception):
+    """Argumento ou dado inválido: vira a mensagem de saída com código 2, sem traceback."""
+
+
+@dataclass(frozen=True)
+class Period:
+    label: str
+    start: datetime | None
+    end: datetime | None
+
+    def contains(self, moment: datetime) -> bool:
+        return (self.start is None or moment >= self.start) and (self.end is None or moment < self.end)
+
+
+@dataclass
+class Options:
+    periods: list[Period] = field(default_factory=lambda: [Period(ALL_PERIODS, None, None)])
+    tz: ZoneInfo = field(default_factory=lambda: ZoneInfo(DEFAULT_TZ))
+    agents: list[str] = field(default_factory=list)
+    project: str | None = None
+    # Modo de comparação original × cópia (US-08).
+    original: str | None = None
+    copy: str | None = None
+    switch_at: datetime | None = None
+    reference_runs: int | None = None
+
+
+@dataclass(frozen=True)
+class Call:
+    """Uma tentativa de um passo de coluna (um `usage_record`) já resolvida para o relatório."""
+
+    record_id: uuid.UUID
+    run_id: uuid.UUID
+    project_id: uuid.UUID
+    card_id: uuid.UUID
+    agent_name: str
+    agent_version: int | None
+    attempt: int
+    run_status: str
+    run_outcome: str | None
+    state: str
+    cost: Decimal | None
+    occurred_at: datetime
+    is_retry: bool
+    harness: str | None
+    first_step: tuple[int, int, int] | None  # (input, cache_read, cache_write) da posição 1
+
+    @property
+    def first_turn_total(self) -> int | None:
+        return sum(self.first_step) if self.first_step else None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.run_status == AgentRunStatus.SUCCESS.value and self.run_outcome != AgentRunOutcome.ERROR.value
+
+
+@dataclass
+class Loaded:
+    calls: list[Call]
+    excluded: dict[str, int]
+
+
+def parse_period(value: str, tz: ZoneInfo) -> Period:
+    label, sep, span = value.partition("=")
+    start_text, sep2, end_text = span.partition(":")
+    if not (sep and sep2 and label.strip()):
+        raise ReportError(f"período inválido {value!r}: use ROTULO=AAAA-MM-DD:AAAA-MM-DD")
+    try:
+        day_from, day_to = date.fromisoformat(start_text), date.fromisoformat(end_text)
+    except ValueError:
+        raise ReportError(f"período {label!r}: data inválida (use AAAA-MM-DD)") from None
+    if day_to < day_from:
+        raise ReportError(f"período {label!r}: o fim é anterior ao início")
+    try:
+        start, end = local_day_range(day_from, day_to, tz)
+    except ValidationFailed:
+        raise ReportError(f"período {label!r}: data fora do intervalo suportado") from None
+    return Period(label.strip(), start, end)
+
+
+def parse_switch(value: str, tz: ZoneInfo) -> datetime:
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        raise ReportError(f"--switch-at {value!r}: data inválida (use AAAA-MM-DD)") from None
+    try:
+        return local_day_range(day, day, tz)[0]
+    except ValidationFailed:
+        raise ReportError(f"--switch-at {value!r}: data fora do intervalo suportado") from None
+
+
+def parse_tz(name: str) -> ZoneInfo:
+    tz = load_timezone(name)
+    if tz is None:
+        raise ReportError(f"fuso horário desconhecido: {name!r}")
+    return tz
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _harness(attempt: int, snapshot: Any, fallback_info: Any) -> str | None:
+    """Harness da tentativa: a 1 é o do snapshot (ausente conta como claude); a 2 é o do fallback."""
+    if attempt == 1:
+        raw = snapshot.get("harness") if isinstance(snapshot, dict) else None
+        return str(raw).strip() if isinstance(raw, str) and raw.strip() else CLAUDE
+    if attempt == 2 and isinstance(fallback_info, dict):
+        raw = fallback_info.get("harness")
+        return str(raw).strip() if isinstance(raw, str) and raw.strip() else None
+    return None
+
+
+async def load_calls(session: AsyncSession, project: uuid.UUID | None = None) -> Loaded:
+    """As tentativas de passos de coluna do Claude; o que fica de fora é contado por motivo."""
+    first = UsageRecordStep
+    query = (
+        select(
+            UsageRecord.id,
+            UsageRecord.agent_run_id,
+            UsageRecord.project_id,
+            UsageRecord.agent_name,
+            UsageRecord.agent_version,
+            UsageRecord.attempt_index,
+            UsageRecord.run_status,
+            UsageRecord.state,
+            UsageRecord.cost_usd,
+            UsageRecord.occurred_at,
+            UsageRecord.retry_of_run_id,
+            AgentRun.id,
+            AgentRun.scope,
+            AgentRun.card_id,
+            AgentRun.agent_snapshot,
+            AgentRun.fallback_info,
+            AgentRun.outcome,
+            first.input_tokens,
+            first.cache_read_tokens,
+            first.cache_write_tokens,
+            first.id,
+        )
+        .select_from(UsageRecord)
+        .outerjoin(AgentRun, AgentRun.id == UsageRecord.agent_run_id)
+        .outerjoin(first, (first.usage_record_id == UsageRecord.id) & (first.position == 1))
+        .where(UsageRecord.source == UsageSource.CARD)
+        .order_by(UsageRecord.occurred_at, UsageRecord.id)
+    )
+    if project is not None:
+        query = query.where(UsageRecord.project_id == project)
+    excluded: dict[str, int] = defaultdict(int)
+    calls: list[Call] = []
+    for raw in (await session.execute(query)).all():
+        row: tuple[Any, ...] = tuple(raw)
+        (rec_id, run_id, project_id, name, version, attempt, run_status, state, cost, occurred, retry_of) = row[:11]
+        (run_pk, scope, card_id, snapshot, fallback, outcome, s_in, s_read, s_write, step_id) = row[11:]
+        if run_pk is None:
+            excluded["sem execução (agent_run apagado)"] += 1
+            continue
+        if scope != PipelineScope.COLUMN or card_id is None:
+            excluded["execução fora de coluna"] += 1
+            continue
+        harness = _harness(attempt, snapshot, fallback)
+        if harness != CLAUDE:
+            excluded["harness diferente de claude"] += 1
+            continue
+        calls.append(
+            Call(
+                record_id=rec_id,
+                run_id=run_id,
+                project_id=project_id,
+                card_id=card_id,
+                agent_name=name,
+                agent_version=version,
+                attempt=attempt,
+                run_status=run_status,
+                run_outcome=outcome.value if outcome is not None else None,
+                state=state.value if isinstance(state, UsageState) else str(state),
+                cost=cost,
+                occurred_at=_aware(occurred),
+                is_retry=retry_of is not None,
+                harness=harness,
+                first_step=(int(s_in or 0), int(s_read or 0), int(s_write or 0)) if step_id is not None else None,
+            )
+        )
+        if step_id is None:
+            excluded["sem passos (fora das medianas)"] += 1
+    return Loaded(calls, dict(excluded))
+
+
+def _med(values: Sequence[int]) -> str:
+    return f"{round(median(values)):,}".replace(",", ".") if values else "—"
+
+
+def _num(value: float | None) -> str:
+    return "—" if value is None else f"{round(value):,}".replace(",", ".")
+
+
+def _version(version: int | None) -> str:
+    return "—" if version is None else f"v{version}"
+
+
+def _table(headers: Sequence[str], rows: Sequence[Sequence[object]]) -> list[str]:
+    if not rows:
+        return ["_Sem dados._", ""]
+    lines = ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
+    lines += ["| " + " | ".join(str(cell) for cell in row) + " |" for row in rows]
+    return [*lines, ""]
+
+
+def _selected(calls: Sequence[Call], options: Options) -> list[tuple[Period, Call]]:
+    wanted = set(options.agents)
+    pairs: list[tuple[Period, Call]] = []
+    for call in calls:
+        if wanted and call.agent_name not in wanted:
+            continue
+        for period in options.periods:
+            if period.contains(call.occurred_at):
+                pairs.append((period, call))
+                break
+    return pairs
+
+
+def section_cache_write(pairs: Sequence[tuple[Period, Call]]) -> list[str]:
+    groups: dict[tuple[str, str, int | None], list[int]] = defaultdict(list)
+    for period, call in pairs:
+        if call.first_step is not None:
+            groups[(period.label, call.agent_name, call.agent_version)].append(call.first_step[2])
+    rows = [
+        (label, agent, _version(version), len(values), _med(values))
+        for (label, agent, version), values in sorted(groups.items(), key=lambda item: (item[0][0], item[0][1], item[0][2] or 0))
+    ]
+    return [
+        "## Mediana de `cache_write_tokens` da posição 1",
+        "",
+        "Passos de coluna, harness claude, por período, agente e versão.",
+        "",
+        *_table(["Período", "Agente", "Versão", "Execuções", "Mediana cache_write"], rows),
+    ]
+
+
+def section_runs(pairs: Sequence[tuple[Period, Call]]) -> list[str]:
+    groups: dict[tuple[str, str, int | None], list[Call]] = defaultdict(list)
+    for period, call in pairs:
+        groups[(period.label, call.agent_name, call.agent_version)].append(call)
+    rows = []
+    for (label, agent, version), calls in sorted(groups.items(), key=lambda item: (item[0][0], item[0][1], item[0][2] or 0)):
+        costs = [c.cost for c in calls if c.cost is not None and c.state == UsageState.COMPLETE.value]
+        rows.append(
+            (
+                label,
+                agent,
+                _version(version),
+                len(calls),
+                sum(1 for c in calls if c.succeeded),
+                sum(1 for c in calls if c.is_retry),
+                f"US$ {mean(costs):.4f}" if costs else "—",
+            )
+        )
+    return [
+        "## Execuções, tentativas extras e custo",
+        "",
+        "Concluída sem erro: execução com status `success` e sem `outcome` de erro. Tentativa extra: registro com"
+        " `retry_of_run_id`. Custo médio: só das chamadas com custo completo.",
+        "",
+        *_table(["Período", "Agente", "Versão", "Chamadas", "Concluídas sem erro", "Tentativas extras", "Custo médio"], rows),
+    ]
+
+
+def section_first_turn(pairs: Sequence[tuple[Period, Call]]) -> list[str]:
+    groups: dict[tuple[str, str], list[tuple[int, int, int]]] = defaultdict(list)
+    for period, call in pairs:
+        if call.first_step is not None:
+            groups[(period.label, call.agent_name)].append(call.first_step)
+    rows = [
+        (
+            label,
+            agent,
+            len(steps),
+            _med([sum(s) for s in steps]),
+            _med([s[0] for s in steps]),
+            _med([s[1] for s in steps]),
+            _med([s[2] for s in steps]),
+        )
+        for (label, agent), steps in sorted(groups.items())
+    ]
+    return [
+        "## Primeiro turno por agente",
+        "",
+        "Medianas da posição 1, por período e agente; total = entrada + leitura de cache + gravação de cache.",
+        "",
+        *_table(["Período", "Agente", "Execuções", "Total", "Entrada", "Leitura de cache", "Gravação de cache"], rows),
+    ]
+
+
+REVIEW_TARGET = "review"
+
+
+@dataclass(frozen=True)
+class ReviewJob:
+    card_key: str
+    job_id: uuid.UUID
+    outcome: str  # "success" | "error" | "sem outcome"
+
+
+async def load_review_jobs(session: AsyncSession, cards: set[uuid.UUID]) -> dict[uuid.UUID, list[ReviewJob]]:
+    """Os jobs da coluna Review de cada card, com o `outcome` do job (erro se algum passo errou)."""
+    if not cards:
+        return {}
+    query = (
+        select(AgentRun.card_id, AgentRun.job_id, AgentRun.outcome, KanbanBoard.prefix, TaskCard.number)
+        .join(TaskCard, TaskCard.id == AgentRun.card_id)
+        .join(KanbanBoard, KanbanBoard.id == TaskCard.board_id)
+        .where(AgentRun.scope == PipelineScope.COLUMN, AgentRun.target == REVIEW_TARGET)
+        .order_by(KanbanBoard.prefix, TaskCard.number, AgentRun.step_index)
+    )
+    jobs: dict[tuple[uuid.UUID, uuid.UUID], tuple[str, list[AgentRunOutcome | None]]] = {}
+    ids = list(cards)
+    for start in range(0, len(ids), 500):
+        for card_id, job_id, outcome, prefix, number in (
+            await session.execute(query.where(AgentRun.card_id.in_(ids[start : start + 500])))
+        ).all():
+            assert card_id is not None
+            jobs.setdefault((card_id, job_id), (f"{prefix}-{number}", []))[1].append(outcome)
+    by_card: dict[uuid.UUID, list[ReviewJob]] = defaultdict(list)
+    for (card_id, job_id), (key, outcomes) in jobs.items():
+        if AgentRunOutcome.ERROR in outcomes:
+            label = "error"
+        elif AgentRunOutcome.SUCCESS in outcomes:
+            label = "success"
+        else:
+            label = "sem outcome"
+        by_card[card_id].append(ReviewJob(key, job_id, label))
+    return by_card
+
+
+def section_review(pairs: Sequence[tuple[Period, Call]], reviews: dict[uuid.UUID, list[ReviewJob]]) -> list[str]:
+    cards_by_agent: dict[str, set[uuid.UUID]] = defaultdict(set)
+    for _, call in pairs:
+        cards_by_agent[call.agent_name].add(call.card_id)
+    rows = []
+    for agent, cards in sorted(cards_by_agent.items()):
+        jobs = [job for card in cards for job in reviews.get(card, [])]
+        if not jobs:
+            continue
+        counts = {label: sum(1 for j in jobs if j.outcome == label) for label in ("success", "error", "sem outcome")}
+        rows.append(
+            (
+                agent,
+                len(cards),
+                len({j.card_key for j in jobs}),
+                len(jobs),
+                counts["success"],
+                counts["error"],
+                counts["sem outcome"],
+                ", ".join(sorted({j.card_key for j in jobs if j.outcome == "error"})) or "—",
+            )
+        )
+    return [
+        "## Review nos cards do agente",
+        "",
+        "Jobs da coluna Review (`target = review`) dos cards em que o agente rodou. O `outcome` de um job é erro se"
+        " algum passo dele terminou em erro.",
+        "",
+        *_table(
+            ["Agente", "Cards", "Cards com Review", "Jobs de Review", "success", "error", "sem outcome", "Cards com error"],
+            rows,
+        ),
+    ]
+
+
+@dataclass(frozen=True)
+class Side:
+    label: str
+    calls: list[Call]
+
+
+def _side_row(label: str, calls: Sequence[Call]) -> tuple[object, ...]:
+    steps = [c.first_step for c in calls if c.first_step is not None]
+    window = f"{min(c.occurred_at for c in calls):%Y-%m-%d}…{max(c.occurred_at for c in calls):%Y-%m-%d}" if calls else "—"
+    return (
+        label,
+        len(steps),
+        window,
+        _med([sum(s) for s in steps]),
+        _med([s[0] for s in steps]),
+        _med([s[1] for s in steps]),
+        _med([s[2] for s in steps]),
+    )
+
+
+async def section_comparison(session: AsyncSession, loaded: Loaded, options: Options, project: uuid.UUID) -> list[str]:
+    """Original × cópia: a cópia depois da troca contra as N execuções do original imediatamente antes dela."""
+    assert options.original and options.copy
+    copy_calls = [c for c in loaded.calls if c.agent_name == options.copy and c.project_id == project and c.first_step]
+    if options.switch_at is not None:
+        switch = options.switch_at
+    elif copy_calls:
+        switch = min(c.occurred_at for c in copy_calls)
+    else:
+        raise ReportError(f"a cópia {options.copy!r} não tem execuções no projeto: informe --switch-at")
+    after = [c for c in copy_calls if c.occurred_at >= switch]
+    volume = options.reference_runs if options.reference_runs is not None else len(after)
+    if volume <= 0:
+        raise ReportError("sem execuções da cópia depois da troca: informe --reference-runs")
+    original = (
+        await session.scalars(
+            select(Agent).where(Agent.name == options.original, or_(Agent.project_id == project, Agent.project_id.is_(None)))
+        )
+    ).all()
+    is_global = bool(original) and not any(a.project_id == project for a in original)
+    candidates = [
+        c
+        for c in loaded.calls
+        if c.agent_name == options.original
+        and c.first_step is not None
+        and c.occurred_at < switch
+        and ((c.project_id != project) if is_global else (c.project_id == project))
+    ]
+    reference = sorted(candidates, key=lambda c: c.occurred_at)[-volume:]
+    scope = "outros projetos (o original é global)" if is_global else "no mesmo projeto"
+    rows = [
+        _side_row(f"original `{options.original}`", reference),
+        _side_row(f"cópia `{options.copy}`", after[:volume] if options.reference_runs is not None else after),
+    ]
+    note = ""
+    if len(reference) < volume:
+        note = f" Atenção: o original só tem {len(reference)} execuções antes da troca (esperado {volume})."
+    return [
+        "## Comparação original × cópia",
+        "",
+        f"Troca em {switch.astimezone(options.tz):%Y-%m-%d %H:%M} ({options.tz.key}). Referência: as {volume} últimas execuções do original antes da troca,"
+        f" {scope}.{note}",
+        "",
+        *_table(["Lado", "Execuções", "Janela", "Total", "Entrada", "Leitura de cache", "Gravação de cache"], rows),
+    ]
+
+
+def render_report(loaded: Loaded, options: Options, extra: Sequence[list[str]] = ()) -> str:
+    pairs = _selected(loaded.calls, options)
+    lines = ["# Relatório do primeiro turno", ""]
+    periods = ", ".join(
+        p.label if p.start is None else f"{p.label} ({p.start:%Y-%m-%d %H:%M}Z–{p.end:%Y-%m-%d %H:%M}Z)"
+        for p in options.periods
+    )
+    lines += [f"- Fuso dos dias: `{options.tz.key}`", f"- Períodos: {periods}", ""]
+    lines += section_cache_write(pairs)
+    lines += section_runs(pairs)
+    lines += section_first_turn(pairs)
+    for block in extra:
+        lines += block
+    lines += ["## Registros fora do relatório", ""]
+    lines += _table(["Motivo", "Registros"], sorted(loaded.excluded.items()))
+    return "\n".join(lines).rstrip() + "\n"
+
+
+async def resolve_project(session: AsyncSession, ref: str) -> uuid.UUID:
+    from app.models import Project
+
+    try:
+        found = await session.get(Project, uuid.UUID(ref))
+        if found is not None:
+            return found.id
+    except ValueError:
+        pass
+    ids = list((await session.scalars(select(Project.id).where(Project.name == ref))).all())
+    if len(ids) != 1:
+        raise ReportError(f"projeto {ref!r}: " + ("não encontrado" if not ids else "nome ambíguo, use o UUID"))
+    return ids[0]
+
+
+async def build_report(session: AsyncSession, options: Options) -> str:
+    """O relatório em Markdown; só leitura (no PostgreSQL a transação é `READ ONLY` e termina em rollback)."""
+    try:
+        if session.get_bind().dialect.name == "postgresql":
+            await session.execute(text("SET TRANSACTION READ ONLY"))
+        project = await resolve_project(session, options.project) if options.project else None
+        compare = bool(options.original or options.copy)
+        if compare and not (options.original and options.copy and project):
+            raise ReportError("a comparação exige --original, --copy e --project")
+        # A comparação de um agente global olha outros projetos: carrega tudo e filtra o relatório pelo projeto.
+        everything = await load_calls(session)
+        loaded = (
+            Loaded([c for c in everything.calls if c.project_id == project], everything.excluded)
+            if project is not None
+            else everything
+        )
+        selected = _selected(loaded.calls, options)
+        extra = [section_review(selected, await load_review_jobs(session, {c.card_id for _, c in selected}))]
+        if compare:
+            assert project is not None
+            extra.append(await section_comparison(session, everything, options, project))
+        return render_report(loaded, options, extra)
+    finally:
+        await session.rollback()
+
+
+def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, Options]:
+    parser = argparse.ArgumentParser(description="Relatório do peso do primeiro turno dos agentes (somente leitura).")
+    parser.add_argument("--period", action="append", default=[], metavar="ROTULO=AAAA-MM-DD:AAAA-MM-DD")
+    parser.add_argument("--tz", default=DEFAULT_TZ, help=f"fuso dos dias dos períodos (padrão {DEFAULT_TZ})")
+    parser.add_argument("--agent", action="append", default=[], help="limita a agentes pelo nome (repetível)")
+    parser.add_argument("--project", help="limita a um projeto (nome ou UUID); na comparação, o projeto da cópia")
+    parser.add_argument("--original", help="comparação: nome do agente original")
+    parser.add_argument("--copy", help="comparação: nome da cópia")
+    parser.add_argument("--switch-at", help="comparação: dia local AAAA-MM-DD da troca (padrão: 1ª execução da cópia)")
+    parser.add_argument("--reference-runs", type=int, help="comparação: execuções do original (padrão: as da cópia)")
+    args = parser.parse_args(argv)
+    if args.reference_runs is not None and args.reference_runs < 1:
+        raise ReportError("--reference-runs deve ser pelo menos 1")
+    if (args.original or args.copy) and not (args.original and args.copy and args.project):
+        raise ReportError("a comparação exige --original, --copy e --project")
+    tz = parse_tz(args.tz)
+    options = Options(
+        periods=[parse_period(value, tz) for value in args.period] or [Period(ALL_PERIODS, None, None)],
+        tz=tz,
+        agents=list(args.agent),
+        project=args.project,
+        original=args.original,
+        copy=args.copy,
+        switch_at=parse_switch(args.switch_at, tz) if args.switch_at else None,
+        reference_runs=args.reference_runs,
+    )
+    return args, options
+
+
+async def _run(options: Options) -> str:
+    async with db.session() as session:
+        report = await build_report(session, options)
+    await db.dispose()
+    return report
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        _, options = parse_args(argv)
+        db.configure(get_settings().database_url)
+        report = asyncio.run(_run(options))
+    except ReportError as error:
+        print(f"first_turn_report: {error}", file=sys.stderr)
+        return 2
+    print(report, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
