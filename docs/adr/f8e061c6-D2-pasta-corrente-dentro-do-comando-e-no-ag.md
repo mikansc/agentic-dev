@@ -17,3 +17,7 @@ O resumo de leituras (`cat` e afins) precisa resolver caminhos relativos a parti
 ## Alternativas
 - Considerar a pasta só dentro do mesmo comando: grava caminhos errados depois de um `cd` anterior.
 - Forçar a variável que reinicia a pasta a cada comando: muda o comportamento dos agentes.
+
+## Notas de implementação
+- O Runner acompanha a pasta corrente do agente principal em `runner/agentic_runner/tools/agent_output.py` (`_main_cwd` e `_pending_cwd`): a pasta só é aplicada quando o `tool_result` da chamada volta; um `tool_result` com erro descarta a mudança pendente e a pasta continua a anterior.
+- Enquanto há uma mudança de pasta pendente (sem `tool_result` ainda), o próximo comando parte de pasta desconhecida, nunca de um caminho presumido.

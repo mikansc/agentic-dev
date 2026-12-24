@@ -21,3 +21,7 @@ Os quatro planos seguintes da #501 precisam ser avaliados contra uma linha de ba
 - Endpoint ou tela: viola o RF-36.
 - Notebook: não é reproduzível.
 - Ferramenta MCP: fora do escopo.
+
+## Notas de implementação
+- O módulo é `backend/app/analysis/remeasure.py`; o método e as fórmulas estão em `docs/runbooks/remedicao-de-consumo.md`.
+- O passo não informado pelo provedor (`f8e061c6-D6`) é ignorado nas medidas por passo e nunca altera os totais por execução.

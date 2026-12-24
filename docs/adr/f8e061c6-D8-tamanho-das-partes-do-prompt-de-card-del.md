@@ -20,3 +20,7 @@ A parcela do prompt que a plataforma monta (mediana de cerca de 3,6 mil tokens) 
 - Coluna JSON.
 - Reconstrução na instância.
 - Medir em tokens: exigiria um tokenizador por modelo no Runner.
+
+## Notas de implementação
+- A delimitação `scheme: 1` mede em caracteres, soma por parte e **não** conta os separadores `\n\n` entre os trechos; o cabeçalho de cada seção conta na própria parte. Tabela completa em `specs/020-claude-usage-dashboard/contracts/runner-protocol.md`.
+- O backend aceita o campo inteiro ou o descarta (`null`), sem rejeitar a execução; a persistência é `backend/alembic/versions/0060_usage_prompt_parts.py`.

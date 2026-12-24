@@ -18,3 +18,7 @@ Os turnos de subagentes chegam misturados aos do agente principal em `usage.step
 - Ler as transcrições locais do Claude Code: fora da worktree, com risco de privacidade.
 - Inferir pela janela entre `tool_use` e `tool_result` de `Task`: falha com subagentes em paralelo.
 - Marca de origem no nível da chamada: redundante.
+
+## Notas de implementação
+- O parser sempre envia a chave `origin` (`null` quando desconhecida); o backend normaliza qualquer valor diferente de `main` e `subagent` para `null`, sem rejeitar `AGENT_RUN_FINISHED`. Contrato em `specs/020-claude-usage-dashboard/contracts/runner-protocol.md`.
+- Chamada cortada no teto de 500 passos (`usage.truncated` com 500 passos) é tratada como origem não identificada, porque a origem dos passos descartados é desconhecida.
