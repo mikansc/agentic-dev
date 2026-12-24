@@ -1,15 +1,27 @@
 """Handoff between Kanban columns (feature 027, ADR-0017).
 
 The runner validates the same content with stdlib (`agentic_runner/handoff.py`); both run the cases
-in `tests/fixtures/handoff_cases.json`.
+in `contracts/handoff-cases.json` (the runner still reads its own copy until its card migrates).
+
+References (epic 3d19367b, D1/D4) live beside `HandoffContent`, never inside it: only pointers (path, sha, url,
+check result), never file content, snippets, diffs or logs.
 """
 
+import posixpath
 import re
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from app.models.enums import COLUMN_KEY_MAX, HandoffOrigin
 
@@ -30,6 +42,170 @@ class HandoffContent(BaseModel):
     risks: list[NonEmptyStr]
 
 
+REF_NOTE_MAX = 200
+REF_PATH_MAX = 1024
+REF_URL_MAX = 2048
+REF_CHECK_NAME_MAX = 200
+HANDOFF_NOTE_TRUNCATED = "handoff_note_truncated"
+
+_DRIVE_LETTER = re.compile(r"^[A-Za-z]:")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+_SHA = re.compile(r"^[0-9a-f]{7,64}$")
+
+
+def normalize_ref_path(value: str) -> str:
+    """Relative POSIX path inside the repository root: no leading `/`, no backslash, no escape through `..`.
+
+    Returns the normalized path (`a/./b` -> `a/b`, `a/../b` -> `b`); raises ValueError otherwise.
+    """
+    path = value.strip()
+    if not path:
+        raise ValueError("path is empty")
+    if len(path) > REF_PATH_MAX:
+        raise ValueError("path is too long")
+    if _CONTROL_CHARS.search(path):
+        raise ValueError("path has control characters")
+    if "\\" in path:
+        raise ValueError("path has a backslash")
+    if path.startswith("/") or _DRIVE_LETTER.match(path):
+        raise ValueError("path is absolute")
+    normalized = posixpath.normpath(path)
+    if normalized in (".", "..") or normalized.startswith("../"):
+        raise ValueError("path leaves the repository root")
+    return normalized
+
+
+def _warn(info: ValidationInfo, code: str) -> None:
+    """Records a warning in the validation context (`{"warnings": []}`), when the caller gave one."""
+    context = info.context
+    if isinstance(context, dict) and isinstance(context.get("warnings"), list) and code not in context["warnings"]:
+        context["warnings"].append(code)
+
+
+def _cut_note(value: str | None, info: ValidationInfo) -> str | None:
+    if value is None:
+        return None
+    note = value.strip()
+    if not note:
+        return None
+    if len(note) > REF_NOTE_MAX:
+        _warn(info, HANDOFF_NOTE_TRUNCATED)
+        return note[:REF_NOTE_MAX]
+    return note
+
+
+class _RefBase(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+
+class _NoteMixin(_RefBase):
+    note: str | None = None
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, value: str | None, info: ValidationInfo) -> str | None:
+        return _cut_note(value, info)
+
+
+class AgentFileRef(_NoteMixin):
+    """A file as the agent declares it in the `<handoff>` block: path and an optional short note."""
+
+    path: str
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, value: str) -> str:
+        return normalize_ref_path(value)
+
+
+class AgentCheckRef(_NoteMixin):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=REF_CHECK_NAME_MAX)]
+    result: Literal["passed", "failed", "not_run"]
+
+
+class AgentHandoffRefs(_RefBase):
+    """What the agent may declare in the block; commits and the PR are collected by the Runner."""
+
+    files: list[AgentFileRef] = []
+    checks: list[AgentCheckRef] = []
+
+
+class HandoffFileRef(AgentFileRef):
+    access: Literal["read", "changed"]
+    # Only for `changed`; `previous_path` only, and always, with `renamed`.
+    change: Literal["created", "modified", "deleted", "renamed"] | None = None
+    previous_path: str | None = None
+
+    @field_validator("previous_path")
+    @classmethod
+    def _previous_path(cls, value: str | None) -> str | None:
+        return None if value is None else normalize_ref_path(value)
+
+    @model_validator(mode="after")
+    def _invariants(self) -> "HandoffFileRef":
+        if self.access == "read":
+            if self.change is not None or self.previous_path is not None:
+                raise ValueError("a read file has no change or previous_path")
+        elif self.change is None:
+            raise ValueError("a changed file needs a change")
+        if (self.change == "renamed") != (self.previous_path is not None):
+            raise ValueError("previous_path goes with, and only with, change=renamed")
+        return self
+
+
+class HandoffCommitRef(_NoteMixin):
+    sha: str
+
+    @field_validator("sha")
+    @classmethod
+    def _sha(cls, value: str) -> str:
+        sha = value.strip().lower()
+        if not _SHA.match(sha):
+            raise ValueError("sha must be 7 to 64 hexadecimal characters")
+        return sha
+
+
+class HandoffCheckRef(AgentCheckRef):
+    pass
+
+
+class HandoffRefs(_RefBase):
+    """Pointers a handoff leaves for the next column (RF-01..RF-03). Empty structures are stored as NULL."""
+
+    files: list[HandoffFileRef] = []
+    commits: list[HandoffCommitRef] = []
+    pr_url: str | None = None
+    checks: list[HandoffCheckRef] = []
+
+    @field_validator("pr_url")
+    @classmethod
+    def _pr_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        url = value.strip()
+        if not url:
+            return None
+        if len(url) > REF_URL_MAX or not re.match(r"^https?://\S+$", url, re.I):
+            raise ValueError("pr_url must be an http(s) URL")
+        return url
+
+    def is_empty(self) -> bool:
+        return not (self.files or self.commits or self.pr_url or self.checks)
+
+
+def parse_refs(data: Any, warnings: list[str] | None = None) -> HandoffRefs | None:
+    """Validates `data` (None stays None) and normalizes an empty structure to None; warnings go to the list."""
+    if data is None:
+        return None
+    refs = HandoffRefs.model_validate(data, context={"warnings": warnings if warnings is not None else []})
+    return None if refs.is_empty() else refs
+
+
+def stored_refs(refs: HandoffRefs | None) -> dict[str, Any] | None:
+    """What the `card_handoffs.refs` column holds: the JSON of non-empty refs, else NULL."""
+    return None if refs is None or refs.is_empty() else refs.model_dump(mode="json")
+
+
 class DispatchHandoff(BaseModel):
     """The handoff a consuming column's job carries in JOB_DISPATCH."""
 
@@ -37,6 +213,7 @@ class DispatchHandoff(BaseModel):
     column_name: str
     version: int
     content: HandoffContent
+    refs: HandoffRefs | None = None
 
 
 class HandoffAuthor(BaseModel):
@@ -57,6 +234,7 @@ class CardHandoffRead(BaseModel):
     edited_by: HandoffAuthor | None
     created_at: datetime
     content: HandoffContent
+    refs: HandoffRefs | None = None
 
 
 class CardHandoffVersionItem(BaseModel):

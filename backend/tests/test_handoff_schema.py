@@ -1,6 +1,8 @@
 """HandoffContent accepts exactly what the runner's extract_handoff accepts (feature 027, research R1/R2).
 
-The cases in fixtures/handoff_cases.json are shared with runner/tests/fixtures/handoff_cases.json.
+The cases in contracts/handoff-cases.json are the single source of format cases; the runner still reads its own
+copy (runner/tests/fixtures/handoff_cases.json) until the card that checks references in the Runner migrates it.
+A case may carry `refs`: what the `refs` key of the agent's block must give (AgentHandoffRefs).
 """
 
 import json
@@ -10,9 +12,19 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.handoff import HANDOFF_BLOCK, HandoffContent
+from app.schemas.handoff import (
+    HANDOFF_BLOCK,
+    AgentHandoffRefs,
+    HandoffCheckRef,
+    HandoffCommitRef,
+    HandoffContent,
+    HandoffFileRef,
+    HandoffRefs,
+    parse_refs,
+    stored_refs,
+)
 
-CASES: list[dict[str, Any]] = json.loads((Path(__file__).parent / "fixtures" / "handoff_cases.json").read_text())
+CASES: list[dict[str, Any]] = json.loads((Path(__file__).resolve().parents[2] / "contracts" / "handoff-cases.json").read_text(encoding="utf-8"))
 
 
 def _parse(output: str) -> dict[str, Any]:
@@ -36,3 +48,97 @@ def test_extra_keys_are_dropped() -> None:
         {"summary": "S", "decisions": [], "pending": [], "risks": [], "extra": "x"}
     )
     assert content.model_dump() == {"summary": "S", "decisions": [], "pending": [], "risks": []}
+
+
+def _parse_agent_refs(output: str) -> tuple[dict[str, Any] | None, list[str]]:
+    raw = json.loads(HANDOFF_BLOCK.findall(output)[-1]).get("refs")
+    warnings: list[str] = []
+    refs = AgentHandoffRefs.model_validate(raw, context={"warnings": warnings}) if raw is not None else None
+    if refs is None or not (refs.files or refs.checks):
+        return None, warnings
+    return refs.model_dump(), warnings
+
+
+REF_CASES = [c for c in CASES if "refs" in c]
+
+
+def test_shared_cases_carry_refs_cases() -> None:
+    assert {c["refs"]["valid"] for c in REF_CASES} == {True, False}
+
+
+@pytest.mark.parametrize("case", REF_CASES, ids=[c["name"] for c in REF_CASES])
+def test_shared_refs_cases(case: dict[str, Any]) -> None:
+    expected = case["refs"]
+    if expected["valid"]:
+        assert _parse_agent_refs(case["output"]) == (expected["expected"], expected["warnings"])
+    else:
+        with pytest.raises(ValidationError) as exc:
+            _parse_agent_refs(case["output"])
+        assert expected["reason"] in str(exc.value)
+
+
+def test_refs_without_structure_normalize_to_null() -> None:
+    assert parse_refs(None) is None
+    assert parse_refs({}) is None
+    assert parse_refs({"files": [], "commits": [], "pr_url": "  ", "checks": []}) is None
+    assert stored_refs(HandoffRefs()) is None
+    assert stored_refs(None) is None
+
+
+def test_full_refs_round_trip() -> None:
+    raw = {
+        "files": [
+            {"path": "a.py", "access": "read"},
+            {"path": "b.py", "access": "changed", "change": "modified", "note": "n"},
+            {"path": "d/new.py", "access": "changed", "change": "renamed", "previous_path": "d/./old.py"},
+        ],
+        "commits": [{"sha": "ABCDEF1"}],
+        "pr_url": "https://github.com/a/b/pull/1",
+        "checks": [{"name": "pytest", "result": "passed"}],
+    }
+    stored = stored_refs(parse_refs(raw))
+    assert stored is not None
+    assert stored["files"][2]["previous_path"] == "d/old.py"
+    assert stored["commits"][0]["sha"] == "abcdef1"
+    assert HandoffRefs.model_validate(stored).model_dump(mode="json") == stored
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        {"path": "a.py", "access": "read", "change": "modified"},
+        {"path": "a.py", "access": "read", "previous_path": "b.py"},
+        {"path": "a.py", "access": "changed"},
+        {"path": "a.py", "access": "changed", "change": "renamed"},
+        {"path": "a.py", "access": "changed", "change": "modified", "previous_path": "b.py"},
+        {"path": "a.py", "access": "changed", "change": "renamed", "previous_path": "../b.py"},
+    ],
+)
+def test_file_invariants(file: dict[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        HandoffRefs.model_validate({"files": [file]})
+
+
+@pytest.mark.parametrize("bad", [{"sha": "xyz"}, {"sha": "abc"}, {"sha": "a" * 65}])
+def test_commit_sha_format(bad: dict[str, str]) -> None:
+    with pytest.raises(ValidationError):
+        HandoffRefs.model_validate({"commits": [bad]})
+
+
+@pytest.mark.parametrize("url", ["ftp://x/y", "github.com/a/b", "https://a b", "https://" + "a" * 2050])
+def test_pr_url_must_be_http(url: str) -> None:
+    with pytest.raises(ValidationError):
+        HandoffRefs.model_validate({"pr_url": url})
+
+
+def test_note_over_200_is_cut_with_warning() -> None:
+    warnings: list[str] = []
+    refs = parse_refs({"commits": [{"sha": "abcdef1", "note": "y" * 300}]}, warnings)
+    assert refs is not None and refs.commits[0].note == "y" * 200
+    assert warnings == ["handoff_note_truncated"]
+
+
+def test_refs_carry_no_content_fields() -> None:
+    models = (HandoffRefs, HandoffFileRef, HandoffCommitRef, HandoffCheckRef)
+    fields = {name for model in models for name in model.model_fields}
+    assert not fields & {"content", "snippet", "diff", "log", "output"}
