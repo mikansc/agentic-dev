@@ -10,6 +10,7 @@ import pytest
 from agentic_runner.harnesses.agy import AGY_DISCOVER_MCP_DENIED, AGY_MCP_DENIED, AgyAdapter, AgyOutputParser
 from agentic_runner.tools.agent_output import MAX_STEP_TOOLS, MAX_STEPS, MAX_TOOL_TARGET_CHARS
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
+from tests.conftest import GITHUB_TOKEN_PREFIX
 
 REPO = Path("/work/repo")
 
@@ -390,7 +391,7 @@ def test_is_session_not_found_detects_stderr_and_mismatched_conversation_id() ->
 
 
 def test_agy_error_metadata_capture_and_secret_redaction() -> None:
-    api_key = "ghp_1234567890abcdefghij1234567890"
+    api_key = GITHUB_TOKEN_PREFIX + "1234567890abcdefghij1234567890"
     custom_secret = "agy-secret-value-xyz"
     parser = AgyOutputParser(REPO)
     feed(
