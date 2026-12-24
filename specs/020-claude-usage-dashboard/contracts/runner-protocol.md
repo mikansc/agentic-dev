@@ -43,6 +43,26 @@ Regras:
 
 Normalização feita pelo runner (`modelUsage` usa camelCase): `inputTokens → input_tokens`, `outputTokens → output_tokens`, `cacheReadInputTokens → cache_read_tokens`, `cacheCreationInputTokens → cache_write_tokens`, `costUSD → cost_usd`.
 
+## `RunStep.origin` (origem do passo)
+
+Cada item de `usage.steps` pode trazer `origin`, aditivo e sem subir `RUNNER_PROTOCOL_VERSION` (continua 18): quem fez o passo (`runner/agentic_runner/tools/agent_output.py`, `_step_origin`; schema em `backend/app/schemas/ws_messages.py`, `RunStep`).
+
+| `parent_tool_use_id` do evento `assistant` | `origin` |
+|---|---|
+| presente e `null` | `"main"` (agente principal) |
+| texto não vazio (id da chamada `Task` que lançou o subagente) | `"subagent"` |
+| ausente, vazio, de outro tipo ou erro ao ler | `null` (origem desconhecida) |
+
+O parser do Claude sempre envia a chave (`null` quando desconhecida); o `agy` não a envia. O backend aceita qualquer valor: o que não for `"main"` nem `"subagent"` vira `null`, sem rejeitar `AGENT_RUN_FINISHED`.
+
+| Runner | Backend | Resultado |
+|---|---|---|
+| antigo (sem `origin`) | novo | Aceito; a chamada fica com `origin_reported = false` |
+| novo | antigo | `origin` ignorado (`extra="ignore"`) |
+| novo | novo | `origin` gravado por passo; `origin_reported = true` só se todos os passos têm origem |
+
+Persistência (`backend/alembic/versions/0059_usage_step_origin.py`): `usage_record_steps.origin` e, em `usage_records`, `origin_reported`, `main_steps`, `subagent_steps` e os contadores de tokens `main_*` e `subagent_*`, calculados uma vez, na inserção (`backend/app/services/usage.py`, `record_usage`). Sem preenchimento retroativo; chamadas da Plataforma e do `agy` ficam com `origin_reported = false`. A origem ainda não é exibida na API nem no painel.
+
 ## Compatibilidade
 
 | Runner | Backend | Resultado |
