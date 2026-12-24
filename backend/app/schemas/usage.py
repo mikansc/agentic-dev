@@ -82,6 +82,21 @@ class UsageAgentVersion(BaseModel):
     avg_cost_per_run: float | None
 
 
+class OriginTotals(BaseModel):
+    """The tokens of a group of calls told apart by who made them (epic f8e061c6, D5, D10).
+
+    `main` and `subagent` sum the steps of the calls whose every step has an origin: null when the group has no such
+    call (zero is real data only when there is one). `unidentified` sums the *totals* of the other calls, not their
+    steps, so it may differ from what their steps add up to. Calls of the platform (`source = backend`) and calls
+    without usage data are in no bucket. `partial_calls` counts the calls cut at the runner's step cap."""
+
+    main: TokenTotals | None
+    subagent: TokenTotals | None
+    unidentified: TokenTotals
+    unidentified_calls: int
+    partial_calls: int
+
+
 class UsageAgentRow(BaseModel):
     key: str
     agent_id: uuid.UUID | None
@@ -98,6 +113,8 @@ class UsageAgentRow(BaseModel):
     avg_num_turns: float | None
     no_data_runs: int
     versions: list[UsageAgentVersion]
+    # Null when the row has no call that can be split: only platform calls or calls without usage data (D11).
+    origin_split: OriginTotals | None = None
 
 
 CostSource = Literal["cli", "calculated", "mixed"]
@@ -119,6 +136,9 @@ class UsageSummaryRead(BaseModel):
     agents: list[UsageAgentRow]
     models: list[UsageModelRow]
     by_repository: list[UsageRepositoryRow] = Field(default_factory=list)
+    # Earliest `occurred_at` among the calls with the per-origin split; None if there is none. Like `steps_since`, it
+    # looks at the whole project (or every project, without a project filter): period and filters do not move it (D13).
+    origin_since: datetime | None = None
 
 
 class UsageAgentOption(BaseModel):
@@ -325,7 +345,11 @@ class AgentCallGroupRead(BaseModel):
     triage: AgentCallTriageRead | None = None
     # The agent's version in the group's latest call differs from the one the decision was made on.
     agent_changed: bool = False
+    # Null when the group has no call that can be split (D11).
+    origin_split: OriginTotals | None = None
 
 
 class AgentCallGroupList(BaseModel):
     items: list[AgentCallGroupRead]
+    # Earliest `occurred_at` among the project's calls with the per-origin split; None if there is none (D13).
+    origin_since: datetime | None = None
