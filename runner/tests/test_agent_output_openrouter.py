@@ -29,7 +29,8 @@ def _parse(lines: list[str]) -> AgentOutputParser:
 def _steps(parser: AgentOutputParser) -> list[dict[str, Any]]:
     usage = parser.usage
     assert usage is not None
-    return usage["steps"]
+    steps: list[dict[str, Any]] = usage["steps"]
+    return steps
 
 
 def test_every_step_keeps_its_four_counters_at_zero() -> None:
