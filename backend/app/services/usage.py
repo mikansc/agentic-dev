@@ -48,6 +48,7 @@ from app.schemas.usage import (
     Granularity,
     OriginBucket,
     OriginSplit,
+    OriginTotals,
     RunModelUsageRead,
     SortOrder,
     TokenTotals,
@@ -739,9 +740,95 @@ class UsageAcc:
         return sum(self.tokens)
 
 
-def _token_totals(tokens: list[int]) -> TokenTotals:
+def _token_totals(tokens: Sequence[int]) -> TokenTotals:
     i, o, r, w = tokens
     return TokenTotals(input=i, output=o, cache_read=r, cache_write=w, total=i + o + r + w)
+
+
+def splits_by_origin(source: UsageSource, state: UsageState) -> bool:
+    """Whether a call can be split by origin: the platform's own calls and calls without usage data are in no bucket."""
+    return source != UsageSource.BACKEND and state != UsageState.NONE
+
+
+def origin_totals(
+    *,
+    eligible: int,
+    reported: int,
+    main: Sequence[int],
+    subagent: Sequence[int],
+    unidentified: Sequence[int],
+    unidentified_calls: int,
+    partial_calls: int,
+) -> OriginTotals | None:
+    """The one place that builds the per-origin split of a row or group (epic f8e061c6, D5, D11, D15).
+
+    `eligible` counts the calls that can be split (see `splits_by_origin`) and `reported` those among them whose every
+    step has an origin. Null without an eligible call; `main`/`subagent` are null without a reported one, since a zero
+    is real data only when there is a call to say it. Token lists are input, output, cache read and cache write."""
+    if not eligible:
+        return None
+    return OriginTotals(
+        main=_token_totals(main) if reported else None,
+        subagent=_token_totals(subagent) if reported else None,
+        unidentified=_token_totals(unidentified),
+        unidentified_calls=unidentified_calls,
+        partial_calls=partial_calls,
+    )
+
+
+ORIGIN_SIDES = ("main", "subagent")
+
+
+@dataclass
+class OriginAcc:
+    """Running per-origin sums of the calls of one agent row (the Python counterpart of the SQL in `candidates`)."""
+
+    eligible: int = 0
+    reported: int = 0
+    main: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    subagent: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    unidentified: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    unidentified_calls: int = 0
+    partial_calls: int = 0
+
+    def add(self, row: Any) -> None:
+        if not splits_by_origin(row.source, row.state):
+            return
+        self.eligible += 1
+        if (row.steps_count or 0) >= MAX_RUN_STEPS:
+            self.partial_calls += 1
+        if row.origin_reported:
+            self.reported += 1
+            for side in ORIGIN_SIDES:
+                bucket = getattr(self, side)
+                for i, name in enumerate(TOKEN_FIELDS):
+                    bucket[i] += getattr(row, f"{side}_{name}") or 0
+            return
+        self.unidentified_calls += 1
+        for i, name in enumerate(TOKEN_FIELDS):
+            self.unidentified[i] += getattr(row, name)
+
+    def totals(self) -> OriginTotals | None:
+        return origin_totals(
+            eligible=self.eligible,
+            reported=self.reported,
+            main=self.main,
+            subagent=self.subagent,
+            unidentified=self.unidentified,
+            unidentified_calls=self.unidentified_calls,
+            partial_calls=self.partial_calls,
+        )
+
+
+async def origin_since(session: AsyncSession, project_id: uuid.UUID | None = None) -> datetime | None:
+    """Earliest `occurred_at` of a call with the per-origin split; the period and the filters never move it (D13).
+
+    Scoped to the project when there is one, like `steps_since`; otherwise it looks at every project."""
+    query = select(func.min(UsageRecord.occurred_at)).where(UsageRecord.origin_reported.is_(True))
+    if project_id is not None:
+        query = query.where(UsageRecord.project_id == project_id)
+    since = await session.scalar(query)
+    return _utc(since) if since is not None else None
 
 
 def _filters(
@@ -859,6 +946,8 @@ async def summarize(
                 UsageRecord.project_id, UsageRecord.repository_id, UsageRecord.agent_id, UsageRecord.agent_name, UsageRecord.agent_version,
                 UsageRecord.source, UsageRecord.occurred_at, UsageRecord.state, UsageRecord.cost_usd,
                 UsageRecord.duration_ms, UsageRecord.num_turns, *(getattr(UsageRecord, name) for name in TOKEN_FIELDS),
+                UsageRecord.steps_count, UsageRecord.origin_reported,
+                *(getattr(UsageRecord, f"{side}_{name}") for side in ORIGIN_SIDES for name in TOKEN_FIELDS),
             ).where(*conditions)
         )
     ).all()
@@ -878,6 +967,7 @@ async def summarize(
     totals = UsageAcc()
     by_agent: dict[str, UsageAcc] = defaultdict(UsageAcc)
     by_version: dict[str, dict[int | None, UsageAcc]] = defaultdict(lambda: defaultdict(UsageAcc))
+    by_origin: dict[str, OriginAcc] = defaultdict(OriginAcc)
     by_bucket: dict[date, dict[str, UsageAcc]] = defaultdict(lambda: defaultdict(UsageAcc))
     by_repository: dict[uuid.UUID | None, UsageAcc] = defaultdict(UsageAcc)
     repository_projects: dict[uuid.UUID, uuid.UUID] = {}
@@ -891,6 +981,7 @@ async def summarize(
         if row.repository_id is not None:
             repository_projects[row.repository_id] = row.project_id
         by_agent[key].add(row)
+        by_origin[key].add(row)
         by_version[key][row.agent_version].add(row)
         local_day = _utc(row.occurred_at).astimezone(tz).date()
         by_bucket[bucket_start(local_day, granularity)][key].add(row)
@@ -925,6 +1016,7 @@ async def summarize(
                     for version, v in sorted(by_version[key].items(), key=lambda item: -(item[0] or 0))
                     if v.runs
                 ],
+                origin_split=by_origin[key].totals(),
             )
         )
     agents.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.name))
@@ -983,6 +1075,7 @@ async def summarize(
         agents=agents,
         models=model_list,
         by_repository=await _repository_rows(session, by_repository, repository_projects),
+        origin_since=await origin_since(session, project_id),
     )
 
 

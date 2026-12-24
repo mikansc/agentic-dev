@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
 import { makeEpicSummary, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { makeAgentCallPage, makeUsageSummary } from '../../test/usage';
+import { makeAgentCallPage, makeOriginTotals, makeUsageAgent, makeUsageSummary } from '../../test/usage';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 
 let user: ReturnType<typeof setupUser>;
@@ -254,5 +254,69 @@ describe('ProjectUsagePanel', () => {
     await waitFor(() => expect(within(select).getByRole('option', { name: 'api' })).toBeInTheDocument());
     expect(select).toHaveValue(REPO_UNKNOWN);
     expect(within(select).getByRole('option', { name: 'Repositório não encontrado' })).toBeInTheDocument();
+  });
+
+  describe('split by origin', () => {
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
+    const withSplit = (origin_split: ReturnType<typeof makeOriginTotals> | null, origin_since: string | null = '2026-10-05T12:00:00Z') =>
+      makeUsageSummary({ agents: [makeUsageAgent({ origin_split })], origin_since });
+    const unidentified = makeOriginTotals({ unidentified: { ...zero, input: 10, total: 10 }, unidentified_calls: 3 });
+
+    it('says since when the split exists when the period has unidentified calls', async () => {
+      vi.spyOn(api, 'getUsageSummary').mockResolvedValue(withSplit(unidentified));
+      render();
+      expect(await screen.findByText('Divisão por origem disponível desde 05/10/2026.')).toBeInTheDocument();
+    });
+
+    it('says "ainda sem dados" when no call of the project has an origin yet', async () => {
+      vi.spyOn(api, 'getUsageSummary').mockResolvedValue(
+        withSplit(makeOriginTotals({ main: null, subagent: null, unidentified: { ...zero, input: 10, total: 10 }, unidentified_calls: 3 }), null),
+      );
+      render();
+      expect(await screen.findByText('Divisão por origem: ainda sem dados.')).toBeInTheDocument();
+      expect(screen.queryByText(/disponível desde/)).not.toBeInTheDocument();
+    });
+
+    it('says nothing about since when every call is identified or none can be split (platform, no usage data)', async () => {
+      const summary = vi.spyOn(api, 'getUsageSummary').mockResolvedValue(withSplit(makeOriginTotals()));
+      const { unmount } = render();
+      await screen.findByRole('region', { name: 'Consumo por agente' });
+      expect(screen.queryByText(/Divisão por origem/)).not.toBeInTheDocument();
+      unmount();
+      summary.mockResolvedValue(withSplit(null, null));
+      render();
+      await screen.findByRole('region', { name: 'Consumo por agente' });
+      expect(screen.queryByText(/Divisão por origem/)).not.toBeInTheDocument();
+    });
+
+    it('explains that the unidentified line uses the totals of the call, only when there is a split to read', async () => {
+      const summary = vi.spyOn(api, 'getUsageSummary').mockResolvedValue(withSplit(unidentified));
+      const { unmount } = render();
+      expect(await screen.findByText(/soma os totais das chamadas sem divisão por origem/)).toBeInTheDocument();
+      unmount();
+      summary.mockResolvedValue(withSplit(null, null));
+      render();
+      await screen.findByRole('region', { name: 'Consumo por agente' });
+      expect(screen.queryByText(/soma os totais das chamadas/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the cards, the model table and the call cost the same with and without the split (RF-18)', async () => {
+      const read = async () => {
+        const { unmount } = render();
+        await screen.findByRole('region', { name: 'Consumo por modelo' });
+        const names = ['Custo estimado', 'Tokens', 'Runs', 'Custo médio por run', 'Consumo por modelo'];
+        const text = names.map((name) => screen.getByRole('region', { name }).textContent);
+        const cost = within(screen.getByRole('region', { name: 'Consumo por agente' })).getByRole('row', { name: /Implementer/ });
+        unmount();
+        return { text, cost: /US\$ 7,10/.test(cost.textContent ?? '') };
+      };
+      const summary = vi.spyOn(api, 'getUsageSummary').mockResolvedValue(withSplit(null, null));
+      const before = await read();
+      summary.mockResolvedValue(withSplit(unidentified));
+      const after = await read();
+      expect(before.text.join('|')).toContain('US$ 12,84');
+      expect(after).toEqual(before);
+      expect(after.cost).toBe(true);
+    });
   });
 });

@@ -12,6 +12,7 @@ import { UsageCandidates } from './UsageCandidates';
 import { UsageCallList } from './UsageCallList';
 import { UsageModelTable } from './UsageModelTable';
 import { UsageRepositoryTable } from './UsageRepositoryTable';
+import { ORIGIN_TOTALS_NOTE, originSinceNote } from './labels';
 
 // Recharts is only needed here: kept out of the initial bundle.
 const UsageChart = lazy(() => import('./UsageChart'));
@@ -31,6 +32,11 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
   const agents = useQuery({ queryKey: queryKeys.usageAgents(projectId), queryFn: () => api.getUsageAgents(projectId) });
   const summary = useQuery({ queryKey: queryKeys.usageSummary(query), queryFn: () => api.getUsageSummary(query) });
   const data = summary.data;
+  const originRows = data?.agents.flatMap((agent) => (agent.origin_split ? [agent.origin_split] : [])) ?? [];
+  const originNote = originSinceNote(
+    data?.origin_since,
+    originRows.reduce((sum, split) => sum + split.unidentified_calls, 0),
+  );
   const empty = data !== undefined && data.totals.runs === 0 && data.totals.no_data_runs === 0;
 
   return (
@@ -80,6 +86,8 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
               <Suspense fallback={<Muted>Carregando gráfico…</Muted>}>
                 <UsageChart summary={data} />
               </Suspense>
+              {originNote && <Muted as="p">{originNote}</Muted>}
+              {originRows.length > 0 && <Muted as="p">{ORIGIN_TOTALS_NOTE}</Muted>}
               <UsageAgentTable agents={data.agents} />
               {data.by_repository && data.by_repository.length > 0 && (
                 <UsageRepositoryTable rows={data.by_repository} />

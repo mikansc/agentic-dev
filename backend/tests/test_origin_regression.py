@@ -1,7 +1,9 @@
-"""The origin of the steps is read only in the call detail (epic f8e061c6, D5, D6, D22).
+"""The origin of the steps only adds its own fields (epic f8e061c6, D5, D6, D22; RF-18).
 
 The same calls are read twice, with and without origin; every other reading must come out identical, field by field:
-the summary (totals, series, models, agents), the list of calls, the groups with their signals and the triage."""
+the summary (totals, series, models, agents), the list of calls, the groups with their signals and the triage. The
+only fields allowed to differ are the ones that carry the split: `origin_split` of each agent row and group and the
+`origin_since` of the summary and of the groups."""
 
 import uuid
 from typing import Any
@@ -89,6 +91,13 @@ def strip_origin() -> None:
     run_db(work)
 
 
+ORIGIN_FIELDS = ("origin_split", "origin_since")
+
+
+def without_origin_fields(body: dict[str, Any], rows: str) -> list[dict[str, Any]]:
+    return [{k: v for k, v in row.items() if k not in ORIGIN_FIELDS} for row in body[rows]]
+
+
 def readings(client: TestClient, project: dict[str, Any]) -> dict[str, Any]:
     base = f"/api/v1/projects/{project['id']}"
     summary = client.get("/api/v1/usage/summary", params=RANGE)
@@ -101,26 +110,38 @@ def readings(client: TestClient, project: dict[str, Any]) -> dict[str, Any]:
         "cards": body["totals"],
         "chart": body["series"],
         "by_model": body["models"],
-        "by_agent": body["agents"],
+        "by_agent": without_origin_fields(body, "agents"),
         "by_repository": body["by_repository"],
         "data_since": body["data_since"],
         "calls": listing.json(),
-        "groups": groups.json(),
+        "groups": without_origin_fields(groups.json(), "items"),
+        "origin": {
+            "agents": [row["origin_split"] for row in body["agents"]],
+            "groups": [row["origin_split"] for row in groups.json()["items"]],
+            "summary_since": body["origin_since"],
+            "groups_since": groups.json()["origin_since"],
+        },
     }
 
 
-def test_every_reading_but_the_call_detail_ignores_the_origin(client: TestClient, project: dict[str, Any]) -> None:
+def test_every_reading_but_the_origin_fields_ignores_the_origin(client: TestClient, project: dict[str, Any]) -> None:
     add_calls_with_origin(project["id"])
     triage = {"stage_kind": STAGE[0], "stage_key": STAGE[1], "agent_name": "Implementer", "decision": "script"}
     assert client.put(f"/api/v1/projects/{project['id']}/agent-call-groups/triage", json=triage).status_code == 200
     with_origin = readings(client, project)
     # The fixture is not blind: the readings carry the calls, their signals and the saved triage.
     assert with_origin["cards"]["runs"] == 4
-    assert with_origin["groups"]["items"][0]["triage"]["decision"] == "script"
-    assert {s["key"] for s in with_origin["groups"]["items"][0]["signals"] if s["active"]} >= {"mechanical", "repeated"}
+    assert with_origin["groups"][0]["triage"]["decision"] == "script"
+    assert {s["key"] for s in with_origin["groups"][0]["signals"] if s["active"]} >= {"mechanical", "repeated"}
 
     strip_origin()
 
     without_origin = readings(client, project)
+    # The split is what changed: the fixture is not blind to it either.
+    assert with_origin["origin"]["agents"][0]["main"]["input"] == 3 * 700
+    assert with_origin["origin"]["summary_since"] is not None
+    assert without_origin["origin"]["summary_since"] is None
+    assert without_origin["origin"]["agents"][0]["main"] is None
     for name, value in with_origin.items():
-        assert without_origin[name] == value, name
+        if name != "origin":
+            assert without_origin[name] == value, name

@@ -49,3 +49,23 @@ export const stepCount = (n: number) => (n === 1 ? '1 passo' : `${n} passos`);
 /** "N passos sem tokens informados pelo provedor", for the steps whose four counters came zero. */
 export const stepsWithoutTokensLabel = (n: number) =>
   `${stepCount(n)} sem tokens informados pelo provedor`;
+
+export const MAIN_ORIGIN_COLUMN = 'Agente principal';
+export const SUBAGENT_ORIGIN_COLUMN = 'Subagentes';
+export const UNIDENTIFIED_ORIGIN_COLUMN = 'Origem não identificada';
+export const PARTIAL_ORIGIN_BADGE = 'parcial';
+export const PARTIAL_ORIGIN_HINT =
+  'Alguma chamada chegou ao limite de passos coletados: a divisão por origem cobre só parte dela.';
+export const ORIGIN_TOTALS_NOTE =
+  'A linha de origem não identificada soma os totais das chamadas sem divisão por origem, e não os passos; por isso a soma das colunas de origem pode diferir de Tokens.';
+export const ORIGIN_NO_DATA_NOTE = 'Divisão por origem: ainda sem dados.';
+
+/**
+ * Since when the split by origin exists, said only when the period holds calls without it (RF-19): the date of the
+ * first call that has it, or "ainda sem dados" when there is none. Platform calls and calls without usage never count.
+ */
+export function originSinceNote(since: string | null | undefined, unidentifiedCalls: number): string | null {
+  if (unidentifiedCalls <= 0) return null;
+  if (!since) return ORIGIN_NO_DATA_NOTE;
+  return `Divisão por origem disponível desde ${new Date(since).toLocaleDateString('pt-BR')}.`;
+}
