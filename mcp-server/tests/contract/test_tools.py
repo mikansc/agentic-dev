@@ -657,6 +657,34 @@ CONFIG_CALLS = [
         body={"name": "Dev Global", "prompt": "Implemente.", "can_write": False, "is_global": True},
     ),
     Call(
+        "create_agent",
+        {"project_id": P, "name": "Dev", "prompt": "Implemente.", "skills": ["git"], "actions": ["get_card"]},
+        "POST",
+        f"/projects/{P}/agents",
+        body={
+            "name": "Dev",
+            "prompt": "Implemente.",
+            "skills": ["git"],
+            "actions": ["get_card"],
+            "can_write": False,
+            "is_global": False,
+        },
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "actions": ["get_card"], "skills": []},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"actions": ["get_card"], "skills": []},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "actions": []},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"actions": []},
+    ),
+    Call(
         "update_agent",
         {"project_id": P, "agent_id": A, "can_write": True},
         "PATCH",
@@ -2303,6 +2331,33 @@ async def test_set_column_handoff_rules_come_from_the_api(
     is_error, text = await handoff(mcp, mock_api, {}, **arguments)
     assert is_error and text.startswith("validacao: ")
     assert code in text
+
+
+@pytest.mark.parametrize("tool_name", ["create_agent", "update_agent"])
+async def test_invalid_actions_come_back_as_validation_errors_on_actions(
+    mcp: Client, mock_api: MockApi, tool_name: str
+) -> None:
+    detail = {
+        "detail": "Invalid actions",
+        "code": "validation_error",
+        "errors": [{"loc": ["body", "actions", 0], "msg": "blocked action: delete_card"}],
+    }
+    if tool_name == "create_agent":
+        mock_api.respond(f"POST /projects/{P}/agents", detail, status=422)
+        arguments: dict[str, Any] = {"project_id": P, "name": "Dev", "prompt": "x", "actions": ["delete_card"]}
+    else:
+        mock_api.respond(f"PATCH /projects/{P}/agents/{A}", detail, status=422)
+        arguments = {"project_id": P, "agent_id": A, "actions": ["delete_card"]}
+    is_error, text = await call(mcp, tool_name, arguments)
+    assert is_error and text.startswith("validacao: ")
+    assert "actions.0" in text and "blocked action: delete_card" in text
+
+
+@pytest.mark.parametrize("tool_name", ["create_agent", "update_agent"])
+async def test_agent_tools_describe_skills_and_actions_as_rules(mcp: Client, tool_name: str) -> None:
+    schema = (await tools(mcp))[tool_name].input_schema["properties"]
+    for field in ("skills", "actions"):
+        assert "A lista é regra" in schema[field]["description"]
 
 
 async def test_review_starting_to_consume_without_the_pr_writer_warns(mcp: Client, mock_api: MockApi) -> None:
