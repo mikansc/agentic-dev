@@ -22,6 +22,8 @@ from app.schemas.handoff import (
     HandoffAuthor,
     HandoffContent,
     HandoffProducer,
+    HandoffRefs,
+    stored_refs,
 )
 from app.schemas.ws_messages import CardHandoffEvent
 from app.services import boards as board_service
@@ -111,7 +113,13 @@ async def to_dispatch(session: AsyncSession, card: TaskCard, handoff: CardHandof
         column_name=await board_service.column_name(session, card.board_id, handoff.column_key),
         version=handoff.version,
         content=HandoffContent.model_validate(handoff.content),
+        refs=_stored_refs(handoff),
     )
+
+
+def _stored_refs(handoff: CardHandoff) -> HandoffRefs | None:
+    """The references of a version; NULL (and every version saved before migration 0059) reads as None."""
+    return None if handoff.refs is None else HandoffRefs.model_validate(handoff.refs)
 
 
 async def _next_version(session: AsyncSession, card_id: uuid.UUID, column_key: str) -> int:
@@ -132,6 +140,8 @@ async def create_version(
     origin: HandoffOrigin,
     agent_run_id: uuid.UUID | None = None,
     edited_by: uuid.UUID | None = None,
+    refs: HandoffRefs | None = None,
+    agent_refs_status: str | None = None,
 ) -> CardHandoff:
     """Saves version max + 1 of (card, column) and commits (R9). The card row is locked meanwhile; the
     unique key backs it where the lock is ignored (SQLite), with one retry."""
@@ -144,6 +154,8 @@ async def create_version(
             column_key=column_key,
             version=await _next_version(session, card.id, column_key),
             content=content.model_dump(),
+            refs=stored_refs(refs),
+            agent_refs_status=agent_refs_status,
             origin=origin,
             agent_run_id=agent_run_id,
             edited_by=edited_by,
@@ -182,6 +194,7 @@ async def _read(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> 
         edited_by=HandoffAuthor.model_validate(author) if author is not None else None,
         created_at=handoff.created_at,
         content=HandoffContent.model_validate(handoff.content),
+        refs=_stored_refs(handoff),
     )
 
 
