@@ -65,6 +65,41 @@ Passos cortados: quando o Runner corta os passos em `MAX_STEPS` (500) e liga `us
 
 Persistência (`backend/alembic/versions/0059_usage_step_origin.py`): `usage_record_steps.origin` e, em `usage_records`, `origin_reported`, `main_steps`, `subagent_steps` e os contadores de tokens `main_*` e `subagent_*`, calculados uma vez, na inserção (`backend/app/services/usage.py`, `record_usage`). Sem preenchimento retroativo; chamadas da Plataforma e do `agy` ficam com `origin_reported = false`. A origem ainda não é exibida na API nem no painel.
 
+## `RunUsage.prompt_parts` (tamanho das partes do prompt de card)
+
+O `usage` de cada tentativa de uma execução de **card** pode trazer `prompt_parts`, aditivo e sem subir `RUNNER_PROTOCOL_VERSION` (continua 18): o tamanho, em caracteres, das seis partes do prompt que a plataforma monta (`runner/agentic_runner/executor.py`, `build_card_prompt_parts`; schema em `backend/app/schemas/ws_messages.py`, `RunPromptParts`). Só tamanhos: nenhum conteúdo do prompt trafega nem é guardado.
+
+```json
+{"scheme": 1, "agent": 120, "card": 340, "epic": 0, "instructions": 1850, "handoff": 0, "chained": 0}
+```
+
+Delimitação `scheme: 1` (ADR D8). Cada trecho do prompt pertence a uma parte, com o cabeçalho da seção contando na própria parte; o tamanho é o `len` do texto em caracteres, somado por parte, **sem** os separadores `\n\n` entre os trechos. Uma parte que não se aplica vale `0`.
+
+| Parte | O que conta |
+|---|---|
+| `agent` | O prompt do agente (ou `You are <nome>.` quando não tem) |
+| `card` | `## Task: <título>`, a descrição e a linha `Work on git branch ... (Kanban column: ...)` |
+| `epic` | A seção `## Épico: ...` (zero em card sem épico) |
+| `instructions` | `## Workspace rules` (agente de escrita), `Allowed skills: ...`, `## Handoff` (última etapa de coluna que produz handoff) e `## Agent verdict`; na tentativa de fallback de um agente de escrita, soma a seção `## Continuing after a failed attempt` |
+| `handoff` | A seção `## Handoff da coluna ...` consumida (só no primeiro agente), já truncada se passou do limite |
+| `chained` | `## Output of the previous agent` e a saída encadeada |
+
+Regras:
+
+- O campo vai no `usage` de cada tentativa: na primária (`usage` do passo, ou `primary_attempt.usage` quando o fallback rodou) e na de fallback (`usage` do passo). Só vem quando a tentativa tem `usage`; a nova tentativa de handoff (`--resume`) não entra.
+- Só em `JOB_DISPATCH`. Discover, refinamento técnico e geração de cards não enviam o campo.
+- Melhor esforço (ADR D10): uma falha no cálculo no Runner é registrada no log do Runner e o campo fica ausente, sem interromper a execução.
+- O backend só aceita o campo inteiro: `scheme` inteiro de 1 a 32767 e as seis partes inteiras de 0 a 2^31−1. Qualquer outra coisa (chave ausente, tipo errado, fora da faixa) vira `null`, sem rejeitar `AGENT_RUN_FINISHED`.
+- Uma mudança de delimitação sobe o `scheme`; o consumidor compara o `scheme` antes de somar execuções.
+
+| Runner | Backend | Resultado |
+|---|---|---|
+| antigo (sem `prompt_parts`) | novo | Aceito; a chamada fica sem linha em `usage_record_prompt_parts` |
+| novo | antigo | `prompt_parts` ignorado (`extra="ignore"`) |
+| novo | novo | Uma linha por chamada de card, com `scheme` e as seis partes |
+
+Persistência: `usage_record_prompt_parts` (1:1 com `usage_records`, `backend/alembic/versions/0060_usage_prompt_parts.py`), gravada por `record_usage` (`backend/app/services/usage.py`) só em chamadas de card. Execuções antigas e de Runners antigos ficam sem linha, sem estimativa. Nenhuma API ou tela lê a tabela.
+
 ## Compatibilidade
 
 | Runner | Backend | Resultado |
