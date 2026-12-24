@@ -63,7 +63,7 @@ O parser do Claude sempre envia a chave (`null` quando desconhecida); o `agy` n�
 
 Passos cortados: quando o Runner corta os passos em `MAX_STEPS` (500) e liga `usage.truncated`, a origem dos passos descartados é desconhecida. O backend trata como não identificada (`origin_reported = false`, contadores `NULL`) a chamada com `truncated = true` e 500 passos (`MAX_RUN_STEPS`); com menos de 500 passos, `truncated` vem só do corte de tools ou alvos e a origem continua valendo.
 
-Persistência (`backend/alembic/versions/0059_usage_step_origin.py`): `usage_record_steps.origin` e, em `usage_records`, `origin_reported`, `main_steps`, `subagent_steps` e os contadores de tokens `main_*` e `subagent_*`, calculados uma vez, na inserção (`backend/app/services/usage.py`, `record_usage`). Sem preenchimento retroativo; chamadas da Plataforma e do `agy` ficam com `origin_reported = false`. A origem ainda não é exibida na API nem no painel.
+Persistência (`backend/alembic/versions/0059_usage_step_origin.py`): `usage_record_steps.origin` e, em `usage_records`, `origin_reported`, `main_steps`, `subagent_steps` e os contadores de tokens `main_*` e `subagent_*`, calculados uma vez, na inserção (`backend/app/services/usage.py`, `record_usage`). Sem preenchimento retroativo; chamadas da Plataforma e do `agy` ficam com `origin_reported = false`. A origem é exposta em `usage-api.md` (seção "Origem dos passos").
 
 ## `RunUsage.prompt_parts` (tamanho das partes do prompt de card)
 
@@ -98,7 +98,7 @@ Regras:
 | novo | antigo | `prompt_parts` ignorado (`extra="ignore"`) |
 | novo | novo | Uma linha por chamada de card, com `scheme` e as seis partes |
 
-Persistência: `usage_record_prompt_parts` (1:1 com `usage_records`, `backend/alembic/versions/0060_usage_prompt_parts.py`), gravada por `record_usage` (`backend/app/services/usage.py`) só em chamadas de card. Execuções antigas e de Runners antigos ficam sem linha, sem estimativa. Nenhuma API ou tela lê a tabela.
+Persistência: `usage_record_prompt_parts` (1:1 com `usage_records`, `backend/alembic/versions/0060_usage_prompt_parts.py`), gravada por `record_usage` (`backend/app/services/usage.py`) só em chamadas de card. Execuções antigas e de Runners antigos ficam sem linha, sem estimativa. Nenhuma API ou tela lê a tabela ainda (a análise de remedição, em linha de comando, é a consumidora prevista).
 
 ## Compatibilidade
 
