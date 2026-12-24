@@ -22,7 +22,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.tools.step_summary import summarize_target
+from agentic_runner.tools.step_summary import MAX_TOOL_TARGET_CHARS as MAX_TOOL_TARGET_CHARS
+from agentic_runner.tools.step_summary import describe_target
 from agentic_runner.verdict import redact_secret_like
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,6 @@ REDACTED = "***"
 # Caps of the per-step record (ADR D3); beyond them the excess is cut and the usage is marked `truncated`.
 MAX_STEPS = 500
 MAX_STEP_TOOLS = 20
-MAX_TOOL_TARGET_CHARS = 200
 
 # Bounds of the permission_denied warning: it lists what was denied without flooding the run history.
 MAX_DENIALS_LISTED = 20
@@ -268,11 +268,21 @@ class AgentOutputParser:
                     self._steps_truncated = True
                     continue
                 name = str(block.get("name") or "tool")
-                target = summarize_target(name, block.get("input"), self._repo)
-                if target is not None and len(target) > MAX_TOOL_TARGET_CHARS:
-                    target = target[:MAX_TOOL_TARGET_CHARS]
-                    self._steps_truncated = True
+                target = self._tool_target(name, block.get("input"))
                 step["tools"].append({"name": name, "target": target})
+
+    def _tool_target(self, name: str, tool_input: Any) -> str | None:
+        """The step record's target for a tool call; marks the usage truncated when it had to be cut."""
+        summary = describe_target(name, tool_input, self._repo)
+        if summary is None:
+            return None
+        text = summary.text
+        if len(text) > MAX_TOOL_TARGET_CHARS:
+            text = text[:MAX_TOOL_TARGET_CHARS]
+            self._steps_truncated = True
+        if summary.truncated:
+            self._steps_truncated = True
+        return text
 
 
 def build_steps_usage(steps_map: Mapping[str, dict[str, Any]], output: str, truncated: bool) -> dict[str, Any]:

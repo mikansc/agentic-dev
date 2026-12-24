@@ -383,11 +383,39 @@ def test_tools_per_step_and_target_length_are_capped() -> None:
     assert len(target) == MAX_TOOL_TARGET_CHARS and (long_path.usage or {})["truncated"] is True
 
 
+def test_bash_steps_record_the_real_command_and_the_file_read() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        message(
+            "m1",
+            use("Bash", "t1", command="cd runner && uv run pytest -q"),
+            use("Bash", "t2", command="cd src && sed -n '1,40p' a.py"),
+            use("Bash", "t3", command="cat /etc/hosts"),
+            use("Bash", "t4", command="cat $FILE"),
+            use("Bash", "t5", command="git status && cd x && ls"),
+            input_tokens=1,
+        ),
+    )
+    targets = [t["target"] for t in steps_of(parser)[0]["tools"]]
+    assert targets == ["uv run", "sed src/a.py", "cat (fora do repo)", "cat", "git status"]
+    assert (parser.usage or {})["truncated"] is False
+
+
+def test_a_read_cut_at_a_whole_path_marks_the_usage_truncated() -> None:
+    parser = AgentOutputParser(REPO)
+    files = " ".join(f"src/modulo_{i:02d}.py" for i in range(30))
+    feed(parser, message("m1", use("Bash", "t", command=f"cat {files}"), input_tokens=1))
+    target = steps_of(parser)[0]["tools"][0]["target"]
+    assert len(target) <= MAX_TOOL_TARGET_CHARS and target.endswith(")") and " (+" in target
+    assert (parser.usage or {})["truncated"] is True
+
+
 def test_a_failing_step_record_does_not_break_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*args: Any) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("agentic_runner.tools.agent_output.summarize_target", boom)
+    monkeypatch.setattr("agentic_runner.tools.agent_output.describe_target", boom)
     parser = AgentOutputParser(REPO)
     feed(parser, message("m1", use("Bash", "t", command="ls"), input_tokens=4),
          {"type": "result", "subtype": "success", "result": "ok"})
