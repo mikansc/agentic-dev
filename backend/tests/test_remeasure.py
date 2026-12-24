@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -362,6 +363,54 @@ def test_the_analysis_connection_refuses_writes(client: TestClient, project: dic
             return int(await reader.scalar(select(func.count()).select_from(UsageRecord).where(UsageRecord.id == record_id)) or 0)
 
     assert asyncio.run(attempt()) == 1
+
+
+def test_the_whole_analysis_reads_one_snapshot_even_if_another_connection_writes_in_the_middle(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any]
+) -> None:
+    seed_call(project["id"], card["id"])
+
+    async def delete_from_another_connection() -> None:
+        assert db.engine is not None
+        if db.engine.dialect.name == "sqlite":
+            # Sem espera: com o instantâneo, o commit do outro escritor é recusado na hora ("database is locked").
+            writer = sqlite3.connect(str(db.engine.url.database), timeout=0)
+            try:
+                writer.execute("DELETE FROM usage_records")
+                writer.commit()
+            except sqlite3.OperationalError:
+                pass
+            finally:
+                writer.close()
+        else:
+            async with db.engine.begin() as writer_conn:
+                await writer_conn.execute(text("DELETE FROM usage_records"))
+
+    async def attempt() -> tuple[int, int]:
+        assert db.engine is not None
+        async with remeasure.open_readonly(db.engine) as conn:
+            before = int(await conn.scalar(select(func.count()).select_from(UsageRecord)) or 0)
+            await delete_from_another_connection()
+            after = int(await conn.scalar(select(func.count()).select_from(UsageRecord)) or 0)
+        return before, after
+
+    assert asyncio.run(attempt()) == (1, 1)
+
+
+def test_steps_and_prompt_parts_of_a_record_outside_the_read_set_are_ignored(
+    client: TestClient, project: dict[str, Any], card: dict[str, Any]
+) -> None:
+    seed_call(project["id"], card["id"], steps=[step()], parts=part_sizes(1, agent=10))
+    params = remeasure.parse_params(["--project", project["id"], *PERIOD])
+
+    async def attach() -> None:
+        assert db.engine is not None
+        async with remeasure.open_readonly(db.engine) as conn:
+            # Como se o registro tivesse sido gravado depois da leitura das execuções.
+            await remeasure._attach_steps(conn, params, [])
+            await remeasure._attach_prompt_parts(conn, params, [])
+
+    asyncio.run(attach())
 
 
 # ---------- entrada inválida e período sem dados ----------

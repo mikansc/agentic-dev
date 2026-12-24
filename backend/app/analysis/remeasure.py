@@ -140,15 +140,19 @@ def parse_params(argv: Sequence[str]) -> Params:
 
 @asynccontextmanager
 async def open_readonly(engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
-    """Uma conexão cujo banco recusa escritas: `SET TRANSACTION READ ONLY` (Postgres) ou `PRAGMA query_only` (SQLite).
+    """Uma conexão cujo banco recusa escritas, numa transação com um instantâneo só para todas as consultas.
 
-    Só Core, sem `AsyncSession`: nada é rastreado nem enviado por `flush`. A transação termina em rollback."""
+    Postgres: `REPEATABLE READ, READ ONLY` (no `READ COMMITTED` padrão, cada consulta veria um instante diferente).
+    SQLite: `PRAGMA query_only` e um `BEGIN` explícito (o driver não abre transação para `SELECT`; dentro dela, o
+    banco não aceita outro commit até o fim da leitura). Só Core, sem `AsyncSession`: nada é rastreado nem enviado
+    por `flush`. A transação termina em rollback."""
     async with engine.connect() as conn:
         dialect = conn.dialect.name
         if dialect == "sqlite":
             await conn.exec_driver_sql("PRAGMA query_only = ON")
+            await conn.exec_driver_sql("BEGIN")
         elif dialect == "postgresql":
-            await conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+            await conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         else:
             raise RuntimeError(f"Banco sem modo somente leitura conhecido: {dialect}")
         try:
@@ -376,7 +380,10 @@ async def _attach_steps(conn: AsyncConnection, params: Params, executions: Seque
         .order_by(UsageRecordStep.usage_record_id, UsageRecordStep.position)
     )
     for row in rows:
-        by_id[row.usage_record_id].steps.append(
+        # Um registro fora do conjunto lido (gravado depois, sem instantâneo) não tem a quem somar: fica de fora.
+        if (execution := by_id.get(row.usage_record_id)) is None:
+            continue
+        execution.steps.append(
             Step(
                 position=_count(row.position),
                 input_tokens=_count(row.input_tokens),
@@ -449,7 +456,9 @@ async def _attach_prompt_parts(conn: AsyncConnection, params: Params, executions
         .where(*_universe(params))
     )
     for row in rows:
-        by_id[row.usage_record_id].prompt_parts = {
+        if (execution := by_id.get(row.usage_record_id)) is None:
+            continue
+        execution.prompt_parts = {
             "scheme": _count(row.scheme),
             **{name: _count(getattr(row, f"{name}_chars")) for name in PROMPT_PARTS},
         }

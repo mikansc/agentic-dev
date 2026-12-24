@@ -25,9 +25,11 @@ uv run --no-dev python -m app.analysis.remeasure \
   fica vazia: nunca há relatório parcial.
 - Em produção a imagem já tem o ambiente no `PATH`: `python -m app.analysis.remeasure ...`. Use `uv run --no-dev`
   para o `uv` não tentar sincronizar o grupo de desenvolvimento.
-- A URL do banco é a de sempre (`AGENTIC_DATABASE_URL`). A conexão abre uma transação `SET TRANSACTION READ ONLY`
-  (Postgres) ou `PRAGMA query_only = ON` (SQLite): uma escrita é recusada pelo próprio banco. O módulo só usa
-  consultas (Core), sem sessão do ORM e sem `flush`.
+- A URL do banco é a de sempre (`AGENTIC_DATABASE_URL`). A conexão abre uma transação
+  `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY` (Postgres) ou `PRAGMA query_only = ON` seguido de
+  `BEGIN` (SQLite): uma escrita é recusada pelo próprio banco, e todas as consultas leem o mesmo instante, mesmo
+  numa instância em uso (no SQLite, outro commit espera o fim da leitura). O módulo só usa consultas (Core), sem
+  sessão do ORM e sem `flush`.
 
 ## Garantias do relatório
 
