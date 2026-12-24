@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, SmallInteger, String
 from sqlalchemy import UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -148,6 +148,25 @@ class UsageRecordStep(UUIDPrimaryKey, Base):
     tools: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
     # `main` or `subagent`; NULL when the runner did not say (older runners, other harnesses).
     origin: Mapped[str | None] = mapped_column(String(16), default=None)
+
+
+class UsageRecordPromptParts(Base):
+    """Characters of each part of the prompt of a card call, as the runner delimits them under `scheme` (epic f8e061c6,
+    D8). One row per call, only for card calls of a runner that measures its prompt: older calls have none, and nothing
+    is estimated. Sizes only, never content, and no API or screen reads it."""
+
+    __tablename__ = "usage_record_prompt_parts"
+
+    usage_record_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("usage_records.id", ondelete="CASCADE"), primary_key=True
+    )
+    scheme: Mapped[int] = mapped_column(SmallInteger)
+    agent_chars: Mapped[int] = mapped_column(Integer)
+    card_chars: Mapped[int] = mapped_column(Integer)
+    epic_chars: Mapped[int] = mapped_column(Integer)
+    instructions_chars: Mapped[int] = mapped_column(Integer)
+    handoff_chars: Mapped[int] = mapped_column(Integer)
+    chained_chars: Mapped[int] = mapped_column(Integer)
 
 
 class UsageTriage(UUIDPrimaryKey, Timestamps, Base):
