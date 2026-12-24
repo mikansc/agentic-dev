@@ -18,3 +18,7 @@ A divisão por origem precisa aparecer no detalhe da chamada, na tabela por agen
 - Cálculo na leitura com join nos passos: custo proporcional ao número de passos.
 - Tabela lateral por origem: join a mais em toda agregação.
 - Coluna JSON: soma em SQL não portável.
+
+## Notas de implementação
+- `origin_reported` só vale `true` com todos os passos com origem e sem corte no teto de 500 passos; nesse caso os contadores `main_*` e `subagent_*` são gravados, e zero é dado real. Caso contrário ficam nulos.
+- A migração é `backend/alembic/versions/0059_usage_step_origin.py`; o cálculo está em `record_usage` (`backend/app/services/usage.py`).

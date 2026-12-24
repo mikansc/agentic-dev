@@ -49,7 +49,7 @@ uv run --no-dev python -m app.analysis.remeasure \
 - **Tokens de entrada** de uma execução ou passo = `input + cache_read + cache_write`.
 - **Custo** = soma de `cost_usd` (`NULL` conta 0; o relatório diz quantas execuções não têm custo).
 - **Passo** = linha de `usage_record_steps`. Um passo com os quatro contadores em 0 é **não informado pelo
-  provedor** (`f8e061c6-D6`) e é ignorado em toda medida por passo (D19); ele nunca altera totais por execução.
+  provedor** (`f8e061c6-D6`) e é ignorado em toda medida por passo (`backend/app/analysis/remeasure.py`, propriedade `reported` do passo); ele nunca altera totais por execução.
 - Percentis por posto mais próximo: `p50` = mediana, `p90`; ambos devolvem um valor observado.
 
 ## Provedor

@@ -22,3 +22,9 @@ O PRD pede a origem de cada passo no detalhe da chamada e a divisão de tokens p
 - Gravar `truncated`.
 - Exibir a parcela não atribuída.
 - Dividir o custo em US$.
+
+## Notas de implementação
+- `origin_since` é o menor `occurred_at` das chamadas com `origin_reported = true`: restringe-se ao projeto (quando há) e ignora período e filtros de agente, origem e status.
+- Na linha e no grupo, `main` e `subagent` somam contadores e `unidentified` soma os **totais** das demais chamadas; no detalhe da chamada, `unidentified` soma os **passos** coletados. O texto do painel (`frontend/src/components/usage/labels.ts`) deixa a diferença clara.
+- `tokens_reported` por passo é derivado na leitura (os quatro contadores em zero) e não é gravado; ver o ADR `f8e061c6-D6`.
+- Contrato dos campos: `specs/020-claude-usage-dashboard/contracts/usage-api.md`.

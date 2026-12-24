@@ -530,7 +530,7 @@ na conta). O consumo é sempre do projeto aberto, sem filtro de projeto. Os filt
 
 O tamanho em caracteres das seis partes do prompt de cada execução de card também é gravado (sem conteúdo e sem
 tela), para a análise de remedição somente leitura
-(`uv run python -m app.analysis.remeasure`, ver [`docs/runbooks/remedicao-de-consumo.md`](docs/runbooks/remedicao-de-consumo.md)).
+(`uv run --no-dev python -m app.analysis.remeasure`, ver [`docs/runbooks/remedicao-de-consumo.md`](docs/runbooks/remedicao-de-consumo.md)).
 
 O detalhe do card mostra o consumo de cada run e o total do card.
 
