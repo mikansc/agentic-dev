@@ -31,6 +31,7 @@ from app.models import (
     TaskCard,
     UsageRecord,
     UsageRecordModel,
+    UsageRecordPromptParts,
     UsageRecordStep,
     UsageSource,
     UsageState,
@@ -59,7 +60,7 @@ from app.schemas.usage import (
     UsageSummaryRead,
     UsageTotals,
 )
-from app.schemas.ws_messages import MAX_RUN_STEPS, RunUsage
+from app.schemas.ws_messages import MAX_RUN_STEPS, PROMPT_PART_FIELDS, RunUsage
 from app.services.errors import NotFoundError, ValidationFailed
 from app.services.local_days import load_timezone, local_day_range
 
@@ -336,6 +337,18 @@ async def record_usage(
             )
         )
     session.add(record)
+    if source == UsageSource.CARD and usage is not None and usage.prompt_parts is not None:
+        # The sizes of the card prompt (epic f8e061c6, D8), in the call's own savepoint; no row without them. The row has no
+        # relationship to the call, so the call is flushed first to keep the INSERT order under a foreign key.
+        parts = usage.prompt_parts
+        await session.flush()
+        session.add(
+            UsageRecordPromptParts(
+                usage_record_id=record.id,
+                scheme=parts.scheme,
+                **{f"{name}_chars": getattr(parts, name) for name in PROMPT_PART_FIELDS},
+            )
+        )
     return record
 
 

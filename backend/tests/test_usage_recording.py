@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,9 +23,10 @@ from app.models import (
     KanbanBoard,
     PipelineScope,
     UsageRecord,
+    UsageRecordPromptParts,
     UsageRecordStep,
 )
-from app.schemas.ws_messages import AgentRunFinished
+from app.schemas.ws_messages import AgentRunFinished, RunUsage
 from app.services import discover
 from app.services import usage as usage_service
 from app.services.connection_manager import RunnerConnection
@@ -1317,3 +1318,134 @@ def test_fallback_attempts_are_identified_each_by_its_own_steps(client: TestClie
     assert (attempt1.main_input_tokens, attempt1.subagent_input_tokens) == (4, 6)
     assert (attempt2.attempt_index, attempt2.origin_reported) == (2, False)
     assert all(value is None for value in counters_of(attempt2).values())
+
+
+# ---------- size of the prompt parts of a card call (epic f8e061c6, D8/D10) ----------
+
+PARTS = {"scheme": 1, "agent": 10, "card": 20, "epic": 0, "instructions": 400, "handoff": 5, "chained": 7}
+PARTS_ROW = ("scheme", "agent_chars", "card_chars", "epic_chars", "instructions_chars", "handoff_chars", "chained_chars")
+
+
+def prompt_parts_of() -> dict[uuid.UUID, tuple[int, ...]]:
+    """The saved rows by call, as (scheme, agent, card, epic, instructions, handoff, chained)."""
+
+    async def work(session: AsyncSession) -> dict[uuid.UUID, tuple[int, ...]]:
+        rows = await session.scalars(select(UsageRecordPromptParts))
+        return {row.usage_record_id: tuple(getattr(row, name) for name in PARTS_ROW) for row in rows}
+
+    return run_db(work)
+
+
+def test_a_card_call_with_prompt_parts_saves_one_row_with_the_sizes(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**COMPLETE, "prompt_parts": PARTS})
+    [record] = records()
+    assert prompt_parts_of() == {record.id: (1, 10, 20, 0, 400, 5, 7)}
+
+
+def test_a_card_call_without_prompt_parts_saves_no_row_and_no_estimate(client: TestClient) -> None:
+    """Old runner, new instance: the call is recorded as before, with no row."""
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=COMPLETE)
+    [record] = records()
+    assert record.state == "complete"
+    assert prompt_parts_of() == {}
+
+
+@pytest.mark.parametrize("value", [None, "x", {**PARTS, "scheme": 0}, {**PARTS, "card": -1}, {"scheme": 1, "agent": 1}])
+def test_invalid_prompt_parts_save_no_row_and_the_call_is_still_recorded(client: TestClient, value: Any) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**COMPLETE, "prompt_parts": value})
+    [record] = records()
+    assert (record.state, record.input_tokens) == ("complete", 1200)
+    assert prompt_parts_of() == {}
+
+
+def test_a_run_without_usage_saves_no_row(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job)
+    [record] = records()
+    assert record.state == "none"
+    assert prompt_parts_of() == {}
+
+
+def test_each_attempt_of_a_fallback_saves_its_own_sizes(client: TestClient) -> None:
+    project = make_project(client)
+    primary, fallback = _setup_agent_with_fallback(client, project)
+    token = issue_token(client, name="v17")["token"]
+    primary_usage = {**_usage_payload(primary["identifier"], 10, 5), "prompt_parts": PARTS}
+    fallback_usage = {
+        **_usage_payload(fallback["identifier"], 10, 5), "prompt_parts": {**PARTS, "instructions": 455},
+    }
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
+        _, dispatch = _dispatch_card(client, project, ws)
+        _finish_step(
+            ws,
+            dispatch,
+            usage=fallback_usage,
+            fallback={
+                "status": "success", "model": fallback["identifier"], "title": fallback["title"],
+                "harness": "agy", "effort": "low",
+            },
+            primary_attempt={
+                "model": primary["identifier"], "harness": "claude", "error": "rate limit exceeded",
+                "reason_code": "quota_or_rate_limit", "reason_summary": "Cota ou limite de taxa",
+                "usage": primary_usage, "logs": "", "logs_truncated": False,
+            },
+        )
+    attempt1, attempt2 = sorted(records(), key=lambda record: record.attempt_index)
+    saved = prompt_parts_of()
+    assert saved[attempt1.id][4] == 400
+    assert saved[attempt2.id][4] == 455
+    assert len(saved) == 2
+
+
+def test_prompt_parts_are_only_saved_for_card_calls(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Analyst")
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    job = uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        session.add(AgentRun(
+            project_id=uuid.UUID(project["id"]), job_id=job, epic_id=uuid.UUID(epic["id"]),
+            scope=PipelineScope.CARD_GENERATION, target="card_generation", step_index=0,
+            agent_id=uuid.UUID(agent["id"]), agent_snapshot={"name": "Analyst", "version": 2},
+            status=AgentRunStatus.RUNNING,
+        ))
+
+    run_db(work)
+    finish_run(client, project["id"], job, usage={**COMPLETE, "prompt_parts": PARTS})
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+    finish_discover_turn(client, idea, "ok", usage={**COMPLETE, "prompt_parts": PARTS})
+    assert sorted(record.source for record in records()) == ["discover", "epic"]
+    assert prompt_parts_of() == {}
+
+
+def test_the_row_follows_the_call_under_foreign_keys(client: TestClient) -> None:
+    """With the foreign key enforced (as in Postgres) the call is inserted first, and deleting it deletes the row."""
+    project, _, job = card_run(client)
+
+    async def record_with_foreign_keys(session: AsyncSession) -> uuid.UUID:
+        await session.execute(text("PRAGMA foreign_keys = ON"))
+        assert await session.scalar(text("PRAGMA foreign_keys")) == 1
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        usage = RunUsage.model_validate({**COMPLETE, "prompt_parts": PARTS})
+        record = await usage_service.record_usage(session, run_status="success", usage=usage, run=run)
+        assert record is not None
+        await session.commit()
+        return record.id
+
+    record_id = run_db(record_with_foreign_keys)
+    assert prompt_parts_of() == {record_id: (1, 10, 20, 0, 400, 5, 7)}
+
+    async def delete_call(session: AsyncSession) -> None:
+        await session.execute(text("PRAGMA foreign_keys = ON"))
+        assert await session.scalar(text("PRAGMA foreign_keys")) == 1
+        await session.execute(text("DELETE FROM usage_records WHERE id = :id"), {"id": record_id.hex})
+
+    run_db(delete_call)
+    assert prompt_parts_of() == {}
