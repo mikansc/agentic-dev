@@ -826,7 +826,7 @@ arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, d
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness`, `instructor_mode` e os níveis de esforço aceitos em
 `available_efforts` do catálogo de modelos),
-`get_pipeline`, `get_global_settings`, `list_boards`, `list_repo_templates` (templates de repositório com
+`get_pipeline`, `get_global_settings`, `list_boards`, `list_agent_actions` (catálogo de ações do MCP, com grupos, ações e bloqueadas), `list_repo_templates` (templates de repositório com
 `parameters`, `project_defaults` e os caminhos dos arquivos, sem o conteúdo). As execuções devolvidas por `list_card_runs` e
 `get_card_chain` (cada passo em `latest_run`) expõem `outcome` (`success`, `error` ou `null`) e
 `outcome_reason` (o motivo do veredito de erro; `null` quando não há); execuções puladas e as anteriores à
