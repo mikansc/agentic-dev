@@ -57,10 +57,10 @@ Pelo harness e pelo modelo do `agent_snapshot` da execução (a tentativa 2 usa 
 
 1. `source = backend` → **Plataforma**.
 2. Harness `agy` → **Gemini (AGY)**; harness `litellm` → **Plataforma**.
-3. Harness `claude` (também o padrão de snapshot sem harness) → **OpenRouter** se o perfil de provedor do
-   snapshot é `openrouter`, ou, sem perfil, se o modelo não é da Anthropic; caso contrário **Claude**. Modelo da
-   Anthropic: começa com `claude-` ou é `opus`, `sonnet` ou `haiku` (com ou sem sufixo `[...]`); um identificador
-   com `/` (`vendor/modelo`) nunca é.
+3. Harness `claude` (também o padrão de snapshot sem harness): perfil de provedor do snapshot `anthropic` →
+   **Claude**, `openrouter` → **OpenRouter**; outro perfil ou nenhum, pelo modelo: **Claude** se é da Anthropic
+   (começa com `claude-` ou é `opus`, `sonnet` ou `haiku`, com ou sem sufixo `[...]`; um identificador com `/`,
+   como `vendor/modelo`, nunca é) e **OpenRouter** se não é.
 4. Execução sem snapshot (a execução foi apagada): vale o modelo registrado em `usage_record_models`, com a mesma
    regra de modelo; sem nenhum, **Não classificado**.
 
