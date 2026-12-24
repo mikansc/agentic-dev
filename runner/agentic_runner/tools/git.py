@@ -265,3 +265,17 @@ async def commits_since(repo: Path, since: str) -> list[str]:
     """Full shas of the commits on HEAD after `since`, oldest first, capped at REFS_LIST_MAX."""
     out = await _git(repo, "rev-list", "--reverse", f"{since}..HEAD")
     return [sha for sha in out.split() if _SHA.match(sha)][:REFS_LIST_MAX]
+
+
+async def tracked_files(repo: Path) -> set[str]:
+    """Paths of the files git tracks in `repo` right now (`git ls-files`), for an exact-match existence check.
+
+    Folders never appear, and submodules (mode 160000) are left out: a referenced path must be a file of this
+    repository. Raises GitError when the listing fails."""
+    out = await _git(repo, "--literal-pathspecs", "ls-files", "-z", "-s")
+    tracked: set[str] = set()
+    for line in out.split("\0"):
+        meta, _, path = line.partition("\t")
+        if path and not meta.startswith("160000"):
+            tracked.add(path)
+    return tracked
