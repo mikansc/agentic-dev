@@ -647,6 +647,7 @@ async def test_survey_failure_keeps_the_column_and_warns_in_portuguese(
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["status"] == "success" and run["handoff"] == CONTENT
     assert [w["code"] for w in run["warnings"]] == ["handoff_system_refs_failed"]
-    assert run["warnings"][0]["detail"].startswith("Não foi possível levantar arquivos, commits e PR do card")
+    assert run["warnings"][0]["detail"] == "git merge-base falhou"
+    assert "Referências do sistema não levantadas" in rec.output()
     done = rec.of("JOB_FINISHED")[0]
     assert done["status"] == "success" and "handoff_system_refs" not in done

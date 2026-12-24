@@ -181,6 +181,17 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('explains in Portuguese that the system references were not collected', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_system_refs_failed', detail: 'git merge-base falhou' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Não foi possível levantar arquivos, commits e PR do card.*git merge-base falhou/,
+    );
+  });
+
   it('shows the chained input on demand', async () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
     expect(screen.queryByText(/from A/)).not.toBeInTheDocument();

@@ -70,6 +70,7 @@ export const WARNING_TEXT: Record<string, string> = {
   handoff_retried: 'O bloco de handoff precisou ser corrigido em uma retomada somente leitura no runner.',
   handoff_unparsed: 'O bloco de handoff não pôde ser lido diretamente no runner e foi encaminhado à plataforma.',
   handoff_normalized: 'O handoff foi normalizado automaticamente pela plataforma.',
+  handoff_system_refs_failed: 'Não foi possível levantar arquivos, commits e PR do card; o handoff seguiu sem as referências do sistema.',
   envelope_normalized: 'A saída estruturada foi normalizada automaticamente pela plataforma.',
   effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
 };

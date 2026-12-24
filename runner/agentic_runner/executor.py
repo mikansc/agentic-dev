@@ -1776,12 +1776,7 @@ class Executor:
                 except Exception as exc:  # noqa: BLE001 - a survey failure never fails the column
                     detail = redact_secrets(str(exc), step_secrets)
                     logger.warning("System references of job %s not collected: %s", job.get("job_id"), detail)
-                    warnings.append(
-                        {
-                            "code": "handoff_system_refs_failed",
-                            "detail": f"Não foi possível levantar arquivos, commits e PR do card: {detail}",
-                        }
-                    )
+                    warnings.append({"code": "handoff_system_refs_failed", "detail": detail})
                     await log("system", f"⚠ Referências do sistema não levantadas: {detail}\n")
             try:
                 return {"handoff": extract_handoff(parser.output)}
