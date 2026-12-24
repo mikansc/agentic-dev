@@ -423,7 +423,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Liga ou desliga o handoff de uma coluna de um quadro Kanban (board_id; omitido, o quadro padrão): "
             "produces faz os agentes da coluna gravarem um handoff (resumo, decisões, pendências, riscos) e consumes "
-            "faz a coluna receber o handoff das anteriores. Só as flags enviadas mudam; envie ao menos uma. A coluna "
+            "faz todos os agentes da coluna receberem o handoff da última coluna que produziu, com as referências "
+            "(arquivos, commits, PR e checks). Só as flags enviadas mudam; envie ao menos uma. A coluna "
             "inicial não aceita handoff e produzir exige agentes na coluna: use junto com set_pipeline, que define os "
             "agentes. Ao ligar consumes na review sem o PR writer como primeiro passo, a resposta traz um warning; a "
             "tool não altera os agentes."
