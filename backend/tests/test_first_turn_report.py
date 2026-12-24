@@ -262,3 +262,114 @@ def test_cli_prints_the_report_without_the_database_url(
 
 async def _async_noop() -> None:
     return None
+
+
+# ---------- Review e comparação original × cópia ----------
+
+
+def test_review_outcomes_are_listed_for_cards_where_the_agent_ran(client: TestClient) -> None:
+    seed = seed_project(client)
+    add_call(seed, agent="Dev", when=d(5))
+    job = uuid.uuid4()
+    add_call(seed, agent="Reviewer", when=d(6), target="review", job_id=job, outcome=AgentRunOutcome.SUCCESS)
+    # Segundo passo do mesmo job com erro: o job inteiro conta como erro.
+    add_call(seed, agent="Reviewer", when=d(6), target="review", job_id=job, outcome=AgentRunOutcome.ERROR)
+    add_call(seed, agent="Reviewer", when=d(7), target="review", outcome=AgentRunOutcome.SUCCESS)
+    add_call(seed, agent="Reviewer", when=d(7), target="review", outcome=None, status=AgentRunStatus.CANCELLED)
+    other = seed_project(client, "Outro")
+    add_call(other, agent="Reviewer", when=d(7), target="doing")  # coluna diferente não conta
+    text = make_report(report.Options(agents=["Dev"]))
+    # O Dev rodou em 1 card; os jobs de Review desse card: 1 com erro, 1 success, 1 sem outcome.
+    line = row_of(text, "| Dev | 1 | 1 | 3 |")
+    assert "| 1 | 1 | 1 |" in line
+
+
+def test_review_section_ignores_jobs_of_cards_the_agent_never_ran_in(client: TestClient) -> None:
+    seed = seed_project(client)
+    other_card = run_db(_second_card(seed))
+    add_call(seed, agent="Dev", when=d(5))
+    add_call(seed, agent="Reviewer", when=d(6), target="review", card_id=other_card, outcome=AgentRunOutcome.ERROR)
+    text = make_report(report.Options(agents=["Dev"]))
+    section = text.split("## Review nos cards do agente")[1].split("\n## ")[0]
+    assert "_Sem dados._" in section and "Dev" not in section
+
+
+def _second_card(seed: Seed):  # noqa: ANN202 - helper local do teste
+    async def work(session: AsyncSession) -> uuid.UUID:
+        card = TaskCard(
+            project_id=seed.project_id,
+            board_id=seed.board_id,
+            repository_id=seed.repository_id,
+            number=2,
+            column="review",
+            position=1,
+            title="T2",
+        )
+        session.add(card)
+        await session.flush()
+        return card.id
+
+    return work
+
+
+def test_comparison_uses_the_window_before_the_switch_with_the_same_volume(client: TestClient) -> None:
+    seed = seed_project(client)
+    # Original: 3 execuções antigas (fora da janela) e 2 imediatamente antes da troca.
+    for day, write in ((1, 90000), (2, 90000), (3, 90000), (8, 4000), (9, 6000)):
+        add_call(seed, agent="Orig", when=d(day), first=(0, 0, write))
+    for day, write in ((10, 1000), (11, 3000)):
+        add_call(seed, agent="Copy", when=d(day), first=(0, 0, write))
+    text = make_report(report.Options(original="Orig", copy="Copy", project=str(seed.project_id)))
+    section = text.split("## Comparação original × cópia")[1]
+    assert "as 2 últimas execuções do original" in section
+    assert "| original `Orig` | 2 | 2026-12-08…2026-12-09 | 5.000 | 0 | 0 | 5.000 |" in section
+    assert "| cópia `Copy` | 2 | 2026-12-10…2026-12-11 | 2.000 | 0 | 0 | 2.000 |" in section
+
+
+def test_comparison_of_a_global_original_uses_other_projects(client: TestClient) -> None:
+    seed = seed_project(client, "A")
+    other = seed_project(client, "B")
+    from app.models import Agent
+
+    async def make_global(session: AsyncSession) -> None:
+        session.add(Agent(project_id=None, name="Orig", prompt="p"))
+
+    run_db(make_global)
+    add_call(other, agent="Orig", when=d(1), first=(0, 0, 8000))
+    add_call(seed, agent="Orig", when=d(2), first=(0, 0, 70000))  # mesmo projeto da cópia: fora da referência
+    add_call(seed, agent="Copy", when=d(5), first=(0, 0, 2000))
+    text = make_report(report.Options(original="Orig", copy="Copy", project=str(seed.project_id)))
+    section = text.split("## Comparação original × cópia")[1]
+    assert "outros projetos" in section
+    assert "| original `Orig` | 1 | 2026-12-01…2026-12-01 | 8.000 |" in section
+
+
+def test_comparison_switch_at_and_reference_runs_override_the_defaults(client: TestClient) -> None:
+    seed = seed_project(client)
+    for day, write in ((1, 100), (2, 200), (3, 300), (6, 5000)):
+        add_call(seed, agent="Orig", when=d(day), first=(0, 0, write))
+    add_call(seed, agent="Copy", when=d(4), first=(0, 0, 10))  # antes da troca informada: não é da cópia "depois"
+    add_call(seed, agent="Copy", when=d(7), first=(0, 0, 20))
+    options = report.Options(
+        original="Orig",
+        copy="Copy",
+        project=str(seed.project_id),
+        switch_at=report.parse_switch("2026-12-05", SP),
+        reference_runs=3,
+    )
+    section = make_report(options).split("## Comparação original × cópia")[1]
+    assert "as 3 últimas execuções" in section
+    assert "| original `Orig` | 3 | 2026-12-02…2026-12-06 | 1.833" not in section  # 2026-12-06 é depois da troca
+    assert "| original `Orig` | 3 | 2026-12-01…2026-12-03 | 200 |" in section
+    assert "| cópia `Copy` | 1 | 2026-12-07…2026-12-07 | 20 |" in section
+
+
+def test_comparison_errors_are_report_errors(client: TestClient) -> None:
+    seed = seed_project(client)
+    with pytest.raises(report.ReportError, match="exige"):
+        make_report(report.Options(original="Orig", copy="Copy"))
+    with pytest.raises(report.ReportError, match="não tem execuções"):
+        make_report(report.Options(original="Orig", copy="Copy", project=str(seed.project_id)))
+    assert report.main(["--original", "A", "--copy", "B"]) == 2
+    assert report.main(["--original", "A", "--copy", "B", "--project", "P", "--switch-at", "abc"]) == 2
+    assert report.main(["--reference-runs", "0"]) == 2
