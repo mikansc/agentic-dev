@@ -91,11 +91,28 @@ def test_a_later_event_of_a_zeroed_message_that_carries_tokens_replaces_the_zero
     }
 
 
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _strings(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _strings(item)]
+    return []
+
+
 def test_the_fixture_holds_no_raw_content() -> None:
-    texts = [
-        block.get("text", "")
-        for line in _lines()
-        for block in (json.loads(line).get("message") or {}).get("content") or []
-        if block.get("type") == "text"
-    ]
-    assert texts == ["done"]
+    # Every free text a real stream would carry (assistant text, tool input, tool result, final result) is a
+    # placeholder; any prompt, answer or tool output pasted into the fixture adds a string here and fails.
+    found: set[str] = set()
+    for line in _lines():
+        event = json.loads(line)
+        found.update(_strings(event.get("result")))
+        content = (event.get("message") or {}).get("content") or []
+        if isinstance(content, str):
+            found.add(content)
+            continue
+        for block in content:
+            for field in ("text", "input", "content"):
+                found.update(_strings(block.get(field)))
+    assert found == {"a.py", "b.py", "x", "ok", "done"}
