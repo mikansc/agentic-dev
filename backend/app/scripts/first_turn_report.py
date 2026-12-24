@@ -311,12 +311,13 @@ def section_runs(pairs: Sequence[tuple[Period, Call]]) -> list[str]:
 
 
 def section_first_turn(pairs: Sequence[tuple[Period, Call]]) -> list[str]:
-    groups: dict[str, list[tuple[int, int, int]]] = defaultdict(list)
-    for _, call in pairs:
+    groups: dict[tuple[str, str], list[tuple[int, int, int]]] = defaultdict(list)
+    for period, call in pairs:
         if call.first_step is not None:
-            groups[call.agent_name].append(call.first_step)
+            groups[(period.label, call.agent_name)].append(call.first_step)
     rows = [
         (
+            label,
             agent,
             len(steps),
             _med([sum(s) for s in steps]),
@@ -324,14 +325,14 @@ def section_first_turn(pairs: Sequence[tuple[Period, Call]]) -> list[str]:
             _med([s[1] for s in steps]),
             _med([s[2] for s in steps]),
         )
-        for agent, steps in sorted(groups.items())
+        for (label, agent), steps in sorted(groups.items())
     ]
     return [
         "## Primeiro turno por agente",
         "",
-        "Medianas da posição 1; total = entrada + leitura de cache + gravação de cache.",
+        "Medianas da posição 1, por período e agente; total = entrada + leitura de cache + gravação de cache.",
         "",
-        *_table(["Agente", "Execuções", "Total", "Entrada", "Leitura de cache", "Gravação de cache"], rows),
+        *_table(["Período", "Agente", "Execuções", "Total", "Entrada", "Leitura de cache", "Gravação de cache"], rows),
     ]
 
 

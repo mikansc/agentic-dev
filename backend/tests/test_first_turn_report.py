@@ -212,7 +212,19 @@ def test_first_turn_per_agent_sums_the_three_token_kinds(client: TestClient) -> 
     add_call(seed, when=d(5), first=(10, 100, 1000))
     add_call(seed, when=d(5), first=(30, 300, 3000))
     text = make_report()
-    assert "| Dev | 2 | 2.220 | 20 | 200 | 2.000 |" in text
+    assert "| tudo | Dev | 2 | 2.220 | 20 | 200 | 2.000 |" in text
+
+
+def test_first_turn_is_separated_by_period(client: TestClient) -> None:
+    seed = seed_project(client)
+    add_call(seed, when=d(5), first=(0, 0, 1000))
+    add_call(seed, when=d(20), first=(0, 0, 3000))
+    options = report.Options(
+        periods=[report.parse_period("a=2026-12-01:2026-12-10", SP), report.parse_period("b=2026-12-11:2026-12-30", SP)]
+    )
+    section = make_report(options).split("## Primeiro turno por agente")[1]
+    assert "| a | Dev | 1 | 1.000 | 0 | 0 | 1.000 |" in section
+    assert "| b | Dev | 1 | 3.000 | 0 | 0 | 3.000 |" in section
 
 
 def test_agent_filter_limits_every_section(client: TestClient) -> None:
