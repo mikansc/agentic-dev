@@ -42,6 +42,7 @@ jobs:
               - 'backend/**'
               - 'mcp-server/**'
               - 'contracts/**'
+              - 'deploy/Dockerfile'
             mcp-server:
               - *python-api
               # The docs consistency tests in tests/contract/test_tools.py and test_docs_contracts*.py read these files.
