@@ -15,6 +15,7 @@ from agentic_mcp.http import McpHttpApp, build_http_app
 
 from app.api import websocket
 from app.api.v1 import (
+    agent_actions,
     agent_call_groups,
     agent_calls,
     agents,
@@ -41,6 +42,7 @@ from app.api.v1 import (
     usage,
     users,
 )
+from app.core.agent_actions import get_catalog
 from app.core.auth import AuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
@@ -125,6 +127,8 @@ class RedactOAuthCallback(logging.Filter):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # Fails the start-up on an invalid catalog file (epic 1cc2aba3 D2) instead of at the first request.
+    get_catalog()
     access_log = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, RedactOAuthCallback) for f in access_log.filters):
         access_log.addFilter(RedactOAuthCallback())
@@ -189,6 +193,7 @@ def create_app() -> FastAPI:
         boards.router,
         agents.router,
         harnesses.router,
+        agent_actions.router,
         models.router,
         provider_profiles.router,
         epics.router,

@@ -394,6 +394,19 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
+            "Catálogo das operações do Agentic Dev: os grupos selecionáveis (id, rótulo e as operações de cada um) "
+            "e as operações sempre bloqueadas, cada uma com o motivo (irreversivel, configuracao ou aprovacao). "
+            "Use para saber o que cada grupo libera e o que nenhum agente pode chamar."
+        ),
+    )
+    async def list_agent_actions() -> dict[str, Any]:
+        result: dict[str, Any] = await client.get("/agent-actions")
+        return result
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
             "Pipelines do projeto: o agente do Discover (discover), do refinamento técnico (technical) e da geração "
             "de cards (card_generation) e, de um quadro Kanban (board_id; omitido, o quadro padrão), os agentes de "
             "cada coluna, em ordem, se a coluna avança automaticamente (auto_advance) e se ela produz e consome "
