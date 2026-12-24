@@ -18,6 +18,7 @@ from app.schemas.ws_messages import (
     JobDispatch,
     JobFinished,
     RunnerConfig,
+    RunPromptParts,
     RunStep,
     SlotQueueEvent,
     WorktreeRelease,
@@ -404,3 +405,64 @@ def test_a_step_with_origin_is_accepted_by_the_schema_of_an_instance_without_it(
     step = previous.model_validate({"model": "claude-opus-5-5", "input_tokens": 3, "origin": "subagent"})
     assert (step.input_tokens, hasattr(step, "origin")) == (3, False)
     assert RunStep.model_config.get("extra") == "ignore"
+
+
+# ---------- usage.prompt_parts: additive (epic f8e061c6, D8/D10) ----------
+
+PARTS = {"scheme": 1, "agent": 10, "card": 20, "epic": 0, "instructions": 400, "handoff": 5, "chained": 7}
+
+
+def _parts(value: Any) -> RunPromptParts | None:
+    usage = _finished({"state": "complete", "prompt_parts": value}).usage
+    assert usage is not None
+    parts: RunPromptParts | None = usage.prompt_parts
+    return parts
+
+
+def test_usage_without_prompt_parts_is_still_valid() -> None:
+    usage = _finished({"state": "complete", "input_tokens": 3}).usage
+    assert usage is not None and usage.prompt_parts is None
+
+
+def test_prompt_parts_are_kept_and_unknown_fields_are_ignored() -> None:
+    parts = _parts({**PARTS, "future": 1})
+    assert parts is not None
+    assert parts.model_dump() == PARTS
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x", [], 3, True,
+        {k: v for k, v in PARTS.items() if k != "epic"},
+        {**PARTS, "scheme": 0},
+        {**PARTS, "scheme": 32768},
+        {**PARTS, "scheme": "1"},
+        {**PARTS, "scheme": True},
+        {**PARTS, "card": -1},
+        {**PARTS, "card": 2**31},
+        {**PARTS, "card": 1.5},
+        {**PARTS, "card": None},
+        {**PARTS, "chained": "7"},
+    ],
+)
+def test_invalid_prompt_parts_become_unknown_without_rejecting_the_message(value: Any) -> None:
+    assert _parts(value) is None
+
+
+def test_the_limits_of_prompt_parts_are_valid() -> None:
+    parts = _parts({**PARTS, "scheme": 32767, "agent": 0, "card": 2**31 - 1})
+    assert parts is not None and (parts.scheme, parts.agent, parts.card) == (32767, 0, 2**31 - 1)
+
+
+def test_prompt_parts_are_accepted_by_the_schema_of_an_instance_without_them() -> None:
+    """New runner, old instance: the previous `RunUsage` (no `prompt_parts`) ignores the key."""
+    from pydantic import BaseModel, ConfigDict, create_model
+
+    from app.schemas.ws_messages import RunUsage
+
+    fields: Any = {name: (field.annotation, field) for name, field in RunUsage.model_fields.items() if name != "prompt_parts"}
+    previous: type[BaseModel] = create_model("PreviousRunUsage", __config__=ConfigDict(extra="ignore"), **fields)
+    usage = previous.model_validate({"state": "complete", "input_tokens": 3, "prompt_parts": PARTS})
+    assert (getattr(usage, "input_tokens"), hasattr(usage, "prompt_parts")) == (3, False)
+    assert RunUsage.model_config.get("extra") == "ignore"
