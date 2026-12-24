@@ -104,6 +104,59 @@ def period_query_routes(routes: Iterable[Any], prefix: str = "") -> set[str]:
     return found
 
 
+PERIOD_OPTIONS = {"--from", "--to", "--tz"}
+
+
+def period_cli_option_lines(source: str) -> list[int]:
+    """Lines of `add_argument("--from" | "--to" | "--tz", ...)`: a command line with a period or zone."""
+    return sorted(
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "add_argument"
+        and any(isinstance(arg, ast.Constant) and arg.value in PERIOD_OPTIONS for arg in node.args)
+    )
+
+
+def period_cli_modules() -> set[str]:
+    """Dotted names of the modules in `app/` whose command line takes `--from`, `--to` or `--tz`."""
+    return {
+        ".".join(path.relative_to(APP.parent).with_suffix("").parts)
+        for path in sorted(APP.rglob("*.py"))
+        if period_cli_option_lines(path.read_text(encoding="utf-8"))
+    }
+
+
+def test_command_lines_with_period_options_have_extreme_date_coverage() -> None:
+    from tests.test_extreme_dates import COVERED_CLIS
+
+    discovered = period_cli_modules()
+    assert discovered, "the app should have a command line accepting `--from`/`--to`/`--tz`"
+    uncovered = discovered - set(COVERED_CLIS)
+    assert uncovered == set(), (
+        "command lines with `--from`/`--to`/`--tz` need extreme-date coverage in tests/test_extreme_dates.py "
+        f"(COVERED_CLIS, CLI_MAINS): {sorted(uncovered)}"
+    )
+    assert set(COVERED_CLIS) - discovered == set(), "COVERED_CLIS lists a module with no such command line"
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ('parser.add_argument("--from", dest="date_from")', 1),
+        ('parser.add_argument("--tz", required=True)', 1),
+        ('parser.add_argument("-t", "--to")', 1),
+        ('parser.add_argument("--project")\nparser.add_argument("--format")', 0),
+        ('parser.add_argument("--from")\nparser.add_argument("--to")\nparser.add_argument("--tz")', 3),
+        ('other.add_option("--from")', 0),
+        ('x = "--from"', 0),
+    ],
+)
+def test_period_cli_options_are_found(source: str, found: int) -> None:
+    assert len(period_cli_option_lines(source)) == found
+
+
 def test_routes_with_period_query_have_extreme_date_coverage() -> None:
     from app.main import create_app
     from tests.test_extreme_dates import COVERED_ROUTES
