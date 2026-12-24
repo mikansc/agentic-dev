@@ -128,3 +128,60 @@ def test_origin_since_is_the_first_identified_call_and_ignores_period_and_filter
     assert summary(client, project_id=project["id"], agent=f"deleted:{uuid.uuid4()}:Nobody")["origin_since"].startswith(
         "2026-09-03T12:00"
     )
+
+
+# ---------- the groups of candidates ----------
+
+
+def group_list(client: TestClient, project_id: str, **params: Any) -> dict[str, Any]:
+    response = client.get(f"/api/v1/projects/{project_id}/agent-call-groups", params={**RANGE, **params})
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def test_group_carries_the_same_split_as_its_agent_row(client: TestClient, project: dict[str, Any]) -> None:
+    reported_call(project["id"], 700, 300)
+    reported_call(project["id"], 100, 0)
+    add_call(project["id"], input_tokens=40, output_tokens=5)
+    add_call(project["id"], steps_count=500, input_tokens=7, output_tokens=1)
+    [group] = group_list(client, project["id"])["items"]
+    assert group["origin_split"] == agent_row(summary(client), "Implementer")["origin_split"]
+    assert group["origin_split"] == {
+        "main": tokens(800, 2),
+        "subagent": tokens(300, 2),
+        "unidentified": tokens(47, 6),
+        "unidentified_calls": 2,
+        "partial_calls": 1,
+    }
+
+
+def test_group_without_an_identified_call_is_all_unidentified(client: TestClient, project: dict[str, Any]) -> None:
+    add_call(project["id"], input_tokens=40, output_tokens=5)
+    [group] = group_list(client, project["id"])["items"]
+    assert group["origin_split"]["main"] is None and group["origin_split"]["subagent"] is None
+    assert group["origin_split"]["unidentified"] == tokens(40, 5)
+
+
+def test_group_of_platform_or_no_data_calls_has_no_split(client: TestClient, project: dict[str, Any]) -> None:
+    add_call(project["id"], source="backend", agent_name="Platform", input_tokens=99)
+    add_call(project["id"], state="none", agent_name="NoData", input_tokens=0, output_tokens=0)
+    items = {g["agent_name"]: g for g in group_list(client, project["id"])["items"]}
+    assert items["Platform"]["origin_split"] is None
+    assert items["NoData"]["origin_split"] is None
+    assert items["Platform"]["tokens"]["input"] == 99  # still in the group's own totals
+
+
+def test_group_split_follows_the_period_but_the_origin_since_does_not(client: TestClient, project: dict[str, Any]) -> None:
+    reported_call(project["id"], 10, 10, occurred_at=datetime(2026, 9, 3, 12, 0, tzinfo=UTC))
+    add_call(project["id"], input_tokens=40, output_tokens=5)
+    body = group_list(client, project["id"])
+    [group] = body["items"]
+    assert group["origin_split"]["main"] is None  # the identified call is before the period
+    assert group["origin_split"]["unidentified_calls"] == 1
+    assert body["origin_since"].startswith("2026-09-03T12:00")
+
+
+def test_groups_without_any_identified_call_have_no_origin_since(client: TestClient, project: dict[str, Any]) -> None:
+    add_call(project["id"])
+    assert group_list(client, project["id"])["origin_since"] is None
