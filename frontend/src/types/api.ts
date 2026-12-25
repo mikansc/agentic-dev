@@ -1685,6 +1685,16 @@ export interface IdeaSummary {
 export interface IdeaPage {
   items: IdeaSummary[];
   next_offset: number | null;
+  /** Ideas matching the filters. */
+  total: number;
+  /** All ideas of the project, ignoring the filters. */
+  project_total: number;
+}
+
+/** Filters of the ideas list: `status` is repeated on the wire, `q` matches the title. */
+export interface IdeaQuery {
+  status?: IdeaStatus[];
+  q?: string;
 }
 
 export interface DiscoverOption {

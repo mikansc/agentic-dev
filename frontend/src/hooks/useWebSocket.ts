@@ -7,6 +7,7 @@ import type {
   CloneConfirmation,
   CloneRequestStateEvent,
   Epic,
+  IdeaQuery,
   MachineClone,
   NoteListParams,
   ProjectClones,
@@ -74,7 +75,9 @@ export const queryKeys = {
   cardRunFallbackLogs: (cardId: string, runId: string) => ['cardRunFallbackLogs', cardId, runId] as const,
   cardChain: (cardId: string) => ['cardChain', cardId] as const,
   cardHandoffs: (cardId: string) => ['cardHandoffs', cardId] as const,
-  ideas: (projectId: string) => ['ideas', projectId] as const,
+  /** Ideas of the project; filters narrow the key, and the prefix without them reaches every variant. */
+  ideas: (projectId: string, filters?: IdeaQuery) =>
+    filters === undefined ? (['ideas', projectId] as const) : (['ideas', projectId, filters] as const),
   idea: (ideaId: string) => ['idea', ideaId] as const,
   notes: ['notes'] as const,
   notesList: (filters: Omit<NoteListParams, 'offset'> = {}) => ['notes', filters] as const,

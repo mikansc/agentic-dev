@@ -21,7 +21,7 @@ function summary(overrides: Partial<IdeaSummary> = {}): IdeaSummary {
 }
 
 function renderPage({ items = [] as IdeaSummary[], pipeline = linked } = {}) {
-  vi.spyOn(api, 'listIdeas').mockResolvedValue({ items, next_offset: null });
+  vi.spyOn(api, 'listIdeas').mockResolvedValue({ items, next_offset: null, total: 1, project_total: 1 });
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
   return renderWithProviders(withProject(<DiscoverPage />, makeProject()), {
     route: '/projects/p1/discover',
