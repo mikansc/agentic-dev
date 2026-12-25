@@ -234,6 +234,12 @@ class StepSpec(BaseModel):
     # Protocol v17 (epic f80aaa16, D2): only card jobs carry it (`step_specs(..., include_fallback=True)` in
     # `_send_card_job`); epic, discover and card generation steps never do. Omitted from the wire when unset.
     fallback: FallbackSpec | None = None
+    # Protocol v19 (epic 1cc2aba3, D5, D12): only card jobs carry them (`step_specs(..., restrict=True)`). `actions`
+    # is what the agent selected (the runner reads it to tell an empty selection); `denied_actions` is the catalog
+    # minus it, blocked operations included. All three are omitted from the wire when `restricted` is false.
+    restricted: bool = False
+    actions: list[str] = Field(default_factory=list)
+    denied_actions: list[str] = Field(default_factory=list)
 
     @model_serializer(mode="wrap")
     def _omit_unset_agent_env(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -242,6 +248,9 @@ class StepSpec(BaseModel):
             data.pop("agent_env", None)
         if data.get("fallback") is None:
             data.pop("fallback", None)
+        if not data.get("restricted"):
+            for key in ("restricted", "actions", "denied_actions"):
+                data.pop(key, None)
         return data
 
 

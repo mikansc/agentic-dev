@@ -8,6 +8,7 @@ and `blocked`, an invalid name or an extra field fail the load, so the backend r
 import json
 import re
 from dataclasses import dataclass
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -136,3 +137,12 @@ def load_catalog(path: Path = CATALOG_PATH) -> AgentActionCatalog:
 @lru_cache(maxsize=1)
 def get_catalog() -> AgentActionCatalog:
     return load_catalog()
+
+
+def denied_actions(actions: Iterable[str]) -> list[str]:
+    """What a card job keeps out of an agent's reach (epic 1cc2aba3, D11): the whole catalog (selectable and
+    blocked operations) minus the actions the agent selected. Blocked operations stay denied even if a stale
+    selection still names them. Sorted, so the same selection always yields the same list."""
+    catalog = get_catalog()
+    allowed = set(actions) - catalog.blocked_names
+    return sorted((catalog.selectable | catalog.blocked_names) - allowed)
