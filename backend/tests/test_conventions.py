@@ -179,6 +179,55 @@ def test_every_test_module_follows_the_conventions() -> None:
     assert broken == {}, f"see {RULE}"
 
 
+def migration_test_violations(name: str, source: str) -> list[str]:
+    """Why the test module `name` (file name) tests Alembic migrations: it imports `alembic` or is named after one."""
+    found = []
+    if "migration" in name.lower():
+        found.append("the file name mentions a migration")
+    for node in ast.walk(ast.parse(source)):
+        modules = (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module or ""]
+            if isinstance(node, ast.ImportFrom) and node.level == 0
+            else []
+        )
+        if any(module == "alembic" or module.startswith("alembic.") for module in modules):
+            found.append(f"line {node.lineno}: imports alembic")
+    return found
+
+
+def test_no_test_module_tests_migrations() -> None:
+    broken = {
+        path.name: problems
+        for path in sorted(TESTS.rglob("*.py"))
+        if path.name != Path(__file__).name
+        and (problems := migration_test_violations(path.name, path.read_text(encoding="utf-8")))
+    }
+    assert broken == {}, f"Alembic upgrade/downgrade is not tested here; see {RULE}"
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "found"),
+    [
+        ("test_migration_0042_x.py", "def test_x(): ...", 1),
+        ("test_migrations.py", "def test_x(): ...", 1),
+        ("test_Migration.py", "def test_x(): ...", 1),
+        ("test_users.py", "import alembic", 1),
+        ("test_users.py", "from alembic import command", 1),
+        ("test_users.py", "from alembic.config import Config", 1),
+        ("test_users.py", "import alembic.command as c", 1),
+        ("test_migration_x.py", "from alembic import command", 2),
+        ("test_users.py", "from app.models import Base\ndef test_x(): ...", 0),
+        ("test_users.py", "import alembicish", 0),
+        ("test_users.py", "from . import alembic", 0),
+        ("test_users.py", 'def test_x():\n    assert "alembic upgrade head"', 0),
+    ],
+)
+def test_migration_test_violations_are_found(name: str, source: str, found: int) -> None:
+    assert len(migration_test_violations(name, source)) == found
+
+
 def test_usage_is_recorded_with_the_persisted_status() -> None:
     broken = {
         str(path.relative_to(APP)): lines

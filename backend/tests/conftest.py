@@ -11,8 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from alembic import command as alembic_command
-from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.dialects.sqlite.aiosqlite import AsyncAdapt_aiosqlite_connection
@@ -56,7 +54,6 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
 
 
 _SCHEMA_TEMPLATE_BYTES: bytes | None = None
-_ALEMBIC_DB_CACHE: dict[str, bytes] = {}
 
 _SQLITE_TEST_PRAGMAS = """
 PRAGMA synchronous = OFF;
@@ -103,28 +100,6 @@ def _sqlite_file_path(url: str | None) -> Path | None:
             if raw and raw != ":memory:" and not raw.startswith("file:"):
                 return Path(raw)
     return None
-
-
-_orig_alembic_upgrade = alembic_command.upgrade
-
-
-def _cached_alembic_upgrade(config: AlembicConfig, revision: str, sql: bool = False, tag: str | None = None) -> None:
-    """Reuses a per-worker snapshot when upgrading an empty SQLite file from scratch."""
-    if not sql and tag is None:
-        db_path = _sqlite_file_path(config.get_main_option("sqlalchemy.url"))
-        if db_path is not None and not db_path.exists():
-            cached = _ALEMBIC_DB_CACHE.get(revision)
-            if cached is not None:
-                db_path.write_bytes(cached)
-                return
-            _orig_alembic_upgrade(config, revision, sql=sql, tag=tag)
-            if db_path.exists() and not Path(f"{db_path}-wal").exists():
-                _ALEMBIC_DB_CACHE[revision] = db_path.read_bytes()
-            return
-    _orig_alembic_upgrade(config, revision, sql=sql, tag=tag)
-
-
-alembic_command.upgrade = _cached_alembic_upgrade
 
 
 @pytest.fixture(scope="session")
