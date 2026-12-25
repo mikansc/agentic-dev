@@ -1,10 +1,10 @@
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import styled from 'styled-components';
 import { useIdeaFilters } from '../../hooks/useIdeaFilters';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { ideaPath } from '../../routes/paths';
+import { discoverState, ideaPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import type { IdeaPage, IdeaSummary } from '../../types/api';
 import { Button, EmptyState, InsetCard, LoadingState, Muted, Notice, Panel, PlainList, Text } from '../ui';
@@ -34,6 +34,7 @@ function uniqueIdeas(pages: IdeaPage[] | undefined): IdeaSummary[] {
 
 /** The project's ideas, most recent activity first, filtered by situation and title. */
 export function IdeaList({ projectId }: { projectId: string }) {
+  const location = useLocation();
   const { filters, query, setSearch, setStatuses, clear } = useIdeaFilters();
   const queryClient = useQueryClient();
   const ideasKey = useMemo(() => queryKeys.ideas(projectId, query), [projectId, query]);
@@ -120,6 +121,7 @@ export function IdeaList({ projectId }: { projectId: string }) {
                   <InsetCard
                     as={Link}
                     to={ideaPath(projectId, idea.id)}
+                    state={discoverState(location.search)}
                     $row
                     $align="center"
                     $gap={3}
