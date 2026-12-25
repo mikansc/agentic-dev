@@ -138,10 +138,37 @@ async def usages_for(
     return [usage(s) for s in sorted(steps, key=order)]
 
 
+# Runs scanned, newest first, to find the latest one of the agent's current version.
+SKILLS_NOT_FOUND_SCAN = 20
+
+
+async def skills_not_found_for(session: AsyncSession, agent: Agent, project_id: uuid.UUID) -> list[str]:
+    """Skills the latest run of `agent` (current version, in `project_id`) warned as `skill_not_found`.
+
+    The version is compared in Python, as a JSON filter on `agent_snapshot` is not portable between SQLite and
+    PostgreSQL. A newer run without the warning clears it; a run of an older version never counts (D11).
+    """
+    runs = await session.scalars(
+        select(AgentRun)
+        .where(AgentRun.agent_id == agent.id, AgentRun.project_id == project_id)
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+        .limit(SKILLS_NOT_FOUND_SCAN)
+    )
+    for run in runs:
+        if (run.agent_snapshot or {}).get("version") != agent.version:
+            continue
+        names = [w.get("detail", "") for w in run.warnings or [] if w.get("code") == "skill_not_found"]
+        return list(dict.fromkeys(n for n in names if n))
+    return []
+
+
 async def to_detail(session: AsyncSession, agent: Agent, project_id: uuid.UUID) -> AgentDetail:
     usages = await usages_for(session, agent.id, current_project_id=project_id)
     usage_count = sum(1 for u in usages if u.project_id == project_id)
-    return AgentDetail.model_validate(agent).model_copy(update={"usages": usages, "usage_count": usage_count})
+    missing = await skills_not_found_for(session, agent, project_id)
+    return AgentDetail.model_validate(agent).model_copy(
+        update={"usages": usages, "usage_count": usage_count, "skills_not_found": missing}
+    )
 
 
 async def _ensure_name_free(

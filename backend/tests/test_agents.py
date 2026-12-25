@@ -1195,3 +1195,79 @@ def test_duplicating_a_global_agent_with_the_read_contract_keeps_actions_skills_
         },
     ).json()
     assert (duplicate["is_global"], duplicate["actions"], duplicate["skills"]) == (True, ["get_card"], ["s"])
+
+
+# ---------- skills_not_found (epic 1cc2aba3, D11) ----------
+
+
+def _run_with_warnings(
+    card: dict[str, Any], agent_id: str, version: int, names: list[str], minute: int
+) -> None:
+    """A finished run of the agent at `version`, minute `minute` of an hour, warning of each name."""
+    from datetime import UTC, datetime
+
+    from app.models import AgentRun, AgentRunStatus, PipelineScope
+
+    async def work(session: AsyncSession) -> None:
+        session.add(
+            AgentRun(
+                project_id=uuid.UUID(card["project_id"]),
+                job_id=uuid.uuid4(),
+                card_id=uuid.UUID(card["id"]),
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                step_index=0,
+                agent_id=uuid.UUID(agent_id),
+                agent_snapshot={"name": "agent", "version": version},
+                warnings=[{"code": "skill_not_found", "detail": n} for n in names],
+                status=AgentRunStatus.SUCCESS,
+                created_at=datetime(2026, 1, 1, 10, minute, tzinfo=UTC),
+            )
+        )
+
+    run_db(work)
+
+
+def test_agent_detail_reports_the_skills_not_found_of_the_current_version(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev", skills=["ghost", "review"])
+    card = chain_card(client, project["id"])
+    url = f"/api/v1/projects/{project['id']}/agents/{agent['id']}"
+    assert client.get(url).json()["skills_not_found"] == []
+
+    _run_with_warnings(card, agent["id"], 1, ["ghost"], minute=1)
+    assert client.get(url).json()["skills_not_found"] == ["ghost"]
+
+    # A newer run of the same version without the warning clears it.
+    _run_with_warnings(card, agent["id"], 1, [], minute=2)
+    assert client.get(url).json()["skills_not_found"] == []
+
+
+def test_skills_not_found_only_holds_for_the_current_version(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev", skills=["ghost"])
+    card = chain_card(client, project["id"])
+    _run_with_warnings(card, agent["id"], 1, ["ghost"], minute=1)
+    url = f"/api/v1/projects/{project['id']}/agents/{agent['id']}"
+
+    response = client.patch(url, json={"skills": ["review"]})
+    assert response.json()["version"] == 2
+    assert response.json()["skills_not_found"] == []
+    assert client.get(url).json()["skills_not_found"] == []
+
+
+def test_skills_not_found_ignores_runs_of_other_projects(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    other = make_project(client, name="Other")
+    agent = make_agent(client, project["id"], name="Shared", skills=["ghost"], is_global=True)
+    other_card = chain_card(client, other["id"])
+    _run_with_warnings(other_card, agent["id"], 1, ["ghost"], minute=1)
+
+    assert client.get(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").json()["skills_not_found"] == []
+    assert client.get(f"/api/v1/projects/{other['id']}/agents/{agent['id']}").json()["skills_not_found"] == ["ghost"]
