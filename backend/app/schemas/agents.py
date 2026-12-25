@@ -156,6 +156,9 @@ class AgentRead(BaseModel):
 
 class AgentDetail(AgentRead):
     usages: list[Usage] = Field(default_factory=list)
+    # Skills the agent's latest run of the current version in the project reported as `skill_not_found`; empty
+    # once that run no longer warns of them (epic 1cc2aba3, D11).
+    skills_not_found: list[str] = Field(default_factory=list)
 
 
 # ---------- pipeline steps ----------
