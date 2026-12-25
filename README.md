@@ -242,6 +242,18 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   roda em Runner v18 (`409 runner_outdated`: "Atualize o Local Runner para usar o contexto da ideia"). Uma ideia sem
   contexto não exige o v18, mas num projeto com mais de um repositório o Runner ainda precisa do protocolo 16, como em
   qualquer turno do Discover.
+- A lista de ideias do Discover tem uma barra de filtros: **Buscar** por título (sem diferenciar acentos nem
+  maiúsculas, aplicada após 400 ms sem digitar) e uma caixa por situação (Aguardando refinamento, Em refinamento,
+  Fechada, Descartada; várias podem ficar marcadas). Os filtros ficam no link (`?status=awaiting,refining&q=login`),
+  então a mesma visão pode ser recarregada ou compartilhada. A lista mostra o total de ideias que atendem aos filtros
+  ("N ideias") e traz mais 50 por vez em **Carregar mais**. Projeto sem ideias mostra a orientação de registro; um
+  filtro sem resultado mostra "Nenhuma ideia encontrada" com **Limpar filtros**; se a consulta falha, o aviso oferece
+  **Tentar novamente** sem perder o que já carregou. Ao abrir uma ideia da lista filtrada, o link **Ideias** do
+  cabeçalho volta à mesma visão. `GET /projects/{id}/ideas` aceita `status` repetido (`?status=awaiting&status=refining`)
+  e `q`, e responde com `items`, `next_offset`, `total` (ideias que atendem aos filtros) e `project_total` (ideias do
+  projeto sem filtros); um `status` desconhecido é `422`. Pelo MCP, `list_ideas` aceita os mesmos `status` (uma
+  situação ou uma lista), `q`, `limit` e `offset` e devolve `total`, `project_total` e `next_offset`: use
+  `next_offset` como `offset` do próximo bloco.
 - Quando precisa de uma decisão sua, o agente envia **perguntas estruturadas**: 2 a 4 opções, a recomendada
   marcada, seleção única ou múltipla e um campo "Outro". Enquanto houver perguntas pendentes, o campo de
   texto livre fica bloqueado.
@@ -878,7 +890,7 @@ migração `0039` têm `outcome = null`. Elas também trazem `fallback`: resumo 
 `primary_harness`, `primary_effort`, `primary_error`, `primary_logs_available` e `primary_logs_truncated`), sem
 `primary_usage`, `primary_usage_record_id` nem os logs do principal, e `null` quando o fallback não foi acionado;
 os logs da tentativa principal ficam só na interface. `list_agents` e `get_agent` devolvem `fallback_model_id`, `fallback_model` e
-`fallback_effort` de cada agente. Discover: `list_ideas` (com o estágio `awaiting`),
+`fallback_effort` de cada agente. Discover: `list_ideas` (com o estágio `awaiting`, várias situações em `status`, busca `q` e os totais `total` e `project_total`),
 `get_idea` (com o contexto e a `context_revision`), `create_idea` (só registra), `update_idea_text`, `add_idea_files`,
 `get_idea_file`, `delete_idea_file`, `add_idea_link`, `delete_idea_link`, `start_idea_refinement` (exige
 `confirm=true`), `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
