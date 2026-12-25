@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
@@ -74,8 +74,9 @@ describe('DiscoverPage', () => {
       ],
     });
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
-    expect(screen.getByText('Em refinamento')).toBeInTheDocument();
-    expect(screen.getByText('Fechada')).toBeInTheDocument();
+    const list = within(screen.getByRole('list', { name: 'Ideias' }));
+    expect(list.getByText('Em refinamento')).toBeInTheDocument();
+    expect(list.getByText('Fechada')).toBeInTheDocument();
     expect(screen.getByText('há 5 minutos')).toBeInTheDocument();
     expect(screen.getByText('Pensando…')).toBeInTheDocument();
   });
@@ -169,7 +170,7 @@ describe('DiscoverPage', () => {
   it('lists an awaiting idea with its badge and without "Pensando…"', async () => {
     renderPage({ items: [summary({ id: 'i3', title: 'Ideia nova', status: 'awaiting' })] });
     expect(await screen.findByText('Ideia nova')).toBeInTheDocument();
-    expect(screen.getByText('Aguardando refinamento')).toHaveAttribute('data-status', 'awaiting');
+    expect(within(screen.getByRole('list', { name: 'Ideias' })).getByText('Aguardando refinamento')).toHaveAttribute('data-status', 'awaiting');
     expect(screen.queryByText('Pensando…')).not.toBeInTheDocument();
   });
 
@@ -210,9 +211,10 @@ describe('DiscoverPage', () => {
     await user.type(await screen.findByLabelText('Descreva sua ideia'), 'Rascunho');
     await user.click(await screen.findByRole('button', { name: 'Importar ideias' }));
     await user.click(screen.getByRole('button', { name: 'Abrir Issues do repositório' }));
-    await user.type(await screen.findByRole('searchbox'), 'pdf{Enter}');
-    expect(screen.getByRole('dialog', { name: 'Importar ideias' })).toBeInTheDocument();
-    expect(screen.getByRole('searchbox')).toHaveValue('pdf');
+    const dialog = await screen.findByRole('dialog', { name: 'Importar ideias' });
+    await user.type(await within(dialog).findByRole('searchbox'), 'pdf{Enter}');
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole('searchbox')).toHaveValue('pdf');
     expect(create).not.toHaveBeenCalled();
   });
 
