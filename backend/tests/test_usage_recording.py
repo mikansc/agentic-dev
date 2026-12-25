@@ -279,7 +279,7 @@ def test_deleting_the_agent_keeps_the_record(client: TestClient) -> None:
     project, agent, job = card_run(client)
     finish_run(client, project["id"], job, usage=COMPLETE)
     assert client.delete(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").status_code == 204
-    # The agent_id is cleared by the database (ON DELETE SET NULL, checked in test_migration_0011);
+    # The agent_id is cleared by the database (ON DELETE SET NULL);
     # the name the dashboard shows stays on the record.
     [record] = records()
     assert record.agent_name == "agent"
