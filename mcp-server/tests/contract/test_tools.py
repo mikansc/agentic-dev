@@ -2360,6 +2360,21 @@ async def test_agent_tools_describe_skills_and_actions_as_rules(mcp: Client, too
         assert "A lista é regra" in schema[field]["description"]
 
 
+@pytest.mark.parametrize(
+    ("tool_name", "rule_phrase"),
+    [
+        ("list_agents", "a seleção é regra"),
+        ("get_agent", "a lista é regra"),
+    ],
+)
+async def test_agent_read_tools_describe_skills_and_actions_as_rules(
+    mcp: Client, tool_name: str, rule_phrase: str
+) -> None:
+    description = (await tools(mcp))[tool_name].description or ""
+    assert "skills" in description and "actions" in description
+    assert rule_phrase in description
+
+
 async def test_review_starting_to_consume_without_the_pr_writer_warns(mcp: Client, mock_api: MockApi) -> None:
     put = {"columns_version": 2, "columns": [{"key": "review", "handoff_consumes": True}]}
     is_error, text = await handoff(
