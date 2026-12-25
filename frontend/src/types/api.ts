@@ -245,6 +245,19 @@ export interface AgentActionsCatalog {
   reasons: AgentActionReason[];
 }
 
+/** Outcome of the rollout that filled the agent's actions and skills (migration 0060, epic 1cc2aba3, D4/D9). */
+export interface RolloutSummary {
+  rollout: string;
+  /** The version the rollout gave the agent: the note shows while the agent is still on it. */
+  version: number;
+  window: { days: number; from: string; to: string };
+  previous_skills: string[];
+  previous_actions: string[];
+  filled: { actions: string[]; skills: string[] };
+  removed_forbidden: string[];
+  no_history: boolean;
+}
+
 export interface Agent extends AgentInput {
   id: string;
   project_id: string | null;
@@ -252,7 +265,7 @@ export interface Agent extends AgentInput {
   model: ModelRef | null;
   fallback_model: ModelRef | null;
   /** Read only: written by the rollout, never by the API. */
-  rollout_summary?: Record<string, unknown> | null;
+  rollout_summary?: RolloutSummary | null;
   version: number;
   usage_count: number;
   created_at: string;

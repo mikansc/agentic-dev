@@ -25,6 +25,7 @@ import { AgentForm } from './AgentForm';
 import { AgentNotices } from './AgentNotices';
 import { filterAgents, type AgentScopeFilter } from './agentSearch';
 import { GlobalBadge } from './GlobalBadge';
+import { RolloutNote } from './RolloutNote';
 
 type ViewMode = AgentCatalogView;
 
@@ -122,6 +123,7 @@ function AgentItem({
           fallbackModel={agent.fallback_model}
           command={agent.command}
         />
+        <RolloutNote agent={agent} />
         {blockedBy && (
           <ErrorText role="alert">
             Não é possível excluir: usado em {blockedBy.map((usage) => usageLabel(usage, projectId)).join(', ')}. Remova-o desses pipelines primeiro.

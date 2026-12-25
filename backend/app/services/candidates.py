@@ -209,6 +209,7 @@ async def list_groups(
     signatures = await _top_signatures(session, conditions)
     triages = await triage_service.read_all(session, project_id)
     versions = await _latest_versions(session, project_id)
+    rollouts = await triage_service.rollout_versions(session, project_id)
     groups = []
     for row in rows:
         key: GroupKey = (row.stage_kind, row.stage_key, row.agent_id, row.deleted_name)
@@ -216,7 +217,9 @@ async def list_groups(
         if row.stage_kind is not None and row.stage_key is not None:
             group.triage = triages.get(triage_service.triage_key(row.stage_kind, row.stage_key, row.agent_id, row.agent_name))
         # Unknown versions (older calls) never raise the warning.
-        decided, latest = (group.triage.agent_version if group.triage else None), versions.get(key)
+        # A group whose agent is still on the rollout version (D9) changed even before a call ran on it (D17).
+        decided = group.triage.agent_version if group.triage else None
+        latest = triage_service.effective_version(versions.get(key), rollouts.get(row.agent_id))
         group.agent_changed = decided is not None and latest is not None and decided != latest
         groups.append(group)
     groups.sort(key=lambda g: (g.cost_usd is None, -(g.cost_usd or 0), -g.tokens.total, g.agent_name))

@@ -4,9 +4,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeAgent, makeAgentActionsCatalog, makeModel } from '../../test/factories';
+import type { RolloutSummary } from '../../types/api';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
 import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
+
+const summary: RolloutSummary = {
+  rollout: '0060',
+  version: 4,
+  window: { days: 90, from: '2026-09-26T00:00:00+00:00', to: '2026-12-25T00:00:00+00:00' },
+  previous_skills: ['old-skill'],
+  previous_actions: [],
+  filled: { actions: ['get_card', 'move_card'], skills: ['review'] },
+  removed_forbidden: ['delete_card'],
+  no_history: false,
+};
 
 let user: ReturnType<typeof setupUser>;
 
@@ -894,6 +906,35 @@ describe('AgentForm', () => {
 
       expect(get).not.toHaveBeenCalled();
       expect(screen.queryByText(/ghost/)).not.toBeInTheDocument();
+      });
+    });
+
+  describe('nota da virada', () => {
+    it('shows the summary while the agent is still on the rollout version', () => {
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={makeAgent({ version: 4, rollout_summary: summary })} onClose={vi.fn()} />,
+      );
+
+      const note = screen.getByTestId('rollout-note');
+      expect(note).toHaveTextContent('Virada para a v4');
+      expect(note).toHaveTextContent('Ações: get_card, move_card.');
+      expect(note).toHaveTextContent('Retiradas por serem proibidas: delete_card.');
+      expect(note).toHaveTextContent('antes: old-skill');
+    });
+
+    it('hides the note once the agent moved past the rollout version, and on duplicates and new agents', () => {
+      const edited = makeAgent({ version: 5, rollout_summary: summary });
+      const { unmount } = renderWithProviders(<AgentForm projectId="p1" agent={edited} onClose={vi.fn()} />);
+      expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
+      unmount();
+
+      const current = makeAgent({ version: 4, rollout_summary: summary });
+      const duplicate = renderWithProviders(<AgentForm projectId="p1" agent={current} duplicate onClose={vi.fn()} />);
+      expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
+      duplicate.unmount();
+
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
     });
   });
 });
