@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Save } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
@@ -28,6 +28,7 @@ import {
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
 import { AgentActionsField } from './AgentActionsField';
+import { AgentNotices } from './AgentNotices';
 import { duplicateEffort, duplicateFallback, duplicateName, duplicateSelection } from './agentDuplicate';
 
 const CommandLabel = styled(Label)`
@@ -137,6 +138,14 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
         : { ...currentForm, command },
     );
   };
+
+  // Only the detail carries the skills not found; a copy is a new version, so the warning does not apply to it.
+  const editing = Boolean(agent && !duplicate);
+  const detail = useQuery({
+    queryKey: queryKeys.agent(projectId, agent?.id ?? ''),
+    queryFn: () => api.getAgent(projectId, agent?.id ?? ''),
+    enabled: editing,
+  });
 
   const isAlreadyGlobal = Boolean(agent && !duplicate && agent.is_global);
   const isPromoting = Boolean(agent && !duplicate && !agent.is_global && form.is_global);
@@ -260,6 +269,13 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             </Label>
           )}
           <ToolUseWarning />
+          <AgentNotices
+            agentName={form.name.trim() || 'sem nome'}
+            model={selectedModel}
+            fallbackModel={selectedFallback}
+            command={form.command}
+            skillsNotFound={editing ? detail.data?.skills_not_found : undefined}
+          />
           <Label>
             Descrição
             <Input
