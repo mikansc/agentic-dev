@@ -338,6 +338,7 @@ def test_comparison_uses_the_window_before_the_switch_with_the_same_volume(clien
     assert "Troca em 2026-12-10 09:00 (America/Sao_Paulo)." in section
     assert "| original `Orig` | 2 | 2026-12-08…2026-12-09 | 5.000 | 0 | 0 | 5.000 |" in section
     assert "| cópia `Copy` | 2 | 2026-12-10…2026-12-11 | 2.000 | 0 | 0 | 2.000 |" in section
+    assert "| queda (original → cópia) |  |  | 60.0% | — | — | 60.0% |" in section
 
 
 def test_comparison_of_a_global_original_uses_other_projects(client: TestClient) -> None:
@@ -376,6 +377,68 @@ def test_comparison_switch_at_and_reference_runs_override_the_defaults(client: T
     assert "| original `Orig` | 3 | 2026-12-02…2026-12-06 | 1.833" not in section  # 2026-12-06 é depois da troca
     assert "| original `Orig` | 3 | 2026-12-01…2026-12-03 | 200 |" in section
     assert "| cópia `Copy` | 1 | 2026-12-07…2026-12-07 | 20 |" in section
+
+
+def test_comparison_drop_is_negative_when_the_copy_grew(client: TestClient) -> None:
+    seed = seed_project(client)
+    add_call(seed, agent="Orig", when=d(1), first=(0, 0, 1000))
+    add_call(seed, agent="Copy", when=d(5), first=(0, 0, 1500))
+    section = make_report(report.Options(original="Orig", copy="Copy", project=str(seed.project_id))).split(
+        "## Comparação original × cópia"
+    )[1]
+    assert "| queda (original → cópia) |  |  | -50.0% | — | — | -50.0% |" in section
+
+
+def test_validation_signals_flag_worsening_and_the_minimum(client: TestClient) -> None:
+    seed = seed_project(client)
+    for day in (1, 2):
+        add_call(seed, agent="Orig", when=d(day), cost="1.00")
+    # Cópia: 1 reprovação (success com outcome error) e 1 falha técnica; sem posição 1 também conta nos sinais.
+    add_call(seed, agent="Copy", when=d(5), cost="0.50")
+    add_call(seed, agent="Copy", when=d(6), outcome=AgentRunOutcome.ERROR)
+    add_call(seed, agent="Copy", when=d(7), status=AgentRunStatus.FAILED, outcome=None, first=None)
+    section = make_report(report.Options(original="Orig", copy="Copy", project=str(seed.project_id))).split(
+        "### Sinais da validação"
+    )[1]
+    assert "| original `Orig` | 2 | 100% | 0% | US$ 1.0000 | 0% | 0% |" in section
+    assert "| cópia `Copy` | 3 | 33% | 0% | US$ 0.5000 | 33% | 33% |" in section
+    assert "validação incompleta: 3 de 20 execuções e 2 de 14 dias" in section
+    for flag in ("menos concluídas sem erro", "mais falhas técnicas", "maior taxa de reprovação"):
+        assert flag in section
+    assert "devolver a coluna ao original" in section
+
+
+def test_validation_without_original_calls_in_the_window_is_not_reported_as_no_worsening(client: TestClient) -> None:
+    seed = seed_project(client)
+    add_call(seed, agent="Copy", when=d(5), cost="0.50")
+    options = report.Options(
+        original="Orig",
+        copy="Copy",
+        project=str(seed.project_id),
+        switch_at=report.parse_switch("2026-12-04", SP),
+        reference_runs=1,
+    )
+    section = make_report(options).split("### Sinais da validação")[1]
+    assert "**Piora:** nenhuma" not in section
+    assert "sem base de comparação" in section
+
+
+def test_validation_minimum_is_reached_with_20_runs_and_14_days(client: TestClient) -> None:
+    seed = seed_project(client)
+    add_call(seed, agent="Orig", when=d(1))
+    for i in range(20):
+        add_call(seed, agent="Copy", when=d(5 + i // 2, 12 + i % 2))
+    section = make_report(report.Options(original="Orig", copy="Copy", project=str(seed.project_id))).split(
+        "### Sinais da validação"
+    )[1]
+    assert "mínimo atingido (20 execuções, 9 dias)" not in section  # 9 dias < 14
+    assert "validação incompleta: 20 de 20 execuções e 9 de 14 dias" in section
+    add_call(seed, agent="Copy", when=d(25))
+    section = make_report(report.Options(original="Orig", copy="Copy", project=str(seed.project_id))).split(
+        "### Sinais da validação"
+    )[1]
+    assert "**Mínimo:** mínimo atingido (21 execuções, 20 dias)" in section
+    assert "**Piora:** nenhuma" in section
 
 
 def test_comparison_errors_are_report_errors(client: TestClient) -> None:

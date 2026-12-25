@@ -92,7 +92,10 @@ uv run python -m app.scripts.first_turn_report --project NOME_OU_UUID --original
 A troca é a primeira execução da cópia no projeto (ou `--switch-at`). A referência são as N últimas execuções do
 original imediatamente antes da troca, com N igual ao número de execuções da cópia (ou `--reference-runs`), no
 mesmo projeto; se o original for um agente global, as execuções dele em **outros projetos**. A tabela mostra o
-primeiro turno do original e da cópia lado a lado.
+primeiro turno do original e da cópia lado a lado, com a linha **queda** (percentual da mediana por coluna;
+negativo = aumento), e a subseção **Sinais da validação** (concluídas sem erro, tentativas extras, custo, falhas
+técnicas, reprovações, mínimo de 20 execuções e 14 dias e sinais de piora). O procedimento completo está em
+[lean-agent-copies.md](lean-agent-copies.md).
 
 Garantias: a transação é `READ ONLY` no PostgreSQL e termina em rollback; a URL do banco nunca é impressa.
 

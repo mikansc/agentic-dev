@@ -10548,9 +10548,9 @@
     "semantic_hash": ""
   },
   "backend/app/scripts/first_turn_report.py": {
-    "mtime": 1798177411.188767,
-    "seen": 1798177927.533487,
-    "ast_hash": "874733e6b68d7b1141d59576a11394a5",
+    "mtime": 1798177662.892531,
+    "seen": 1798177743.4217322,
+    "ast_hash": "0029e2f1440859a9142c0bbd3e5dfe70",
     "semantic_hash": ""
   },
   "backend/app/services/discover_context.py": {
@@ -10590,9 +10590,9 @@
     "semantic_hash": ""
   },
   "backend/tests/test_first_turn_report.py": {
-    "mtime": 1798177411.2241821,
-    "seen": 1798177927.5335839,
-    "ast_hash": "7a4316ab8bbe32dbc190dd366163e0ff",
+    "mtime": 1798177662.8927236,
+    "seen": 1798177743.42182,
+    "ast_hash": "954913b7c6122166a81b6a01a8d0c6ba",
     "semantic_hash": ""
   },
   "backend/tests/test_migration_0056.py": {
@@ -10884,9 +10884,9 @@
     "semantic_hash": ""
   },
   "docs/runbooks/first-turn-measurement.md": {
-    "mtime": 1798177411.2732055,
-    "seen": 1798177927.5347,
-    "ast_hash": "b27fb13eaec8b934ac202983fefae295",
+    "mtime": 1798177699.4274251,
+    "seen": 1798177743.422561,
+    "ast_hash": "ad2fe7abf0fcf5152a3ce10fb90e852b",
     "semantic_hash": ""
   },
   "backend/alembic/versions/0060_agent_actions_rollout.py": {
@@ -10971,6 +10971,12 @@
     "mtime": 1798177411.295939,
     "seen": 1798177927.535088,
     "ast_hash": "0797dc987396f786d85b80e72cde58df",
+    "semantic_hash": ""
+  },
+  "docs/runbooks/lean-agent-copies.md": {
+    "mtime": 1798177699.3999205,
+    "seen": 1798177743.4225621,
+    "ast_hash": "bdcb50a666b9764f9fdaf4e8bb3a7017",
     "semantic_hash": ""
   }
 }

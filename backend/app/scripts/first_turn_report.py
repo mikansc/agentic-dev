@@ -432,6 +432,114 @@ def _side_row(label: str, calls: Sequence[Call]) -> tuple[object, ...]:
     )
 
 
+MIN_COPY_RUNS = 20
+MIN_COPY_DAYS = 14
+
+
+def _drop(original: Sequence[int], copy: Sequence[int]) -> str:
+    """Queda percentual da mediana: (original − cópia) / original; negativo = aumento; sem base = —."""
+    if not original or not copy:
+        return "—"
+    base = median(original)
+    if base <= 0:
+        return "—"
+    return f"{(base - median(copy)) / base * 100:.1f}%"
+
+
+def _drop_row(reference: Sequence[Call], after: Sequence[Call]) -> tuple[object, ...]:
+    ref_steps = [c.first_step for c in reference if c.first_step is not None]
+    new_steps = [c.first_step for c in after if c.first_step is not None]
+    return (
+        "queda (original → cópia)",
+        "",
+        "",
+        _drop([sum(s) for s in ref_steps], [sum(s) for s in new_steps]),
+        _drop([s[0] for s in ref_steps], [s[0] for s in new_steps]),
+        _drop([s[1] for s in ref_steps], [s[1] for s in new_steps]),
+        _drop([s[2] for s in ref_steps], [s[2] for s in new_steps]),
+    )
+
+
+def _failure_rates(calls: Sequence[Call]) -> tuple[float | None, float | None]:
+    """(falhas técnicas, reprovações) como fração das chamadas: técnica = status != success; reprovação =
+    success com outcome error."""
+    if not calls:
+        return None, None
+    technical = sum(1 for c in calls if c.run_status != AgentRunStatus.SUCCESS.value)
+    rejected = sum(
+        1
+        for c in calls
+        if c.run_status == AgentRunStatus.SUCCESS.value and c.run_outcome == AgentRunOutcome.ERROR.value
+    )
+    return technical / len(calls), rejected / len(calls)
+
+
+def copy_worsening(original: Sequence[Call], copy: Sequence[Call]) -> list[str]:
+    flags = worsening(_side_signals(original), _side_signals(copy))
+    if not original or not copy:
+        return flags
+    (tech_before, rej_before), (tech_after, rej_after) = _failure_rates(original), _failure_rates(copy)
+    if tech_before is not None and tech_after is not None and tech_after > tech_before:
+        flags.append("mais falhas técnicas")
+    if rej_before is not None and rej_after is not None and rej_after > rej_before:
+        flags.append("maior taxa de reprovação")
+    return flags
+
+
+def _pct(value: float | None) -> str:
+    return "—" if value is None else f"{value:.0%}"
+
+
+def section_validation(
+    original_calls: Sequence[Call], after: Sequence[Call], switch: datetime, options: Options
+) -> list[str]:
+    """Sinais da validação (RF-21 a RF-27): todas as chamadas da janela, não só as com posição 1 (D17)."""
+    rows = []
+    for label, side in ((f"original `{options.original}`", original_calls), (f"cópia `{options.copy}`", after)):
+        data = _side_signals(side)
+        technical, rejected = _failure_rates(side)
+        rows.append(
+            (
+                label,
+                len(side),
+                _pct(data["success"]),
+                _pct(data["retry"]),
+                "—" if data["cost"] is None else f"US$ {data['cost']:.4f}",
+                _pct(technical),
+                _pct(rejected),
+            )
+        )
+    last = max((c.occurred_at for c in after), default=None)
+    days = (last - switch).days if last is not None else 0
+    flags = copy_worsening(original_calls, after)
+    enough_runs, enough_days = len(after) >= MIN_COPY_RUNS, days >= MIN_COPY_DAYS
+    if not (enough_runs and enough_days):
+        verdict = (
+            f"validação incompleta: {len(after)} de {MIN_COPY_RUNS} execuções e {days} de {MIN_COPY_DAYS} dias"
+            " desde a troca"
+        )
+    else:
+        verdict = f"mínimo atingido ({len(after)} execuções, {days} dias)"
+    return [
+        "### Sinais da validação",
+        "",
+        f"Todas as chamadas de coluna da janela (a do original vai do início da referência até a troca; a da cópia não é limitada por `--reference-runs`). Falha técnica:"
+        f" `run_status` diferente de `success`. Reprovação: `success` com `outcome` de erro (só aparece se o Review marcar"
+        f" a reprovação como erro). Mínimo: {MIN_COPY_RUNS} execuções da cópia e {MIN_COPY_DAYS} dias entre a troca e a"
+        " última execução.",
+        "",
+        *_table(["Lado", "Chamadas", "Concluídas sem erro", "Tentativas extras", "Custo médio", "Falhas técnicas", "Reprovações"], rows),
+        f"- **Mínimo:** {verdict}.",
+        "- **Piora:** "
+        + (
+            "indeterminada: o original não tem chamadas na janela, sem base de comparação"
+            if not original_calls
+            else (("; ".join(flags) + " → devolver a coluna ao original, com o motivo") if flags else "nenhuma")
+        ),
+        "",
+    ]
+
+
 async def section_comparison(session: AsyncSession, loaded: Loaded, options: Options, project: uuid.UUID) -> list[str]:
     """Original × cópia: a cópia depois da troca contra as N execuções do original imediatamente antes dela."""
     assert options.original and options.copy
@@ -461,10 +569,24 @@ async def section_comparison(session: AsyncSession, loaded: Loaded, options: Opt
         and ((c.project_id != project) if is_global else (c.project_id == project))
     ]
     reference = sorted(candidates, key=lambda c: c.occurred_at)[-volume:]
+    window_start = min((c.occurred_at for c in reference), default=None)
+    original_window = [
+        c
+        for c in loaded.calls
+        if c.agent_name == options.original
+        and window_start is not None
+        and window_start <= c.occurred_at < switch
+        and ((c.project_id != project) if is_global else (c.project_id == project))
+    ]
+    all_after = [
+        c for c in loaded.calls if c.agent_name == options.copy and c.project_id == project and c.occurred_at >= switch
+    ]
     scope = "outros projetos (o original é global)" if is_global else "no mesmo projeto"
+    copy_side = after[:volume] if options.reference_runs is not None else after
     rows = [
         _side_row(f"original `{options.original}`", reference),
-        _side_row(f"cópia `{options.copy}`", after[:volume] if options.reference_runs is not None else after),
+        _side_row(f"cópia `{options.copy}`", copy_side),
+        _drop_row(reference, copy_side),
     ]
     note = ""
     if len(reference) < volume:
@@ -476,6 +598,7 @@ async def section_comparison(session: AsyncSession, loaded: Loaded, options: Opt
         f" {scope}.{note}",
         "",
         *_table(["Lado", "Execuções", "Janela", "Total", "Entrada", "Leitura de cache", "Gravação de cache"], rows),
+        *section_validation(original_window, all_after, switch, options),
     ]
 
 
