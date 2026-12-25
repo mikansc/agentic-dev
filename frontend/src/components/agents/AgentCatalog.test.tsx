@@ -73,7 +73,7 @@ describe('AgentCatalog', () => {
 
     await user.hover(await screen.findByRole('img', { name: 'Cmd possui avisos' }));
 
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Este agente possui avisos importantes');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(COMMAND_NOTICE);
   });
 
   it('lists agents and flags the ones that can write', async () => {

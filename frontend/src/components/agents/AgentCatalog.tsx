@@ -66,8 +66,11 @@ export function HarnessBadge({ children, ...rest }: { children: ReactNode } & Re
   );
 }
 
-/** Copy of the alert icon's tooltip; the details live in the "Avisos" section of the agent's edit modal. */
-const NOTICES_TOOLTIP = 'Este agente possui avisos importantes. Abra a edição para ver os detalhes.';
+/**
+ * Texto do tooltip do ícone de alerta: lista os avisos que a listagem conhece (comando e modelo fora do Claude).
+ * As skills não encontradas só vêm no detalhe do agente, então ficam na seção "Avisos" do modal de edição.
+ */
+const NOTICES_TOOLTIP_SUFFIX = ' Abra a edição para ver todos os avisos, inclusive de skills não encontradas.';
 
 const AgentInfoStack = styled(Stack)`
   flex: 1;
@@ -94,13 +97,13 @@ function AgentItem({
   blockedBy: AgentUsage[] | undefined;
   view: ViewMode;
 }) {
-  const hasNotices =
-    agentNoticeMessages({
-      agentName: agent.name,
-      model: agent.model,
-      fallbackModel: agent.fallback_model,
-      command: agent.command,
-    }).length > 0;
+  const notices = agentNoticeMessages({
+    agentName: agent.name,
+    model: agent.model,
+    fallbackModel: agent.fallback_model,
+    command: agent.command,
+  });
+  const hasNotices = notices.length > 0;
   return (
     <InsetCard
       as="li"
@@ -121,7 +124,7 @@ function AgentItem({
           {agent.effort !== null && <HarnessBadge>{agent.effort}</HarnessBadge>}
           <Muted>· v{agent.version}</Muted>
           {hasNotices && (
-            <Tooltip content={NOTICES_TOOLTIP}>
+            <Tooltip content={`${notices.join(' ')}${NOTICES_TOOLTIP_SUFFIX}`}>
               <TriangleAlert size={14} role="img" aria-label={`${agent.name} possui avisos`} />
             </Tooltip>
           )}
