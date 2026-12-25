@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
@@ -7,6 +7,7 @@ import { makeAgent, makeAgentActionsCatalog, makeModel } from '../../test/factor
 import type { RolloutSummary } from '../../types/api';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
+import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
 
 const summary: RolloutSummary = {
   rollout: '0060',
@@ -30,6 +31,7 @@ describe('AgentForm', () => {
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
     vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages: [] }));
   });
 
   describe('duplicando um agente', () => {
@@ -835,6 +837,77 @@ describe('AgentForm', () => {
       expect(create.mock.calls[0]![1]).toMatchObject({ fallback_model_id: 'neon', fallback_effort: 'high' });
     });
   });
+  describe('avisos de aplicação (D11)', () => {
+    const claude = makeModel({ id: 'cl', title: 'Claude', harness: 'claude' });
+    const agy = makeModel({ id: 'ag', title: 'Antigravity', harness: 'agy' });
+
+    it('não mostra aviso de harness nem de comando para um agente no Claude', () => {
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: claude })} onClose={vi.fn()} />);
+
+      expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
+      expect(screen.queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
+    });
+
+    it('avisa do harness quando o modelo principal está fora do Claude', () => {
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy })} onClose={vi.fn()} />);
+
+      expect(screen.getByText(HARNESS_NOTICE)).toBeInTheDocument();
+    });
+
+    it('avisa do harness quando só o fallback está fora do Claude', () => {
+      renderWithProviders(
+        <AgentForm
+          projectId="p1"
+          agent={makeAgent({ model: claude, fallback_model: agy, fallback_model_id: agy.id })}
+          onClose={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByText(HARNESS_NOTICE)).toBeInTheDocument();
+    });
+
+    it('com comando personalizado mostra só o aviso de comando', () => {
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={makeAgent({ model: agy, command: 'make test' })} onClose={vi.fn()} />,
+      );
+
+      expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
+      expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
+    });
+
+    it('mostra o aviso de comando assim que o comando é digitado', async () => {
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      expect(screen.queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /avançado/i }));
+      await user.type(screen.getByLabelText(/comando \(opcional/i), 'make');
+
+      expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
+    });
+
+    it('nomeia a skill inexistente da versão atual', async () => {
+      vi.spyOn(api, 'getAgent').mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Dev' }), usages: [], skills_not_found: ['ghost'] });
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a', name: 'Dev' })} onClose={vi.fn()} />);
+
+      expect(await screen.findByText(/A skill "ghost" do agente "Dev" não foi encontrada/)).toBeInTheDocument();
+    });
+
+    it('não mostra skill inexistente quando o detalhe não traz nenhuma', async () => {
+      const get = vi.spyOn(api, 'getAgent');
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a' })} onClose={vi.fn()} />);
+
+      await waitFor(() => expect(get).toHaveBeenCalled());
+      expect(screen.queryByText(/não foi encontrada/)).not.toBeInTheDocument();
+    });
+
+    it('não consulta nem mostra skill inexistente ao duplicar', () => {
+      const get = vi.spyOn(api, 'getAgent').mockResolvedValue({ ...makeAgent(), usages: [], skills_not_found: ['ghost'] });
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a' })} duplicate onClose={vi.fn()} />);
+
+      expect(get).not.toHaveBeenCalled();
+      expect(screen.queryByText(/ghost/)).not.toBeInTheDocument();
+      });
+    });
 
   describe('nota da virada', () => {
     it('shows the summary while the agent is still on the rollout version', () => {

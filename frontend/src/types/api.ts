@@ -288,6 +288,8 @@ export interface AgentUsage {
 
 export interface AgentDetail extends Agent {
   usages: AgentUsage[];
+  /** Skills the latest run of the current version warned as not found; absent in older responses. */
+  skills_not_found?: string[];
 }
 
 export interface AgentSummary {
@@ -695,7 +697,7 @@ export interface AgentRunLog {
 export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped';
 
 export interface RunWarning {
-  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | string;
+  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | 'skill_not_found' | 'tool_flags_missing' | string;
   detail: string;
 }
 

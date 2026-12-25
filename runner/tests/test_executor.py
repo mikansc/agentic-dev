@@ -2679,3 +2679,40 @@ def test_system_prompt_flags_only_in_templates_with_the_placeholder() -> None:
     assert "--append-system-prompt-file" not in render_discover_command(
         "claude {system_prompt_flags} -- {prompt}", step, "p", None
     )
+
+
+def test_executor_warns_at_start_when_the_command_has_no_tool_flags(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING", logger="agentic_runner.executor"):
+        Executor(tmp_path, Recorder(), agent_command="echo {prompt}")
+    assert any("{tool_flags}" in r.getMessage() for r in caplog.records)
+
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="agentic_runner.executor"):
+        Executor(tmp_path, Recorder(), agent_command="echo {tool_flags} {prompt}")
+    assert not caplog.records
+
+
+async def test_restricted_claude_step_warns_when_the_command_has_no_tool_flags(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="echo {prompt}")
+    await executor.run_card_job(card_job([{"name": "A", "restricted": True, "actions": [], "skills": ["x"]}]))
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert [w["code"] for w in run["warnings"]] == ["tool_flags_missing"]
+    assert "{tool_flags}" in run["warnings"][0]["detail"]
+
+
+async def test_unrestricted_or_own_command_step_does_not_warn_of_missing_tool_flags(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="echo {prompt}")
+    await executor.run_card_job(
+        card_job([{"name": "A"}, {"name": "B", "restricted": True, "actions": [], "command": "echo hi"}])
+    )
+    assert [r["warnings"] for r in rec.of("AGENT_RUN_FINISHED")] == [[], []]

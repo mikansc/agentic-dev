@@ -10,6 +10,7 @@ import { renderWithProviders, setupUser } from '../../test/utils';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
 import { AgentCatalog } from './AgentCatalog';
+import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
 
 const summary: RolloutSummary = {
   rollout: '0060',
@@ -46,6 +47,25 @@ describe('AgentCatalog', () => {
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
     vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    // The edit form reads the agent's detail (skills not found).
+    vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages: [] }));
+  });
+
+  it('avisa do harness e do comando em cada agente que não é restrito pelo Claude', async () => {
+    vi.spyOn(api, 'listAgents').mockResolvedValue([
+      makeAgent({ id: 'a', name: 'Plain', model: makeModel({ harness: 'claude' }) }),
+      makeAgent({ id: 'b', name: 'Other', model: makeModel({ id: 'x', harness: 'agy' }) }),
+      makeAgent({ id: 'c', name: 'Cmd', command: 'make test' }),
+    ]);
+    renderWithProviders(<AgentCatalog projectId="p1" />);
+
+    const plain = await screen.findByTestId('agent-Plain');
+    expect(within(plain).queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
+    expect(within(plain).queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('agent-Other')).getByText(HARNESS_NOTICE)).toBeInTheDocument();
+    const cmd = screen.getByTestId('agent-Cmd');
+    expect(within(cmd).getByText(COMMAND_NOTICE)).toBeInTheDocument();
+    expect(within(cmd).queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
   });
 
   it('lists agents and flags the ones that can write', async () => {
