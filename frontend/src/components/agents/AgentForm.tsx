@@ -27,6 +27,7 @@ import {
 } from '../ui';
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
+import { AgentActionsField } from './AgentActionsField';
 import { duplicateEffort, duplicateFallback, duplicateName } from './agentDuplicate';
 
 const CommandLabel = styled(Label)`
@@ -308,6 +309,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             Skills (separadas por vírgula)
             <Input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} placeholder="review, git, pytest" />
           </Label>
+          <AgentActionsField actions={form.actions} onChange={(actions) => set('actions', actions)} />
           <ChoiceCard
             as="label"
             $selected={form.can_write}

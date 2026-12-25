@@ -2,6 +2,7 @@ import {
   DEFAULT_COLUMN_KEYS,
   DEFAULT_COLUMN_LABELS,
   type Agent,
+  type AgentActionsCatalog,
   type AgentRun,
   type AgentUsage,
   type AppSettings,
@@ -147,6 +148,32 @@ export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardC
       active_cards: 0,
       ...(overrides[i] ?? {}),
     })),
+  };
+}
+
+/** Catalog of MCP operations with the seven selectable groups of the contract and two blocked operations. */
+export function makeAgentActionsCatalog(overrides: Partial<AgentActionsCatalog> = {}): AgentActionsCatalog {
+  const group = (id: string, label: string, actions: string[]) => ({ id, label, actions });
+  return {
+    groups: [
+      group('consulta', 'Consulta', ['get_card', 'list_epics']),
+      group('cards', 'Cards', ['create_card', 'update_card']),
+      group('movimentacao', 'Movimentação', ['move_card']),
+      group('execucao', 'Execução', ['run_card', 'stop_card_agent']),
+      group('epicos', 'Épicos', ['create_epic']),
+      group('discover', 'Discover', ['create_idea']),
+      group('notas', 'Notas', ['create_note']),
+    ],
+    blocked: [
+      { name: 'delete_idea_file', reason: 'irreversivel' },
+      { name: 'approve_epic', reason: 'aprovacao' },
+    ],
+    reasons: [
+      { id: 'irreversivel', label: 'Irreversível' },
+      { id: 'configuracao', label: 'Configuração' },
+      { id: 'aprovacao', label: 'Aprovação ou fechamento que depende de pessoa' },
+    ],
+    ...overrides,
   };
 }
 
