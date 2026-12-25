@@ -4,7 +4,8 @@ import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { theme } from '../../styles/theme';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { ListboxOption, MenuAnchor, MenuTrigger, SelectMenu } from './select-menu';
+import { useState } from 'react';
+import { ListboxOption, MenuAnchor, MenuTrigger, MultiSelectMenu, SelectMenu, summarizeSelection } from './select-menu';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -232,5 +233,101 @@ describe('ListboxOption', () => {
     render(themed(<ListboxOption $active>Opção</ListboxOption>));
 
     expect(screen.getByRole('button', { name: 'Opção' })).not.toHaveAttribute('$active');
+  });
+});
+
+describe('summarizeSelection', () => {
+  it('lists every name that fits the budget', () => {
+    expect(summarizeSelection(['Cards', 'Notas'], 32)).toBe('Cards, Notas');
+  });
+
+  it('cuts at the budget and counts the hidden names', () => {
+    expect(summarizeSelection(['Consulta', 'Movimentação', 'Execução', 'Épicos'], 24)).toBe('Consulta, Movimentação +2');
+  });
+
+  it('always shows the first name, even when it alone passes the budget', () => {
+    expect(summarizeSelection(['Movimentação', 'Cards'], 4)).toBe('Movimentação +1');
+  });
+
+  it('is empty for no selection', () => {
+    expect(summarizeSelection([])).toBe('');
+  });
+});
+
+describe('MultiSelectMenu', () => {
+  const groups = [
+    { value: 'q', label: 'Consulta', description: 'get_card' },
+    { value: 'c', label: 'Cards' },
+    { value: 'm', label: 'Movimentação', partial: true },
+    { value: 'e', label: 'Execução' },
+  ];
+
+  function Harness({ initial = [] as string[], budget }: { initial?: string[]; budget?: number }) {
+    const [values, setValues] = useState(initial);
+    return (
+      <MultiSelectMenu
+        ariaLabel="Ações"
+        placeholder="Nenhuma ação"
+        values={values}
+        options={groups}
+        onChange={setValues}
+        labelBudget={budget}
+      />
+    );
+  }
+
+  it('shows the placeholder with no selection', () => {
+    renderWithProviders(<Harness />);
+
+    expect(screen.getByRole('button', { name: 'Ações' })).toHaveTextContent('Nenhuma ação');
+  });
+
+  it('keeps the menu open while toggling and updates the trigger label', async () => {
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Ações' }));
+
+    const list = screen.getByRole('listbox', { name: 'Ações' });
+    expect(list).toHaveAttribute('aria-multiselectable', 'true');
+    await user.click(within(list).getByRole('option', { name: /Consulta/ }));
+    await user.click(within(list).getByRole('option', { name: /Cards/ }));
+
+    expect(screen.getByRole('listbox', { name: 'Ações' })).toBeInTheDocument();
+    expect(within(list).getByRole('option', { name: /Consulta/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: 'Ações' })).toHaveTextContent('Consulta, Cards');
+
+    await user.click(within(list).getByRole('option', { name: /Consulta/ }));
+    expect(within(list).getByRole('option', { name: /Consulta/ })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('button', { name: 'Ações' })).toHaveTextContent('Cards');
+  });
+
+  it('summarizes with +N past the budget and exposes the full list as title', () => {
+    renderWithProviders(<Harness initial={['q', 'c', 'm', 'e']} budget={20} />);
+
+    const trigger = screen.getByRole('button', { name: 'Ações' });
+    expect(trigger).toHaveTextContent('Consulta, Cards +2');
+    expect(trigger).toHaveAttribute('title', 'Consulta, Cards, Movimentação, Execução');
+  });
+
+  it('toggles with the keyboard and closes with Escape returning focus to the trigger', async () => {
+    renderWithProviders(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Ações' });
+    trigger.focus();
+    await user.keyboard('{ArrowDown}');
+
+    const list = screen.getByRole('listbox', { name: 'Ações' });
+    expect(within(list).getByRole('option', { name: /Consulta/ })).toHaveFocus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(within(list).getByRole('option', { name: /Cards/ })).toHaveAttribute('aria-selected', 'true');
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('renders the option description under the label', async () => {
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Ações' }));
+
+    expect(screen.getByRole('option', { name: /Consulta/ })).toHaveTextContent('get_card');
   });
 });

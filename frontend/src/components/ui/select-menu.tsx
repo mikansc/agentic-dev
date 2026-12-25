@@ -1,4 +1,4 @@
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Minus } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { usePopoverDismiss } from './dropdown';
@@ -152,6 +152,19 @@ const Label = styled.span`
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+`;
+
+const OptionText = styled.span`
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+`;
+
+const Detail = styled.span`
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-size: ${({ theme }) => theme.fontSize.sm};
+  overflow-wrap: anywhere;
 `;
 
 const Description = styled.span`
@@ -317,6 +330,158 @@ export function SelectMenu({
               {emptyMessage}
             </Empty>
           )}
+        </Menu>
+      )}
+    </MenuAnchor>
+  );
+}
+
+/** Uma opção do `MultiSelectMenu`. */
+export interface MultiSelectOption {
+  value: string;
+  label: string;
+  /** Texto secundário sob o rótulo (ex.: as ações do grupo); aceita selos. */
+  description?: ReactNode;
+  /** Seleção parcial: conta como escolhida e mostra um traço no lugar do check. */
+  partial?: boolean;
+}
+
+/** Orçamento padrão de caracteres do rótulo do gatilho do `MultiSelectMenu`. */
+export const MULTI_SELECT_LABEL_BUDGET = 32;
+
+/**
+ * Resume os nomes selecionados num rótulo curto: lista quantos nomes couberem no orçamento de caracteres
+ * (sempre ao menos um) e acrescenta `+N` com o que ficou de fora.
+ */
+export function summarizeSelection(labels: readonly string[], budget: number = MULTI_SELECT_LABEL_BUDGET): string {
+  let shown = 0;
+  let text = '';
+  for (const label of labels) {
+    const next = shown === 0 ? label : `${text}, ${label}`;
+    if (shown > 0 && next.length > budget) break;
+    text = next;
+    shown += 1;
+  }
+  const hidden = labels.length - shown;
+  return hidden > 0 ? `${text} +${hidden}` : text;
+}
+
+interface MultiProps {
+  /** Valores selecionados. */
+  values: readonly string[];
+  options: readonly MultiSelectOption[];
+  /** Recebe a nova lista de valores (ordem das opções) a cada alternância. */
+  onChange: (values: string[]) => void;
+  ariaLabel: string;
+  placeholder?: string;
+  /** Orçamento de caracteres do rótulo antes do `+N`. */
+  labelBudget?: number;
+}
+
+/**
+ * Select de seleção múltipla: gatilho com os nomes escolhidos (`+N` quando passam do orçamento) e um
+ * listbox `aria-multiselectable` que permanece aberto ao alternar opções. Setas movem o foco,
+ * Enter/Espaço alternam e Esc fecha devolvendo o foco ao gatilho.
+ */
+export function MultiSelectMenu({
+  values,
+  options,
+  onChange,
+  ariaLabel,
+  placeholder = 'Selecionar',
+  labelBudget = MULTI_SELECT_LABEL_BUDGET,
+}: MultiProps) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const close = () => setOpen(false);
+  const dismiss = usePopoverDismiss({ open, onDismiss: close, popoverRef: menuRef, triggerRef });
+
+  const selected = options.filter((option) => values.includes(option.value));
+  const names = selected.map((option) => option.label);
+  const summary = selected.length > 0 ? summarizeSelection(names, labelBudget) : placeholder;
+
+  useEffect(() => {
+    if (open) menuRef.current?.querySelector<HTMLElement>('[data-option]')?.focus();
+  }, [open]);
+
+  const toggle = (value: string) => {
+    const next = new Set(values);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    onChange(options.filter((option) => next.has(option.value)).map((option) => option.value));
+  };
+
+  const move = (delta: 1 | -1) => {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[data-option]') ?? []);
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const index = current === -1 ? (delta > 0 ? 0 : items.length - 1) : (current + delta + items.length) % items.length;
+    items[index]?.focus();
+  };
+
+  return (
+    <MenuAnchor>
+      <MenuTrigger
+        ref={triggerRef}
+        type="button"
+        $fullWidth
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={names.length > 0 ? names.join(', ') : placeholder}
+        onClick={() => setOpen((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' && !open) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        <Name>{summary}</Name>
+        <ChevronDown size={16} aria-hidden />
+      </MenuTrigger>
+      {open && (
+        <Menu
+          ref={menuRef}
+          role="listbox"
+          aria-label={ariaLabel}
+          aria-multiselectable
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            dismiss.onKeyDown(event);
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              move(1);
+            } else if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              move(-1);
+            }
+          }}
+        >
+          {options.map((option) => {
+            const isSelected = values.includes(option.value);
+            return (
+              <ListboxOption
+                key={option.value}
+                type="button"
+                role="option"
+                data-option
+                aria-selected={isSelected}
+                onClick={() => toggle(option.value)}
+              >
+                {option.partial ? (
+                  <Minus size={14} aria-hidden />
+                ) : (
+                  <Check size={14} aria-hidden style={{ visibility: isSelected ? 'visible' : 'hidden' }} />
+                )}
+                <OptionText>
+                  <span>{option.label}</span>
+                  {option.description && <Detail>{option.description}</Detail>}
+                </OptionText>
+              </ListboxOption>
+            );
+          })}
         </Menu>
       )}
     </MenuAnchor>
