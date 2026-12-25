@@ -511,6 +511,10 @@ async def load_rollout_agents(session: AsyncSession, options: Options, project: 
     return found
 
 
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _names(value: Any) -> str:
     items = [str(item) for item in value] if isinstance(value, list) else []
     return ", ".join(f"`{item}`" for item in items) or "—"
@@ -520,8 +524,8 @@ def section_rollout(agents: Sequence[RolloutAgent]) -> list[str]:
     rows = []
     for agent in agents:
         summary = agent.summary
-        filled = summary.get("filled") if isinstance(summary.get("filled"), dict) else {}
-        window = summary.get("window") if isinstance(summary.get("window"), dict) else {}
+        filled = _mapping(summary.get("filled"))
+        window = _mapping(summary.get("window"))
         span = f"{str(window.get('from', '?'))[:10]}…{str(window.get('to', '?'))[:10]} ({window.get('days', '?')} dias)"
         rows.append(
             (
