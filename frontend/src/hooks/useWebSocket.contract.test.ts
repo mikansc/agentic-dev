@@ -24,6 +24,7 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   me: null,
   appSettings: null,
   harnesses: null,
+  agentActions: null,
   models: null,
   providerProfiles: null,
   modelUsage: ['m1'],

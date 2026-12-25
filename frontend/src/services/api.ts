@@ -1,6 +1,7 @@
 import axios, { AxiosError } from 'axios';
 import type {
   Agent,
+  AgentActionsCatalog,
   AgentDetail,
   AgentInput,
   AgentRun,
@@ -271,6 +272,7 @@ export const api = {
   resetSettings: () => data<AppSettings>(http.post('/settings/reset')),
   testStructuredOutput: (modelId: string) =>
     data<StructuredOutputTestResult>(http.post('/settings/structured-output/test', { model_id: modelId })),
+  getAgentActions: () => data<AgentActionsCatalog>(http.get('/agent-actions')),
   listHarnesses: () => data<HarnessInfo[]>(http.get('/harnesses')),
   listModels: () => data<CatalogModel[]>(http.get('/models')),
   createModel: (body: ModelInput) => data<CatalogModel>(http.post('/models', body)),
