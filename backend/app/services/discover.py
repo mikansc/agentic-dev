@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import ColumnElement, Select, and_, case, delete, func, or_, select, true, update
+from sqlalchemy import ColumnElement, Select, and_, case, delete, func, or_, select, false, true, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
@@ -106,6 +106,7 @@ from app.services.errors import (
     TurnInProgressError,
     TurnNotRunningError,
 )
+from app.services.text_search import contains_folded, normalize_search_text
 
 if TYPE_CHECKING:
     from app.services.orchestrator import Orchestrator
@@ -752,6 +753,7 @@ async def list_ideas(
     status: Sequence[IdeaStatus] | None = None,
     limit: int = 50,
     offset: int = 0,
+    q: str | None = None,
 ) -> IdeaPage:
     """The project's ideas, most recent activity first (GET /projects/{pid}/ideas).
 
@@ -763,6 +765,12 @@ async def list_ideas(
     # No status or all four is the same as no filter.
     if status and set(status) != set(IdeaStatus):
         filters.append(DiscoverIdea.status.in_(set(status)))
+    term = normalize_search_text(q.strip()) if q else ""
+    if len(term) > IDEA_TITLE_MAX:
+        # No title is longer than the column: no need to hand the database a huge pattern (D16).
+        filters.append(false())
+    elif term:
+        filters.append(contains_folded(DiscoverIdea.title, term))
     rows = (
         await session.scalars(
             select(DiscoverIdea)

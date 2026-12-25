@@ -796,7 +796,7 @@ def test_list_ideas_totals_leave_out_technical_conversations(client: TestClient)
 
 def test_list_ideas_project_without_ideas_has_zero_project_total(client: TestClient) -> None:
     project = make_project(client)
-    page = client.get(ideas_url(project), params=[("status", "closed")]).json()
+    page = client.get(ideas_url(project), params=[("status", "closed"), ("q", "algo")]).json()
     assert page == {"items": [], "next_offset": None, "total": 0, "project_total": 0}
 
 
@@ -823,6 +823,58 @@ def test_list_ideas_order_is_the_same_for_any_filter(client: TestClient) -> None
     assert plain == four == expected
     two = client.get(ideas_url(project), params=[("status", "awaiting"), ("status", "closed")]).json()["items"]
     assert [i["id"] for i in two] == [i for i in expected if i in {ideas["awaiting"]["id"], ideas["closed"]["id"]}]
+
+
+def test_list_ideas_search_ignores_accents_case_and_blanks(client: TestClient) -> None:
+    project = make_project(client)
+    target = register(client, project, "Exportar Relatório")
+    register(client, project, "Outra coisa")
+    for term in ("relatorio", "  RELATÓRIO  ", "portar rel", "ÓRIO"):
+        page = client.get(ideas_url(project), params={"q": term}).json()
+        assert [i["id"] for i in page["items"]] == [target["id"]], term
+        assert (page["total"], page["project_total"]) == (1, 2), term
+
+
+def test_list_ideas_search_treats_wildcards_and_quotes_as_text(client: TestClient) -> None:
+    project = make_project(client)
+    percent = register(client, project, "Subir 100% dos testes")
+    underscore = register(client, project, "Campo user_id")
+    quote = register(client, project, "Botão 'salvar'")
+    register(client, project, "Subir 1000 testes e userXid")
+
+    def found(term: str) -> list[str]:
+        return [i["id"] for i in client.get(ideas_url(project), params={"q": term}).json()["items"]]
+
+    assert found("100%") == [percent["id"]]
+    assert found("r_id") == [underscore["id"]]
+    assert found("'salvar'") == [quote["id"]]
+    assert found("%") == [percent["id"]]
+
+
+def test_list_ideas_blank_search_does_not_filter(client: TestClient) -> None:
+    project = make_project(client)
+    register(client, project, "Um")
+    register(client, project, "Dois")
+    page = client.get(ideas_url(project), params={"q": "   "}).json()
+    assert (len(page["items"]), page["total"], page["project_total"]) == (2, 2, 2)
+
+
+def test_list_ideas_search_with_huge_text_does_not_fail(client: TestClient) -> None:
+    project = make_project(client)
+    register(client, project, "Algo")
+    response = client.get(ideas_url(project), params={"q": "á" * 5000})
+    assert response.status_code == 200, response.text
+    assert (response.json()["items"], response.json()["total"], response.json()["project_total"]) == ([], 0, 1)
+
+
+def test_list_ideas_search_combines_with_status(client: TestClient) -> None:
+    project = make_project(client)
+    open_one = register(client, project, "Relatório aberto")
+    closed = register(client, project, "Relatório fechado")
+    set_idea_status(closed, IdeaStatus.CLOSED)
+    page = client.get(ideas_url(project), params={"q": "relatorio", "status": "awaiting"}).json()
+    assert [i["id"] for i in page["items"]] == [open_one["id"]]
+    assert (page["total"], page["project_total"]) == (1, 2)
 
 
 def test_list_ideas_of_unknown_project_is_404(client: TestClient) -> None:
