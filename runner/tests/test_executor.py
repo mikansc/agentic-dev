@@ -2524,6 +2524,23 @@ def test_other_harness_keeps_the_allowed_skills_sentence(tmp_path: Path) -> None
     assert "Allowed skills: a, b" in build_card_prompt({"title": "t", "branch_name": "b", "column": "c"}, step)
 
 
+async def test_claude_fallback_of_a_primary_with_its_own_command_gets_the_skill_rule(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_skill(repo, "keep")
+    _commit_skill(repo, "drop")
+    primary = {
+        "restricted": True, "actions": [], "skills": ["keep", "ghost"],
+        "command": "echo 'API Error: 429 rate limit exceeded' >&2; exit 1",
+        "model": "m", "fallback": {"model": "fb", "harness": "claude", "effort": None},
+    }
+    rec, run = await _run_skill_job(repo, tmp_path, monkeypatch, primary)
+    assert run["fallback"]["status"] == "success"
+    line = next(ln for ln in rec.output().splitlines() if "--settings" in ln)
+    assert "Skill(drop)" in line and "Skill(keep)" not in line
+    assert run["warnings"] == [{"code": "skill_not_found", "detail": "ghost"}]
+
+
 async def test_unrestricted_step_keeps_the_sentence_and_ignores_the_rule(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1419,7 +1419,9 @@ class Executor:
         final answer or raises."""
         index = step["step_index"]
         warnings: list[dict[str, str]] = []
-        step = apply_skill_rule(step, cwd, warnings, tool_flags_in_command="{tool_flags}" in self.agent_command)
+        tool_flags_in_command = "{tool_flags}" in self.agent_command
+        # Discovery walks the disk: off the event loop.
+        step = await asyncio.to_thread(apply_skill_rule, step, cwd, warnings, tool_flags_in_command=tool_flags_in_command)
         chained = chained_input(previous, warnings) if step.get("chain_previous") and previous is not None else None
         result: dict[str, Any] = {
             "type": "AGENT_RUN_FINISHED",
@@ -1435,6 +1437,12 @@ class Executor:
         parsers: list[OutputParser] = []
         fallback = step.get("fallback") if isinstance(step.get("fallback"), Mapping) else None
         fallback_step = build_fallback_step(step, fallback) if fallback is not None else None
+        if fallback_step is not None and "skill_rule" not in step:
+            # The primary was not Claude-restricted (other harness or own command), so it has no rule: a Claude
+            # fallback still gets it, warning of missing skills only here.
+            fallback_step = await asyncio.to_thread(
+                apply_skill_rule, fallback_step, cwd, warnings, tool_flags_in_command=tool_flags_in_command
+            )
         # Both attempts' secrets are redacted during the whole step (D4): an error of one may quote the other's.
         fallback_secrets = _fallback_secrets(fallback_step) if fallback_step is not None else []
         secrets = [*_step_secrets(step, None), *fallback_secrets]
