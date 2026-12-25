@@ -638,6 +638,38 @@ def section_rollout_signals(agents: Sequence[RolloutAgent], calls: Sequence[Call
     ]
 
 
+def section_prompt_order() -> list[str]:
+    """Ordem do texto do agente de card (etapa 3 de D14, D10): o que ficou na parte fixa, o que não pôde ser
+    movido e como separar o efeito desta etapa do da etapa 2."""
+    return [
+        "## Ordem do texto do agente de card",
+        "",
+        "Etapa 3: o texto do agente passou a ter a parte fixa antes da variável. No Claude, a fixa vai para o system "
+        "prompt (`--append-system-prompt-file`, num arquivo da pasta do runner fora da worktree, removido no fim da "
+        "execução) e a variável, para a mensagem (`{prompt}`).",
+        "",
+        "- **Parte fixa:** prompt do agente, regras de workspace (só quem grava), instrução de handoff (só o último "
+        "agente da coluna que produz handoff) e instrução de veredito.",
+        "- **Parte variável:** card, descrição, branch, coluna e quadro, contexto do épico, handoff recebido, saída do "
+        "agente anterior, continuação de fallback e a frase de skills fora do Claude.",
+        "- **Variáveis que não puderam ser movidas:** diretório de trabalho (cwd), data e `git status`. São seções "
+        "dinâmicas do system prompt do próprio Claude Code; `--exclude-dynamic-system-prompt-sections` as tira do "
+        "system prompt e as leva para a primeira mensagem, depois da parte fixa. Sem a flag elas ficariam antes dela "
+        "e invalidariam o cache. Só o que o relatório justifica varia antes da parte fixa: nada além do que o Claude "
+        "Code coloca no início do system prompt.",
+        "- **Fora do Claude** (`agy`, comando próprio do agente, `AGENTIC_AGENT_COMMAND` sem `{system_prompt_flags}`): "
+        "as duas partes seguem concatenadas na nova ordem, fixa primeiro, em `{prompt}`.",
+        "",
+        "Para separar o efeito das etapas 2 (virada das ações e skills) e 3 (ordem do texto), rode o relatório com três "
+        "períodos pelas datas de deploy: `--period antes=…`, `--period etapa2=…`, `--period etapa3=…`. A diferença "
+        "`antes → etapa2` é da virada; `etapa2 → etapa3`, da ordem. A medição só vale com a mesma versão da CLI e do "
+        "modelo nos períodos. Plano B: se `etapa3` não mostrar ganho na gravação de cache (`cache_write_tokens`) ou "
+        "mostrar piora nos sinais (concluídas sem erro, tentativas extras, custo), suba o runner com "
+        "`AGENTIC_AGENT_COMMAND` sem `{system_prompt_flags}`: o texto volta a ir inteiro na mensagem, só reordenado.",
+        "",
+    ]
+
+
 def render_report(loaded: Loaded, options: Options, extra: Sequence[list[str]] = ()) -> str:
     pairs = _selected(loaded.calls, options)
     lines = ["# Relatório do primeiro turno", ""]
@@ -651,6 +683,7 @@ def render_report(loaded: Loaded, options: Options, extra: Sequence[list[str]] =
     lines += section_first_turn(pairs)
     for block in extra:
         lines += block
+    lines += section_prompt_order()
     lines += ["## Registros fora do relatório", ""]
     lines += _table(["Motivo", "Registros"], sorted(loaded.excluded.items()))
     return "\n".join(lines).rstrip() + "\n"

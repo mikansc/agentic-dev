@@ -67,6 +67,21 @@ que compara por agente as chamadas das versões anteriores à da virada com as d
 (concluídas sem erro, tentativas extras, custo médio e primeiro turno) e marca a piora. Só cobre chamadas de coluna
 no harness `claude` e ignora `--period`.
 
+Ordem do texto do agente de card (etapa 3 de D14, D10): o relatório termina com a seção **Ordem do texto do agente
+de card**, que registra o que está na parte fixa e na variável, as variáveis que não puderam ser movidas (cwd, data
+e `git status`, tratadas por `--exclude-dynamic-system-prompt-sections`) e o plano B. Para **separar o efeito das
+etapas 2 e 3**, use três períodos, cada um entre as datas de deploy:
+
+```bash
+uv run python -m app.scripts.first_turn_report \
+  --period antes=AAAA-MM-DD:AAAA-MM-DD --period etapa2=AAAA-MM-DD:AAAA-MM-DD --period etapa3=AAAA-MM-DD:AAAA-MM-DD
+```
+
+`antes → etapa2` é o efeito da virada das ações e skills; `etapa2 → etapa3`, o da ordem do texto. Compare
+`cache_write_tokens` da posição 1, as concluídas sem erro, as tentativas extras e o custo. **Plano B:** se a etapa 3
+não mostrar ganho ou mostrar mudança de resultado, suba o runner com `AGENTIC_AGENT_COMMAND` sem
+`{system_prompt_flags}` (só reordena a mensagem). Publique a comparação no PR (seção 3).
+
 Modo de comparação original × cópia (validação da virada, US-08):
 
 ```bash

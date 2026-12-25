@@ -22,15 +22,17 @@ from agentic_runner.executor import (
     READ_ONLY_TOOL_FLAGS,
     WRITE_AGENT_INSTRUCTION,
     Executor,
-    build_card_prompt,
+    build_card_prompt as build_card_parts,
     build_discover_prompt,
     build_pr_body,
     discover_repositories,
     render_command,
     render_discover_command,
 )
+from agentic_runner.handoff import HANDOFF_INSTRUCTION
 from agentic_runner.job_worktrees import JobWorktrees
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
+from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, REPO_URL, Recorder, card_job, epic_job, git
 
 
@@ -104,6 +106,10 @@ async def wait_for(predicate: Callable[[], object]) -> None:
             return
         await asyncio.sleep(0.05)
     raise AssertionError("timed out")
+
+def build_card_prompt(*args: Any, **kwargs: Any) -> str:
+    """The card prompt as the agent reads it outside Claude: the fixed part, then the variable one."""
+    return build_card_parts(*args, **kwargs).joined()
 
 
 def alive(pid: int) -> bool:
@@ -297,7 +303,8 @@ def test_render_prefers_explicit_command() -> None:
 def test_model_flags_in_default_commands() -> None:
     assert (
         DEFAULT_AGENT_COMMAND
-        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} "
+        "{system_prompt_flags} -- {prompt}"
     )
     for can_write in (False, True):
         args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus", "can_write": can_write}, "p"))
@@ -995,6 +1002,37 @@ def test_discover_prompt_with_and_without_context() -> None:
     assert "## Histórico da conversa\n### Usuário\nOi\n\n### Agente\nOlá" in full
     assert full.index("### Agente") < full.index("## Mensagem do usuário")
     assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
+
+
+HANDOFF = {
+    "column_key": "doing",
+    "column_name": "Doing",
+    "version": 2,
+    "content": {"summary": "Built the login", "decisions": ["JWT"], "pending": [], "risks": []},
+}
+
+
+def test_card_prompt_puts_what_is_equal_between_runs_first() -> None:
+    """Epic 1cc2aba3, D10: the fixed part (agent prompt, rules, instructions) comes before everything that varies."""
+    job = card_job(
+        [{"name": "Dev", "prompt": "Be Dev.", "can_write": True, "skills": ["x"]}],
+        produce_handoff=True,
+        handoff=HANDOFF,
+        epic={"id": "e-1", "title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": []},
+    )
+    parts = build_card_parts(job, job["steps"][0], "previous answer")
+    assert parts.fixed.startswith("Be Dev.")
+    for fixed in ("Be Dev.", WRITE_AGENT_INSTRUCTION, HANDOFF_INSTRUCTION, VERDICT_INSTRUCTION):
+        assert fixed in parts.fixed and fixed not in parts.variable
+    for variable in ("## Task: Setup", "## Épico: Auth", "## Handoff da coluna", "previous answer", "Allowed skills: x"):
+        assert variable in parts.variable and variable not in parts.fixed
+    assert parts.joined() == f"{parts.fixed}\n\n{parts.variable}"
+
+
+def test_card_prompt_fixed_part_does_not_depend_on_the_card() -> None:
+    first = card_job([{"name": "Dev", "prompt": "Be Dev.", "can_write": True}])
+    other = {**first, "title": "Another", "description": "x", "branch_name": "feature/other"}
+    assert build_card_parts(first, first["steps"][0]).fixed == build_card_parts(other, other["steps"][0], "chained").fixed
 
 
 def test_card_prompt_cites_the_epic_and_its_decisions() -> None:
@@ -2560,6 +2598,86 @@ def test_fallback_to_another_harness_drops_the_skill_rule() -> None:
     other = build_fallback_step(step, {"model": "b", "harness": "agy"})
     assert "skill_rule" not in other and "Allowed skills: x" in build_card_prompt(
         {"title": "t", "branch_name": "b", "column": "c"}, {**other, "step_index": 0}
+    )
+
+
+# ---------- fixed part of the card prompt as the system prompt (epic 1cc2aba3, D10) ----------
+
+SYSTEM_PROMPT_PROBE = (
+    "sh -c 'f=; while [ \"$1\" != -- ]; do [ \"$1\" = --append-system-prompt-file ] && f=$2; shift; done; shift; "
+    "echo \"FILE=$f\"; [ -n \"$f\" ] && echo \"SYSTEM<<$(cat \"$f\")>>\"; echo \"MESSAGE<<$1>>\"' sh {system_prompt_flags} -- {prompt}"
+)
+
+
+async def test_claude_template_gets_the_fixed_part_as_a_system_prompt_file_outside_the_worktree(
+    repo: Path, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "home"
+    rec = Recorder()
+    job = card_job([{"name": "Dev", "prompt": "Be Dev.", "can_write": True}])
+    executor = Executor(repo.parent, rec, agent_command=SYSTEM_PROMPT_PROBE, data_dir=data_dir)
+    await executor.run_card_job(job)
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    out = rec.output()
+    file = Path(out.split("FILE=")[1].splitlines()[0])
+    system = out.split("SYSTEM<<")[1].split(">>\nMESSAGE<<")[0]
+    message = out.split("MESSAGE<<")[1].split(">>")[0]
+    assert system.startswith("Be Dev.") and WRITE_AGENT_INSTRUCTION in system and VERDICT_INSTRUCTION in system
+    assert "## Task: Setup" in message and "Be Dev." not in message and VERDICT_INSTRUCTION not in message
+    assert "--exclude-dynamic-system-prompt-sections" not in message
+    # Outside every worktree, in the runner's home, and gone once the run ended.
+    assert file.parent == data_dir / "system-prompts"
+    assert not file.exists()
+    assert list((data_dir / "system-prompts").iterdir()) == []
+
+
+async def test_system_prompt_file_is_removed_when_the_agent_fails(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    data_dir = tmp_path / "home"
+    executor = Executor(repo.parent, rec, agent_command=SYSTEM_PROMPT_PROBE + "; exit 3", data_dir=data_dir)
+    await executor.run_card_job(card_job([{"name": "Dev", "prompt": "Be Dev."}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
+    assert (data_dir / "system-prompts").is_dir()  # the failed run did write one, so removal is what is checked
+    assert list((data_dir / "system-prompts").iterdir()) == []
+
+
+async def test_template_without_the_placeholder_gets_both_parts_joined(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    data_dir = tmp_path / "home"
+    executor = Executor(repo.parent, rec, agent_command="printf '%s' {prompt}", data_dir=data_dir)
+    job = card_job([{"name": "Dev", "prompt": "Be Dev."}])
+    await executor.run_card_job(job)
+    expected = build_card_prompt(job, {**job["steps"][0], "card_job": True})
+    assert rec.output().count("Be Dev.") == 1
+    assert expected.split("\n\n## Task")[0] in rec.output()
+    assert rec.output().index("Be Dev.") < rec.output().index("## Task: Setup")
+    assert not (data_dir / "system-prompts").exists()
+
+
+async def test_step_with_its_own_command_gets_the_joined_prompt_in_the_environment(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    data_dir = tmp_path / "home"
+    executor = Executor(repo.parent, rec, data_dir=data_dir)
+    await executor.run_card_job(card_job([{"name": "Dev", "prompt": "Be Dev.", "command": 'echo "$AGENTIC_PROMPT"'}]))
+    out = rec.output()
+    assert out.index("Be Dev.") < out.index("## Task: Setup")
+    assert VERDICT_INSTRUCTION in out
+    assert not (data_dir / "system-prompts").exists()
+
+
+def test_system_prompt_flags_only_in_templates_with_the_placeholder() -> None:
+    path = Path("/home/runner/system-prompts/p.md")
+    step = {"name": "a"}
+    rendered = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "msg", system_prompt_file=path))
+    assert rendered[rendered.index("--append-system-prompt-file") + 1] == str(path)
+    assert "--exclude-dynamic-system-prompt-sections" in rendered
+    assert rendered.index("--exclude-dynamic-system-prompt-sections") < rendered.index("--")
+    plain = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "msg"))
+    assert "--append-system-prompt-file" not in plain and "--exclude-dynamic-system-prompt-sections" not in plain
+    assert render_command("mytool {prompt}", step, "msg", system_prompt_file=path) == "mytool msg"
+    # A discover command with the placeholder must not fail with a KeyError.
+    assert "--append-system-prompt-file" not in render_discover_command(
+        "claude {system_prompt_flags} -- {prompt}", step, "p", None
     )
 
 

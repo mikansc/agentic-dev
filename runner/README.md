@@ -107,7 +107,7 @@ a configuração do runner no ambiente.
 
 As opções `--token`, `--server-url` e `--root` (e as variáveis `AGENTIC_RUNNER_TOKEN` e
 `AGENTIC_SERVER_URL`) foram removidas: rode o `setup`. Continuam valendo, definidas antes do `start`,
-`AGENTIC_AGENT_COMMAND` (template do comando dos agentes do harness `claude`), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
+`AGENTIC_AGENT_COMMAND` (template do comando dos agentes do harness `claude`; placeholders no README da raiz, incluindo `{system_prompt_flags}`), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
 permissões) e `AGENTIC_RUNNER_DATA_DIR` (pasta das worktrees, padrão: a pasta do runner).
 
 ## `status`

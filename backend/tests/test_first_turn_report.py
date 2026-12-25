@@ -457,3 +457,11 @@ def test_rollout_signals_without_calls_on_the_rollout_version_do_not_flag(client
     text = make_report().split("## Sinais de piora")[1]
     virada = row_of(text, "| Fresh | virada |")
     assert "| 0 |" in virada and virada.endswith("| — |")
+
+
+def test_report_registers_the_prompt_order_and_what_could_not_be_moved() -> None:
+    """Etapa 3 de D14: a seção da ordem do texto vem em todo relatório, antes dos registros deixados de fora."""
+    text = make_report()
+    section = text.split("## Ordem do texto do agente de card")[1].split("## Registros fora do relatório")[0]
+    for needle in ("Parte fixa", "Parte variável", "cwd", "data", "git status", "--period etapa2", "--period etapa3", "Plano B"):
+        assert needle in section

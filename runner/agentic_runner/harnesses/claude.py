@@ -21,8 +21,12 @@ from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy
 from agentic_runner.tools.skills import SKILL_NAME_RE
 
 # `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
+# `{system_prompt_flags}` carries the fixed part of a card prompt as the system prompt (epic 1cc2aba3, D10) and is
+# empty otherwise; a template without it gets the whole prompt in `{prompt}`.
+SYSTEM_PROMPT_PLACEHOLDER = "{system_prompt_flags}"
 DEFAULT_AGENT_COMMAND = (
-    "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+    "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} "
+    "{system_prompt_flags} -- {prompt}"
 )
 # Discover turns: read-only flags plus the discover MCP tools (an agent must not drive its own idea), and
 # `--resume <session>` in {session_flags} when the idea already has a Claude Code session.
@@ -180,6 +184,13 @@ def prompt_argument(prompt: str) -> str:
     return "" if prompt_via_stdin(prompt) else shlex.quote(prompt)
 
 
+def system_prompt_flags(path: Path) -> str:
+    """The flags that put the file's text in the system prompt, after the CLI's own sections: the sections that
+    vary per machine and run (cwd, date, git status) move to the first user message, so the system prompt stays
+    equal between runs and the cache reuses it."""
+    return shlex.join(["--append-system-prompt-file", str(path), "--exclude-dynamic-system-prompt-sections"])
+
+
 def render_discover_command(
     template: str, step: dict[str, Any], prompt: str, session_id: str | None, policy: CommandPolicy = DEFAULT_POLICY
 ) -> str:
@@ -193,6 +204,7 @@ def render_discover_command(
         name=shlex.quote(step["name"]),
         tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
+        system_prompt_flags="",
     )
 
 
@@ -204,8 +216,11 @@ def render_command(
     *,
     session_id: str | None = None,
     force_read_only: bool = False,
+    system_prompt_file: Path | None = None,
 ) -> str:
-    """Format a Claude step command template for read-only or write execution."""
+    """Format a Claude step command template for read-only or write execution. With `system_prompt_file` the
+    template's `{system_prompt_flags}` loads it as the system prompt (the caller sends only the variable part
+    as `prompt`); without it the placeholder is empty."""
     if step.get("command"):
         return str(step["command"])
     if session_id and "{session_flags}" not in template:
@@ -223,6 +238,7 @@ def render_command(
             else read_only_tool_flags(policy, mcp_denied=mcp_denied_for(step), skills=skills, skill_denied=skill_denied)
         ),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
+        system_prompt_flags=system_prompt_flags(system_prompt_file) if system_prompt_file else "",
     )
 
 
@@ -249,6 +265,7 @@ class ClaudeAdapter:
         force_read_only: bool = False,
         discover: bool = False,
         command_override: str | None = None,
+        system_prompt_file: Path | None = None,
     ) -> str:
         """Build the `claude` CLI command string for a step or discover turn."""
         if discover:
@@ -262,6 +279,7 @@ class ClaudeAdapter:
             policy,
             session_id=session_id,
             force_read_only=force_read_only,
+            system_prompt_file=system_prompt_file,
         )
 
     def supports_resume(

@@ -348,9 +348,9 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 [Execução em paralelo e worktrees](#execução-em-paralelo-e-worktrees)), nunca para o seu clone.
 
 Por padrão cada agente é executado com
-`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- <prompt>`; troque com a variável
+`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} {system_prompt_flags} -- <prompt>`; troque com a variável
 `AGENTIC_AGENT_COMMAND` (definida antes do `start`)
-(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}`, `{tool_flags}` e `{session_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; `{session_flags}` fica vazio na 1ª tentativa e envia `--resume <session_id>` na retomada de handoff; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
+(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}`, `{tool_flags}`, `{session_flags}` e `{system_prompt_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; `{session_flags}` fica vazio na 1ª tentativa e envia `--resume <session_id>` na retomada de handoff; `{system_prompt_flags}` envia a parte fixa do texto do agente de card (prompt do agente, regras de workspace, instruções de handoff e veredito) como system prompt, com `--append-system-prompt-file <arquivo> --exclude-dynamic-system-prompt-sections`, e `{prompt}` leva só a parte variável (card, épico, handoff recebido, saída anterior); o arquivo fica em `<data-dir>/system-prompts/`, fora da worktree, e é removido no fim da execução. Um template sem `{system_prompt_flags}`, um agente com comando próprio e os outros harnesses (`agy`) recebem as duas partes concatenadas em `{prompt}`, a fixa primeiro; para desligar a separação, defina `AGENTIC_AGENT_COMMAND` sem o placeholder; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
 fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta, sem
 nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
 
