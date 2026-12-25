@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, case, delete, func, or_, select, true, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
@@ -749,23 +749,43 @@ async def get_idea_read(session: AsyncSession, idea_id: uuid.UUID) -> IdeaRead:
 async def list_ideas(
     session: AsyncSession,
     project_id: uuid.UUID,
-    status: IdeaStatus | None = None,
+    status: Sequence[IdeaStatus] | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> IdeaPage:
-    """The project's ideas, most recent activity first (GET /projects/{pid}/ideas)."""
-    # Technical conversations belong to their epic, not to the Discover list (feature 029).
-    query = select(DiscoverIdea).where(DiscoverIdea.project_id == project_id, DiscoverIdea.kind == IdeaKind.PRODUCT)
-    if status is not None:
-        query = query.where(DiscoverIdea.status == status)
+    """The project's ideas, most recent activity first (GET /projects/{pid}/ideas).
+
+    `total` counts the ideas that meet the filters and `project_total` the project's product ideas without
+    them, both from one count (D2). Technical conversations belong to their epic, not to the Discover list
+    (feature 029), so they are in neither."""
+    scope = (DiscoverIdea.project_id == project_id, DiscoverIdea.kind == IdeaKind.PRODUCT)
+    filters: list[ColumnElement[bool]] = []
+    # No status or all four is the same as no filter.
+    if status and set(status) != set(IdeaStatus):
+        filters.append(DiscoverIdea.status.in_(set(status)))
     rows = (
         await session.scalars(
-            query.order_by(DiscoverIdea.updated_at.desc(), DiscoverIdea.id).offset(offset).limit(limit + 1)
+            select(DiscoverIdea)
+            .where(*scope, *filters)
+            .order_by(DiscoverIdea.updated_at.desc(), DiscoverIdea.id)
+            .offset(offset)
+            .limit(limit + 1)
         )
     ).all()
+    counts = (
+        await session.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(case((and_(true(), *filters), 1), else_=0)), 0),
+            ).where(*scope)
+        )
+    ).one()
+    project_total, total = int(counts[0]), int(counts[1])
     return IdeaPage(
         items=[idea_summary(idea) for idea in rows[:limit]],
         next_offset=offset + limit if len(rows) > limit else None,
+        total=total,
+        project_total=project_total,
     )
 
 

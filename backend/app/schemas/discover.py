@@ -197,6 +197,9 @@ class RestartPreview(BaseModel):
 class IdeaPage(BaseModel):
     items: list[IdeaSummary]
     next_offset: int | None
+    # Ideas that meet the filters, and the project's product ideas without them (D2).
+    total: int
+    project_total: int
 
 
 # ---------- requests ----------

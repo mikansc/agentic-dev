@@ -43,7 +43,7 @@ async def _require_dispatch_access(
 async def list_ideas(
     project_id: uuid.UUID,
     session: SessionDep,
-    status_filter: Annotated[IdeaStatus | None, Query(alias="status")] = None,
+    status_filter: Annotated[list[IdeaStatus] | None, Query(alias="status")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> IdeaPage:
