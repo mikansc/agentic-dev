@@ -53,6 +53,14 @@ describe('StartRefinementDialog', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+  it('renders the text as Markdown', () => {
+    open(awaiting({ initial_text: '# Titulo\n\n- um\n- dois' }));
+
+    const box = screen.getByTestId('start-text');
+    expect(within(box).getByRole('heading', { name: 'Titulo' })).toBeInTheDocument();
+    expect(within(box).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['um', 'dois']);
+  });
+
   it('cuts a long text to an excerpt that expands and folds back', async () => {
     const text = `${'a'.repeat(START_TEXT_EXCERPT)}FIM DO TEXTO`;
     open(awaiting({ initial_text: text }));

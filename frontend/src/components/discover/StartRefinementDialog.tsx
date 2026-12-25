@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Idea } from '../../types/api';
-import { Button, ConfirmDialog, Muted, Notice, PlainList, Stack, Text } from '../ui';
+import { Button, ConfirmDialog, Markdown, Muted, Notice, PlainList, Stack, Text } from '../ui';
 import { formatBytes } from './ideaContextFiles';
 
 /** How much of the text the summary shows before the person asks for all of it. */
@@ -46,9 +46,11 @@ export function StartRefinementDialog({ idea, pending, error, changed, onConfirm
         )}
         <Stack as="section" aria-label="Texto" $gap={1}>
           <Text $weight={600}>Texto</Text>
-          <Text $whiteSpace="pre-wrap" $overflowWrap="anywhere" data-testid="start-text">
-            {long && !expanded ? `${text.slice(0, START_TEXT_EXCERPT).trimEnd()}…` : text}
-          </Text>
+          <Stack data-testid="start-text">
+            <Markdown variant="untrusted">
+              {long && !expanded ? `${text.slice(0, START_TEXT_EXCERPT).trimEnd()}…` : text}
+            </Markdown>
+          </Stack>
           {long && (
             <Button type="button" $variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
               {expanded ? 'Mostrar menos' : 'Mostrar o texto completo'}
