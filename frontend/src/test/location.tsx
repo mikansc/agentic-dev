@@ -4,7 +4,7 @@ import { useLocation } from 'react-router';
 export function LocationProbe() {
   const location = useLocation();
   return (
-    <output data-testid="location" data-search={location.search}>
+    <output data-testid="location" data-search={location.search} data-state={JSON.stringify(location.state ?? null)}>
       {location.pathname}
     </output>
   );

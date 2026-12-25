@@ -143,6 +143,27 @@ export function switchProjectPath(pathname: string, projectId: string): string {
   return projectPath(projectId, current.section, current.section === 'discover' ? null : current.tab);
 }
 
+/**
+ * History state that carries the Discover view (`?status=…&q=…`) an idea was opened from, so the idea's back link
+ * can return to it (D10). Anything but a non-empty query string starting with `?` is ignored.
+ */
+export interface DiscoverState {
+  discoverSearch: string;
+}
+
+/** State to send when navigating from the Discover list; `undefined` when there is no filter to keep. */
+export function discoverState(search: string): DiscoverState | undefined {
+  return search.startsWith('?') && search.length > 1 ? { discoverSearch: search } : undefined;
+}
+
+/** Discover with the view of the history `state`; a missing or invalid state leads to all the ideas. */
+export function discoverBackPath(projectId: string, state: unknown): string {
+  const base = projectPath(projectId, 'discover');
+  if (typeof state !== 'object' || state === null) return base;
+  const search = (state as { discoverSearch?: unknown }).discoverSearch;
+  return typeof search === 'string' && search.startsWith('?') && search.length > 1 ? `${base}${search}` : base;
+}
+
 /** Chat of one Discover idea. */
 export function ideaPath(projectId: string, ideaId: string): string {
   return `${projectPath(projectId, 'discover')}/${ideaId}`;
