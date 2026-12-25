@@ -19,6 +19,7 @@ from app.models import (
     DiscoverTurn,
     Epic,
     IdeaKind,
+    IdeaStatus,
     TechRound,
     UsageRecord,
     User,
@@ -720,6 +721,160 @@ def test_list_ideas_leaves_out_technical_conversations(client: TestClient) -> No
     run_db(work)
     page = client.get(ideas_url(project)).json()
     assert [i["id"] for i in page["items"]] == [product["id"]]
+
+
+def set_idea_status(idea: dict[str, Any], status: IdeaStatus) -> None:
+    async def work(session: AsyncSession) -> None:
+        await session.execute(update(DiscoverIdea).where(DiscoverIdea.id == uuid.UUID(idea["id"])).values(status=status))
+
+    run_db(work)
+
+
+def ideas_by_status(client: TestClient, project: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """One idea per status, registered in the order awaiting, refining, closed, discarded."""
+    ideas = {
+        "awaiting": register(client, project, "Aguardando"),
+        "refining": register(client, project, "Refinando"),
+        "closed": register(client, project, "Fechada"),
+        "discarded": register(client, project, "Descartada"),
+    }
+    for name, idea in ideas.items():
+        set_idea_status(idea, IdeaStatus(name))
+    return ideas
+
+
+def test_list_ideas_accepts_several_statuses(client: TestClient) -> None:
+    project = make_project(client)
+    ideas = ideas_by_status(client, project)
+    response = client.get(ideas_url(project), params=[("status", "awaiting"), ("status", "closed")])
+    assert response.status_code == 200, response.text
+    assert {i["id"] for i in response.json()["items"]} == {ideas["awaiting"]["id"], ideas["closed"]["id"]}
+
+
+def test_list_ideas_all_four_statuses_or_none_list_everything(client: TestClient) -> None:
+    project = make_project(client)
+    ideas = ideas_by_status(client, project)
+    every = [("status", name) for name in ("awaiting", "refining", "closed", "discarded")]
+    plain = client.get(ideas_url(project)).json()
+    four = client.get(ideas_url(project), params=every).json()
+    assert {i["id"] for i in plain["items"]} == {i["id"] for i in ideas.values()}
+    assert [i["id"] for i in four["items"]] == [i["id"] for i in plain["items"]]
+    assert four["total"] == plain["total"] == four["project_total"] == 4
+
+
+def test_list_ideas_unknown_status_is_422(client: TestClient) -> None:
+    project = make_project(client)
+    assert client.get(ideas_url(project), params={"status": "x"}).status_code == 422
+    assert client.get(ideas_url(project), params=[("status", "closed"), ("status", "x")]).status_code == 422
+
+
+def test_list_ideas_totals_with_and_without_filters(client: TestClient) -> None:
+    project = make_project(client)
+    ideas_by_status(client, project)
+    unfiltered = client.get(ideas_url(project)).json()
+    filtered = client.get(ideas_url(project), params=[("status", "closed"), ("status", "discarded")]).json()
+    paged = client.get(ideas_url(project), params={"status": "refining", "limit": 1}).json()
+    assert (unfiltered["total"], unfiltered["project_total"]) == (4, 4)
+    assert (filtered["total"], filtered["project_total"]) == (2, 4)
+    assert (paged["total"], paged["project_total"], len(paged["items"])) == (1, 4, 1)
+
+
+def test_list_ideas_totals_leave_out_technical_conversations(client: TestClient) -> None:
+    project = make_project(client)
+    register(client, project, "Produto")
+    technical = register(client, project, "Técnico")
+
+    async def work(session: AsyncSession) -> None:
+        idea = await session.get(DiscoverIdea, uuid.UUID(technical["id"]))
+        assert idea is not None
+        idea.kind = IdeaKind.TECHNICAL
+
+    run_db(work)
+    page = client.get(ideas_url(project), params={"status": "awaiting"}).json()
+    assert (page["total"], page["project_total"]) == (1, 1)
+
+
+def test_list_ideas_project_without_ideas_has_zero_project_total(client: TestClient) -> None:
+    project = make_project(client)
+    page = client.get(ideas_url(project), params=[("status", "closed"), ("q", "algo")]).json()
+    assert page == {"items": [], "next_offset": None, "total": 0, "project_total": 0}
+
+
+def test_list_ideas_filter_without_match_keeps_project_total(client: TestClient) -> None:
+    project = make_project(client)
+    register(client, project, "Aguardando")
+    page = client.get(ideas_url(project), params={"status": "closed"}).json()
+    assert (page["items"], page["total"], page["project_total"]) == ([], 0, 1)
+
+
+def test_list_ideas_order_is_the_same_for_any_filter(client: TestClient) -> None:
+    project = make_project(client)
+    ideas = ideas_by_status(client, project)
+    # A tie on updated_at falls back to the id.
+    stamp = utcnow()
+
+    async def work(session: AsyncSession) -> None:
+        await session.execute(update(DiscoverIdea).where(DiscoverIdea.project_id == uuid.UUID(project["id"])).values(updated_at=stamp))
+
+    run_db(work)
+    expected = sorted(i["id"] for i in ideas.values())
+    plain = [i["id"] for i in client.get(ideas_url(project)).json()["items"]]
+    four = [i["id"] for i in client.get(ideas_url(project), params=[("status", s) for s in ideas]).json()["items"]]
+    assert plain == four == expected
+    two = client.get(ideas_url(project), params=[("status", "awaiting"), ("status", "closed")]).json()["items"]
+    assert [i["id"] for i in two] == [i for i in expected if i in {ideas["awaiting"]["id"], ideas["closed"]["id"]}]
+
+
+def test_list_ideas_search_ignores_accents_case_and_blanks(client: TestClient) -> None:
+    project = make_project(client)
+    target = register(client, project, "Exportar Relatório")
+    register(client, project, "Outra coisa")
+    for term in ("relatorio", "  RELATÓRIO  ", "portar rel", "ÓRIO"):
+        page = client.get(ideas_url(project), params={"q": term}).json()
+        assert [i["id"] for i in page["items"]] == [target["id"]], term
+        assert (page["total"], page["project_total"]) == (1, 2), term
+
+
+def test_list_ideas_search_treats_wildcards_and_quotes_as_text(client: TestClient) -> None:
+    project = make_project(client)
+    percent = register(client, project, "Subir 100% dos testes")
+    underscore = register(client, project, "Campo user_id")
+    quote = register(client, project, "Botão 'salvar'")
+    register(client, project, "Subir 1000 testes e userXid")
+
+    def found(term: str) -> list[str]:
+        return [i["id"] for i in client.get(ideas_url(project), params={"q": term}).json()["items"]]
+
+    assert found("100%") == [percent["id"]]
+    assert found("r_id") == [underscore["id"]]
+    assert found("'salvar'") == [quote["id"]]
+    assert found("%") == [percent["id"]]
+
+
+def test_list_ideas_blank_search_does_not_filter(client: TestClient) -> None:
+    project = make_project(client)
+    register(client, project, "Um")
+    register(client, project, "Dois")
+    page = client.get(ideas_url(project), params={"q": "   "}).json()
+    assert (len(page["items"]), page["total"], page["project_total"]) == (2, 2, 2)
+
+
+def test_list_ideas_search_with_huge_text_does_not_fail(client: TestClient) -> None:
+    project = make_project(client)
+    register(client, project, "Algo")
+    response = client.get(ideas_url(project), params={"q": "á" * 5000})
+    assert response.status_code == 200, response.text
+    assert (response.json()["items"], response.json()["total"], response.json()["project_total"]) == ([], 0, 1)
+
+
+def test_list_ideas_search_combines_with_status(client: TestClient) -> None:
+    project = make_project(client)
+    open_one = register(client, project, "Relatório aberto")
+    closed = register(client, project, "Relatório fechado")
+    set_idea_status(closed, IdeaStatus.CLOSED)
+    page = client.get(ideas_url(project), params={"q": "relatorio", "status": "awaiting"}).json()
+    assert [i["id"] for i in page["items"]] == [open_one["id"]]
+    assert (page["total"], page["project_total"]) == (1, 2)
 
 
 def test_list_ideas_of_unknown_project_is_404(client: TestClient) -> None:
