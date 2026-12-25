@@ -121,8 +121,12 @@ def build_skill_rule(listed: Iterable[str], discovered: Iterable[DiscoveredSkill
     known = {name for skill in skills for name in skill.names}
     missing = tuple(name for name in wanted if name not in known)
     disabled = tuple(
-        skill.folder
-        for skill in skills
-        if not any(name in wanted for name in skill.names) and SKILL_NAME_RE.match(skill.folder)
+        dict.fromkeys(
+            name
+            for skill in skills
+            if not any(name in wanted for name in skill.names)
+            for name in skill.names
+            if SKILL_NAME_RE.match(name)
+        )
     )
     return SkillRule(disable_all=False, disabled=disabled, missing=missing)

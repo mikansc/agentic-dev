@@ -2421,3 +2421,44 @@ def test_fallback_step_inherits_the_selection_and_the_card_mark() -> None:
     assert "command" not in fallback_step
     denied = _denied(shlex.split(render_command(DEFAULT_AGENT_COMMAND, fallback_step, "p")))
     assert {"mcp__agentic-dev__create_card", "mcp__*__approve_epic"} <= set(denied)
+
+
+# ---------- card jobs: skills of the registration as a rule in Claude (epic 1cc2aba3, D7) ----------
+
+
+def _skill_step(rule: dict[str, Any] | None, **extra: Any) -> dict[str, Any]:
+    step: dict[str, Any] = {"restricted": True, "actions": ["get_card"], **extra}
+    if rule is not None:
+        step["skill_rule"] = rule
+    return step
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_claude_step_without_listed_skills_disables_slash_commands(can_write: bool) -> None:
+    args = _card_args(_skill_step({"disable_all": True}, can_write=can_write))
+    assert "--disable-slash-commands" in args and "--settings" not in args
+    assert args.index("--disable-slash-commands") < args.index("--allowedTools")
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_claude_step_with_listed_skills_turns_the_others_off(can_write: bool) -> None:
+    args = _card_args(_skill_step({"disable_all": False, "disabled": ["other", "x y", "--bad"]}, can_write=can_write))
+    settings = json.loads(args[args.index("--settings") + 1])
+    assert settings == {"skillOverrides": {"other": "off"}, "disableBundledSkills": True}
+    assert "--disable-slash-commands" not in args
+    assert "Skill(other)" in _denied(args) and "Skill(--bad)" not in _denied(args)
+    assert args.index("--settings") < args.index("--allowedTools")
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"restricted": False},  # not restricted: the rule is not applied
+        {"command": "my-agent --go"},
+    ],
+)
+def test_skill_rule_is_not_applied_outside_restricted_card_steps(step: dict[str, Any]) -> None:
+    rendered = render_command(DEFAULT_AGENT_COMMAND, {**CARD_STEP, **_skill_step({"disable_all": True}), **step}, "p")
+    assert "--disable-slash-commands" not in rendered
+    legacy = render_command(DEFAULT_AGENT_COMMAND, {"name": "a", **_skill_step({"disable_all": True})}, "p")
+    assert "--disable-slash-commands" not in legacy

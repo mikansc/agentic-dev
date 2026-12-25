@@ -1,5 +1,6 @@
 """Claude Code CLI harness adapter and command rendering helpers."""
 
+import json
 import re
 import shlex
 from collections.abc import Sequence
@@ -17,6 +18,7 @@ from agentic_runner.harnesses.base import (
 from agentic_runner.harnesses.blocked_actions import BLOCKED_ACTIONS
 from agentic_runner.tools.agent_output import AgentOutputParser
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy
+from agentic_runner.tools.skills import SKILL_NAME_RE
 
 # `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
 DEFAULT_AGENT_COMMAND = (
@@ -74,10 +76,35 @@ def mcp_denied_for(step: dict[str, Any]) -> list[str]:
     return card_mcp_denied(step) if step.get("card_job") else list(LEGACY_MCP_DENIED)
 
 
+def skill_rule_applies(step: dict[str, Any]) -> bool:
+    """Whether the step's skills are a rule of the CLI (D7): a restricted card step with the rule the executor
+    discovered (`skill_rule`) and no command of its own."""
+    return bool(
+        step.get("card_job") and step.get("restricted") and not step.get("command")
+        and isinstance(step.get("skill_rule"), dict)
+    )
+
+
+def skill_flags(step: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The CLI flags and the `--disallowedTools` entries of a step's skill rule (D7, D10, D15): no listed skill
+    turns slash commands off; else every discovered skill that is not listed is `off` in `skillOverrides`, the
+    bundled ones are disabled, and `Skill(<name>)` is denied too, in case `off` leaves it in the listing."""
+    if not skill_rule_applies(step):
+        return [], []
+    rule = step["skill_rule"]
+    if rule.get("disable_all"):
+        return ["--disable-slash-commands"], []
+    names = [n for n in rule.get("disabled") or [] if isinstance(n, str) and SKILL_NAME_RE.match(n)]
+    settings = {"skillOverrides": {n: "off" for n in names}, "disableBundledSkills": True}
+    return ["--settings", json.dumps(settings, separators=(",", ":"))], [f"Skill({n})" for n in names]
+
+
 def read_only_tool_flags(
     policy: CommandPolicy = DEFAULT_POLICY,
     extra_denied: Sequence[str] = (),
     mcp_denied: Sequence[str] = LEGACY_MCP_DENIED,
+    skills: Sequence[str] = (),
+    skill_denied: Sequence[str] = (),
 ) -> str:
     """Flags of agents without write access: the policy's read commands, edit tools and the commands with
     effects outside the worktree denied (the guard still reverts anything else in the repository). User
@@ -86,6 +113,7 @@ def read_only_tool_flags(
         [
             "--setting-sources",
             "project,local",
+            *skills,
             "--allowedTools",
             AGENTIC_MCP_ALLOWED,
             *policy.read_only_allowed(),
@@ -94,6 +122,7 @@ def read_only_tool_flags(
             *mcp_denied,
             *policy.read_only_denied(),
             *extra_denied,
+            *skill_denied,
         ]
     )
 
@@ -101,7 +130,12 @@ def read_only_tool_flags(
 READ_ONLY_TOOL_FLAGS = read_only_tool_flags()
 
 
-def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, mcp_denied: Sequence[str] = LEGACY_MCP_DENIED) -> str:
+def write_tool_flags(
+    policy: CommandPolicy = DEFAULT_POLICY,
+    mcp_denied: Sequence[str] = LEGACY_MCP_DENIED,
+    skills: Sequence[str] = (),
+    skill_denied: Sequence[str] = (),
+) -> str:
     """Flags of agents with write access: `claude -p` has nobody to approve prompts, so edits inside the
     repository are auto-accepted and every shell command is allowed, except the permissions file's
     `[write] deny`. User settings are skipped because user hooks may rewrite commands (`git` -> `rtk git`)."""
@@ -111,12 +145,14 @@ def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, mcp_denied: Sequenc
             "project,local",
             "--permission-mode",
             "acceptEdits",
+            *skills,
             "--allowedTools",
             "Bash",
             AGENTIC_MCP_ALLOWED,
             "--disallowedTools",
             *mcp_denied,
             *policy.write_denied(),
+            *skill_denied,
         ]
     )
 
@@ -175,15 +211,16 @@ def render_command(
     if session_id and "{session_flags}" not in template:
         raise ValueError("Agent command template does not include {session_flags}")
     can_write = bool(step.get("can_write")) and not force_read_only
+    skills, skill_denied = skill_flags(step)
     return template.format(
         prompt=prompt_argument(prompt),
         model=shlex.quote(step.get("model") or ""),
         model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),
         tool_flags=(
-            write_tool_flags(policy, mcp_denied_for(step))
+            write_tool_flags(policy, mcp_denied_for(step), skills, skill_denied)
             if can_write
-            else read_only_tool_flags(policy, mcp_denied=mcp_denied_for(step))
+            else read_only_tool_flags(policy, mcp_denied=mcp_denied_for(step), skills=skills, skill_denied=skill_denied)
         ),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
     )
