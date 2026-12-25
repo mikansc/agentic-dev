@@ -34,6 +34,7 @@ import json
 import logging
 import re
 import uuid
+from dataclasses import dataclass
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -107,7 +108,7 @@ logger = logging.getLogger(__name__)
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 Log = Callable[[str, str], Awaitable[None]]
 # (step, chained input, the step's warnings) -> prompt; a builder may add warnings (e.g. truncation).
-PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], str]
+PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], "str | CardPrompt"]
 # (step, 1st parser, step's warnings, all parsers of the step, secrets of the whole step) -> extra fields of
 # AGENT_RUN_FINISHED. The secrets cover both attempts of a step with a fallback (epic f80aaa16, D4).
 StepFinisher = Callable[
@@ -530,37 +531,58 @@ def build_pr_body(description: str, github_issue_number: int | None) -> str:
     return f"{description.rstrip()}\n\nCloses #{github_issue_number}"
 
 
+@dataclass(frozen=True)
+class CardPrompt:
+    """The text of a card agent in two parts (epic 1cc2aba3, D10): `fixed` is what is equal between runs of the
+    same agent (its prompt and the rules and instructions of the runner) and `variable` what changes (card, epic,
+    handoff received, previous output). In Claude the fixed part goes to the system prompt, ahead of the
+    cache's breakpoint; everywhere else both reach the agent concatenated, fixed first."""
+
+    fixed: str
+    variable: str
+
+    def joined(self) -> str:
+        return "\n\n".join(p for p in (self.fixed, self.variable) if p)
+
+    def with_variable(self, extra: str) -> "CardPrompt":
+        return CardPrompt(self.fixed, "\n\n".join(p for p in (self.variable, extra) if p))
+
+
 def build_card_prompt(
     job: dict[str, Any],
     step: dict[str, Any],
     chained: str | None = None,
     warnings: list[dict[str, str]] | None = None,
-) -> str:
+) -> CardPrompt:
+    """Fixed part first: the agent's prompt, the workspace rules of a write agent, the handoff instruction of the
+    chain's last step and the verdict instruction. Then what varies per run (D10)."""
     board = f", board: {job['board_name']}" if job.get("board_name") else ""
-    parts = [
-        step.get("prompt") or f"You are {step['name']}.",
+    fixed = [step.get("prompt") or f"You are {step['name']}."]
+    if step.get("can_write"):
+        fixed.append(WRITE_AGENT_INSTRUCTION)
+    if job.get("produce_handoff") and is_last_step(job, step):
+        fixed.append(HANDOFF_INSTRUCTION)
+    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
+    fixed.append(VERDICT_INSTRUCTION)
+    variable = [
         f"## Task: {job['title']}",
         job.get("description") or "",
         f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board}).",
     ]
     if job.get("epic"):
-        parts.append(render_epic_context(job["epic"], job["base_branch"]))
-    if step.get("can_write"):
-        parts.append(WRITE_AGENT_INSTRUCTION)
+        variable.append(render_epic_context(job["epic"], job["base_branch"]))
     # In Claude the listed skills are a rule of the CLI (D7), not a sentence of the prompt.
     if step.get("skills") and not skill_rule_applies(step):
-        parts.append("Allowed skills: " + ", ".join(step["skills"]))
+        variable.append("Allowed skills: " + ", ".join(step["skills"]))
     # Feature 027: only the chain's first agent gets the previous column's handoff.
     if job.get("handoff") and step["step_index"] == 0:
         section = render_handoff(job["handoff"])
-        parts.append(truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
+        variable.append(
+            truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff")
+        )
     if chained is not None:
-        parts.append(f"## Output of the previous agent\n{chained}")
-    if job.get("produce_handoff") and is_last_step(job, step):
-        parts.append(HANDOFF_INSTRUCTION)
-    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
-    parts.append(VERDICT_INSTRUCTION)
-    return "\n\n".join(p for p in parts if p)
+        variable.append(f"## Output of the previous agent\n{chained}")
+    return CardPrompt("\n\n".join(p for p in fixed if p), "\n\n".join(p for p in variable if p))
 
 
 def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
@@ -1309,7 +1331,7 @@ class Executor:
     async def _run_agent(
         self,
         step: dict[str, Any],
-        prompt: str,
+        prompt: str | CardPrompt,
         emit_log: Log,
         *,
         cwd: Path,
@@ -1321,6 +1343,8 @@ class Executor:
     ) -> OutputParser:
         adapter = _resolve_step_adapter(step)
         step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
+        # Both parts reach the agent concatenated, fixed first, unless the harness takes them apart (D10).
+        prompt = prompt.joined() if isinstance(prompt, CardPrompt) else prompt
         # A prompt too large for argv/env (E2BIG on exec) reaches the agent on stdin, with `AGENTIC_PROMPT` empty;
         # the harness left it out of the command (`claude -p` reads stdin, `agy` refuses it before the exec).
         stdin_prompt = prompt_via_stdin(prompt)
@@ -1561,7 +1585,7 @@ class Executor:
     async def _attempt(
         self,
         step: dict[str, Any],
-        prompt: str,
+        prompt: str | CardPrompt,
         log: Log,
         warnings: list[dict[str, str]],
         *,
@@ -1671,7 +1695,11 @@ class Executor:
         # Same logical input as the primary; its warnings (e.g. truncation) were already recorded.
         prompt = build_prompt(fallback_step, chained, [])
         if step.get("can_write") and not force_read_only:
-            prompt = f"{prompt}\n\n{FALLBACK_CONTINUATION_INSTRUCTION}"
+            prompt = (
+                prompt.with_variable(FALLBACK_CONTINUATION_INSTRUCTION)
+                if isinstance(prompt, CardPrompt)
+                else f"{prompt}\n\n{FALLBACK_CONTINUATION_INSTRUCTION}"
+            )
         parser = adapter.create_parser(cwd, model=fallback_step.get("model"))
         parsers.append(parser)
         try:

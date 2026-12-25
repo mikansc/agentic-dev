@@ -22,15 +22,17 @@ from agentic_runner.executor import (
     READ_ONLY_TOOL_FLAGS,
     WRITE_AGENT_INSTRUCTION,
     Executor,
-    build_card_prompt,
+    build_card_prompt as build_card_parts,
     build_discover_prompt,
     build_pr_body,
     discover_repositories,
     render_command,
     render_discover_command,
 )
+from agentic_runner.handoff import HANDOFF_INSTRUCTION
 from agentic_runner.job_worktrees import JobWorktrees
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
+from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, REPO_URL, Recorder, card_job, epic_job, git
 
 
@@ -104,6 +106,10 @@ async def wait_for(predicate: Callable[[], object]) -> None:
             return
         await asyncio.sleep(0.05)
     raise AssertionError("timed out")
+
+def build_card_prompt(*args: Any, **kwargs: Any) -> str:
+    """The card prompt as the agent reads it outside Claude: the fixed part, then the variable one."""
+    return build_card_parts(*args, **kwargs).joined()
 
 
 def alive(pid: int) -> bool:
@@ -995,6 +1001,37 @@ def test_discover_prompt_with_and_without_context() -> None:
     assert "## Histórico da conversa\n### Usuário\nOi\n\n### Agente\nOlá" in full
     assert full.index("### Agente") < full.index("## Mensagem do usuário")
     assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
+
+
+HANDOFF = {
+    "column_key": "doing",
+    "column_name": "Doing",
+    "version": 2,
+    "content": {"summary": "Built the login", "decisions": ["JWT"], "pending": [], "risks": []},
+}
+
+
+def test_card_prompt_puts_what_is_equal_between_runs_first() -> None:
+    """Epic 1cc2aba3, D10: the fixed part (agent prompt, rules, instructions) comes before everything that varies."""
+    job = card_job(
+        [{"name": "Dev", "prompt": "Be Dev.", "can_write": True, "skills": ["x"]}],
+        produce_handoff=True,
+        handoff=HANDOFF,
+        epic={"id": "e-1", "title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": []},
+    )
+    parts = build_card_parts(job, job["steps"][0], "previous answer")
+    assert parts.fixed.startswith("Be Dev.")
+    for fixed in ("Be Dev.", WRITE_AGENT_INSTRUCTION, HANDOFF_INSTRUCTION, VERDICT_INSTRUCTION):
+        assert fixed in parts.fixed and fixed not in parts.variable
+    for variable in ("## Task: Setup", "## Épico: Auth", "## Handoff da coluna", "previous answer", "Allowed skills: x"):
+        assert variable in parts.variable and variable not in parts.fixed
+    assert parts.joined() == f"{parts.fixed}\n\n{parts.variable}"
+
+
+def test_card_prompt_fixed_part_does_not_depend_on_the_card() -> None:
+    first = card_job([{"name": "Dev", "prompt": "Be Dev.", "can_write": True}])
+    other = {**first, "title": "Another", "description": "x", "branch_name": "feature/other"}
+    assert build_card_parts(first, first["steps"][0]).fixed == build_card_parts(other, other["steps"][0], "chained").fixed
 
 
 def test_card_prompt_cites_the_epic_and_its_decisions() -> None:

@@ -12,7 +12,7 @@ from agentic_runner.executor import (
     MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
     Executor,
-    build_card_prompt,
+    build_card_prompt as build_card_parts,
     render_command,
 )
 from agentic_runner.handoff import HANDOFF_INSTRUCTION
@@ -67,6 +67,10 @@ if plan.get("stderr"):
 
 sys.exit(plan.get("exit_code", 0))
 '''
+
+def build_card_prompt(*args: Any, **kwargs: Any) -> str:
+    """The card prompt as the agent reads it outside Claude: the fixed part, then the variable one."""
+    return build_card_parts(*args, **kwargs).joined()
 
 
 class FakeHandoffClaude:
@@ -156,7 +160,11 @@ def test_instruction_only_for_the_last_step_of_a_producing_column() -> None:
     assert HANDOFF_INSTRUCTION not in build_card_prompt(job, first)
     last_prompt = build_card_prompt(job, last)
     assert HANDOFF_INSTRUCTION in last_prompt
-    assert last_prompt.endswith(VERDICT_INSTRUCTION)
+    # Both instructions are part of the fixed text, ahead of everything that varies per run (D10).
+    parts = build_card_parts(job, last)
+    assert HANDOFF_INSTRUCTION in parts.fixed and parts.fixed.endswith(VERDICT_INSTRUCTION)
+    assert HANDOFF_INSTRUCTION not in parts.variable and VERDICT_INSTRUCTION not in parts.variable
+    assert last_prompt.index(VERDICT_INSTRUCTION) < last_prompt.index("## Task: Setup")
 
 
 def test_consumed_handoff_only_for_step_zero() -> None:
