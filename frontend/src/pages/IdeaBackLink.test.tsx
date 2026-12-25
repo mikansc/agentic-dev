@@ -1,4 +1,5 @@
 import { screen, waitFor } from '@testing-library/react';
+import { AxiosError, type AxiosResponse } from 'axios';
 import { Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
@@ -19,14 +20,15 @@ function summary(overrides: Partial<IdeaSummary> = {}): IdeaSummary {
   return { ...rest, ...overrides };
 }
 
-function renderApp(route: string | { pathname: string; state?: unknown }, idea = makeIdea({ id: 'i1', status: 'refining', draft })) {
+function renderApp(route: string | { pathname: string; state?: unknown }, idea: ReturnType<typeof makeIdea> | Error = makeIdea({ id: 'i1', status: 'refining', draft })) {
   vi.spyOn(api, 'listIdeas').mockResolvedValue({
     items: [summary({ id: 'i1', title: 'Exportar PDF' })],
     next_offset: null,
     total: 1,
     project_total: 1,
   });
-  vi.spyOn(api, 'getIdea').mockResolvedValue(idea);
+  if (idea instanceof Error) vi.spyOn(api, 'getIdea').mockRejectedValue(idea);
+  else vi.spyOn(api, 'getIdea').mockResolvedValue(idea);
   vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'd7' }));
   vi.spyOn(api, 'getPipeline').mockResolvedValue({
     ...emptyPipeline(),
@@ -94,5 +96,13 @@ describe('back link of the idea', () => {
     await user.click(await backLink());
     await waitFor(() => expect(location()).toHaveTextContent('/projects/p1/discover'));
     expect(location()).toHaveAttribute('data-search', '');
+  });
+
+  it('keeps the view on the way back from an idea that was not found', async () => {
+    const notFound = new AxiosError('not found', '404', undefined, null, { status: 404 } as AxiosResponse);
+    renderApp({ pathname: '/projects/p1/discover/missing', state: { discoverSearch: VIEW } }, notFound);
+    await user.click(await screen.findByRole('link', { name: 'Voltar às ideias' }));
+    await waitFor(() => expect(location()).toHaveTextContent('/projects/p1/discover'));
+    expect(location()).toHaveAttribute('data-search', VIEW);
   });
 });
