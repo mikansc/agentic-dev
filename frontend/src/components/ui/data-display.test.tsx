@@ -218,6 +218,27 @@ describe('Disclosure', () => {
   });
 });
 
+describe('Disclosure panel variant', () => {
+  it('stays a plain summary by default, with no border', () => {
+    expect(cssOf(<Disclosure summary="Ver">conteúdo</Disclosure>)).not.toContain('border:1px solid');
+  });
+
+  it('draws a bordered accordion panel with a highlighted summary', () => {
+    const css = cssOf(<Disclosure summary="Ver" $variant="panel">conteúdo</Disclosure>);
+
+    expect(css).toContain('border:1px solid');
+    expect(css).toContain('font-weight:600');
+  });
+
+  it('starts closed, opens natively and does not leak $variant to the DOM', () => {
+    const { container } = render(themed(<Disclosure summary="Ver" $variant="panel">conteúdo</Disclosure>));
+
+    expect(container.querySelector('details')).not.toHaveAttribute('open');
+    expect(container.querySelector('details')).not.toHaveAttribute('$variant');
+    expect(container.querySelector('summary')).not.toHaveAttribute('$variant');
+  });
+});
+
 describe('Avatar', () => {
   it('renders the image with its accessible alt and the full-radius circle', () => {
     render(themed(<Avatar src="https://example.com/ana.png" alt="Ana" />));

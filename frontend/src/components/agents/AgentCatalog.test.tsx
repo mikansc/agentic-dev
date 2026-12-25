@@ -51,7 +51,7 @@ describe('AgentCatalog', () => {
     vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages: [] }));
   });
 
-  it('avisa do harness e do comando em cada agente que não é restrito pelo Claude', async () => {
+  it('mostra só um ícone de alerta nos agentes com aviso, sem o texto dos avisos', async () => {
     vi.spyOn(api, 'listAgents').mockResolvedValue([
       makeAgent({ id: 'a', name: 'Plain', model: makeModel({ harness: 'claude' }) }),
       makeAgent({ id: 'b', name: 'Other', model: makeModel({ id: 'x', harness: 'agy' }) }),
@@ -60,12 +60,20 @@ describe('AgentCatalog', () => {
     renderWithProviders(<AgentCatalog projectId="p1" />);
 
     const plain = await screen.findByTestId('agent-Plain');
-    expect(within(plain).queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
-    expect(within(plain).queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
-    expect(within(screen.getByTestId('agent-Other')).getByText(HARNESS_NOTICE)).toBeInTheDocument();
-    const cmd = screen.getByTestId('agent-Cmd');
-    expect(within(cmd).getByText(COMMAND_NOTICE)).toBeInTheDocument();
-    expect(within(cmd).queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
+    expect(within(plain).queryByRole('img', { name: /possui avisos/ })).toBeNull();
+    expect(within(screen.getByTestId('agent-Other')).getByRole('img', { name: 'Other possui avisos' })).toBeInTheDocument();
+    expect(within(screen.getByTestId('agent-Cmd')).getByRole('img', { name: 'Cmd possui avisos' })).toBeInTheDocument();
+    expect(screen.queryByText(HARNESS_NOTICE)).toBeNull();
+    expect(screen.queryByText(COMMAND_NOTICE)).toBeNull();
+  });
+
+  it('explica o ícone de alerta num tooltip', async () => {
+    vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'c', name: 'Cmd', command: 'make test' })]);
+    renderWithProviders(<AgentCatalog projectId="p1" />);
+
+    await user.hover(await screen.findByRole('img', { name: 'Cmd possui avisos' }));
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(COMMAND_NOTICE);
   });
 
   it('lists agents and flags the ones that can write', async () => {

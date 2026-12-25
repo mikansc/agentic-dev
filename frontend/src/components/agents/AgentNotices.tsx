@@ -1,4 +1,4 @@
-import { Notice, Stack } from '../ui';
+import { Disclosure, Notice, Stack } from '../ui';
 import type { ModelRef } from '../../types/api';
 
 /** Avisos de registro que evitam a falsa sensação de restrição (epic 1cc2aba3, D11). */
@@ -23,7 +23,7 @@ export function skillNotFoundNotice(agentName: string, skills: string[]): string
   );
 }
 
-interface Props {
+interface NoticeInput {
   agentName: string;
   model: ModelRef | null | undefined;
   fallbackModel: ModelRef | null | undefined;
@@ -32,28 +32,39 @@ interface Props {
   skillsNotFound?: string[];
 }
 
-/** Com comando só vale o aviso de comando: ele substitui o modelo, as skills e os bloqueios. */
-export function AgentNotices({ agentName, model, fallbackModel, command, skillsNotFound = [] }: Props) {
+/**
+ * Mensagens de aviso do agente, fonte única do modal e da listagem. Com comando só vale o aviso de comando:
+ * ele substitui o modelo, as skills e os bloqueios.
+ */
+export function agentNoticeMessages({
+  agentName,
+  model,
+  fallbackModel,
+  command,
+  skillsNotFound = [],
+}: NoticeInput): string[] {
   const hasCommand = Boolean(command?.trim());
   const harness = !hasCommand && (outsideClaude(model) || outsideClaude(fallbackModel));
-  if (!hasCommand && !harness && skillsNotFound.length === 0) return null;
+  const messages: string[] = [];
+  if (hasCommand) messages.push(COMMAND_NOTICE);
+  if (harness) messages.push(HARNESS_NOTICE);
+  if (skillsNotFound.length > 0) messages.push(skillNotFoundNotice(agentName, skillsNotFound));
+  return messages;
+}
+
+/** Avisos do agente num accordion fechado por padrão; sem avisos não renderiza nada. */
+export function AgentNotices(props: NoticeInput) {
+  const messages = agentNoticeMessages(props);
+  if (messages.length === 0) return null;
   return (
-    <Stack $gap={2}>
-      {hasCommand && (
-        <Notice $tone="warning" role="status">
-          {COMMAND_NOTICE}
-        </Notice>
-      )}
-      {harness && (
-        <Notice $tone="warning" role="status">
-          {HARNESS_NOTICE}
-        </Notice>
-      )}
-      {skillsNotFound.length > 0 && (
-        <Notice $tone="warning" role="status">
-          {skillNotFoundNotice(agentName, skillsNotFound)}
-        </Notice>
-      )}
-    </Stack>
+    <Disclosure $variant="panel" $size="md" summary={`Avisos (${messages.length})`}>
+      <Stack $gap={2}>
+        {messages.map((message) => (
+          <Notice key={message} $tone="warning">
+            {message}
+          </Notice>
+        ))}
+      </Stack>
+    </Disclosure>
   );
 }

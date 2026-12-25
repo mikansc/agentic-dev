@@ -195,37 +195,52 @@ describe('AgentForm', () => {
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
     }
 
-    it('starts a new agent with no group checked and no skills', async () => {
-      const { create } = renderForm();
-      await screen.findByRole('checkbox', { name: /Consulta/ });
+    const trigger = () => screen.findByRole('button', { name: 'Ações do agente' });
+    async function openMenu() {
+      await user.click(await trigger());
+      return screen.getByRole('listbox', { name: 'Ações do agente' });
+    }
+    const option = (menu: HTMLElement, label: string) => within(menu).getByRole('option', { name: new RegExp(`^${label}`) });
 
+    it('starts a new agent with no group selected and no skills', async () => {
+      const { create } = renderForm();
+      expect(await trigger()).toHaveTextContent('Nenhuma ação liberada');
+
+      const menu = await openMenu();
       for (const [label] of GROUPS) {
-        expect(screen.getByRole('checkbox', { name: new RegExp(`^${label}`) })).not.toBeChecked();
+        expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
       }
       await fillAndSave();
 
       expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ actions: [], skills: [] }));
     });
 
-    it.each(GROUPS)('checks and unchecks the %s group', async (label, names) => {
+    it.each(GROUPS)('selects and unselects the %s group', async (label, names) => {
       const { create } = renderForm();
-      const box = await screen.findByRole('checkbox', { name: new RegExp(`^${label}`) });
+      const menu = await openMenu();
 
-      await user.click(box);
-      expect(box).toBeChecked();
-      await user.click(box);
-      expect(box).not.toBeChecked();
-      await user.click(box);
+      await user.click(option(menu, label));
+      expect(option(menu, label)).toHaveAttribute('aria-selected', 'true');
+      expect(await trigger()).toHaveTextContent(label);
+      await user.click(option(menu, label));
+      expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+      await user.click(option(menu, label));
       await fillAndSave();
 
       expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ actions: names }));
     });
 
-    it('unchecking a group removes only its operations from the saved list', async () => {
+    it('summarizes many selected groups with a +N in the trigger label', async () => {
+      renderForm(makeAgent({ actions: GROUPS.flatMap(([, names]) => names) }));
+
+      expect(await trigger()).toHaveTextContent('Consulta, Cards, Movimentação +4');
+    });
+
+    it('unselecting a group removes only its operations from the saved list', async () => {
       const agent = makeAgent({ actions: ['get_card', 'list_epics', 'create_card', 'update_card'] });
       const { update } = renderForm(agent);
 
-      await user.click(await screen.findByRole('checkbox', { name: /^Cards/ }));
+      await user.click(option(await openMenu(), 'Cards'));
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card', 'list_epics'] }));
@@ -234,13 +249,14 @@ describe('AgentForm', () => {
     it('shows a group as partial when the list holds only part of it, and a click completes it', async () => {
       const agent = makeAgent({ actions: ['create_card'] });
       const { update } = renderForm(agent);
-      const box = await screen.findByRole('checkbox', { name: /^Cards/ });
+      const menu = await openMenu();
 
-      expect(box).toBePartiallyChecked();
-      expect(screen.getByRole('checkbox', { name: /^Consulta/ })).not.toBePartiallyChecked();
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-checked', 'mixed');
+      expect(option(menu, 'Consulta')).toHaveAttribute('aria-selected', 'false');
 
-      await user.click(box);
-      expect(box).toBeChecked();
+      await user.click(option(menu, 'Cards'));
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'true');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card', 'update_card'] }));
@@ -248,24 +264,26 @@ describe('AgentForm', () => {
 
     it('marks a new operation of a partial group as new and off, and nowhere else', async () => {
       renderForm(makeAgent({ actions: ['create_card', 'get_card', 'list_epics'] }));
-      const cards = await screen.findByRole('checkbox', { name: /^Cards/ });
+      const menu = await openMenu();
 
-      expect(within(cards.closest('label')!).getByText('Nova · desligada')).toBeInTheDocument();
-      expect(within(screen.getByRole('checkbox', { name: /^Consulta/ }).closest('label')!).queryByText(/Nova/)).toBeNull();
-      expect(within(screen.getByRole('checkbox', { name: /^Notas/ }).closest('label')!).queryByText(/Nova/)).toBeNull();
+      expect(within(option(menu, 'Cards')).getByText('Nova · desligada')).toBeInTheDocument();
+      expect(within(option(menu, 'Consulta')).queryByText(/Nova/)).toBeNull();
+      expect(within(option(menu, 'Notas')).queryByText(/Nova/)).toBeNull();
     });
 
-    it('lists the always-blocked operations with their reason', async () => {
+    it('keeps the always-blocked operations in a closed accordion, with their reason', async () => {
       renderForm();
 
-      const list = await screen.findByRole('list', { name: 'Ações sempre bloqueadas' });
-      expect(screen.getByText('Sempre bloqueadas')).toBeInTheDocument();
-      const items = within(list).getAllByRole('listitem');
-      expect(items.map((item) => item.textContent)).toEqual([
+      const summary = await screen.findByText('Sempre bloqueadas (2)');
+      expect(summary.closest('details')).not.toHaveAttribute('open');
+      await user.click(summary);
+      expect(summary.closest('details')).toHaveAttribute('open');
+      const list = screen.getByRole('list', { name: 'Ações sempre bloqueadas' });
+      expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
         'delete_idea_file — Irreversível',
         'approve_epic — Aprovação ou fechamento que depende de pessoa',
       ]);
-      expect(screen.queryByRole('checkbox', { name: /delete_idea_file/ })).toBeNull();
+      expect(screen.queryByRole('option', { name: /delete_idea_file/ })).toBeNull();
     });
 
     it('warns about saved operations outside the catalog and keeps them in the payload', async () => {
@@ -284,7 +302,7 @@ describe('AgentForm', () => {
       const { update } = renderForm(agent);
 
       expect(await screen.findByText(/Não foi possível carregar as ações disponíveis/)).toBeInTheDocument();
-      expect(screen.queryByRole('checkbox', { name: /^Consulta/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Ações do agente' })).toBeNull();
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card'] }));
@@ -844,13 +862,18 @@ describe('AgentForm', () => {
     it('não mostra aviso de harness nem de comando para um agente no Claude', () => {
       renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: claude })} onClose={vi.fn()} />);
 
+      expect(screen.queryByText(/^Avisos/)).not.toBeInTheDocument();
       expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
       expect(screen.queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
     });
 
-    it('avisa do harness quando o modelo principal está fora do Claude', () => {
+    it('avisa do harness quando o modelo principal está fora do Claude', async () => {
       renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy })} onClose={vi.fn()} />);
 
+      const summary = screen.getByText('Avisos (1)');
+      expect(summary.closest('details')).not.toHaveAttribute('open');
+      await user.click(summary);
+      expect(summary.closest('details')).toHaveAttribute('open');
       expect(screen.getByText(HARNESS_NOTICE)).toBeInTheDocument();
     });
 
@@ -871,6 +894,7 @@ describe('AgentForm', () => {
         <AgentForm projectId="p1" agent={makeAgent({ model: agy, command: 'make test' })} onClose={vi.fn()} />,
       );
 
+      expect(screen.getByText('Avisos (1)')).toBeInTheDocument();
       expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
       expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
     });
