@@ -128,8 +128,6 @@ export interface SmartLinkProps extends Omit<AnchorHTMLAttributes<HTMLAnchorElem
    * `false` renderiza como link interno.
    */
   external?: boolean;
-  /** Estado do histórico enviado na navegação; só vale para rotas internas. */
-  state?: unknown;
 }
 
 const EXTERNAL_URL = /^(https?:|mailto:)/i;
@@ -141,7 +139,7 @@ const EXTERNAL_URL = /^(https?:|mailto:)/i;
  * `rel="noopener noreferrer"`. Rotas internas usam `Link` quando há um Router;
  * fora dele, caem em `<a href>` para que componentes isolados não quebrem.
  */
-export function SmartLink({ to, href, external, state, children, ...rest }: SmartLinkProps) {
+export function SmartLink({ to, href, external, children, ...rest }: SmartLinkProps) {
   const inRouter = useInRouterContext();
   const destination = to ?? href ?? '';
   const isExternal = external ?? EXTERNAL_URL.test(destination);
@@ -156,7 +154,7 @@ export function SmartLink({ to, href, external, state, children, ...rest }: Smar
 
   if (inRouter) {
     return (
-      <Link to={destination} state={state} {...rest}>
+      <Link to={destination} {...rest}>
         {children}
       </Link>
     );
