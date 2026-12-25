@@ -230,6 +230,7 @@ describe('FinishedPage', () => {
             edited_by: null,
             created_at: '2026-12-01T12:00:00Z',
             content: { summary: 'Handoff final', decisions: [], pending: [], risks: [] },
+            refs: null,
           },
           versions: [{ version: 1, origin: 'agent', created_at: '2026-12-01T12:00:00Z' }],
         },

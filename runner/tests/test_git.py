@@ -135,3 +135,98 @@ async def test_remote_url_is_the_configured_one(repo: Path, tmp_path: Path) -> N
     # An `insteadOf` rewrite changes where git fetches, not the origin the project is recognized by.
     run_git(repo, "config", f"url.{tmp_path / 'mirror.git'}.insteadOf", "git@github.com:acme/demo.git")
     assert await git.remote_url(repo) == "git@github.com:acme/demo.git"
+
+
+def _commit(repo: Path, files: dict[str, str], message: str) -> None:
+    for name, text in files.items():
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    run_git(repo, "add", "-A", "-f")
+    run_git(repo, "commit", "-q", "-m", message)
+
+
+def test_parse_name_status_maps_changes_and_drops_unsafe_paths() -> None:
+    raw = "\0".join(
+        ["A", "a.py", "M", "b.py", "T", "t.py", "D", "gone.py", "R100", "old.py", "new.py", "C90", "src.py", "copy.py"]
+        + ["A", ".agentic-tmp/out.txt", "A", "../escape.py", "A", "/abs.py", "R90", "../x", "moved.py", ""]
+    )
+    assert git.parse_name_status(raw) == [
+        {"path": "a.py", "change": "created"},
+        {"path": "b.py", "change": "modified"},
+        {"path": "t.py", "change": "modified"},
+        {"path": "gone.py", "change": "deleted"},
+        {"path": "new.py", "change": "renamed", "previous_path": "old.py"},
+        {"path": "copy.py", "change": "created"},
+        {"path": "moved.py", "change": "created"},
+    ]
+
+
+async def test_changed_files_and_commits_cover_only_what_was_committed(repo: Path) -> None:
+    _commit(repo, {"keep.txt": "k\n", "gone.txt": "g\n", "old name.txt": "same content here\n" * 5}, "base")
+    run_git(repo, "branch", "-M", "main")
+    run_git(repo, "checkout", "-q", "-b", "feature")
+    _commit(repo, {"keep.txt": "k2\n", "new.txt": "n\n", ".agentic-tmp/log.txt": "x"}, "one")
+    run_git(repo, "rm", "-q", "gone.txt")
+    run_git(repo, "mv", "old name.txt", "renamed.txt")
+    run_git(repo, "commit", "-q", "-m", "two")
+    (repo / "dirty.txt").write_text("uncommitted")
+    (repo / ".agentic-tmp").mkdir(exist_ok=True)
+
+    base = await git.merge_base(repo, "main")
+    assert base == run_git(repo, "rev-parse", "main").strip()
+    files = await git.changed_files(repo, base)
+    assert sorted(files, key=lambda f: f["path"]) == [
+        {"path": "gone.txt", "change": "deleted"},
+        {"path": "keep.txt", "change": "modified"},
+        {"path": "new.txt", "change": "created"},
+        {"path": "renamed.txt", "change": "renamed", "previous_path": "old name.txt"},
+    ]
+    shas = await git.commits_since(repo, base)
+    assert shas == run_git(repo, "rev-list", "--reverse", "main..HEAD").split()
+    assert len(shas) == 2 and all(len(sha) == 40 for sha in shas)
+
+
+async def test_tracked_files_are_exact_files_without_folders_or_untracked(repo: Path) -> None:
+    _commit(repo, {"src/a.py": "a", "src/deep/b.py": "b", "with space.txt": "s", "ação.txt": "ç"}, "files")
+    (repo / "loose.txt").write_text("not added")
+    tracked = await git.tracked_files(repo)
+    assert {"src/a.py", "src/deep/b.py", "with space.txt", "ação.txt"} <= tracked
+    assert "src" not in tracked and "src/deep" not in tracked
+    assert "loose.txt" not in tracked and "SRC/A.PY" not in tracked
+    run_git(repo, "rm", "-q", "src/a.py")
+    assert "src/a.py" not in await git.tracked_files(repo)
+
+
+async def test_tracked_files_leave_out_submodules_and_fail_outside_a_repo(repo: Path, tmp_path: Path) -> None:
+    sha = run_git(repo, "rev-parse", "HEAD").strip()
+    run_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{sha},vendor/lib")
+    assert "vendor/lib" not in await git.tracked_files(repo)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(git.GitError):
+        await git.tracked_files(plain)
+
+
+async def test_nothing_committed_means_no_files_and_no_commits(repo: Path) -> None:
+    base = await git.merge_base(repo, "main")
+    assert await git.changed_files(repo, base) == []
+    assert await git.commits_since(repo, base) == []
+
+
+async def test_merge_base_prefers_origin_and_fails_without_the_base(repo: Path, tmp_path: Path) -> None:
+    with pytest.raises(git.GitError):
+        await git.merge_base(repo, "nope")
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / REMOTE)], check=True)
+    run_git(repo, "push", "--quiet", "origin", "main")
+    run_git(repo, "fetch", "--quiet", "origin")
+    first = run_git(repo, "rev-parse", "HEAD").strip()
+    _commit(repo, {"a.txt": "a"}, "local only")  # local main moves ahead of origin/main
+    assert await git.merge_base(repo, "main") == first
+
+
+async def test_fetch_base_is_best_effort(repo: Path, tmp_path: Path) -> None:
+    assert not await git.fetch_base(repo, "main")  # the remote does not exist yet
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / REMOTE)], check=True)
+    run_git(repo, "push", "--quiet", "origin", "main")
+    assert await git.fetch_base(repo, "main")

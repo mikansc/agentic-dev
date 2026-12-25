@@ -48,7 +48,7 @@ export interface BoardColumn {
   auto_advance: boolean;
   /** Handoff between columns (feature 027): the last agent leaves a summary for the next consuming column. */
   handoff_produces: boolean;
-  /** The first agent receives the handoff of the last other column that produced one. */
+  /** Every agent of the column receives the handoff of the last other column that produced one. */
   handoff_consumes: boolean;
   active_cards: number;
 }
@@ -654,6 +654,8 @@ export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'can
 export interface RunWarning {
   code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | string;
   detail: string;
+  /** Why the warning was raised, when the runner or the platform says so (e.g. `format`, `existence`). */
+  reason?: string;
 }
 
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
@@ -1177,7 +1179,7 @@ export interface AgentRun {
   usage?: RunUsage | null;
   /** The call recorded for this run (registro de chamadas, D7); null or absent when the run has no usage loaded. */
   usage_record_id?: string | null;
-  /** The handoff version the run's first agent received (feature 027). */
+  /** The handoff version the run's agent received (feature 027). */
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
   /** Fallback triggered for this step (epic f80aaa16, D5); never carries the primary's logs. */
   fallback?: AgentRunFallback | null;
@@ -1194,6 +1196,38 @@ export interface HandoffContent {
 
 export type HandoffOrigin = 'agent' | 'human';
 
+/** References a handoff leaves (epic 3d19367b): pointers only, never file content, diffs or logs. */
+export type HandoffFileChange = 'created' | 'modified' | 'deleted' | 'renamed';
+export type HandoffCheckResult = 'passed' | 'failed' | 'not_run';
+
+export interface HandoffFileRef {
+  path: string;
+  access: 'read' | 'changed';
+  change: HandoffFileChange | null;
+  previous_path: string | null;
+  note: string | null;
+}
+
+export interface HandoffCommitRef {
+  sha: string;
+  note: string | null;
+  /** Link to the commit in the card's repository; only in reads, null when it cannot be derived. */
+  url?: string | null;
+}
+
+export interface HandoffCheckRef {
+  name: string;
+  result: HandoffCheckResult;
+  note: string | null;
+}
+
+export interface HandoffRefs {
+  files: HandoffFileRef[];
+  commits: HandoffCommitRef[];
+  pr_url: string | null;
+  checks: HandoffCheckRef[];
+}
+
 export interface CardHandoff {
   id: string;
   column_key: ColumnKey;
@@ -1204,6 +1238,8 @@ export interface CardHandoff {
   edited_by: { id: string; name: string | null; github_login: string | null } | null;
   created_at: string;
   content: HandoffContent;
+  /** null when the version has no references, and for versions saved before they existed. */
+  refs: HandoffRefs | null;
 }
 
 export interface CardHandoffColumn {

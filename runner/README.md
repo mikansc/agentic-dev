@@ -42,6 +42,9 @@ dele: cada CLI usa o login local da máquina.
 - As permissões de leitura/escrita da política de comandos são traduzidas para os controles nativos de cada
   CLI; em qualquer execução somente leitura, o runner continua revertendo ao final o que o agente tiver
   alterado no repositório.
+- Em coluna que consome handoff, todo agente da cadeia recebe o handoff completo no prompt, com a seção **Referências**
+  quando há referências, seja qual for o passo de partida (cadeia inteira, reinício, Play); o corte geral de
+  100 000 caracteres vale para a seção.
 - Os turnos de Discover e a recuperação de handoff retomam a sessão do próprio CLI (`--resume`). Ao trocar
   o harness no meio de uma conversa, a sessão anterior é descartada e o turno começa com o histórico.
 
@@ -164,8 +167,16 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 18; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
-recusados no registro (close `4426`). Atualize com `uv sync` e rode `agentic-runner setup`.
+O runner fala o protocolo 19; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
+recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
+Atualize com `uv sync` e rode `agentic-runner setup`.
+
+**Ordem de implantação:** publique e atualize o Runner 19 em todas as máquinas antes de implantar o backend que
+sobe o mínimo para 19. Se o backend subir primeiro, todo Runner anterior é recusado até a atualização; o
+rollback é voltar o backend para o mínimo anterior.
+
+O protocolo 19 acrescenta as referências do handoff: `handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`,
+`handoff_system_refs` em `JOB_FINISHED` e o `reason` opcional dos avisos de execução (campos opcionais).
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,

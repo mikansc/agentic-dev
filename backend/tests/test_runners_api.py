@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Epic, EpicStatus, Project, RunnerRepoStat
 from app.services.connection_manager import manager
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from tests.conftest import (
     finish_discover_turn,
     issue_token,
@@ -215,7 +216,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
         )
         sync_runner(ws)
         [runner] = _mine(client)
-        assert runner["protocol_version"] == 18
+        assert runner["protocol_version"] == RUNNER_PROTOCOL_VERSION
         assert runner["total_size_bytes"] == 5000
         assert runner["removed_projects"] == []
         [entry] = runner["projects"]
@@ -237,7 +238,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
 
 
 def test_can_delete_requires_protocol_eleven(client: TestClient) -> None:
-    """A machine recorded below v11 cannot be asked to delete its clone (min is 14 now)."""
+    """A machine recorded below v11 cannot be asked to delete its clone (min is 19 now)."""
     project = make_project(client)
     token = issue_token(client)["token"]
     with client.websocket_connect("/ws/runners") as ws:
@@ -248,7 +249,7 @@ def test_can_delete_requires_protocol_eleven(client: TestClient) -> None:
                 "runner_name": "v10",
                 "repos": ["acme/demo"],
                 "harnesses": ["claude"],
-                "protocol_version": 14,
+                "protocol_version": MIN_RUNNER_PROTOCOL_VERSION,
             }
         )
         reply = ws.receive_json()

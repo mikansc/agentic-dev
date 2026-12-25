@@ -2244,6 +2244,29 @@ async def test_get_card_handoff_picks_the_column(mcp: Client, mock_api: MockApi)
     assert is_error and text.startswith("nao_encontrado:")
 
 
+async def test_get_card_handoff_returns_the_refs(mcp: Client, mock_api: MockApi) -> None:
+    refs = {"files": [], "commits": [{"sha": "abcdef1", "url": None}], "pr_url": "https://github.com/a/b/pull/1", "checks": []}
+    latest = {"column_key": "doing", "version": 3, "content": {"summary": "S"}, "refs": refs}
+    mock_api.respond(f"GET /cards/{C}/handoffs/doing/3", latest)
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "doing", "version": 3})
+    assert not is_error and json.loads(text)["refs"] == refs
+
+
+async def test_update_card_handoff_has_no_refs_parameter_and_says_refs_are_kept(mcp: Client) -> None:
+    tool = next(t for t in (await mcp.list_tools()).tools if t.name == "update_card_handoff")
+    assert not {"refs", "references"} & set(tool.input_schema["properties"])
+    assert "handoff_refs_read_only" in (tool.description or "")
+    assert "mantém" in (tool.description or "")
+
+
+async def test_update_card_handoff_refs_refusal_is_a_validation_error(mcp: Client, mock_api: MockApi) -> None:
+    detail = "As referências do handoff não são editáveis; a nova versão mantém as da versão anterior."
+    mock_api.respond(f"POST /cards/{C}/handoffs", {"detail": detail, "code": "handoff_refs_read_only"}, status=422)
+    arguments = {"card_id": C, "column_key": "doing", "summary": "S", "decisions": [], "pending": [], "risks": []}
+    is_error, text = await call(mcp, "update_card_handoff", arguments)
+    assert is_error and text.startswith("validacao:") and "não são editáveis" in text
+
+
 async def test_get_card_handoff_version_needs_the_column(mcp: Client, mock_api: MockApi) -> None:
     is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "version": 1})
     assert is_error and text.startswith("validacao:")

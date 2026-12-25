@@ -16,6 +16,7 @@ PERIODS = [
 
 ROUTE_PATHS = {
     "usage-summary": "/api/v1/usage/summary",
+    "handoff-metrics": "/api/v1/usage/handoff-metrics",
     "agent-calls": "/api/v1/projects/{project_id}/agent-calls",
     "agent-call-groups": "/api/v1/projects/{project_id}/agent-call-groups",
     "archived-cards": "/api/v1/projects/{project_id}/cards/archived",

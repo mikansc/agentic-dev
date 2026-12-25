@@ -14,13 +14,16 @@ from app.models import (
     AgentRun,
     AgentRunStatus,
     CardStatus,
+    HandoffOrigin,
     PipelineScope,
     PipelineStep,
     ProjectRepository,
     TaskCard,
     User,
 )
+from app.schemas.handoff import HandoffCommitRef, HandoffContent, HandoffRefs
 from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.services import handoffs as handoff_service
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -611,6 +614,40 @@ async def test_us3_run_card_reruns_a_failed_card_with_the_flag_on(env: Env) -> N
     ran = await env.write.call("run_card", card_id=card["id"])
     assert (ran["status"], ran["agentic_execution"]) == ("running", True)
     assert "JOB_DISPATCH" in runner.types()
+
+
+async def test_us3_handoff_edit_keeps_the_refs_of_the_previous_version(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await env.write.call("set_column_handoff", project_id=project["id"], column="doing", produces=True)
+    refs = HandoffRefs(commits=[HandoffCommitRef(sha="abcdef1")], pr_url="https://github.com/acme/app/pull/1")
+    async with db.session() as session:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        content = HandoffContent(summary="Feito", decisions=[], pending=[], risks=[])
+        await handoff_service.create_version(
+            session, row, "doing", content, origin=HandoffOrigin.AGENT, refs=refs, agent_refs_status="accepted"
+        )
+
+    seen = await env.read.call("get_card_handoff", card_id=card["id"], column_key="doing")
+    assert seen["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
+    saved = await env.write.call(
+        "update_card_handoff", card_id=card["id"], column_key="doing", summary="Editado", decisions=[], pending=[], risks=[]
+    )
+    assert (saved["version"], saved["content"]["summary"]) == (2, "Editado")
+    assert saved["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
+    assert [c["sha"] for c in saved["refs"]["commits"]] == ["abcdef1"]
+    previous = await env.read.call("get_card_handoff", card_id=card["id"], column_key="doing", version=1)
+    assert previous["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
+
+
+async def test_us3_handoff_refs_in_the_body_are_refused_by_the_api(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await env.write.call("set_column_handoff", project_id=project["id"], column="doing", produces=True)
+    content = {"summary": "S", "decisions": [], "pending": [], "risks": []}
+    response = await env.rest.post(
+        f"/api/v1/cards/{card['id']}/handoffs", json={"column_key": "doing", "content": content, "refs": {}}
+    )
+    assert (response.status_code, response.json()["code"]) == (422, "handoff_refs_read_only")
 
 
 # ---------- US4: configure projects, agents and pipelines ----------

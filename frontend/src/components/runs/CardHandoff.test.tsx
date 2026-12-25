@@ -3,10 +3,11 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeCard } from '../../test/factories';
+import { makeCard, makeHandoffRefs } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardHandoff as Handoff, CardHandoffs } from '../../types/api';
-import { CardHandoff, EMPTY_NO_HANDOFF, EMPTY_NO_PRODUCERS, RUNNING_CONFLICT } from './CardHandoff';
+import { REPORTED_BY_AGENT } from './HandoffReferences';
+import { CardHandoff, EMPTY_NO_HANDOFF, EMPTY_NO_PRODUCERS, REFS_KEPT, RUNNING_CONFLICT } from './CardHandoff';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -25,6 +26,7 @@ function handoff(overrides: Partial<Handoff> = {}): Handoff {
     edited_by: { id: 'u1', name: 'Ana', github_login: 'ana' },
     created_at: '2026-10-30T14:02:00Z',
     content: { summary: 'Login pronto', decisions: ['JWT'], pending: ['Testes de UI'], risks: [] },
+    refs: null,
     ...overrides,
   };
 }
@@ -170,5 +172,124 @@ describe('CardHandoff', () => {
     });
     expect(get).toHaveBeenCalledTimes(2);
     expect(client.getQueryState(queryKeys.cardHandoffs('card-1'))).toBeDefined();
+  });
+
+  describe('references', () => {
+    const refs = makeHandoffRefs({
+      files: [
+        { path: 'src/a.ts', access: 'changed', change: 'modified', previous_path: null, note: null },
+        { path: 'src/velho.ts', access: 'changed', change: 'deleted', previous_path: null, note: null },
+        { path: 'src/novo.ts', access: 'changed', change: 'renamed', previous_path: 'src/antigo.ts', note: null },
+        { path: 'docs/guia.md', access: 'read', change: null, previous_path: null, note: 'contrato' },
+      ],
+      commits: [{ sha: 'abcdef1234567', note: null, url: 'https://github.com/a/b/commit/abcdef1234567' }],
+      pr_url: 'https://github.com/a/b/pull/9',
+      checks: [
+        { name: 'pytest', result: 'passed', note: null },
+        { name: 'eslint', result: 'failed', note: null },
+        { name: 'e2e', result: 'not_run', note: null },
+      ],
+    });
+
+    const withRefs = (r: typeof refs | null, extra: Partial<Handoff> = {}) =>
+      vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(
+        handoffs({ columns: handoffs().columns.map((c) => ({ ...c, latest: handoff({ refs: r, ...extra }) })) }),
+      );
+
+    it('is collapsed by default and shows every group when opened', async () => {
+      withRefs(refs);
+      renderWithProviders(<CardHandoff card={card} />);
+      const toggle = await screen.findByRole('button', { name: 'Referências (9)' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByText('src/a.ts')).not.toBeInTheDocument();
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByText('Alterados (3)')).toBeInTheDocument();
+      expect(screen.getByText('Lidos e relevantes (1)')).toBeInTheDocument();
+      expect(screen.getByText('removido')).toBeInTheDocument();
+      expect(screen.getByText('renomeado')).toBeInTheDocument();
+      expect(screen.getByText('src/antigo.ts')).toBeInTheDocument();
+      expect(screen.getByText('contrato')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'abcdef1' })).toHaveAttribute('href', 'https://github.com/a/b/commit/abcdef1234567');
+      expect(screen.getByRole('link', { name: 'https://github.com/a/b/pull/9' })).toBeInTheDocument();
+      expect(screen.getByText(REPORTED_BY_AGENT)).toBeInTheDocument();
+      expect(screen.getByText('passou')).toBeInTheDocument();
+      expect(screen.getByText('falhou')).toBeInTheDocument();
+      expect(screen.getByText('não executado')).toBeInTheDocument();
+    });
+
+    it('shows a commit without url as plain sha', async () => {
+      withRefs(makeHandoffRefs({ commits: [{ sha: 'abcdef1234567', note: null, url: null }] }));
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: 'Referências (1)' }));
+      expect(screen.getByText('abcdef1')).toBeInTheDocument();
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    });
+
+    it('renders 300 files in full', async () => {
+      withRefs(makeHandoffRefs({ fileCount: 300 }));
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: 'Referências (300)' }));
+      expect(screen.getByText('src/modulo/arquivo-0.ts')).toBeInTheDocument();
+      expect(screen.getByText('src/modulo/arquivo-299.ts')).toBeInTheDocument();
+      expect(screen.getByText('Alterados (150)')).toBeInTheDocument();
+      expect(screen.getByText('Lidos e relevantes (150)')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['null refs', null],
+      ['empty refs', makeHandoffRefs()],
+    ])('hides the section with %s', async (_name, r) => {
+      withRefs(r);
+      renderWithProviders(<CardHandoff card={card} />);
+      expect(await screen.findByText('Login pronto')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Referências/ })).not.toBeInTheDocument();
+      expect(screen.getByText(/v2 · humano · Ana/)).toBeInTheDocument();
+    });
+
+    it('warns in the edit form that the references are kept, only when the version has them', async () => {
+      withRefs(refs);
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Editar/ }));
+      expect(screen.getByRole('status')).toHaveTextContent(REFS_KEPT);
+    });
+
+    it('does not warn when editing a version without references', async () => {
+      withRefs(null);
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Editar/ }));
+      expect(screen.getByRole('textbox', { name: 'Resumo' })).toBeInTheDocument();
+      expect(screen.queryByText(REFS_KEPT)).not.toBeInTheDocument();
+    });
+
+    it('does not warn when creating a handoff from scratch', async () => {
+      vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs({ columns: [] }));
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Criar handoff/ }));
+      expect(screen.getByRole('textbox', { name: 'Resumo' })).toBeInTheDocument();
+      expect(screen.queryByText(REFS_KEPT)).not.toBeInTheDocument();
+    });
+
+    it('shows content and refs in the JSON view, still collapsed', async () => {
+      withRefs(refs);
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: 'JSON' }));
+      expect(JSON.parse(screen.getByTestId('handoff-json').textContent ?? '')).toEqual({ content: handoff().content, refs });
+      expect(screen.getByRole('button', { name: 'Referências (9)' })).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('stays read-only for an archived card and shows an older version\'s own references', async () => {
+      withRefs(null);
+      vi.spyOn(api, 'getCardHandoffVersion').mockResolvedValue(
+        handoff({ id: 'h1', version: 1, refs: makeHandoffRefs({ pr_url: 'https://github.com/a/b/pull/1' }) }),
+      );
+      renderWithProviders(<CardHandoff card={{ ...card, is_archived: true }} />);
+      await user.click(await screen.findByRole('button', { name: 'Versões (2)' }));
+      await user.click(within(screen.getByRole('list', { name: 'Versões do handoff' })).getByRole('button', { name: /v1/ }));
+      const toggle = await screen.findByRole('button', { name: 'Referências (1)' });
+      await user.click(toggle);
+      expect(screen.getByRole('link', { name: 'https://github.com/a/b/pull/1' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Editar|Criar handoff/ })).not.toBeInTheDocument();
+    });
   });
 });

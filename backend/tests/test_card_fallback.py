@@ -9,10 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AgentRun, UsageRecord
-from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from app.services import agents as agent_service
 from app.services.orchestrator import MAX_FALLBACK_PRIMARY_LOG_BYTES
 from tests.conftest import (
+    simulate_protocol,
     issue_token,
     make_agent,
     make_project,
@@ -64,11 +65,13 @@ def _register(
             "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
             "repos": repos,
             "harnesses": harnesses,
-            "protocol_version": protocol_version,
+            "protocol_version": max(protocol_version, MIN_RUNNER_PROTOCOL_VERSION),
         }
     )
     reply = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
+    if protocol_version < MIN_RUNNER_PROTOCOL_VERSION:
+        simulate_protocol(reply["runner_id"], protocol_version)  # older runners are refused at the socket
     for _ in repos:
         assert ws.receive_json()["type"] == "WORKTREE_SYNC"
 

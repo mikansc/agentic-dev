@@ -52,7 +52,8 @@ def frozen_build_card_prompt(
         parts.append(WRITE_AGENT_INSTRUCTION)
     if step.get("skills"):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
-    if job.get("handoff") and step["step_index"] == 0:
+    # Epic 3d19367b, D5: every agent of the consuming column gets the whole handoff.
+    if job.get("handoff"):
         parts.append(truncate_section(render_handoff(job["handoff"]), warnings, "handoff_truncated", "Handoff"))
     if chained is not None:
         parts.append(f"## Output of the previous agent\n{chained}")
