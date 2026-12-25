@@ -7,7 +7,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import type { IdeaPage, IdeaSummary } from '../../types/api';
-import { Button, EmptyState, ErrorText, InsetCard, LoadingState, Muted, Notice, Panel, PlainList, Text } from '../ui';
+import { Button, EmptyState, InsetCard, LoadingState, Muted, Notice, Panel, PlainList, Text } from '../ui';
 import { IdeaFilters } from './IdeaFilters';
 import { relativeTime } from './ideaState';
 import { IdeaStatusBadge } from './IdeaStatusBadge';
@@ -63,6 +63,27 @@ export function IdeaList({ projectId }: { projectId: string }) {
   const projectTotal = ideas.data?.pages.at(-1)?.project_total ?? 0;
   const firstLoadFailed = ideas.isError && ideas.data === undefined;
 
+  // A failed next page or background refetch also sets `isError` but keeps `data`: only a failure
+  // without any loaded page replaces the content, so list, total and button stay on screen.
+  const errorNotice = (
+    <Notice
+      $tone="danger"
+      role="alert"
+      action={
+        <Button
+          type="button"
+          $size="sm"
+          onClick={() => void (ideas.isFetchNextPageError ? ideas.fetchNextPage() : ideas.refetch())}
+          disabled={ideas.isFetching}
+        >
+          Tentar novamente
+        </Button>
+      }
+    >
+      {errorMessage(ideas.error) || 'Não foi possível carregar as ideias.'}
+    </Notice>
+  );
+
   return (
     <Panel>
       <IdeasHeading>Ideias</IdeasHeading>
@@ -70,8 +91,7 @@ export function IdeaList({ projectId }: { projectId: string }) {
       {ideas.isLoading ? (
         <LoadingState label="Carregando ideias…" />
       ) : firstLoadFailed ? (
-        // A next-page or background refetch failure keeps `data`: only a failed first load replaces the list.
-        <ErrorText>{errorMessage(ideas.error)}</ErrorText>
+        errorNotice
       ) : (
         <>
           <Text as="p" $size="sm" $tone="muted" role="status" aria-live="polite" data-testid="ideas-total">
@@ -121,24 +141,7 @@ export function IdeaList({ projectId }: { projectId: string }) {
               ))}
             </PlainList>
           )}
-          {ideas.isError && (
-            <Notice
-              $tone="danger"
-              role="alert"
-              action={
-                <Button
-                  type="button"
-                  $size="sm"
-                  onClick={() => void (ideas.isFetchNextPageError ? ideas.fetchNextPage() : ideas.refetch())}
-                  disabled={ideas.isFetching}
-                >
-                  Tentar novamente
-                </Button>
-              }
-            >
-              {errorMessage(ideas.error)}
-            </Notice>
-          )}
+          {ideas.isError && errorNotice}
           {ideas.hasNextPage && (
             <LoadMoreButton
               type="button"

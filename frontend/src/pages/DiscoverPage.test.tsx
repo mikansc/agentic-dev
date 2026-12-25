@@ -433,4 +433,19 @@ describe('DiscoverPage ideas filters, total and paging', () => {
       vi.useRealTimers();
     }
   });
+
+  it('shows an error notice on the first load failure and retries the query', async () => {
+    const spy = vi
+      .spyOn(api, 'listIdeas')
+      .mockRejectedValueOnce(new Error('falhou a consulta'))
+      .mockResolvedValue(page([summary({ id: 'a', title: 'Ideia A' })]));
+    renderAt();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('falhou a consulta');
+    expect(screen.queryByTestId('ideas-total')).not.toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: 'Tentar novamente' }));
+    await screen.findByText('Ideia A');
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });
