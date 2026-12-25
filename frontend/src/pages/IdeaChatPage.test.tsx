@@ -92,18 +92,21 @@ describe('IdeaChatPage', () => {
     expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
   });
 
-  it('renders agent text as Markdown and the user text as plain text', async () => {
+  it('renders agent text and the first user message (the idea text) as Markdown, later user text as plain text', async () => {
     renderPage(
       makeIdea({
         messages: [
-          makeIdeaMessage({ body: '**não** é markdown' }),
+          makeIdeaMessage({ body: '## Ideia\n\n**inicial** em markdown' }),
           makeIdeaMessage({ id: 'm2', seq: 2, author: 'agent', body: 'Ótimo. **Quem** vai usar?\n\n- Admins\n- Membros' }),
+          makeIdeaMessage({ id: 'm3', seq: 3, author: 'user', body: '**não** é markdown' }),
         ],
       }),
     );
     const strong = await screen.findByText('Quem');
     expect(strong.tagName).toBe('STRONG');
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Admins', 'Membros']);
+    expect(screen.getByRole('heading', { name: 'Ideia' })).toBeInTheDocument();
+    expect(screen.getByText('inicial').tagName).toBe('STRONG');
     expect(screen.getByText('**não** é markdown')).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Pensando…' })).not.toBeInTheDocument();
   });

@@ -76,6 +76,18 @@ describe('MessageBubble', () => {
     });
   });
 
+  it('renders a user body as Markdown only when markdownBody is set', () => {
+    const mine = makeIdeaMessage({ id: 'u1', seq: 1, author: 'user', kind: 'text', body: '# Titulo\n\n- item' });
+    const { unmount } = renderWithProviders(<MessageBubble message={mine} markdownBody />);
+    expect(screen.getByRole('heading', { name: 'Titulo' })).toBeInTheDocument();
+    expect(screen.getByRole('listitem')).toHaveTextContent('item');
+    unmount();
+
+    renderWithProviders(<MessageBubble message={mine} />);
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    expect(screen.getByTestId('message-text')).toHaveTextContent('# Titulo');
+  });
+
   it('offers "Tentar novamente" on the error of a retryable turn', async () => {
     const onRetryTurn = vi.fn();
     renderWithProviders(<MessageBubble message={error} canRetryTurn onRetryTurn={onRetryTurn} />);
