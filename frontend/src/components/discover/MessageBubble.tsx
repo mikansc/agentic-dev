@@ -222,7 +222,7 @@ export function MessageBubble({
       <ChatBubbleSurface $mine={mine} data-testid={`message-${kind}`} data-author={author}>
         {kind === 'answers' && <Muted>Respostas enviadas</Muted>}
         {mine && markdownBody ? (
-          <Markdown variant="untrusted">{body ?? ''}</Markdown>
+          <Markdown variant="untrusted" preserveBreaks>{body ?? ''}</Markdown>
         ) : mine || author === 'system' ? (
           <Text as="div" $size="base" $whiteSpace="pre-wrap" $overflowWrap="anywhere">
             {body}

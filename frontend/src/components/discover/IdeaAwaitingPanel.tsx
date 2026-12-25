@@ -21,7 +21,7 @@ const START_BLOCK_ID = 'idea-panel-start-unavailable';
 function IdeaText({ children }: { children: string }) {
   return (
     <Stack data-testid="idea-initial-text">
-      <Markdown variant="untrusted">{children}</Markdown>
+      <Markdown variant="untrusted" preserveBreaks>{children}</Markdown>
     </Stack>
   );
 }
@@ -48,7 +48,7 @@ export function IdeaEditLostNotice({ idea, edit }: { idea: Idea; edit: IdeaTextE
         </span>
         {showDraft && (
           <Stack data-testid="idea-lost-draft">
-            <Markdown variant="untrusted">{edit.lostDraft}</Markdown>
+            <Markdown variant="untrusted" preserveBreaks>{edit.lostDraft}</Markdown>
           </Stack>
         )}
       </Stack>

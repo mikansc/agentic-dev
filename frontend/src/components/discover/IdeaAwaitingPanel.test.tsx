@@ -92,6 +92,7 @@ describe('IdeaAwaitingPanel', () => {
   it('shows the registered text, the way to edit it and the next step', () => {
     renderWithProviders(<Harness initial={awaiting({ initial_text: 'Linha 1\nLinha 2' })} />);
     expect(shownText()).toHaveTextContent('Linha 1 Linha 2');
+    expect(shownText().querySelectorAll('br')).toHaveLength(1);
     expect(screen.getByRole('button', { name: /editar/i })).toBeEnabled();
     expect(screen.getByTestId('awaiting-guidance')).toHaveTextContent(/aguardando refinamento/i);
     expect(screen.getByTestId('awaiting-guidance')).toHaveTextContent(/inicie o refinamento/i);

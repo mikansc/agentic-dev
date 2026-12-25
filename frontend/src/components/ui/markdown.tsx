@@ -73,6 +73,30 @@ function UntrustedImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 
 const UNTRUSTED_COMPONENTS: Components = { a: UntrustedLink, img: UntrustedImage };
 
+interface MdNode {
+  type: string;
+  value?: string;
+  children?: MdNode[];
+}
+
+/** Remark plugin: a single line break inside a paragraph becomes a hard break (`<br>`), as in plain text. */
+function remarkPreserveBreaks() {
+  const walk = (node: MdNode) => {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child) => {
+      if (child.type !== 'text' || !child.value?.includes('\n')) {
+        walk(child);
+        return [child];
+      }
+      return child.value.split('\n').flatMap((part, i): MdNode[] => {
+        const text: MdNode[] = part === '' ? [] : [{ type: 'text', value: part }];
+        return i === 0 ? text : [{ type: 'break' }, ...text];
+      });
+    });
+  };
+  return (tree: MdNode) => walk(tree);
+}
+
 /** `default` é o Markdown do agente; `untrusted` é o de um arquivo anexado por uma pessoa (links e imagens contidos). */
 export type MarkdownVariant = 'default' | 'untrusted';
 
@@ -87,15 +111,18 @@ export function Markdown({
   children,
   className,
   variant = 'default',
+  preserveBreaks = false,
 }: {
   children: string;
   className?: string;
   variant?: MarkdownVariant;
+  /** Keeps single line breaks (`a\nb` shows on two lines): for text typed by a person, who expects the Enter to count. */
+  preserveBreaks?: boolean;
 }) {
   return (
     <Root className={className} data-testid="markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={preserveBreaks ? [remarkGfm, remarkPreserveBreaks] : [remarkGfm]}
         skipHtml
         components={variant === 'untrusted' ? UNTRUSTED_COMPONENTS : undefined}
       >

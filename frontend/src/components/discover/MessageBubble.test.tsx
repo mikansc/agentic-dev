@@ -88,6 +88,12 @@ describe('MessageBubble', () => {
     expect(screen.getByTestId('message-text')).toHaveTextContent('# Titulo');
   });
 
+  it('keeps the single line breaks of a Markdown user body', () => {
+    const mine = makeIdeaMessage({ id: 'u1', seq: 1, author: 'user', kind: 'text', body: 'Linha 1\nLinha 2' });
+    renderWithProviders(<MessageBubble message={mine} markdownBody />);
+    expect(screen.getByTestId('message-text').querySelectorAll('br')).toHaveLength(1);
+  });
+
   it('offers "Tentar novamente" on the error of a retryable turn', async () => {
     const onRetryTurn = vi.fn();
     renderWithProviders(<MessageBubble message={error} canRetryTurn onRetryTurn={onRetryTurn} />);
