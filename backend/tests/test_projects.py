@@ -170,9 +170,9 @@ def test_pipeline_order_is_persisted(client: TestClient) -> None:
     assert _names(columns["doing"]) == ["Test Writer", "Backend Senior Developer"]
     assert columns["doing"][1]["agent"] == {
         "name": "Backend Senior Developer",
+        "model": None,
         "skills": ["git"],
         "actions": [],
-        "skills": ["git"],
         "can_write": True,
         "is_global": False,
     }
