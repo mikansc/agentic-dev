@@ -40,6 +40,13 @@ outros testes do mesmo worker, de forma intermitente.
   medidas antes e depois na suíte completa, com CPU (user + sys) e memória (footprint: residente + comprimida, coluna
   MEM do `top`), não só tempo de parede; os números vão no PR.
 
+## Migrations
+- **(gate)** Não escreva teste de migration do Alembic (upgrade, downgrade, `alembic check`, conteúdo de uma revisão): o
+  Alembic já é testado por quem o mantém, e um teste por revisão só cresce o custo da suíte. Nenhum módulo em
+  `backend/tests/` importa `alembic` nem leva `migration` no nome do arquivo; um novo quebra
+  `test_no_test_module_tests_migrations` em `backend/tests/test_conventions.py`. Regras de dados que a aplicação
+  aplica testam-se pela API ou pelos modelos (`Base.metadata.create_all`), não pelo script da revisão.
+
 ## Regressão
 - **Verificação negativa:** todo teste adicionado ou alterado para travar uma correção de bug DEVE ser validado
   removendo-se localmente a correção e confirmando que o teste falha; registre a verificação no PR.
@@ -52,5 +59,4 @@ outros testes do mesmo worker, de forma intermitente.
 
 ## Budget
 - Referência (Apple M2, 4 workers): suíte completa em ~70 s; por teste, setup ~12 ms e corpo ~110 ms em média.
-- Nenhum teste deve passar de ~1 s sem justificativa. Hoje passam disso só os de migração (alembic upgrade/downgrade)
-  e um de concorrência real (`test_concurrent_first_reads_create_the_row_once`, 8 criações de projeto em paralelo).
+- Nenhum teste deve passar de ~1 s sem justificativa. Hoje passa disso só um de concorrência real (`test_concurrent_first_reads_create_the_row_once`, 8 criações de projeto em paralelo).
