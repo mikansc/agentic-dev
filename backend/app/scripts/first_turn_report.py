@@ -479,6 +479,161 @@ async def section_comparison(session: AsyncSession, loaded: Loaded, options: Opt
     ]
 
 
+ROLLOUT_ID = "0060"
+
+
+@dataclass(frozen=True)
+class RolloutAgent:
+    """Um agente com o resumo da virada (migração 0060) gravado em `agents.rollout_summary`."""
+
+    project_id: uuid.UUID | None
+    name: str
+    current_version: int
+    summary: dict[str, Any]
+
+    @property
+    def version(self) -> int:
+        raw = self.summary.get("version")
+        return raw if isinstance(raw, int) else self.current_version
+
+
+async def load_rollout_agents(session: AsyncSession, options: Options, project: uuid.UUID | None) -> list[RolloutAgent]:
+    """Todos os agentes com resumo da virada, com o filtro de projeto (e globais) e de nome do relatório."""
+    query = select(Agent.project_id, Agent.name, Agent.version, Agent.rollout_summary).where(Agent.rollout_summary.is_not(None))
+    if project is not None:
+        query = query.where(or_(Agent.project_id == project, Agent.project_id.is_(None)))
+    if options.agents:
+        query = query.where(Agent.name.in_(options.agents))
+    found = []
+    for project_id, name, version, summary in (await session.execute(query.order_by(Agent.name, Agent.id))).all():
+        if isinstance(summary, dict) and summary.get("rollout") == ROLLOUT_ID:
+            found.append(RolloutAgent(project_id, name, version, summary))
+    return found
+
+
+def _names(value: Any) -> str:
+    items = [str(item) for item in value] if isinstance(value, list) else []
+    return ", ".join(f"`{item}`" for item in items) or "—"
+
+
+def section_rollout(agents: Sequence[RolloutAgent]) -> list[str]:
+    rows = []
+    for agent in agents:
+        summary = agent.summary
+        filled = summary.get("filled") if isinstance(summary.get("filled"), dict) else {}
+        window = summary.get("window") if isinstance(summary.get("window"), dict) else {}
+        span = f"{str(window.get('from', '?'))[:10]}…{str(window.get('to', '?'))[:10]} ({window.get('days', '?')} dias)"
+        rows.append(
+            (
+                agent.name,
+                "global" if agent.project_id is None else str(agent.project_id),
+                _version(agent.version),
+                _version(agent.current_version),
+                "sem histórico" if summary.get("no_history") else "com histórico",
+                _names(summary.get("previous_skills")),
+                _names(filled.get("actions")),
+                _names(filled.get("skills")),
+                _names(summary.get("removed_forbidden")),
+                span,
+            )
+        )
+    return [
+        "## Virada das ações e skills (migração 0060)",
+        "",
+        "Resumo gravado em cada agente de coluna: skills de antes, ações e skills preenchidas, ações retiradas por"
+        " proibidas e a janela de uso. Versão atual diferente da virada = o agente foi editado depois.",
+        "",
+        *_table(
+            [
+                "Agente",
+                "Projeto",
+                "Versão da virada",
+                "Versão atual",
+                "Histórico",
+                "Skills anteriores",
+                "Ações preenchidas",
+                "Skills preenchidas",
+                "Retiradas por proibido",
+                "Janela",
+            ],
+            rows,
+        ),
+    ]
+
+
+def _side_signals(calls: Sequence[Call]) -> dict[str, float | None]:
+    costs = [c.cost for c in calls if c.cost is not None and c.state == UsageState.COMPLETE.value]
+    totals = [c.first_turn_total for c in calls if c.first_turn_total is not None]
+    total = len(calls)
+    return {
+        "calls": float(total),
+        "success": sum(1 for c in calls if c.succeeded) / total if total else None,
+        "retry": sum(1 for c in calls if c.is_retry) / total if total else None,
+        "cost": float(mean(costs)) if costs else None,
+        "first_turn": float(median(totals)) if totals else None,
+    }
+
+
+def worsening(before: dict[str, float | None], after: dict[str, float | None]) -> list[str]:
+    """Os sinais que pioraram da versão anterior para a da virada; só compara lados com chamadas."""
+    if not before["calls"] or not after["calls"]:
+        return []
+    flags = []
+    if before["success"] is not None and after["success"] is not None and after["success"] < before["success"]:
+        flags.append("menos concluídas sem erro")
+    if before["retry"] is not None and after["retry"] is not None and after["retry"] > before["retry"]:
+        flags.append("mais tentativas extras")
+    if before["cost"] is not None and after["cost"] is not None and after["cost"] > before["cost"]:
+        flags.append("custo médio maior")
+    if before["first_turn"] is not None and after["first_turn"] is not None and after["first_turn"] > before["first_turn"]:
+        flags.append("primeiro turno maior")
+    return flags
+
+
+def section_rollout_signals(agents: Sequence[RolloutAgent], calls: Sequence[Call]) -> list[str]:
+    """Por agente e versão: as chamadas antes da virada contra as da versão da virada em diante (só Claude)."""
+    rows = []
+    for agent in agents:
+        own = [
+            c
+            for c in calls
+            if c.agent_name == agent.name and c.agent_version is not None and (agent.project_id in (None, c.project_id))
+        ]
+        sides = (("antes", [c for c in own if c.agent_version is not None and c.agent_version < agent.version]),
+                 ("virada", [c for c in own if c.agent_version is not None and c.agent_version >= agent.version]))
+        signals = {label: _side_signals(side) for label, side in sides}
+        flags = worsening(signals["antes"], signals["virada"])
+        for label, side in sides:
+            versions = sorted({c.agent_version for c in side if c.agent_version is not None})
+            data = signals[label]
+            steps = [c.first_step for c in side if c.first_step is not None]
+            rows.append(
+                (
+                    agent.name,
+                    label,
+                    ", ".join(_version(v) for v in versions) or "—",
+                    len(side),
+                    "—" if data["success"] is None else f"{data['success']:.0%}",
+                    "—" if data["retry"] is None else f"{data['retry']:.0%}",
+                    "—" if data["cost"] is None else f"US$ {data['cost']:.4f}",
+                    _med([sum(s) for s in steps]),
+                    "; ".join(flags) if label == "virada" and flags else "—",
+                )
+            )
+    return [
+        "## Sinais de piora: antes × virada",
+        "",
+        "Chamadas de passos de coluna no harness claude, por agente: versões anteriores à da virada contra a da virada"
+        " em diante. Piora = menos concluídas sem erro, mais tentativas extras, custo médio ou primeiro turno maiores"
+        " (só sinaliza quando os dois lados têm chamadas). Não usa o filtro de período e não cobre outros harnesses.",
+        "",
+        *_table(
+            ["Agente", "Lado", "Versões", "Chamadas", "Concluídas sem erro", "Tentativas extras", "Custo médio", "Primeiro turno (mediana)", "Piora"],
+            rows,
+        ),
+    ]
+
+
 def render_report(loaded: Loaded, options: Options, extra: Sequence[list[str]] = ()) -> str:
     pairs = _selected(loaded.calls, options)
     lines = ["# Relatório do primeiro turno", ""]
@@ -530,6 +685,8 @@ async def build_report(session: AsyncSession, options: Options) -> str:
         )
         selected = _selected(loaded.calls, options)
         extra = [section_review(selected, await load_review_jobs(session, {c.card_id for _, c in selected}))]
+        rollout = await load_rollout_agents(session, options, project)
+        extra += [section_rollout(rollout), section_rollout_signals(rollout, loaded.calls)]
         if compare:
             assert project is not None
             extra.append(await section_comparison(session, everything, options, project))

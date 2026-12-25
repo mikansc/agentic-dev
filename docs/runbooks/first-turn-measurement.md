@@ -60,6 +60,13 @@ por agente; `outcome` dos jobs da coluna Review nos cards em que o agente rodou;
 de fora (sem execução, fora de coluna, outro harness, sem passos). Os dias dos períodos são dias locais
 (`app/services/local_days.py`, `--tz`, padrão `America/Sao_Paulo`); data inválida ou extrema encerra com código 2.
 
+Virada das ações e skills (migração `0060`, D9): o relatório traz a seção **Virada das ações e skills**, com o
+`rollout_summary` de todos os agentes que o têm (skills anteriores, ações e skills preenchidas, retiradas por
+proibido, janela, versão da virada e se a versão atual ainda é a dela), e a seção **Sinais de piora: antes × virada**,
+que compara por agente as chamadas das versões anteriores à da virada com as da versão da virada em diante
+(concluídas sem erro, tentativas extras, custo médio e primeiro turno) e marca a piora. Só cobre chamadas de coluna
+no harness `claude` e ignora `--period`.
+
 Modo de comparação original × cópia (validação da virada, US-08):
 
 ```bash
