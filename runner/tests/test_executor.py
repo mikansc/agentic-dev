@@ -2462,3 +2462,85 @@ def test_skill_rule_is_not_applied_outside_restricted_card_steps(step: dict[str,
     assert "--disable-slash-commands" not in rendered
     legacy = render_command(DEFAULT_AGENT_COMMAND, {"name": "a", **_skill_step({"disable_all": True})}, "p")
     assert "--disable-slash-commands" not in legacy
+
+
+def _commit_skill(repo: Path, folder: str, body: str = "# s\n", where: str = ".claude/skills") -> None:
+    skill = repo / where / folder
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(body)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", f"skill {folder}")
+
+
+async def _run_skill_job(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: dict[str, Any], **executor_kwargs: Any
+) -> tuple[Recorder, dict[str, Any]]:
+    home = tmp_path / "home"
+    (home / ".claude" / "skills" / "from-home").mkdir(parents=True)
+    (home / ".claude" / "skills" / "from-home" / "SKILL.md").write_text("# home\n")
+    monkeypatch.setenv("HOME", str(home))
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="echo {tool_flags} -- {prompt}", **executor_kwargs)
+    await executor.run_card_job(card_job([{"name": "A", **step}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    return rec, rec.of("AGENT_RUN_FINISHED")[0]
+
+
+async def test_restricted_step_without_listed_skills_sees_none(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_skill(repo, "repo-skill")
+    rec, run = await _run_skill_job(repo, tmp_path, monkeypatch, {"restricted": True, "actions": [], "skills": []})
+    assert "--disable-slash-commands" in rec.output() and run["warnings"] == []
+
+
+async def test_restricted_step_sees_only_the_listed_skills_and_warns_of_a_missing_one(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_skill(repo, "keep")
+    _commit_skill(repo, "drop")
+    _commit_skill(repo, "nested-skill", where="pkg/.claude/skills")
+    _commit_skill(repo, "folder-name", body="---\nname: declared-name\n---\n# s\n")
+    rec, run = await _run_skill_job(
+        repo, tmp_path, monkeypatch,
+        {"restricted": True, "actions": [], "skills": ["keep", "declared-name", "ghost"]},
+    )
+    line = next(ln for ln in rec.output().splitlines() if "--settings" in ln)
+    settings = json.loads(line[line.index("--settings ") + len("--settings ") :].split(" --")[0])
+    assert set(settings["skillOverrides"]) == {"drop", "nested-skill", "from-home"}
+    assert settings["disableBundledSkills"] is True
+    assert "Skill(drop)" in line and "Skill(keep)" not in line and "Skill(folder-name)" not in line
+    # A missing skill only warns, by name; the step did not fail.
+    assert run["warnings"] == [{"code": "skill_not_found", "detail": "ghost"}]
+    assert "Allowed skills" not in rec.output()
+
+
+def test_other_harness_keeps_the_allowed_skills_sentence(tmp_path: Path) -> None:
+    from agentic_runner.executor import apply_skill_rule
+
+    warnings: list[dict[str, str]] = []
+    step = {**CARD_STEP, "restricted": True, "skills": ["a", "b"], "harness": "agy", "step_index": 0}
+    assert apply_skill_rule(step, tmp_path, warnings) is step and warnings == []
+    assert "Allowed skills: a, b" in build_card_prompt({"title": "t", "branch_name": "b", "column": "c"}, step)
+
+
+async def test_unrestricted_step_keeps_the_sentence_and_ignores_the_rule(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, run = await _run_skill_job(repo, tmp_path, monkeypatch, {"skills": ["ghost"]})
+    assert "Allowed skills: ghost" in rec.output() and "--disable-slash-commands" not in rec.output()
+    assert run["warnings"] == []
+
+
+def test_discover_prompt_keeps_the_allowed_skills_sentence() -> None:
+    job = {"step": {"name": "D", "skills": ["x"], "restricted": True, "card_job": True}, "base_branch": "main", "message": "m"}
+    assert "Allowed skills: x" in build_discover_prompt(job, True)
+
+
+def test_fallback_to_another_harness_drops_the_skill_rule() -> None:
+    step = {**CARD_STEP, "model": "a", "skills": ["x"], "skill_rule": {"disable_all": False, "disabled": ["y"]}}
+    assert "skill_rule" in build_fallback_step(step, {"model": "b", "harness": "claude"})
+    other = build_fallback_step(step, {"model": "b", "harness": "agy"})
+    assert "skill_rule" not in other and "Allowed skills: x" in build_card_prompt(
+        {"title": "t", "branch_name": "b", "column": "c"}, {**other, "step_index": 0}
+    )
