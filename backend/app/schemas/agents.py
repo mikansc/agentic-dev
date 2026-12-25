@@ -262,10 +262,11 @@ class StepSpec(BaseModel):
 
 class RunWarning(BaseModel):
     # `skill_not_found`: a skill listed in the agent's registration exists nowhere the runner looked; `detail`
-    # is its name. The step does not fail (epic 1cc2aba3, D7).
+    # is its name. The step does not fail (epic 1cc2aba3, D7). `tool_flags_missing`: the runner's command has no
+    # `{tool_flags}`, so the actions and skills were not applied (D11).
     code: Literal[
         "write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated", "effort_ignored",
-        "skill_not_found",
+        "skill_not_found", "tool_flags_missing",
     ] | str
     detail: str = ""
 

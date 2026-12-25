@@ -435,6 +435,11 @@ def build_fallback_step(step: Mapping[str, Any], fallback: Mapping[str, Any]) ->
     return fallback_step
 
 
+TOOL_FLAGS_MISSING_DETAIL = (
+    "AGENTIC_AGENT_COMMAND não tem {tool_flags}: as ações e as skills do agente não são aplicadas nesta execução."
+)
+
+
 def apply_skill_rule(
     step: dict[str, Any], cwd: Path, warnings: list[dict[str, str]], *, tool_flags_in_command: bool = True
 ) -> dict[str, Any]:
@@ -445,8 +450,13 @@ def apply_skill_rule(
         not (step.get("card_job") and step.get("restricted"))
         or step.get("command")
         or str(step.get("harness") or "claude") != "claude"
-        or not tool_flags_in_command
     ):
+        return step
+    if not tool_flags_in_command:
+        # The command ignores the permission flags, so neither the selection nor the skill rule reaches Claude (D11).
+        warning = {"code": "tool_flags_missing", "detail": TOOL_FLAGS_MISSING_DETAIL}
+        if warning not in warnings:
+            warnings.append(warning)
         return step
     rule = build_skill_rule(step.get("skills") or [], discover_skills(cwd))
     for name in rule.missing:
@@ -805,6 +815,10 @@ class Executor:
         self.root_dir = root_dir
         self.emit = emit
         self.agent_command = agent_command
+        if "{tool_flags}" not in agent_command:
+            logger.warning(
+                "AGENTIC_AGENT_COMMAND has no {tool_flags}: the actions and skills of restricted agents are not applied"
+            )
         self.data_dir = data_dir or DEFAULT_DATA_DIR
         self.discover_command = discover_command
         # Shell commands of each agent mode, with the operator's permissions file (ADR-0020).
