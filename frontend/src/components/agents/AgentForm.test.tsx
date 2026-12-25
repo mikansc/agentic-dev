@@ -861,13 +861,18 @@ describe('AgentForm', () => {
     it('não mostra aviso de harness nem de comando para um agente no Claude', () => {
       renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: claude })} onClose={vi.fn()} />);
 
+      expect(screen.queryByText(/^Avisos/)).not.toBeInTheDocument();
       expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
       expect(screen.queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
     });
 
-    it('avisa do harness quando o modelo principal está fora do Claude', () => {
+    it('avisa do harness quando o modelo principal está fora do Claude', async () => {
       renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy })} onClose={vi.fn()} />);
 
+      const summary = screen.getByText('Avisos (1)');
+      expect(summary.closest('details')).not.toHaveAttribute('open');
+      await user.click(summary);
+      expect(summary.closest('details')).toHaveAttribute('open');
       expect(screen.getByText(HARNESS_NOTICE)).toBeInTheDocument();
     });
 
@@ -888,6 +893,7 @@ describe('AgentForm', () => {
         <AgentForm projectId="p1" agent={makeAgent({ model: agy, command: 'make test' })} onClose={vi.fn()} />,
       );
 
+      expect(screen.getByText('Avisos (1)')).toBeInTheDocument();
       expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
       expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
     });
