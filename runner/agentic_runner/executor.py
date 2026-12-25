@@ -72,6 +72,7 @@ from agentic_runner.harnesses.claude import (
     SESSION_NOT_FOUND as SESSION_NOT_FOUND,
     WRITE_TOOL_FLAGS as WRITE_TOOL_FLAGS,
     model_flags as model_flags,
+    skill_rule_applies as skill_rule_applies,
     read_only_tool_flags as read_only_tool_flags,
     render_command as render_command,
     render_discover_command as render_discover_command,
@@ -99,6 +100,7 @@ from agentic_runner.tools import git, github, workspace_guard
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage, redact_text
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy, requires_write
 from agentic_runner.tools.process import run_streaming
+from agentic_runner.tools.skills import build_skill_rule, discover_skills
 
 logger = logging.getLogger(__name__)
 
@@ -427,7 +429,29 @@ def build_fallback_step(step: Mapping[str, Any], fallback: Mapping[str, Any]) ->
     )
     if isinstance(fallback.get("agent_env"), Mapping):
         fallback_step["agent_env"] = dict(fallback["agent_env"])
+    if fallback_step["harness"] != "claude":
+        # The skill rule is Claude's: another harness gets the sentence back in its prompt (D7).
+        fallback_step.pop("skill_rule", None)
     return fallback_step
+
+
+def apply_skill_rule(
+    step: dict[str, Any], cwd: Path, warnings: list[dict[str, str]], *, tool_flags_in_command: bool = True
+) -> dict[str, Any]:
+    """The step with the skills of its registration as a rule (D7): only a restricted card step run by Claude
+    without a command of its own. It records `skill_rule` (what to turn off) and warns, by name, of each
+    listed skill that exists nowhere (`skill_not_found`, RF-14) without failing the step."""
+    if (
+        not (step.get("card_job") and step.get("restricted"))
+        or step.get("command")
+        or str(step.get("harness") or "claude") != "claude"
+        or not tool_flags_in_command
+    ):
+        return step
+    rule = build_skill_rule(step.get("skills") or [], discover_skills(cwd))
+    for name in rule.missing:
+        warnings.append({"code": "skill_not_found", "detail": name})
+    return {**step, "skill_rule": {"disable_all": rule.disable_all, "disabled": list(rule.disabled)}}
 
 
 def _fallback_secrets(fallback_step: Mapping[str, Any]) -> list[str]:
@@ -523,7 +547,8 @@ def build_card_prompt(
         parts.append(render_epic_context(job["epic"], job["base_branch"]))
     if step.get("can_write"):
         parts.append(WRITE_AGENT_INSTRUCTION)
-    if step.get("skills"):
+    # In Claude the listed skills are a rule of the CLI (D7), not a sentence of the prompt.
+    if step.get("skills") and not skill_rule_applies(step):
         parts.append("Allowed skills: " + ", ".join(step["skills"]))
     # Feature 027: only the chain's first agent gets the previous column's handoff.
     if job.get("handoff") and step["step_index"] == 0:
@@ -1394,6 +1419,9 @@ class Executor:
         final answer or raises."""
         index = step["step_index"]
         warnings: list[dict[str, str]] = []
+        tool_flags_in_command = "{tool_flags}" in self.agent_command
+        # Discovery walks the disk: off the event loop.
+        step = await asyncio.to_thread(apply_skill_rule, step, cwd, warnings, tool_flags_in_command=tool_flags_in_command)
         chained = chained_input(previous, warnings) if step.get("chain_previous") and previous is not None else None
         result: dict[str, Any] = {
             "type": "AGENT_RUN_FINISHED",
@@ -1409,6 +1437,12 @@ class Executor:
         parsers: list[OutputParser] = []
         fallback = step.get("fallback") if isinstance(step.get("fallback"), Mapping) else None
         fallback_step = build_fallback_step(step, fallback) if fallback is not None else None
+        if fallback_step is not None and "skill_rule" not in step:
+            # The primary was not Claude-restricted (other harness or own command), so it has no rule: a Claude
+            # fallback still gets it, warning of missing skills only here.
+            fallback_step = await asyncio.to_thread(
+                apply_skill_rule, fallback_step, cwd, warnings, tool_flags_in_command=tool_flags_in_command
+            )
         # Both attempts' secrets are redacted during the whole step (D4): an error of one may quote the other's.
         fallback_secrets = _fallback_secrets(fallback_step) if fallback_step is not None else []
         secrets = [*_step_secrets(step, None), *fallback_secrets]
