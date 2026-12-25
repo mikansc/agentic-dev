@@ -15,7 +15,7 @@ As referências não são editáveis, são herdadas nas edições e nunca podem 
 - Criar a coluna anulável `card_handoffs.agent_refs_status`: `accepted`, `discarded`, `absent` ou `recovered`.
 - Tratar `NULL` como a única representação de “sem referências”.
 - Manter `HandoffContent` inalterado.
-- Fazer tudo na migração 0059, aditiva e sem backfill.
+- Fazer tudo na migração 0061, aditiva e sem backfill.
 
 ## Consequências
 - Handoffs antigos continuam válidos e são lidos com `refs: null` (RNF-05).

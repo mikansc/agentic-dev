@@ -4,7 +4,7 @@
 
 | Campo | Tipo | Nulo | Descrição |
 | --- | --- | --- | --- |
-| `refs` | JSON | sim | Referências da versão, validadas por `HandoffRefs`. `NULL` é a única representação de “sem referências” e vale para versões anteriores à migração `0059`. |
+| `refs` | JSON | sim | Referências da versão, validadas por `HandoffRefs`. `NULL` é a única representação de “sem referências” e vale para versões anteriores à migração `0061`. |
 | `agent_refs_status` | texto (32) | sim | O que aconteceu com as referências declaradas pelo agente: `accepted`, `discarded`, `absent` ou `recovered`. |
 
 `content` continua sendo `HandoffContent` (`summary`, `decisions`, `pending`, `risks`), inalterado.
@@ -59,4 +59,4 @@ referências no `JOB_DISPATCH`.
 
 ## Migração
 
-`backend/alembic/versions/0059_handoff_refs.py`: três colunas anuláveis, aditiva, sem backfill.
+`backend/alembic/versions/0061_handoff_refs.py`: três colunas anuláveis, aditiva, sem backfill.

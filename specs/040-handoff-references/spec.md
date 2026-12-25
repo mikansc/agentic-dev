@@ -63,7 +63,7 @@ os seus agentes**, com as referências, sem configuração por coluna.
 
 ## Compatibilidade (RNF-05)
 
-- Migração `0059`, aditiva e sem backfill; versões antigas são lidas com `refs: null`.
+- Migração `0061`, aditiva e sem backfill; versões antigas são lidas com `refs: null`.
 - Runner mínimo: protocolo 19 (`contracts/runner-protocol.md`).
 
 ## Contratos

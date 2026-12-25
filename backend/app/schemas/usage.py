@@ -82,6 +82,21 @@ class UsageAgentVersion(BaseModel):
     avg_cost_per_run: float | None
 
 
+class OriginTotals(BaseModel):
+    """The tokens of a group of calls told apart by who made them (epic f8e061c6, D5, D10).
+
+    `main` and `subagent` sum the steps of the calls whose every step has an origin: null when the group has no such
+    call (zero is real data only when there is one). `unidentified` sums the *totals* of the other calls, not their
+    steps, so it may differ from what their steps add up to. Calls of the platform (`source = backend`) and calls
+    without usage data are in no bucket. `partial_calls` counts the calls cut at the runner's step cap."""
+
+    main: TokenTotals | None
+    subagent: TokenTotals | None
+    unidentified: TokenTotals
+    unidentified_calls: int
+    partial_calls: int
+
+
 class UsageAgentRow(BaseModel):
     key: str
     agent_id: uuid.UUID | None
@@ -98,6 +113,8 @@ class UsageAgentRow(BaseModel):
     avg_num_turns: float | None
     no_data_runs: int
     versions: list[UsageAgentVersion]
+    # Null when the row has no call that can be split: only platform calls or calls without usage data (D11).
+    origin_split: OriginTotals | None = None
 
 
 CostSource = Literal["cli", "calculated", "mixed"]
@@ -119,6 +136,9 @@ class UsageSummaryRead(BaseModel):
     agents: list[UsageAgentRow]
     models: list[UsageModelRow]
     by_repository: list[UsageRepositoryRow] = Field(default_factory=list)
+    # Earliest `occurred_at` among the calls with the per-origin split; None if there is none. Like `steps_since`, it
+    # looks at the whole project (or every project, without a project filter): period and filters do not move it (D13).
+    origin_since: datetime | None = None
 
 
 class UsageAgentOption(BaseModel):
@@ -212,17 +232,48 @@ class AgentCallStepTool(BaseModel):
     target: str | None = None
 
 
+# Declared here, not imported from ws_messages: that module imports this one's neighbours and would close a cycle.
+CallStepOrigin = Literal["main", "subagent"]
+
+
 class AgentCallStepRead(BaseModel):
     position: int
     model: str | None
     tokens: TokenTotals
     text_chars: int | None
     tools: list[AgentCallStepTool]
+    # Null when the origin is unknown: the whole call is then "unidentified" (epic f8e061c6, D13).
+    origin: CallStepOrigin | None = None
+    # False when the provider gave no counter at all (the four are zero); computed on read (epic f8e061c6, D6).
+    tokens_reported: bool = True
+
+
+class OriginBucket(BaseModel):
+    """The steps one origin made in a call and their tokens."""
+
+    steps: int
+    tokens: TokenTotals
+
+
+class OriginSplit(BaseModel):
+    """Who made the steps of a call (epic f8e061c6, D5).
+
+    `reported` is true when every step has an origin: then `main` and `subagent` are set (zero is real data) and
+    `unidentified` is null. Otherwise `unidentified` holds every step and `main`/`subagent` are null. `partial` means
+    the call hit the runner's step cap, so the split covers only the steps it kept."""
+
+    reported: bool
+    partial: bool
+    main: OriginBucket | None
+    subagent: OriginBucket | None
+    unidentified: OriginBucket | None
 
 
 class AgentCallDetail(AgentCallRead):
     models: list[RunModelUsageRead]
     steps: list[AgentCallStepRead]
+    # Null when the call has no per-step detail.
+    origin_split: OriginSplit | None = None
 
 
 # ---------- candidates for savings (registro de chamadas, D8) ----------
@@ -294,10 +345,14 @@ class AgentCallGroupRead(BaseModel):
     triage: AgentCallTriageRead | None = None
     # The agent's version in the group's latest call differs from the one the decision was made on.
     agent_changed: bool = False
+    # Null when the group has no call that can be split (D11).
+    origin_split: OriginTotals | None = None
 
 
 class AgentCallGroupList(BaseModel):
     items: list[AgentCallGroupRead]
+    # Earliest `occurred_at` among the project's calls with the per-origin split; None if there is none (D13).
+    origin_since: datetime | None = None
 
 
 # ---------- handoff metrics (epic 3d19367b, D9/D10) ----------

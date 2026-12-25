@@ -10,7 +10,7 @@ Um épico com decisões D1–D12, entregue em cards sequenciais. Este plano regi
 
 - **Linguagens**: Python 3.12+ (backend, Runner, servidor MCP); TypeScript/React (frontend).
 - **Armazenamento**: duas colunas anuláveis em `card_handoffs` (`refs`, `agent_refs_status`) e uma em `agent_runs`
-  (`consumed_handoff_chars`), na migração `0059_handoff_refs.py`.
+  (`consumed_handoff_chars`), na migração `0061_handoff_refs.py`.
 - **Protocolo**: Runner 19 (mínimo 19), campos novos opcionais.
 - **Testes**: `uv run pytest` em `backend/`, `runner/` e `mcp-server/`; `npm run lint` e `npm test` em `frontend/`.
 

@@ -1912,6 +1912,19 @@ export interface UsageAgentVersion {
   avg_cost_per_run: number | null;
 }
 
+/**
+ * Tokens of a group of calls told apart by who made them (epic f8e061c6, D5). `main` and `subagent` are null when the
+ * group has no call whose every step has an origin; `unidentified` sums the totals of the other calls, not their steps.
+ * `partial_calls` counts the calls cut at the runner's step cap.
+ */
+export interface OriginTotals {
+  main: TokenTotals | null;
+  subagent: TokenTotals | null;
+  unidentified: TokenTotals;
+  unidentified_calls: number;
+  partial_calls: number;
+}
+
 export interface UsageAgentRow {
   key: string;
   agent_id: string | null;
@@ -1928,6 +1941,8 @@ export interface UsageAgentRow {
   avg_num_turns: number | null;
   no_data_runs: number;
   versions: UsageAgentVersion[];
+  /** Null when the row has only platform calls or calls without usage data; absent on older servers. */
+  origin_split?: OriginTotals | null;
 }
 
 export type UsageCostSource = 'cli' | 'calculated' | 'mixed';
@@ -1948,6 +1963,8 @@ export interface UsageSummary {
   agents: UsageAgentRow[];
   models: UsageModelRow[];
   by_repository?: UsageRepositoryRow[];
+  /** Earliest call with the split by origin, whatever the period; null when there is none. Absent on older servers. */
+  origin_since?: string | null;
 }
 
 export interface UsageAgentOption {
@@ -2051,11 +2068,37 @@ export interface AgentCallStep {
   tokens: TokenTotals;
   text_chars: number | null;
   tools: AgentCallStepTool[];
+  /** Who made the step; null when unknown (older calls, older runners, other harnesses). */
+  origin: CallStepOrigin | null;
+  /** False when the provider sent no counter at all (the four are zero); computed on read. */
+  tokens_reported: boolean;
+}
+
+export type CallStepOrigin = 'main' | 'subagent';
+
+/** The steps one origin made in a call and their tokens. */
+export interface OriginBucket {
+  steps: number;
+  tokens: TokenTotals;
+}
+
+/**
+ * Who made the steps of a call. With `reported`, `main` and `subagent` are set (zero is real data) and
+ * `unidentified` is null; otherwise `unidentified` holds every step. `partial`: the call hit the step cap.
+ */
+export interface OriginSplit {
+  reported: boolean;
+  partial: boolean;
+  main: OriginBucket | null;
+  subagent: OriginBucket | null;
+  unidentified: OriginBucket | null;
 }
 
 export interface AgentCallDetail extends AgentCall {
   models: RunModelUsage[];
   steps: AgentCallStep[];
+  /** Null when the call has no per-step detail. */
+  origin_split: OriginSplit | null;
 }
 
 export interface AgentCallQuery {
@@ -2142,10 +2185,14 @@ export interface AgentCallGroup extends AgentCallStageOption {
   triage: AgentCallTriage | null;
   /** The agent's version in the group's latest call differs from the one the decision was made on. */
   agent_changed: boolean;
+  /** Null when the group has only platform calls or calls without usage data; absent on older servers. */
+  origin_split?: OriginTotals | null;
 }
 
 export interface AgentCallGroupList {
   items: AgentCallGroup[];
+  /** Earliest call with the split by origin, whatever the period; null when there is none. */
+  origin_since?: string | null;
 }
 
 /** Shell operating picture (feature 037): job counts, tokens today and a short recent-activity feed. */

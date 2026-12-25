@@ -133,7 +133,7 @@ async def to_dispatch(session: AsyncSession, card: TaskCard, handoff: CardHandof
 
 
 def _stored_refs(handoff: CardHandoff) -> HandoffRefs | None:
-    """The references of a version; NULL (and every version saved before migration 0059) reads as None."""
+    """The references of a version; NULL (and every version saved before migration 0061) reads as None."""
     return None if handoff.refs is None else HandoffRefs.model_validate(handoff.refs)
 
 

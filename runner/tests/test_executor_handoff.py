@@ -144,6 +144,11 @@ def parsed_usage(events: list[dict[str, Any]], cwd: Path) -> dict[str, Any] | No
     return parser.usage
 
 
+def without_prompt_parts(usage: dict[str, Any]) -> dict[str, Any]:
+    """The usage the parser reported: the step's usage also carries the sizes of the prompt parts (epic f8e061c6, D8)."""
+    return {key: value for key, value in usage.items() if key != "prompt_parts"}
+
+
 def emits(content: dict[str, Any]) -> str:
     return "printf '%s' " + shlex.quote("Done.\n<handoff>" + json.dumps(content) + "</handoff>")
 
@@ -372,7 +377,7 @@ async def test_resume_retries_once_read_only_reverts_retry_writes_and_combines_o
     assert secret not in run["output"]
     assert secret not in rec.output()
     assert run["warnings"] == [{"code": "handoff_retried", "detail": "field 'risks' missing or invalid"}]
-    assert run["usage"] == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
+    assert without_prompt_parts(run["usage"]) == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
 
     job_done = rec.of("JOB_FINISHED")[0]
     assert job_done["status"] == "success"
@@ -441,7 +446,7 @@ async def test_still_invalid_after_single_retry_emits_handoff_unparsed_and_keeps
     assert run["handoff"] is None
     assert run["output"] == "Finished implementation without block."
     assert run["warnings"] == [{"code": "handoff_unparsed", "detail": "field 'summary' missing or invalid"}]
-    assert run["usage"] == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
+    assert without_prompt_parts(run["usage"]) == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
 
     job_done = rec.of("JOB_FINISHED")[0]
     assert job_done["status"] == "success"
@@ -538,7 +543,7 @@ async def test_session_not_found_on_resume_falls_back_cleanly_to_handoff_unparse
         parsed_usage(turn1_events, worktree),
         parsed_usage(retry_events, worktree) if retry_events else None,
     )
-    assert run["usage"] == expected_usage
+    assert without_prompt_parts(run["usage"]) == expected_usage
 
     job_done = rec.of("JOB_FINISHED")[0]
     assert job_done["status"] == "success"

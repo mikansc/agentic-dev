@@ -36,7 +36,7 @@ class CardHandoff(UUIDPrimaryKey, Timestamps, Base):
     )
     edited_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), default=None)
     # Pointers the handoff leaves (files, commits, PR, checks), validated by app.schemas.handoff.HandoffRefs;
-    # NULL when there are none and for versions saved before migration 0059 (epic 3d19367b, D1).
+    # NULL when there are none and for versions saved before migration 0061 (epic 3d19367b, D1).
     refs: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     # What became of the references the agent declared: accepted | discarded | absent | recovered.
     agent_refs_status: Mapped[str | None] = mapped_column(String(32), default=None)
