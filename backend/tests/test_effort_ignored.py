@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -99,6 +100,7 @@ def logs(client: TestClient, card: dict[str, Any]) -> list[dict[str, Any]]:
     return response.json()
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_card_step_with_effort_on_old_runner_gets_warning_and_system_log(client: TestClient) -> None:
     project, card = setup_card(client, effort="high")
     with old_runner_online(client, project, protocol_version=11) as runner:
@@ -138,6 +140,7 @@ def test_card_step_with_effort_on_old_runner_gets_warning_and_system_log(client:
     ]
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_card_step_without_effort_gets_no_warning(client: TestClient) -> None:
     project, card = setup_card(client, effort=None)
     with old_runner_online(client, project, protocol_version=11) as runner:
@@ -149,6 +152,7 @@ def test_card_step_without_effort_gets_no_warning(client: TestClient) -> None:
     assert logs(client, card) == []
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_card_step_with_effort_on_protocol_12_gets_no_warning(client: TestClient) -> None:
     project, card = setup_card(client, effort="high")
     with old_runner_online(client, project, protocol_version=12) as runner:
