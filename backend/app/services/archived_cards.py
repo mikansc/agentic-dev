@@ -3,7 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Literal, cast
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select
@@ -20,88 +20,10 @@ from app.schemas.task_card import (
 from app.services import cards as card_service
 from app.services.errors import ValidationFailed
 from app.services.local_days import LocalDayOutOfRangeError, load_timezone, start_of_local_day
+from app.services.text_search import contains_folded
 
 NONE_FILTER = "none"
 FilterValue = uuid.UUID | Literal["none"]
-
-# Explicit accent and ASCII case folding shared by SQL and Python: SQLite has no `unaccent`, its
-# `lower()` folds only ASCII, and Python's `str.lower()` folds Unicode, so neither side relies on
-# `lower()`. Every mapped character becomes its lowercase ASCII counterpart; characters outside the
-# map only match exactly (D3).
-_ACCENT_MAP: dict[str, str] = {
-    "á": "a",
-    "à": "a",
-    "â": "a",
-    "ã": "a",
-    "ä": "a",
-    "å": "a",
-    "Á": "a",
-    "À": "a",
-    "Â": "a",
-    "Ã": "a",
-    "Ä": "a",
-    "Å": "a",
-    "é": "e",
-    "è": "e",
-    "ê": "e",
-    "ë": "e",
-    "É": "e",
-    "È": "e",
-    "Ê": "e",
-    "Ë": "e",
-    "í": "i",
-    "ì": "i",
-    "î": "i",
-    "ï": "i",
-    "Í": "i",
-    "Ì": "i",
-    "Î": "i",
-    "Ï": "i",
-    "ó": "o",
-    "ò": "o",
-    "ô": "o",
-    "õ": "o",
-    "ö": "o",
-    "Ó": "o",
-    "Ò": "o",
-    "Ô": "o",
-    "Õ": "o",
-    "Ö": "o",
-    "ú": "u",
-    "ù": "u",
-    "û": "u",
-    "ü": "u",
-    "Ú": "u",
-    "Ù": "u",
-    "Û": "u",
-    "Ü": "u",
-    "ý": "y",
-    "ÿ": "y",
-    "Ý": "y",
-    "Ÿ": "y",
-    "ç": "c",
-    "Ç": "c",
-    "ñ": "n",
-    "Ñ": "n",
-}
-_ASCII_CASE_MAP: dict[str, str] = {
-    chr(code): chr(code + 32) for code in range(ord("A"), ord("Z") + 1)
-}
-_FOLD_MAP: dict[str, str] = {**_ACCENT_MAP, **_ASCII_CASE_MAP}
-_SEARCH_TABLE = str.maketrans(_FOLD_MAP)
-
-
-def normalize_search_text(text: str) -> str:
-    """Case and accent folded text, matching what the SQL expression computes."""
-    return text.translate(_SEARCH_TABLE)
-
-
-def _folded_title() -> ColumnElement[str]:
-    expression: Any = TaskCard.title
-    for source, target in _FOLD_MAP.items():
-        expression = func.replace(expression, source, target)
-    return cast(ColumnElement[str], expression)
-
 
 @dataclass(frozen=True)
 class ArchivedCardFilter:
@@ -184,8 +106,7 @@ def parse_archived_filters(
 
 
 def _search_condition(project_id: uuid.UUID, term: str) -> ColumnElement[bool]:
-    normalized = normalize_search_text(term)
-    title_match = _folded_title().contains(normalized, autoescape=True)
+    title_match = contains_folded(TaskCard.title, term)
     parsed = card_service.parse_card_key(term)
     if parsed is None:
         return title_match
