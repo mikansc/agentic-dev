@@ -10,10 +10,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AgentRun, PipelineScope, TaskCard, UsageRecord, UsageRecordStep
+from app.models import Agent, AgentRun, PipelineScope, TaskCard, UsageRecord, UsageRecordStep
 from app.models.enums import AgentRunOutcome, AgentRunStatus, UsageSource, UsageState
 from app.scripts import first_turn_report as report
-from tests.conftest import default_board, make_project, run_db
+from tests.conftest import default_board, make_agent, make_project, run_db
 
 SP = report.parse_tz("America/Sao_Paulo")
 
@@ -387,3 +387,73 @@ def test_comparison_errors_are_report_errors(client: TestClient) -> None:
     assert report.main(["--original", "A", "--copy", "B"]) == 2
     assert report.main(["--original", "A", "--copy", "B", "--project", "P", "--switch-at", "abc"]) == 2
     assert report.main(["--reference-runs", "0"]) == 2
+
+
+def _roll_out(agent_id: str, version: int, **summary: Any) -> None:
+    async def work(session: AsyncSession) -> None:
+        agent = await session.get(Agent, uuid.UUID(agent_id))
+        assert agent is not None
+        agent.version = version
+        agent.rollout_summary = {
+            "rollout": "0060",
+            "version": version,
+            "window": {"days": 90, "from": "2026-09-26T00:00:00+00:00", "to": "2026-12-25T00:00:00+00:00"},
+            "previous_skills": [],
+            "filled": {"actions": [], "skills": []},
+            "removed_forbidden": [],
+            "no_history": False,
+            **summary,
+        }
+
+    run_db(work)
+
+
+def test_rollout_section_lists_the_summary_of_every_agent(client: TestClient) -> None:
+    seed = seed_project(client)
+    used = make_agent(client, str(seed.project_id), name="Used")
+    empty = make_agent(client, str(seed.project_id), name="Empty")
+    make_agent(client, str(seed.project_id), name="Untouched")
+    _roll_out(
+        used["id"],
+        4,
+        previous_skills=["old"],
+        filled={"actions": ["get_card", "move_card"], "skills": ["s-a"]},
+        removed_forbidden=["delete_card"],
+    )
+    _roll_out(empty["id"], 2, no_history=True)
+
+    text = make_report()
+    used_row = row_of(text, "| Used |")
+    assert "| v4 | v4 | com histórico | `old` | `get_card`, `move_card` | `s-a` | `delete_card` | 2026-09-26…2026-12-25 (90 dias) |" in used_row
+    assert "sem histórico" in row_of(text, "| Empty |")
+    assert "| Untouched |" not in text.split("## Sinais de piora")[0]
+
+
+def test_rollout_signals_flag_the_worsening_between_before_and_the_rollout_version(client: TestClient) -> None:
+    seed = seed_project(client)
+    worse = make_agent(client, str(seed.project_id), name="Worse")
+    steady = make_agent(client, str(seed.project_id), name="Steady")
+    for agent, after_status, after_outcome in (
+        ("Worse", AgentRunStatus.FAILED, AgentRunOutcome.ERROR),
+        ("Steady", AgentRunStatus.SUCCESS, AgentRunOutcome.SUCCESS),
+    ):
+        add_call(seed, agent=agent, version=1, when=d(5), first=(1, 1, 100))
+        add_call(seed, agent=agent, version=2, when=d(6), first=(1, 1, 100), status=after_status, outcome=after_outcome)
+    _roll_out(worse["id"], 2)
+    _roll_out(steady["id"], 2)
+
+    text = make_report().split("## Sinais de piora")[1]
+    assert "menos concluídas sem erro" in row_of(text, "| Worse | virada |")
+    assert row_of(text, "| Worse | antes | v1 |").endswith("| — |")
+    assert row_of(text, "| Steady | virada | v2 |").endswith("| — |")
+
+
+def test_rollout_signals_without_calls_on_the_rollout_version_do_not_flag(client: TestClient) -> None:
+    seed = seed_project(client)
+    agent = make_agent(client, str(seed.project_id), name="Fresh")
+    add_call(seed, agent="Fresh", version=1, when=d(5))
+    _roll_out(agent["id"], 2)
+
+    text = make_report().split("## Sinais de piora")[1]
+    virada = row_of(text, "| Fresh | virada |")
+    assert "| 0 |" in virada and virada.endswith("| — |")

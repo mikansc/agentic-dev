@@ -24,6 +24,7 @@ import {
 import { AgentForm } from './AgentForm';
 import { filterAgents, type AgentScopeFilter } from './agentSearch';
 import { GlobalBadge } from './GlobalBadge';
+import { RolloutNote } from './RolloutNote';
 
 type ViewMode = AgentCatalogView;
 
@@ -115,6 +116,7 @@ function AgentItem({
             ? 'não usado em pipelines'
             : `usado em ${agent.usage_count} passo${agent.usage_count > 1 ? 's' : ''}`}
         </Muted>
+        <RolloutNote agent={agent} />
         {blockedBy && (
           <ErrorText role="alert">
             Não é possível excluir: usado em {blockedBy.map((usage) => usageLabel(usage, projectId)).join(', ')}. Remova-o desses pipelines primeiro.
