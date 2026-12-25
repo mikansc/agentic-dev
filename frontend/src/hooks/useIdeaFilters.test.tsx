@@ -75,4 +75,14 @@ describe('useIdeaFilters', () => {
     expect(result.current.search).toBe('');
     expect(result.current.ideas.query).toEqual({});
   });
+
+  it('clears search and situations at once, keeping the other parameters', () => {
+    vi.useFakeTimers();
+    const { result } = setup('/projects/p1/discover?foo=bar&status=closed&q=pdf');
+    act(() => result.current.ideas.clear());
+    act(() => void vi.advanceTimersByTime(IDEA_SEARCH_DEBOUNCE_MS));
+    expect(result.current.search).toBe('?foo=bar');
+    expect(result.current.ideas.filters).toEqual({ q: '', status: [] });
+    expect(result.current.ideas.query).toEqual({});
+  });
 });
