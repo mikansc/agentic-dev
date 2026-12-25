@@ -22,7 +22,7 @@ function summary(overrides: Partial<IdeaSummary> = {}): IdeaSummary {
 }
 
 function renderPage({ items = [] as IdeaSummary[], pipeline = linked } = {}) {
-  vi.spyOn(api, 'listIdeas').mockResolvedValue({ items, next_offset: null, total: 1, project_total: 1 });
+  vi.spyOn(api, 'listIdeas').mockResolvedValue({ items, next_offset: null, total: items.length, project_total: items.length });
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
   return renderWithProviders(withProject(<DiscoverPage />, makeProject()), {
     route: '/projects/p1/discover',
@@ -88,6 +88,18 @@ describe('DiscoverPage', () => {
     expect(empty).toHaveTextContent(/nenhuma ideia ainda/i);
     expect(empty).toHaveTextContent(/registre-a/i);
     expect(empty).toHaveTextContent(/inicie o refinamento/i);
+  });
+
+  it('shows the welcome when the project has no ideas, even with filters in the link', async () => {
+    vi.spyOn(api, 'getPipeline').mockResolvedValue(linked);
+    vi.spyOn(api, 'listIdeas').mockResolvedValue({ items: [], next_offset: null, total: 0, project_total: 0 });
+    renderWithProviders(withProject(<DiscoverPage />, makeProject()), {
+      route: '/projects/p1/discover?status=closed&q=pdf',
+      path: '/projects/:projectId/discover',
+    });
+    expect(await screen.findByTestId('ideas-empty')).toHaveTextContent(/nenhuma ideia ainda/i);
+    expect(screen.queryByText('Nenhuma ideia encontrada')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Limpar filtros' })).not.toBeInTheDocument();
   });
 
   it('opens the chat when an idea is clicked', async () => {
@@ -395,5 +407,45 @@ describe('DiscoverPage ideas filters, total and paging', () => {
     expect(list().getAllByRole('listitem')[0]).toHaveTextContent('Ideia C');
     expect(screen.getByTestId('ideas-total')).toHaveTextContent('2 ideias');
   });
-});
 
+  it('tells a filter without results from an empty project and clears it with Limpar filtros', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const spy = vi.spyOn(api, 'listIdeas').mockImplementation(async (_p, query) =>
+        query?.status || query?.q
+          ? { items: [], next_offset: null, total: 0, project_total: 2 }
+          : { items: [summary({ id: 'a', title: 'Ideia A' }), summary({ id: 'b', title: 'Ideia B' })], next_offset: null, total: 2, project_total: 2 },
+      );
+      renderAt('/projects/p1/discover?status=closed&q=zzz');
+      expect(await screen.findByText('Nenhuma ideia encontrada')).toBeInTheDocument();
+      expect(screen.getByTestId('ideas-total')).toHaveTextContent('0 ideias');
+      expect(screen.queryByTestId('ideas-empty')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+      await screen.findByText('Ideia A');
+      expect(screen.getByRole('checkbox', { name: 'Fechada' })).not.toBeChecked();
+      expect(screen.getByRole('searchbox', { name: 'Buscar' })).toHaveValue('');
+      expect(screen.getByTestId('location').dataset.search).toBe('');
+      expect(screen.getByTestId('ideas-total')).toHaveTextContent('2 ideias');
+      expect(spy).toHaveBeenLastCalledWith('p1', { limit: 50, offset: 0 });
+      expect(screen.queryByRole('button', { name: 'Limpar filtros' })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows an error notice on the first load failure and retries the query', async () => {
+    const spy = vi
+      .spyOn(api, 'listIdeas')
+      .mockRejectedValueOnce(new Error('falhou a consulta'))
+      .mockResolvedValue(page([summary({ id: 'a', title: 'Ideia A' })]));
+    renderAt();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('falhou a consulta');
+    expect(screen.queryByTestId('ideas-total')).not.toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: 'Tentar novamente' }));
+    await screen.findByText('Ideia A');
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
