@@ -64,7 +64,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     async def list_ideas(
         project_id: ProjectId,
         status: Annotated[
-            IdeaStatus | None, Field(description="Filtra por status: awaiting, refining, closed ou discarded.")
+            IdeaStatus | list[IdeaStatus] | None,
+            Field(
+                description="Filtra por status: awaiting, refining, closed ou discarded. Aceita uma situação ou "
+                "uma lista de situações (ex.: [\"awaiting\", \"refining\"]); sem filtro, traz todas."
+            ),
         ] = None,
         limit: Limit = None,
         offset: Offset = 0,

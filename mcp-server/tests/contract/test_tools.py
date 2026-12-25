@@ -2126,6 +2126,15 @@ async def test_send_idea_message_with_pending_questions_is_a_conflict(mcp: Clien
     assert (payload["code"], payload["status"]) == ("questions_pending", 409)
 
 
+async def test_list_ideas_sends_several_statuses_as_a_repeated_param(mcp: Client, mock_api: MockApi) -> None:
+    is_error, _ = await call(mcp, "list_ideas", {"project_id": P, "status": ["awaiting", "refining"]})
+    assert not is_error
+    assert mock_api.requests[0].query == [("status", "awaiting"), ("status", "refining")]
+    is_error, _ = await call(mcp, "list_ideas", {"project_id": P, "status": ["awaiting", "open"]})
+    assert is_error
+    assert len(mock_api.requests) == 1
+
+
 async def test_list_ideas_filters_by_status(mcp: Client, mock_api: MockApi) -> None:
     status = (await tools(mcp))["list_ideas"].input_schema["properties"]["status"]
     assert "awaiting" in json.dumps(status) and "refining" in json.dumps(status) and "discarded" in json.dumps(status)
