@@ -18,7 +18,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.core.config import get_settings
 from app.models import AgentRun, CardStatus, TaskCard
 from app.models.enums import JobKind
-from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from app.services.connection_manager import ActiveJob, RunnerConnection, manager
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
@@ -486,7 +486,7 @@ def test_a_new_v15_session_replaces_the_live_one_and_keeps_the_job(client: TestC
             assert orchestrator._lost_jobs == {}
 
 
-def test_a_v14_registration_over_the_websocket_ignores_active_jobs(
+def test_a_runner_below_the_minimum_cannot_claim_jobs_over_the_websocket(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(get_settings(), "runner_auto_resume_max_attempts", 0)
@@ -495,12 +495,22 @@ def test_a_v14_registration_over_the_websocket_ignores_active_jobs(
     job_id = _connect_and_dispatch(client, project, card)
 
     with client.websocket_connect("/ws/runners") as old:
-        reply = _register_ws(old, token, protocol_version=14, session_id="v14", active_jobs=[job_id])
-        conn = manager.get_runner(uuid.UUID(reply["runner_id"]))
-        assert conn is not None
-        assert conn.claimed_jobs == []
-        assert job_id not in conn.active_jobs
-        assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+        old.send_json(
+            {
+                "type": "RUNNER_REGISTER",
+                "token": token,
+                "runner_name": "dev-laptop",
+                "protocol_version": MIN_RUNNER_PROTOCOL_VERSION - 1,
+                "session_id": "old",
+                "active_jobs": [str(job_id)],
+            }
+        )
+        assert old.receive_json()["type"] == "ERROR"
+        with pytest.raises(WebSocketDisconnect) as closed:
+            old.receive_json()
+        assert closed.value.code == 4426
+    # The refused registration claimed nothing: the job stays in the grace window, neither resumed nor failed.
+    assert _status(card) == CardStatus.RUNNING
 
 
 def test_a_job_cancelled_during_the_grace_is_cancelled_after_registration(client: TestClient) -> None:

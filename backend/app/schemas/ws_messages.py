@@ -50,13 +50,16 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # idea, put in the prompt of a new session, and WebSocket messages of up to 8 MiB. A runner below 18 would ignore
 # it and the agent would answer without the context, so the cloud refuses a turn with context when the owner has
 # none at 18 or more (`runner_outdated`); an idea without context runs on any runner. The minimum stays 14.
-# v19 adds `restricted`, `actions` and `denied_actions` to the StepSpec of card jobs (epic 1cc2aba3, D5, D8): the
-# agent's selected Agentic Dev actions and what the runner must deny. A runner below 19 would ignore them and
-# leave every action within the agent's reach, so card jobs only go to runners at 19 or more (the card waits in the
-# queue with a notice); discover, epic and card generation jobs keep going to any runner. The minimum stays 14.
-MIN_RUNNER_PROTOCOL_VERSION = 14
-CARD_ACTIONS_PROTOCOL_VERSION = 19
-RUNNER_PROTOCOL_VERSION = 19
+# v19 adds `handoff.refs` and `handoff_chars` to AGENT_RUN_FINISHED, `handoff_system_refs` to JOB_FINISHED and the
+# optional `reason` of a run warning (epic 3d19367b, D6). A runner below 19 would never send them, so the cloud
+# refuses it on connect (close 4426) and the minimum rises to 19. Deploy Runner 19 before the backend.
+# v20 adds `restricted`, `actions` and `denied_actions` to the StepSpec of card jobs (epic 1cc2aba3, D5, D8): the
+# agent's selected Agentic Dev actions and what the runner must deny. A runner below 20 would ignore them and
+# leave every action within the agent's reach, so card jobs only go to runners at 20 or more (the card waits in the
+# queue with a notice); discover, epic and card generation jobs keep going to any runner. The minimum stays 19.
+MIN_RUNNER_PROTOCOL_VERSION = 19
+CARD_ACTIONS_PROTOCOL_VERSION = 20
+RUNNER_PROTOCOL_VERSION = 20
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
@@ -103,10 +106,16 @@ MAX_STEP_TOOLS = 20
 MAX_TOOL_TARGET_CHARS = 200
 
 OutputKind = Literal["json", "markdown", "text"]
+StepOrigin = Literal["main", "subagent"]
 
 
 def _output_kind(value: Any) -> str | None:
     return value if value in ("json", "markdown", "text") else None
+
+
+def _step_origin(value: Any) -> str | None:
+    """Who made a step; anything but `main` or `subagent` is unknown and never rejects the message (ADR D10)."""
+    return value if isinstance(value, str) and value in ("main", "subagent") else None
 
 
 class RunStepTool(BaseModel):
@@ -131,6 +140,45 @@ class RunStep(BaseModel):
     cache_write_tokens: TokenCount = 0
     text_chars: TokenCount = 0
     tools: list[RunStepTool] = Field(default_factory=list)
+    # Additive (epic f8e061c6 D3, no protocol bump): `main` or `subagent`; None for older runners, other harnesses or a
+    # value this version doesn't know.
+    origin: Annotated[StepOrigin | None, BeforeValidator(_step_origin)] = None
+
+
+MAX_PROMPT_PARTS_SCHEME = 32767  # SmallInteger
+MAX_PROMPT_PART_CHARS = 2**31 - 1  # Integer
+PROMPT_PART_FIELDS = ("agent", "card", "epic", "instructions", "handoff", "chained")
+
+
+class RunPromptParts(BaseModel):
+    """Characters of each part of a card's prompt, as the runner delimits them under `scheme` (epic f8e061c6, D8).
+
+    Sizes only, never the content; a part that does not apply is 0."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    scheme: int
+    agent: int
+    card: int
+    epic: int
+    instructions: int
+    handoff: int
+    chained: int
+
+
+def _in_range(value: Any, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def _prompt_parts(value: Any) -> Any:
+    """The sizes only when every field is valid; otherwise unknown (None), never rejecting the message (ADR D10)."""
+    if isinstance(value, RunPromptParts):  # built in code, not off the wire: same checks over its fields
+        value = value.model_dump()
+    if not isinstance(value, dict) or not _in_range(value.get("scheme"), 1, MAX_PROMPT_PARTS_SCHEME):
+        return None
+    if not all(_in_range(value.get(name), 0, MAX_PROMPT_PART_CHARS) for name in PROMPT_PART_FIELDS):
+        return None
+    return value
 
 
 class RunUsage(BaseModel):
@@ -157,6 +205,9 @@ class RunUsage(BaseModel):
     tool_signature: list[str] | None = None
     # The runner cut steps, tools or targets beyond its caps.
     truncated: bool = False
+    # Additive (epic f8e061c6, D8/D10, no protocol bump): only on card executions of a runner that measures its prompt.
+    # Anything not entirely valid is None.
+    prompt_parts: Annotated[RunPromptParts | None, BeforeValidator(_prompt_parts)] = None
 
 
 # `owner/repo` of a clone under the runner's root folder, as the runner normalizes its `origin` (D17).
@@ -231,6 +282,9 @@ class JobFinished(_Msg):
     error_code: Literal["merge_conflict", "pr_failed", "clone_missing"] | None = None
     pr_url: str | None = None
     pr_merged: bool | None = None
+    # v19 (epic 3d19367b, D6): the system references (PR, issue, files, commits, checks) the runner collected
+    # for the card; a dict so a malformed value never drops the message; consumers revalidate with `parse_refs`.
+    handoff_system_refs: dict[str, Any] | None = None
 
 
 class EpicFinished(_Msg):
@@ -288,7 +342,10 @@ class AgentRunFinished(_Msg):
     usage: RunUsage | None = None
     # Feature 027: only on the last step of a producing column, status "success" — the block the runner
     # extracted and validated; the cloud validates it again before keeping it.
+    # v19: the dict may carry `refs`, the agent references the runner already checked (same shape as HandoffRefs).
     handoff: dict[str, Any] | None = None
+    # v19: size in characters of the handoff section delivered in the prompt (after the cut); absent on older runners.
+    handoff_chars: int | None = Field(default=None, ge=0)
     # Feature 039: only when the runner saw a valid `<agent_status>` block. `outcome="error"` means the
     # declared verdict stopped the chain; `status`/`error` carry the same failure. Absent when no block.
     outcome: Literal["success", "error"] | None = None
@@ -543,7 +600,7 @@ class JobDispatch(_Msg):
     previous_output: str | None = None
     # Feature 027: the last step must end with a valid <handoff> block (the runner adds the instruction).
     produce_handoff: bool = False
-    # Newest handoff of the last other column that produced one; the runner shows it to step 0 only.
+    # Newest handoff of the last other column that produced one; the runner shows it to every agent of the chain.
     handoff: DispatchHandoff | None = None
     # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
     setup_command: str | None = None

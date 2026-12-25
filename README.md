@@ -7,13 +7,13 @@ cards no Kanban), pipelines configuráveis de agentes e um Kanban reativo cujas 
 
 ## Metadados do repositório
 
-| Métrica | Valor (até 22/12/2026) |
+| Métrica | Valor (até 25/12/2026) |
 | --- | --- |
 | Criado em | 23/10/2026 |
-| Linhas (arquivos rastreados no Git) | 300.914 |
-| Commits | 1.954 |
-| Pull Requests | 400 |
-| Issues fechadas | 69 |
+| Linhas (arquivos rastreados no Git) | 323.494 |
+| Commits | 2.195 |
+| Pull Requests | 442 |
+| Issues fechadas | 72 |
 
 | Diretório   | Stack                                                        |
 | ----------- | ------------------------------------------------------------ |
@@ -79,8 +79,8 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 19 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
-na reconexão, o modelo de fallback dos passos de card, o contexto da ideia no Discover e a seleção de ações dos passos de card) e runners abaixo do protocolo 14 são recusados; jobs de card só vão para runners no protocolo 19 ou superior.
+juntos: o runner fala o protocolo 20 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
+na reconexão, o modelo de fallback dos passos de card, o contexto da ideia no Discover, as referências do handoff e a seleção de ações dos passos de card) e runners abaixo do protocolo 19 são recusados; jobs de card só vão para runners no protocolo 20 ou superior.
 
 ### Seed para testes locais
 
@@ -353,7 +353,7 @@ nem as ações nem as skills são aplicadas e a execução avisa com `tool_flags
 agentes com escrita, trate como defesa em profundidade. A seleção depende de o servidor MCP estar registrado no Claude
 Code com o nome `agentic-dev`.
 
-**Virada das ações e skills:** a migração `0060` preencheu, no deploy, as ações e as skills de cada agente usado em
+**Virada das ações e skills:** a migração `0063` preencheu, no deploy, as ações e as skills de cada agente usado em
 colunas com o que ele chamou nos últimos 90 dias (só passos com detalhe de uso), sem as operações bloqueadas, subiu a
 versão do agente e gravou o resumo, exibido no agente enquanto a versão for a da virada. Agentes sem histórico ficaram
 sem ações e sem skills, marcados como tal; usos raros fora da janela exigem ajuste manual. Detalhes na
@@ -380,7 +380,7 @@ nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente 
 |--------|------------|
 | Sem escrita (inclui Discover e geração de cards) | Bloqueia `Edit`, `Write` e `NotebookEdit` (o guard desfaz o resto). Libera comandos de leitura: `git status/diff/log/show/grep/blame/ls-files/…`, `gh pr view/diff/list/checks/status`, `gh issue view/list`, `gh repo view`, `gh run list/view`, `gh release list/view`, `gh search`, `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `tree`, `sort`, `uniq`, `cut`, `jq`, todos também com o prefixo `rtk`, e `rtk gain/discover/ls/grep/find/read/tree`. Nega os comandos com efeito fora da worktree: `git push`, `gh` que cria, edita, mergeia ou apaga (pr, issue, repo, release, label, secret, variable, workflow, run), `gh api` e `npm/pnpm/yarn/cargo/uv/poetry publish`, `twine upload`, `gem push`, com e sem `rtk`. |
 | Com escrita | Aceita edições dentro do repositório (`--permission-mode acceptEdits`) e libera qualquer comando shell (`--allowedTools Bash`), inclusive `git push`, `gh pr create` e `* publish`. |
-| Servidor MCP `agentic-dev` (qualquer agente de card no Claude) | Nega por nome exato cada ação do catálogo fora da seleção do agente e, sempre, as bloqueadas (também como `mcp__*__<operação>`); `restricted`, `actions` e `denied_actions` chegam no `StepSpec` (protocolo 19). |
+| Servidor MCP `agentic-dev` (qualquer agente de card no Claude) | Nega por nome exato cada ação do catálogo fora da seleção do agente e, sempre, as bloqueadas (também como `mcp__*__<operação>`); `restricted`, `actions` e `denied_actions` chegam no `StepSpec` (protocolo 20). |
 
 Agentes sem escrita carregam as suas configurações de usuário do Claude Code; se um hook seu reescreve
 `git status` em `rtk git status`, as duas formas já estão liberadas. `find`, `sed`, `awk` e `rtk proxy`
@@ -453,13 +453,20 @@ backend, que tenta normalizá-la via `Instructor` + `LiteLLM` (`handoff_normaliz
 somente quando irrecuperável a execução e o card ficam `failed`. O mesmo normalizador multi-provedor atua como
 fallback em fechamentos de PRD e blocos estruturados do Discover, decisões do Refinamento Técnico e Geração de
 Cards (`envelope_normalized`). Se a cadeia terminar com handoff válido, uma nova versão é gravada no card. Uma coluna consumidora
-entrega ao seu **primeiro** agente a versão mais recente da última outra coluna que produziu; sem nenhuma, o
-card fica `failed` ("Handoff indisponível") e nenhum job é enviado. A aba **Handoff** do card mostra as versões
+entrega a **todos** os seus agentes, em qualquer ponto de partida (cadeia inteira, "Tentar novamente", reinício de
+passo e Play), a versão mais recente da última outra coluna que produziu, com as **referências** (arquivos alterados e
+lidos, commits, PR, testes e lint; a seção só entra quando existem); sem nenhuma versão, o card fica `failed`
+("Handoff indisponível") e nenhum job é enviado. O agente produtor pode declarar arquivos lidos e checks no bloco
+`<handoff>`; referências inválidas usam a mesma nova tentativa e, se persistirem, são descartadas com aviso
+(`handoff_refs_discarded`) sem derrubar a coluna. Edições à mão e pelo MCP herdam as referências e recusam `refs`
+(`handoff_refs_read_only`). A aba **Handoff** do card mostra as versões
 e permite editar ou criar uma (gera uma versão humana, só com o card parado). Ao ligar o consumo na Review, a
 tela oferece o agente **PR writer**, que reescreve o corpo do PR a partir do handoff. Pelo MCP:
 `get_card_handoff` e `update_card_handoff`. Requer runner com protocolo 5 ou superior. Decisões registradas em
 [`specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md`](specs/027-kanban-column-handoff/adr-0017-kanban-column-handoff.md) e
-[`specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`](specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md).
+[`specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md`](specs/034-structured-output-recovery/adr-0021-structured-output-recovery.md);
+as referências e a entrega a todos os agentes estão em
+[`specs/040-handoff-references/spec.md`](specs/040-handoff-references/spec.md).
 
 ### Veredito do agente
 
@@ -539,8 +546,21 @@ na conta). O consumo é sempre do projeto aberto, sem filtro de projeto. Os filt
 
 - **Cartões**: custo estimado, tokens (input, output, cache read e cache write), número de runs e custo médio por run.
 - **Gráfico**: custo ou tokens por dia (por semana ou mês em períodos maiores), empilhado pelos 5 agentes que mais gastaram.
-- **Tabela por agente**: "Agente · Projeto", com o custo médio de cada versão do agente.
+- **Tabela por agente**: "Agente · Projeto", com o custo médio de cada versão do agente e os tokens por origem
+  (**Agente principal**, **Subagentes** e **Origem não identificada**). Chamadas gravadas antes da captura da origem,
+  da Plataforma ou sem dados de uso ficam fora da divisão; quando o período tem chamadas assim, a aba avisa
+  "Divisão por origem disponível desde <data>". A coluna não identificada soma os totais dessas chamadas, então a
+  soma das colunas pode diferir de **Tokens**; o selo `parcial` marca chamadas cortadas no limite de 500 passos.
 - **Quebra por modelo**: o modelo que de fato rodou.
+- **Candidatos à economia** e **chamadas**: grupos de chamadas por etapa e agente, com os mesmos tokens por origem,
+  sinais de economia e triagem. O detalhe de uma chamada lista os passos, com o selo de origem de cada um e o
+  arquivo lido por `cat`/`sed`/`head`/`tail` (os prefixos `cd` são pulados); passo em que o provedor não enviou
+  nenhum contador mostra "não informado pelo provedor" (caso do OpenRouter, conclusão provisória em
+  [`docs/runbooks/openrouter-tokens-por-passo.md`](docs/runbooks/openrouter-tokens-por-passo.md)).
+
+O tamanho em caracteres das seis partes do prompt de cada execução de card também é gravado (sem conteúdo e sem
+tela), para a análise de remedição somente leitura
+(`uv run --no-dev python -m app.analysis.remeasure`, ver [`docs/runbooks/remedicao-de-consumo.md`](docs/runbooks/remedicao-de-consumo.md)).
 
 O detalhe do card mostra o consumo de cada run e o total do card.
 
@@ -891,7 +911,7 @@ próprio campo é recusado com `validacao` antes de chamar a API; as demais regr
 interface web), `delete_agent`, `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
 `produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
-primeiro passo). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
+primeiro passo; todos os agentes da coluna consumidora recebem o handoff com as referências). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
 card fica em `get_card_handoff` e `update_card_handoff`. As operações de entregas e fases foram removidas com a
 feature 029.
 
@@ -969,9 +989,9 @@ agentes com `command` próprio e templates de `AGENTIC_AGENT_COMMAND` sem `{mode
 
 ### Atualizando para ações e skills dos agentes
 
-A migração `0060` roda sozinha no deploy (em ambiente local, `alembic upgrade head`) e preenche as ações e as skills dos
+A migração `0063` roda sozinha no deploy (em ambiente local, `alembic upgrade head`) e preenche as ações e as skills dos
 agentes de colunas com o uso dos últimos 90 dias. **A atualização do runner é obrigatória:** jobs de card só são
-despachados para runners no protocolo 19 (pacote `agentic-runner` 0.13.0); com runner antigo o card fica em `queued`
+despachados para runners no protocolo 20 (pacote `agentic-runner` 0.14.0); com runner antigo o card fica em `queued`
 com o aviso "Runner desatualizado" e roda quando houver um runner atualizado. Discover e épicos seguem aceitando o
 protocolo 14. Revise os agentes depois de implantar: quem usava uma ação rara fora da janela precisa marcá-la de novo.
 Detalhes na [nota de release](docs/releases/acoes-e-skills-dos-agentes.md).
@@ -1003,7 +1023,7 @@ e `WORKTREE_RELEASE` removem as worktrees encerradas e `JOB_DISPATCH` ganha `set
 as fases pelos épicos: saem `STAGE_DISPATCH`/`STAGE_FINISHED`; entram `EPIC_DISPATCH` (ações `prepare`, `update_adrs`,
 `generate_cards`, `finalize_pr` e `check_pr`) e `EPIC_FINISHED`; `JOB_DISPATCH` ganha `epic` e a ação
 `merge_pull_request`, com `base_branch` na feature branch do épico; `JOB_FINISHED` ganha `error_code`, `pr_url` e
-`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). A versão 18 (épico a3d8de89, D8) acrescenta a `DISCOVER_DISPATCH` o campo opcional `idea_context`, com os arquivos e links de uma ideia de produto, que o runner coloca no prompt de toda sessão nova, e eleva o limite das mensagens da nuvem para 8 MiB; uma ideia com contexto só roda em runner v18 (`runner_outdated`). A versão 19 (épico 1cc2aba3, D5, D8) acrescenta ao `StepSpec` dos jobs de card `restricted`, `actions` e `denied_actions`, e jobs de card só vão para runners no protocolo 19 ou superior (o mínimo de registro continua 14, sem close `4426`); com runner antigo o card fica na fila com o aviso de runner desatualizado. Mensagens: `JOB_DISPATCH`,
+`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). A versão 18 (épico a3d8de89, D8) acrescenta a `DISCOVER_DISPATCH` o campo opcional `idea_context`, com os arquivos e links de uma ideia de produto, que o runner coloca no prompt de toda sessão nova, e eleva o limite das mensagens da nuvem para 8 MiB; uma ideia com contexto só roda em runner v18 (`runner_outdated`). A versão 19 (épico 3d19367b, D6) acrescenta as referências do handoff (`handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`, `handoff_system_refs` em `JOB_FINISHED`) e eleva o mínimo de registro para 19 (close `4426`). A versão 20 (épico 1cc2aba3, D5, D8) acrescenta ao `StepSpec` dos jobs de card `restricted`, `actions` e `denied_actions`, e jobs de card só vão para runners no protocolo 20 ou superior (o mínimo de registro continua 19, sem close `4426`); com runner antigo o card fica na fila com o aviso de runner desatualizado. Mensagens: `JOB_DISPATCH`,
 `JOB_CANCEL`, `EPIC_DISPATCH`, `DISCOVER_DISPATCH`, `WORKTREE_SYNC`, `WORKTREE_RELEASE` (nuvem → runner); `HEARTBEAT`,
 `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`, `EPIC_FINISHED`, `DISCOVER_FINISHED` (runner →
 nuvem). A versão 9 (épico 3a00a718, D5) traz o clone pelas propriedades do projeto: `CLONE_REQUEST` (nuvem → runner, sem

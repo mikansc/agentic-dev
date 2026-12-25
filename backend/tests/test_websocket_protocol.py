@@ -16,6 +16,7 @@ from app.main import create_app
 from app.models import TaskCard
 from app.schemas.agents import StepSpec
 from app.schemas.ws_messages import (
+    MIN_RUNNER_PROTOCOL_VERSION,
     RUNNER_PROTOCOL_VERSION,
     DiscoverFinished,
     JobCancel,
@@ -25,6 +26,7 @@ from app.schemas.ws_messages import (
 )
 from app.services.connection_manager import manager
 from tests.conftest import (
+    simulate_protocol,
     RUNNER_REPOS,
     AGENT,
     make_agent,
@@ -51,12 +53,15 @@ def register(
             "runner_name": name,
             "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
             "repos": RUNNER_REPOS.get(token, []),
-            "protocol_version": protocol_version,
+            # Below the minimum the socket refuses the runner: an older protocol is simulated after registering.
+            "protocol_version": max(protocol_version, MIN_RUNNER_PROTOCOL_VERSION),
         }
     )
     reply = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
     assert ws.receive_json()["type"] == "WORKTREE_SYNC"
+    if protocol_version < MIN_RUNNER_PROTOCOL_VERSION:
+        simulate_protocol(reply["runner_id"], protocol_version)
     return reply
 
 
@@ -100,7 +105,7 @@ def setup_board(client: TestClient, columns: dict[str, Any]) -> tuple[dict[str, 
 def test_invalid_token_is_rejected(client: TestClient) -> None:
     make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": 14})
+        ws.send_json({"type": "RUNNER_REGISTER", "token": "proj_tok_wrong", "runner_name": "x", "protocol_version": RUNNER_PROTOCOL_VERSION})
         assert ws.receive_json() == {"type": "ERROR", "detail": "Invalid runner token"}
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
@@ -170,11 +175,26 @@ def test_runner_on_protocol_13_is_refused(client: TestClient) -> None:
         assert closed.value.code == 4426
 
 
-def test_runner_on_protocol_14_is_accepted(client: TestClient) -> None:
-    """v14 is the new minimum: runners at 14 register (feature 039, FR-027)."""
+def test_runner_on_protocol_18_is_refused_with_the_update_guidance(client: TestClient) -> None:
+    """v19 is the new minimum (epic 3d19367b, D6): a runner at 18 is closed with 4426 and told to update."""
     project = make_project(client)
     with client.websocket_connect("/ws/runners") as ws:
-        assert "project_id" not in register(ws, project["runner_token"], protocol_version=14)
+        ws.send_json(
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "old", "protocol_version": 18}
+        )
+        detail = ws.receive_json()["detail"]
+        assert detail == RUNNER_OUTDATED_DETAIL
+        assert detail.startswith("Runner desatualizado: o servidor exige o protocolo 19")
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+        assert closed.value.code == 4426
+    assert "runner_online" not in client.get(f"/api/v1/projects/{project['id']}").json()
+
+
+def test_runner_on_protocol_19_is_accepted(client: TestClient) -> None:
+    project = make_project(client)
+    with client.websocket_connect("/ws/runners") as ws:
+        assert register(ws, project["runner_token"], protocol_version=19)["type"] == "RUNNER_REGISTERED"
 
 
 def test_discover_finished_is_parsed_by_the_runner_union() -> None:

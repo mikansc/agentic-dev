@@ -22,7 +22,7 @@ def triage_key(stage_kind: str, stage_key: str, agent_id: uuid.UUID | None, agen
 
 
 def rollout_version(version: int | None, summary: Any) -> int | None:
-    """The version the rollout (migration 0060, D9) gave the agent, while the agent is still on it."""
+    """The version the rollout (migration 0063, D9) gave the agent, while the agent is still on it."""
     if isinstance(summary, dict) and isinstance(summary.get("version"), int) and summary["version"] == version:
         return version
     return None

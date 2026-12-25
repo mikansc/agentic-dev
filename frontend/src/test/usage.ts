@@ -1,6 +1,18 @@
-import type { AgentCall, AgentCallDetail, AgentCallGroup, AgentCallPage, AgentCallStep, UsageAgentRow, UsageSummary } from '../types/api';
+import type { AgentCall, AgentCallDetail, AgentCallGroup, AgentCallPage, AgentCallStep, OriginBucket, OriginSplit, OriginTotals, UsageAgentRow, UsageSummary } from '../types/api';
 
 const tokens = (total: number) => ({ input: total / 4, output: total / 4, cache_read: total / 4, cache_write: total / 4, total });
+
+/** The per-origin split of an agent row or group: main and subagent identified, nothing unidentified. */
+export function makeOriginTotals(overrides: Partial<OriginTotals> = {}): OriginTotals {
+  return {
+    main: tokens(3000),
+    subagent: tokens(1000),
+    unidentified: tokens(0),
+    unidentified_calls: 0,
+    partial_calls: 0,
+    ...overrides,
+  };
+}
 
 export function makeUsageAgent(overrides: Partial<UsageAgentRow> = {}): UsageAgentRow {
   return {
@@ -22,6 +34,7 @@ export function makeUsageAgent(overrides: Partial<UsageAgentRow> = {}): UsageAge
       { version: 3, runs: 25, avg_cost_per_run: 0.16 },
       { version: 2, runs: 15, avg_cost_per_run: 0.21 },
     ],
+    origin_split: null,
     ...overrides,
   };
 }
@@ -41,6 +54,7 @@ export function makeUsageSummary(overrides: Partial<UsageSummary> = {}): UsageSu
     series: { series_keys: ['a1'], buckets: [{ start: '2026-10-01', cost_usd: { a1: 1 }, tokens: { a1: 100 } }] },
     agents: [makeUsageAgent()],
     models: [{ model: 'claude-opus-5-5', cost_usd: 11.9, tokens: tokens(9_000_000) }],
+    origin_since: null,
     ...overrides,
   };
 }
@@ -88,6 +102,24 @@ export function makeAgentCallStep(overrides: Partial<AgentCallStep> = {}): Agent
     tokens: tokens(1000),
     text_chars: 320,
     tools: [{ name: 'Bash', target: 'git commit' }],
+    origin: 'main',
+    tokens_reported: true,
+    ...overrides,
+  };
+}
+
+export function makeOriginBucket(steps: number, total = 0): OriginBucket {
+  return { steps, tokens: tokens(total) };
+}
+
+/** A call whose every step has an origin: both buckets are set, even the one with no steps. */
+export function makeOriginSplit(overrides: Partial<OriginSplit> = {}): OriginSplit {
+  return {
+    reported: true,
+    partial: false,
+    main: makeOriginBucket(2, 8000),
+    subagent: makeOriginBucket(0),
+    unidentified: null,
     ...overrides,
   };
 }
@@ -106,6 +138,7 @@ export function makeAgentCallDetail(overrides: Partial<AgentCallDetail> = {}): A
       },
     ],
     steps: [makeAgentCallStep(), makeAgentCallStep({ position: 1, tools: [{ name: 'Read', target: 'src/app.ts' }] })],
+    origin_split: makeOriginSplit(),
     ...overrides,
   };
 }
@@ -134,6 +167,7 @@ export function makeAgentCallGroup(overrides: Partial<AgentCallGroup> = {}): Age
     ],
     triage: null,
     agent_changed: false,
+    origin_split: null,
     ...overrides,
   };
 }

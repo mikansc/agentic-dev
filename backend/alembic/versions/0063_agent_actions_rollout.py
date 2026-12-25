@@ -16,10 +16,10 @@ Agents outside column pipelines keep skills, actions and version. Jobs already d
 snapshot (the runner never rereads the agent). The catalog below is a frozen copy: this file never imports the app.
 
 Downgrade restores the previous skills and actions of the agents carrying this rollout's summary and clears the
-summary; the version is not lowered (runs already recorded keep the number). The columns go with 0059's downgrade.
+summary; the version is not lowered (runs already recorded keep the number). The columns go with 0062's downgrade.
 
-Revision ID: 0060
-Revises: 0059
+Revision ID: 0063
+Revises: 0062
 Create Date: 2026-12-25
 """
 
@@ -33,14 +33,14 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0060"
-down_revision: str | None = "0059"
+revision: str = "0063"
+down_revision: str | None = "0062"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 JSON_TYPE = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
 
-ROLLOUT_ID = "0060"
+ROLLOUT_ID = "0063"
 WINDOW_DAYS = 90
 CLAUDE_PREFIX = "mcp__agentic-dev__"
 

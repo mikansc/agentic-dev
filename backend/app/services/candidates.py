@@ -12,13 +12,14 @@ from typing import Any
 from sqlalchemy import ColumnElement, Select, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import UsageRecord, UsageState
-from app.schemas.usage import AgentCallGroupList, AgentCallGroupRead, CandidateSignal, SignatureCount, TokenTotals
+from app.models import UsageRecord, UsageSource, UsageState
+from app.schemas.usage import AgentCallGroupList, AgentCallGroupRead, CandidateSignal, OriginTotals, SignatureCount, TokenTotals
+from app.schemas.ws_messages import MAX_RUN_STEPS
 from app.services import candidate_signals as limits
 from app.services import triage as triage_service
 from app.services.errors import ValidationFailed
 from app.services.local_days import load_timezone, local_day_range
-from app.services.usage import parse_query
+from app.services.usage import ORIGIN_SIDES, TOKEN_FIELDS, origin_since, origin_totals, parse_query
 
 GroupKey = tuple[str | None, str | None, uuid.UUID | None, str | None]
 
@@ -68,6 +69,43 @@ def _signal_aggregates() -> list[Any]:
         func.sum(ALL_TOKENS).filter(live).label("live_tokens"),
         func.sum(ALL_TOKENS).filter(wasted).label("wasted_tokens"),
     ]
+
+
+def _origin_aggregates() -> list[Any]:
+    """The per-origin sums of a group, over `usage_records` columns only (RNF-05).
+
+    Platform calls and calls without usage data are in no bucket. A reported call counts through its per-origin
+    counters; every other call counts through its own totals, as the unidentified bucket (D5, D15)."""
+    eligible = (UsageRecord.source != UsageSource.BACKEND) & (UsageRecord.state != UsageState.NONE)
+    reported = eligible & UsageRecord.origin_reported.is_(True)
+    unidentified = eligible & UsageRecord.origin_reported.is_(False)
+    columns: list[Any] = [
+        func.count().filter(eligible).label("origin_eligible"),
+        func.count().filter(reported).label("origin_reported_calls"),
+        func.count().filter(unidentified).label("origin_unidentified_calls"),
+        func.count().filter(eligible & (UsageRecord.steps_count >= MAX_RUN_STEPS)).label("origin_partial_calls"),
+    ]
+    for side in ORIGIN_SIDES:
+        for name in TOKEN_FIELDS:
+            columns.append(func.sum(getattr(UsageRecord, f"{side}_{name}")).filter(reported).label(f"{side}_{name}"))
+    for name in TOKEN_FIELDS:
+        columns.append(func.sum(getattr(UsageRecord, name)).filter(unidentified).label(f"unidentified_{name}"))
+    return columns
+
+
+def _origin_split(row: Any) -> OriginTotals | None:
+    def sums(prefix: str) -> list[int]:
+        return [int(getattr(row, f"{prefix}{name}") or 0) for name in TOKEN_FIELDS]
+
+    return origin_totals(
+        eligible=row.origin_eligible,
+        reported=row.origin_reported_calls,
+        main=sums("main_"),
+        subagent=sums("subagent_"),
+        unidentified=sums("unidentified_"),
+        unidentified_calls=row.origin_unidentified_calls,
+        partial_calls=row.origin_partial_calls,
+    )
 
 
 def _ratio(part: Any, whole: Any) -> float | None:
@@ -125,6 +163,7 @@ def _metrics_query(conditions: list[ColumnElement[bool]]) -> Select[Any]:
             func.sum(UsageRecord.cache_read_tokens).label("cache_read"),
             func.sum(UsageRecord.cache_write_tokens).label("cache_write"),
             *_signal_aggregates(),
+            *_origin_aggregates(),
         )
         .where(*conditions)
         .group_by(*GROUP_COLUMNS)
@@ -192,6 +231,7 @@ def _group(row: Any, signatures: list[SignatureCount]) -> AgentCallGroupRead:
         top_signatures=signatures,
         wasted_tokens=int(row.wasted_tokens or 0),
         signals=_signals(row, signatures),
+        origin_split=_origin_split(row),
     )
 
 
@@ -223,4 +263,4 @@ async def list_groups(
         group.agent_changed = decided is not None and latest is not None and decided != latest
         groups.append(group)
     groups.sort(key=lambda g: (g.cost_usd is None, -(g.cost_usd or 0), -g.tokens.total, g.agent_name))
-    return AgentCallGroupList(items=groups)
+    return AgentCallGroupList(items=groups, origin_since=await origin_since(session, project_id))

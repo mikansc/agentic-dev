@@ -12,9 +12,10 @@ from starlette.websockets import WebSocketDisconnect
 from app.api.websocket import RUNNER_OUTDATED_DETAIL, WS_RUNNER_OUTDATED
 from app.core.harnesses import missing_harness_error
 from app.models import ModelHarness, Runner
-from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from app.services import runners as runner_service
 from tests.conftest import (
+    simulate_protocol,
     issue_token,
     make_agent,
     make_idea,
@@ -57,13 +58,15 @@ def _register(
         "version": "0.10.0",
         "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
         "repos": repos or [],
-        "protocol_version": protocol_version,
+        "protocol_version": max(protocol_version, MIN_RUNNER_PROTOCOL_VERSION),
     }
     if harnesses is not None:
         payload["harnesses"] = harnesses
     ws.send_json(payload)
     reply: dict[str, Any] = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
+    if protocol_version < MIN_RUNNER_PROTOCOL_VERSION:
+        simulate_protocol(reply["runner_id"], protocol_version)  # older runners are refused at the socket
     if sync:
         for _ in payload["repos"]:
             msg = ws.receive_json()

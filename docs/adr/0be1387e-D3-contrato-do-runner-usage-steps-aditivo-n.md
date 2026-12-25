@@ -1,5 +1,7 @@
 # ADR: Passos de chamada no payload do runner (usage.steps)
 
+> **Complementado por `f8e061c6-D1` e `f8e061c6-D2`** (regra do alvo de ferramenta de terminal): o resumo do comando pula os prefixos `cd`, `export` e `pushd`, e `cat`, `sed`, `head`, `tail`, `nl` e `rtk read` passam a registrar os caminhos lidos, relativos ao repositório a partir da pasta corrente. As demais regras abaixo continuam valendo. O campo aditivo `origin` do passo vem do `f8e061c6-D3`.
+
 ## Contexto
 O runner já percorre cada mensagem do assistente, mas envia só os totais em `RunUsage`. O PRD pede um registro por passo sem aumentar de forma relevante o payload de `AGENT_RUN_FINISHED` (RNF-01) e sem mudar a versão do protocolo (RNF-04).
 

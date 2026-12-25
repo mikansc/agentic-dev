@@ -109,13 +109,13 @@ def test_warning_ignores_the_period_and_unknown_versions(client: TestClient, pro
 
 
 def _roll_out(agent_id: str, version: int, *, summary_version: int | None = None) -> None:
-    """What migration 0060 leaves on an agent: a new version and the summary carrying it."""
+    """What migration 0063 leaves on an agent: a new version and the summary carrying it."""
 
     async def work(session: AsyncSession) -> None:
         agent = await session.get(Agent, uuid.UUID(agent_id))
         assert agent is not None
         agent.version = version
-        agent.rollout_summary = {"rollout": "0060", "version": summary_version or version}
+        agent.rollout_summary = {"rollout": "0063", "version": summary_version or version}
 
     run_db(work)
 

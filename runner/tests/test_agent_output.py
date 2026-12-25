@@ -306,11 +306,11 @@ def test_one_step_per_message_id_with_tokens_text_and_tools() -> None:
     )
     assert steps_of(parser) == [
         {"position": 1, "model": "claude-opus-5-5", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 30,
-         "cache_write_tokens": 40, "text_chars": 5,
+         "cache_write_tokens": 40, "text_chars": 5, "origin": None,
          "tools": [{"name": "Bash", "target": "git commit"}, {"name": "Read", "target": "a.py"},
                    {"name": "Skill", "target": None}]},
         {"position": 2, "model": "claude-haiku-5-5", "input_tokens": 1, "output_tokens": 0, "cache_read_tokens": 0,
-         "cache_write_tokens": 0, "text_chars": 0, "tools": [{"name": "Read", "target": "(fora do repo)"}]},
+         "cache_write_tokens": 0, "text_chars": 0, "origin": None, "tools": [{"name": "Read", "target": "(fora do repo)"}]},
     ]
 
 
@@ -383,11 +383,39 @@ def test_tools_per_step_and_target_length_are_capped() -> None:
     assert len(target) == MAX_TOOL_TARGET_CHARS and (long_path.usage or {})["truncated"] is True
 
 
+def test_bash_steps_record_the_real_command_and_the_file_read() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        message(
+            "m1",
+            use("Bash", "t1", command="cd runner && uv run pytest -q"),
+            use("Bash", "t2", command="cd src && sed -n '1,40p' a.py"),
+            use("Bash", "t3", command="cat /etc/hosts"),
+            use("Bash", "t4", command="cat $FILE"),
+            use("Bash", "t5", command="git status && cd x && ls"),
+            input_tokens=1,
+        ),
+    )
+    targets = [t["target"] for t in steps_of(parser)[0]["tools"]]
+    assert targets == ["uv run", "sed src/a.py", "cat (fora do repo)", "cat", "git status"]
+    assert (parser.usage or {})["truncated"] is False
+
+
+def test_a_read_cut_at_a_whole_path_marks_the_usage_truncated() -> None:
+    parser = AgentOutputParser(REPO)
+    files = " ".join(f"src/modulo_{i:02d}.py" for i in range(30))
+    feed(parser, message("m1", use("Bash", "t", command=f"cat {files}"), input_tokens=1))
+    target = steps_of(parser)[0]["tools"][0]["target"]
+    assert len(target) <= MAX_TOOL_TARGET_CHARS and target.endswith(")") and " (+" in target
+    assert (parser.usage or {})["truncated"] is True
+
+
 def test_a_failing_step_record_does_not_break_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*args: Any) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("agentic_runner.tools.agent_output.summarize_target", boom)
+    monkeypatch.setattr("agentic_runner.tools.agent_output.describe_target", boom)
     parser = AgentOutputParser(REPO)
     feed(parser, message("m1", use("Bash", "t", command="ls"), input_tokens=4),
          {"type": "result", "subtype": "success", "result": "ok"})
@@ -718,3 +746,296 @@ def test_explicit_secrets_redacted_in_stream_json_error_metadata() -> None:
     assert parser2.error_text is not None
     assert feed_secret not in parser2.error_text
     assert all(feed_secret not in item for item in parser2.error_details)
+
+
+# ---------- the folder between commands (ADR D2) ----------
+
+
+def bash(message_id: str, block_id: str, command: str, parent: str | None | object = None, **tool_input: Any) -> dict[str, Any]:
+    event = message(message_id, use("Bash", block_id, command=command, **tool_input), input_tokens=1)
+    if parent is not ABSENT:
+        event["parent_tool_use_id"] = parent
+    return event
+
+
+def done(block_id: str, is_error: bool | None = None, parent: str | None | object = None) -> dict[str, Any]:
+    block: dict[str, Any] = {"type": "tool_result", "tool_use_id": block_id, "content": "x"}
+    if is_error is not None:
+        block["is_error"] = is_error
+    event: dict[str, Any] = {"type": "user", "message": {"role": "user", "content": [block]}}
+    if parent is not ABSENT:
+        event["parent_tool_use_id"] = parent
+    return event
+
+
+ABSENT = object()
+
+
+def targets_of(parser: AgentOutputParser) -> list[str | None]:
+    return [tool["target"] for step in steps_of(parser) for tool in step["tools"]]
+
+
+def test_a_cd_in_one_call_moves_the_paths_of_the_next_calls() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        bash("m1", "t1", "cd backend"), done("t1"),
+        bash("m2", "t2", "cat a.py"), done("t2"),
+        bash("m3", "t3", "cd ../docs && cat b.md"), done("t3"),
+        bash("m4", "t4", "cat c.md"), done("t4"),
+    )
+    assert targets_of(parser) == ["cd", "cat backend/a.py", "cat docs/b.md", "cat docs/c.md"]
+
+
+def test_the_stream_of_a_real_run_is_followed_call_by_call() -> None:
+    parser = AgentOutputParser(REPO)
+    stream = (Path(__file__).parent / "fixtures" / "claude_cwd_stream.jsonl").read_text().splitlines()
+    feed(parser, *stream)
+    assert targets_of(parser) == [
+        "cd",
+        "cat backend/a.py",
+        "cd",  # `cd missing` came back as an error
+        "head backend/b.py",
+        "cd",
+        "cat c.py",  # `cd /etc` left the repository: Claude Code resets the shell to its root
+        "cd",
+        "cat",  # `cd $HOME/x` is unknown
+        "cd",
+        "cat docs/e.md",  # a static absolute `cd` makes it known again
+    ]
+    assert parser.output == "ok"
+
+
+def test_a_cd_without_its_result_or_with_an_error_does_not_move_the_next_calls() -> None:
+    failed = AgentOutputParser(REPO)
+    feed(failed, bash("m1", "t1", "cd backend"), done("t1", is_error=True), bash("m2", "t2", "cat a.py"))
+    assert targets_of(failed) == ["cd", "cat a.py"]
+    explicit_ok = AgentOutputParser(REPO)
+    feed(explicit_ok, bash("m1", "t1", "cd backend"), done("t1", is_error=False), bash("m2", "t2", "cat a.py"))
+    assert targets_of(explicit_ok) == ["cd", "cat backend/a.py"]
+
+
+def test_a_failed_cd_after_a_good_one_keeps_the_folder_the_shell_is_in() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        bash("m1", "t1", "cd backend"), done("t1"),
+        bash("m2", "t2", "cd nope"), done("t2", is_error=True),
+        bash("m3", "t3", "cat a.py"),
+    )
+    assert targets_of(parser)[-1] == "cat backend/a.py"
+
+
+def test_a_cd_out_of_the_repository_goes_back_to_the_root_for_the_next_calls() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, bash("m1", "t1", "cd backend"), done("t1"), bash("m2", "t2", "cd /tmp"), done("t2"), bash("m3", "t3", "cat a.py"))
+    assert targets_of(parser)[-1] == "cat a.py"
+
+
+def test_a_dynamic_cd_leaves_the_folder_unknown_until_the_next_static_absolute_cd() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        bash("m1", "t1", 'cd "$(git rev-parse --show-toplevel)/x"'), done("t1"),
+        bash("m2", "t2", "cat a.py"), done("t2"),
+        bash("m3", "t3", "cd backend"), done("t3"),
+        bash("m4", "t4", "cat b.py /etc/hosts"), done("t4"),
+        bash("m5", "t5", "cat /work/repo/c.py"), done("t5"),
+        bash("m6", "t6", "cd /work/repo/docs"), done("t6"),
+        bash("m7", "t7", "cat d.md"),
+    )
+    assert targets_of(parser) == ["cd", "cat", "cd", "cat", "cat c.py", "cd", "cat docs/d.md"]
+
+
+def test_subagent_commands_start_at_the_root_and_do_not_move_the_main_folder() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        bash("m1", "t1", "cd backend"), done("t1"),
+        bash("s1", "u1", "cat a.py", parent="toolu_agent"),
+        bash("s2", "u2", "cd docs", parent="toolu_agent"), done("u2", parent="toolu_agent"),
+        bash("s3", "u3", "cat b.md", parent="toolu_agent"),
+        bash("m2", "t2", "cat c.py"),
+    )
+    assert targets_of(parser) == ["cd", "cat a.py", "cd", "cat b.md", "cat backend/c.py"]
+
+
+def test_events_without_the_parent_field_keep_every_command_at_the_root() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, bash("m1", "t1", "cd backend", parent=ABSENT), done("t1", parent=ABSENT), bash("m2", "t2", "cat a.py", parent=ABSENT))
+    assert targets_of(parser) == ["cd", "cat a.py"]
+
+
+def test_parallel_calls_after_a_cd_start_from_an_unknown_folder() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        message("m1", use("Bash", "t1", command="cd backend"), use("Bash", "t2", command="cat a.py"), input_tokens=1)
+        | {"parent_tool_use_id": None},
+        done("t1"), done("t2"),
+        bash("m2", "t3", "cat b.py"),
+    )
+    assert targets_of(parser) == ["cd", "cat", "cat backend/b.py"]
+
+
+def test_a_cd_that_runs_in_the_background_leaves_the_folder_unknown() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, bash("m1", "t1", "cd backend && sleep 1", run_in_background=True), done("t1"), bash("m2", "t2", "cat a.py"))
+    assert targets_of(parser) == ["sleep", "cat"]
+
+
+def test_a_command_that_does_not_move_the_folder_leaves_no_pending_change() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, bash("m1", "t1", "ls"), bash("m2", "t2", "cat a.py"))
+    assert targets_of(parser) == ["ls", "cat a.py"]
+
+
+def test_the_folder_is_followed_for_calls_beyond_the_tool_cap_of_a_message() -> None:
+    parser = AgentOutputParser(REPO)
+    blocks = [use("Bash", f"t{i}", command="ls") for i in range(MAX_STEP_TOOLS)] + [use("Bash", "tcd", command="cd backend")]
+    feed(parser, message("m1", *blocks, input_tokens=1) | {"parent_tool_use_id": None}, done("tcd"), bash("m2", "t9", "cat a.py"))
+    assert targets_of(parser)[-1] == "cat backend/a.py"
+
+
+def test_without_a_repository_nothing_is_followed() -> None:
+    parser = AgentOutputParser()
+    feed(parser, bash("m1", "t1", "cd backend"), done("t1"), bash("m2", "t2", "cat a.py"))
+    assert targets_of(parser) == ["cd", "cat"]
+
+
+def test_a_failure_following_the_folder_does_not_stop_the_run_and_hides_only_later_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*_args: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.tools.agent_output.folder_after", boom)
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        bash("m1", "t1", "cd backend"), done("t1"),
+        bash("m2", "t2", "cat a.py"), done("t2"),
+        {"type": "result", "subtype": "success", "result": "ok"},
+    )
+    assert targets_of(parser) == ["cd", "cat"]  # this command's own summary is intact; the next one lost the folder
+    assert parser.output == "ok"
+
+
+def test_a_failure_applying_the_result_does_not_stop_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    parser = AgentOutputParser(REPO)
+    feed(parser, bash("m1", "t1", "cd backend"))
+
+    class Exploding(dict[str, Any]):
+        def pop(self, *_args: Any) -> None:
+            raise RuntimeError("boom")
+
+    parser._pending_cwd = Exploding(t1=Path("backend"))
+    feed(parser, done("t1"), bash("m2", "t2", "cat a.py"), {"type": "result", "subtype": "success", "result": "ok"})
+    assert targets_of(parser) == ["cd", "cat"] and parser.output == "ok"
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "user"},
+        {"type": "user", "message": None},
+        {"type": "user", "message": {"content": "um texto"}},
+        {"type": "user", "message": {"content": [None, "x", {"type": "text"}, {"type": "tool_result"}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": ["x"]}]}},
+    ],
+)
+def test_malformed_user_events_are_ignored(event: dict[str, Any]) -> None:
+    parser = AgentOutputParser(REPO)
+    assert feed(parser, event) == [None]
+    feed(parser, bash("m1", "t1", "cat a.py"))
+    assert targets_of(parser) == ["cat a.py"]
+
+
+# ---------- the origin of a step: main agent or subagent (ADR D3, D10) ----------
+
+
+def origins_of(parser: AgentOutputParser) -> list[str | None]:
+    return [step["origin"] for step in steps_of(parser)]
+
+
+def made_by(parent: Any, event: dict[str, Any]) -> dict[str, Any]:
+    return event | {"parent_tool_use_id": parent}
+
+
+def test_a_null_parent_is_the_main_agent_and_a_tool_use_id_is_a_subagent() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        made_by(None, message("m1", use("Task", "task1", prompt="x"), input_tokens=1)),
+        made_by("task1", message("m2", use("Read", "t2", file_path="a.py"), input_tokens=2)),
+        made_by(None, message("m3", text("done"), input_tokens=3)),
+    )
+    assert origins_of(parser) == ["main", "subagent", "main"]
+
+
+def test_interleaved_parallel_subagents_each_keep_their_own_origin() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        made_by(None, message("m1", use("Task", "taskA", prompt="a"), use("Task", "taskB", prompt="b"), input_tokens=1)),
+        made_by("taskA", message("a1", use("Read", "ta1", file_path="a.py"), input_tokens=1)),
+        made_by("taskB", message("b1", use("Read", "tb1", file_path="b.py"), input_tokens=1)),
+        made_by("taskA", message("a2", text("A"), input_tokens=1)),
+        made_by("taskB", message("b2", text("B"), input_tokens=1)),
+        made_by(None, message("m2", text("all done"), input_tokens=1)),
+    )
+    assert origins_of(parser) == ["main", "subagent", "subagent", "subagent", "subagent", "main"]
+
+
+def test_the_events_of_one_message_keep_a_single_origin() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        made_by("task1", message("m1", text("hello"), input_tokens=1)),
+        made_by("task1", message("m1", use("Read", "t1", file_path="a.py"), input_tokens=1)),
+    )
+    assert origins_of(parser) == ["subagent"]
+
+
+@pytest.mark.parametrize("parent", [ABSENT, "", "   ", 7, True, ["task1"], {"id": "task1"}])
+def test_a_missing_or_invalid_parent_leaves_the_origin_unknown(parent: Any) -> None:
+    parser = AgentOutputParser(REPO)
+    event = message("m1", text("hello"), input_tokens=1)
+    feed(parser, event if parent is ABSENT else made_by(parent, event))
+    assert origins_of(parser) == [None]
+
+
+def test_a_later_event_can_tell_the_origin_the_first_one_did_not() -> None:
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        message("m1", text("hello"), input_tokens=1),
+        made_by("task1", message("m1", use("Read", "t1", file_path="a.py"), input_tokens=1)),
+    )
+    assert origins_of(parser) == ["subagent"]
+
+
+def test_the_origin_survives_the_complete_usage_and_the_merge_of_two_runs() -> None:
+    first, second = AgentOutputParser(REPO), AgentOutputParser(REPO)
+    result = {"type": "result", "subtype": "success", "result": "ok", "usage": {"input_tokens": 1}}
+    feed(first, made_by(None, message("m1", text("a"), input_tokens=1)), made_by("t", message("m2", text("b"), input_tokens=1)), result)
+    feed(second, message("m3", text("c"), input_tokens=1), made_by(None, message("m4", text("d"), input_tokens=1)), result)
+    merged = merge_usage(first.usage, second.usage)
+    assert merged is not None
+    assert [(step["position"], step["origin"]) for step in merged["steps"]] == [(1, "main"), (2, "subagent"), (3, None), (4, "main")]
+
+
+def test_a_failure_reading_the_origin_keeps_the_step_and_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(_event: dict[str, Any]) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.tools.agent_output._step_origin", boom)
+    parser = AgentOutputParser(REPO)
+    feed(
+        parser,
+        made_by("task1", message("m1", use("Read", "t1", file_path="a.py"), input_tokens=5)),
+        {"type": "result", "subtype": "success", "result": "ok"},
+    )
+    assert origins_of(parser) == [None]
+    assert steps_of(parser)[0]["input_tokens"] == 5
+    assert parser.output == "ok"

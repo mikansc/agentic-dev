@@ -14,8 +14,10 @@ from agentic_runner.executor import (
     Executor,
     build_card_prompt as build_card_parts,
     render_command,
+    truncate_section,
 )
-from agentic_runner.handoff import HANDOFF_INSTRUCTION
+from agentic_runner.handoff import HANDOFF_INSTRUCTION, render_handoff
+from agentic_runner.tools import git as git_tools
 from agentic_runner.tools.agent_output import AgentOutputParser, merge_usage
 from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import ANTHROPIC_PREFIX, PROJECT_ID, Recorder, card_job, git
@@ -151,6 +153,11 @@ def parsed_usage(events: list[dict[str, Any]], cwd: Path) -> dict[str, Any] | No
     return parser.usage
 
 
+def without_prompt_parts(usage: dict[str, Any]) -> dict[str, Any]:
+    """The usage the parser reported: the step's usage also carries the sizes of the prompt parts (epic f8e061c6, D8)."""
+    return {key: value for key, value in usage.items() if key != "prompt_parts"}
+
+
 def emits(content: dict[str, Any]) -> str:
     return "printf '%s' " + shlex.quote("Done.\n<handoff>" + json.dumps(content) + "</handoff>")
 
@@ -172,12 +179,62 @@ def test_instruction_only_for_the_last_step_of_a_producing_column() -> None:
     assert last_prompt.index(VERDICT_INSTRUCTION) < last_prompt.index("## Task: Setup")
 
 
-def test_consumed_handoff_only_for_step_zero() -> None:
-    job = card_job([{"name": "A"}, {"name": "B"}], handoff=HANDOFF)
-    first, second = job["steps"]
-    assert "## Handoff da coluna Doing" in build_card_prompt(job, first)
-    assert "### Decisões\n- JWT" in build_card_prompt(job, first)
-    assert "Handoff da coluna" not in build_card_prompt(job, second)
+REFS = {
+    "files": [
+        {"path": "src/a.py", "access": "changed", "change": "modified", "note": "entrada"},
+        {"path": "src/old.py", "access": "changed", "change": "deleted"},
+        {"path": "src/new.py", "access": "changed", "change": "renamed", "previous_path": "src/prev.py"},
+        {"path": "docs/x.md", "access": "read", "note": "contexto"},
+    ],
+    "commits": [{"sha": "abcdef1234567890"}],
+    "pr_url": "https://github.com/o/r/pull/1",
+    "checks": [{"name": "pytest", "result": "failed", "note": "2 falhas"}],
+}
+GUIDANCE = "Comece pelos arquivos listados; leia outros só se precisar."
+
+
+def test_consumed_handoff_reaches_every_step() -> None:
+    job = card_job([{"name": "A"}, {"name": "B"}, {"name": "C"}, {"name": "D"}], handoff=HANDOFF)
+    for step in job["steps"]:
+        prompt = build_card_prompt(job, step)
+        assert "## Handoff da coluna Doing" in prompt
+        assert "### Decisões\n- JWT" in prompt
+
+
+def test_refs_section_and_guidance_reach_every_step() -> None:
+    job = card_job([{"name": "A"}, {"name": "B"}], handoff={**HANDOFF, "refs": REFS})
+    for step in job["steps"]:
+        prompt = build_card_prompt(job, step)
+        assert "### Referências" in prompt and GUIDANCE in prompt
+        assert "#### Alterados\n- src/a.py — entrada\n- src/old.py (removido)\n- src/prev.py → src/new.py (renomeado)" in prompt
+        assert "#### Lidos e relevantes\n- docs/x.md — contexto" in prompt
+        assert "#### Commits\n- abcdef1" in prompt and "abcdef12" not in prompt
+        assert "#### Pull request\n- https://github.com/o/r/pull/1" in prompt
+        assert "#### Testes e lint\n- pytest: falhou — 2 falhas" in prompt
+
+
+@pytest.mark.parametrize("refs", [None, {}, {"files": [], "commits": [], "pr_url": None, "checks": []}])
+def test_no_refs_means_no_section_and_no_guidance(refs: dict[str, Any] | None) -> None:
+    job = card_job([{"name": "A"}, {"name": "B"}], handoff={**HANDOFF, "refs": refs})
+    for step in job["steps"]:
+        prompt = build_card_prompt(job, step)
+        assert "## Handoff da coluna Doing" in prompt
+        assert "Referências" not in prompt and GUIDANCE not in prompt
+
+
+def test_long_file_list_is_delivered_whole_below_the_cut() -> None:
+    files = [{"path": f"src/mod{i}.py", "access": "read"} for i in range(500)]
+    job = card_job([{"name": "A"}], handoff={**HANDOFF, "refs": {"files": files}})
+    warnings: list[dict[str, str]] = []
+    prompt = build_card_prompt(job, job["steps"][0], None, warnings)
+    assert "- src/mod0.py" in prompt and "- src/mod499.py" in prompt and warnings == []
+
+
+def test_truncate_section_does_not_repeat_the_same_warning() -> None:
+    warnings: list[dict[str, str]] = []
+    truncate_section("x" * (MAX_CHAIN_CHARS + 1), warnings, "handoff_truncated", "Handoff")
+    truncate_section("x" * (MAX_CHAIN_CHARS + 1), warnings, "handoff_truncated", "Handoff")
+    assert len(warnings) == 1
 
 
 def test_columns_without_handoff_keep_the_same_prompt() -> None:
@@ -334,7 +391,7 @@ async def test_resume_retries_once_read_only_reverts_retry_writes_and_combines_o
     assert secret not in run["output"]
     assert secret not in rec.output()
     assert run["warnings"] == [{"code": "handoff_retried", "detail": "field 'risks' missing or invalid"}]
-    assert run["usage"] == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
+    assert without_prompt_parts(run["usage"]) == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
 
     job_done = rec.of("JOB_FINISHED")[0]
     assert job_done["status"] == "success"
@@ -422,7 +479,7 @@ async def test_still_invalid_after_single_retry_emits_handoff_unparsed_and_keeps
     assert run["handoff"] is None
     assert run["output"] == "Finished implementation without block."
     assert run["warnings"] == [{"code": "handoff_unparsed", "detail": "field 'summary' missing or invalid"}]
-    assert run["usage"] == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
+    assert without_prompt_parts(run["usage"]) == merge_usage(parsed_usage(turn1_events, worktree), parsed_usage(turn2_events, worktree))
 
     job_done = rec.of("JOB_FINISHED")[0]
     assert job_done["status"] == "success"
@@ -519,7 +576,7 @@ async def test_session_not_found_on_resume_falls_back_cleanly_to_handoff_unparse
         parsed_usage(turn1_events, worktree),
         parsed_usage(retry_events, worktree) if retry_events else None,
     )
-    assert run["usage"] == expected_usage
+    assert without_prompt_parts(run["usage"]) == expected_usage
 
     job_done = rec.of("JOB_FINISHED")[0]
     assert job_done["status"] == "success"
@@ -544,7 +601,7 @@ async def test_first_agent_receives_the_handoff_section(repo: Path) -> None:
             handoff=HANDOFF,
         )
     )
-    assert [r["output"] for r in rec.of("AGENT_RUN_FINISHED")] == ["1", "0"]
+    assert [r["output"] for r in rec.of("AGENT_RUN_FINISHED")] == ["1", "1"]
 
 
 async def test_long_handoff_is_truncated_with_warning(repo: Path) -> None:
@@ -554,3 +611,282 @@ async def test_long_handoff_is_truncated_with_warning(repo: Path) -> None:
     run = rec.of("AGENT_RUN_FINISHED")[0]
     assert run["status"] == "success"
     assert [w["code"] for w in run["warnings"]] == ["handoff_truncated"]
+    assert run["handoff_chars"] == MAX_CHAIN_CHARS
+
+
+async def test_handoff_chars_is_reported_on_every_run_and_absent_without_handoff(repo: Path) -> None:
+    rec = Recorder()
+    steps = [{"name": "A", "command": "echo ok"}, {"name": "B", "command": "echo ok"}]
+    await Executor(repo.parent, rec).run_card_job(card_job(steps, handoff=HANDOFF))
+    expected = len(render_handoff(HANDOFF))
+    assert [r["handoff_chars"] for r in rec.of("AGENT_RUN_FINISHED")] == [expected, expected]
+    plain = Recorder()
+    await Executor(repo.parent, plain).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert "handoff_chars" not in plain.of("AGENT_RUN_FINISHED")[0]
+
+
+COMMIT_AND_EMIT = (
+    "mkdir -p .agentic-tmp && echo t > .agentic-tmp/out.txt && echo a > a.txt && echo b > b.txt "
+    "&& git add a.txt b.txt && git -c user.email=t@e.com -c user.name=T commit -qm one "
+    "&& echo c > c.txt && git add c.txt && git -c user.email=t@e.com -c user.name=T commit -qm two "
+    "&& echo dirty > dirty.txt && " + emits(CONTENT)
+)
+
+
+async def test_system_refs_cover_what_was_committed_and_the_pr(repo: Path, fake_gh: Any) -> None:
+    fake_gh.update(prs={"feature/abc-setup": {"url": "https://github.com/acme/demo/pull/9", "state": "OPEN"}})
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": COMMIT_AND_EMIT, "can_write": True}], produce_handoff=True)
+    )
+    done = rec.of("JOB_FINISHED")[0]
+    assert done["status"] == "success"
+    refs = done["handoff_system_refs"]
+    assert sorted(f["path"] for f in refs["files"]) == ["a.txt", "b.txt", "c.txt"]
+    assert {f["access"] for f in refs["files"]} == {"changed"} and {f["change"] for f in refs["files"]} == {"created"}
+    assert len(refs["commits"]) == 2 and all(len(c["sha"]) == 40 for c in refs["commits"])
+    assert refs["pr_url"] == "https://github.com/acme/demo/pull/9"
+    assert rec.of("AGENT_RUN_FINISHED")[0]["warnings"] == []
+    assert all(call[:2] == ["pr", "view"] for call in fake_gh.calls)
+
+
+async def test_system_refs_are_empty_without_commits_or_pr_and_survey_runs_once(repo: Path, fake_gh: Any) -> None:
+    rec = Recorder()
+    steps_ = [{"name": "A", "command": "echo ok"}, {"name": "B", "command": emits(CONTENT)}]
+    await Executor(repo.parent, rec).run_card_job(card_job(steps_, produce_handoff=True))
+    assert rec.of("JOB_FINISHED")[0]["handoff_system_refs"] == {}
+    assert len(fake_gh.calls) == 1  # one survey for the whole job, none for the first step
+
+
+async def test_system_refs_only_on_producing_columns_that_succeed(repo: Path, fake_gh: Any) -> None:
+    plain = Recorder()
+    await Executor(repo.parent, plain).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
+    assert "handoff_system_refs" not in plain.of("JOB_FINISHED")[0]
+    failed = Recorder()
+    await Executor(repo.parent, failed).run_card_job(
+        card_job([{"name": "A", "command": "echo nope; exit 3"}], produce_handoff=True)
+    )
+    assert failed.of("JOB_FINISHED")[0]["status"] == "failed"
+    assert "handoff_system_refs" not in failed.of("JOB_FINISHED")[0]
+    assert fake_gh.calls == []
+
+
+async def test_survey_failure_keeps_the_column_and_warns_in_portuguese(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def boom(*_: Any, **__: Any) -> str:
+        raise git_tools.GitError("git merge-base falhou")
+
+    monkeypatch.setattr(git_tools, "merge_base", boom)
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": emits(CONTENT)}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success" and run["handoff"] == CONTENT
+    assert [w["code"] for w in run["warnings"]] == ["handoff_system_refs_failed"]
+    assert run["warnings"][0]["detail"] == "git merge-base falhou"
+    assert "Referências do sistema não levantadas" in rec.output()
+    done = rec.of("JOB_FINISHED")[0]
+    assert done["status"] == "success" and "handoff_system_refs" not in done
+
+
+# --- Agent references: format, existence and the single retry (epic 3d19367b, D4) ---------------------------
+
+LOGIN = "def login():\n    return True\n"
+
+
+def block(refs: Any, content: dict[str, Any] = CONTENT) -> str:
+    return "Done.\n<handoff>" + json.dumps({**content, "refs": refs}) + "</handoff>"
+
+
+def refs_of(*paths: str, note: str | None = None) -> dict[str, Any]:
+    return {"files": [{"path": p, **({"note": note} if note else {})} for p in paths]}
+
+
+def commit_in_main(repo: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+
+
+def emitting(text: str) -> str:
+    return "printf '%s' " + shlex.quote(text)
+
+
+def resumable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *texts: str) -> FakeHandoffClaude:
+    """A fake agent whose first turn commits login.py and answers `texts[0]`; the next turns only answer."""
+    plan: list[dict[str, Any]] = []
+    for i, text in enumerate(texts):
+        turn = {"events": stream_turn(text, session_id="sess-r", msg_id=f"m{i}")}
+        if i == 0:
+            turn.update(write_files={"login.py": LOGIN}, commit_message="feat: login")
+        plan.append(turn)
+    return FakeHandoffClaude(tmp_path, monkeypatch, plan=plan)
+
+
+async def run_resumable(repo: Path, fake: FakeHandoffClaude) -> tuple[Recorder, dict[str, Any]]:
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command).run_card_job(
+        card_job([{"name": "Dev", "can_write": True}], produce_handoff=True)
+    )
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+    return rec, rec.of("AGENT_RUN_FINISHED")[0]
+
+
+async def test_valid_refs_ride_with_the_handoff_and_notes_are_cut_with_a_warning(repo: Path) -> None:
+    long_note = "n" * 250
+    command = "echo a > a.txt && git add a.txt && git commit -qm one && " + emitting(
+        block(
+            {
+                "files": [{"path": "a.txt", "note": long_note}, {"path": "./a.txt"}],
+                "checks": [{"name": "pytest", "result": "not_run"}],
+            }
+        )
+    )
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": command, "can_write": True}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["handoff"]["refs"] == {
+        "files": [{"path": "a.txt", "note": "n" * 200}, {"path": "a.txt", "note": None}],
+        "checks": [{"name": "pytest", "result": "not_run", "note": None}],
+    }
+    assert [w["code"] for w in run["warnings"]] == ["handoff_note_truncated"]
+    assert "200" in run["warnings"][0]["detail"]
+
+
+async def test_removed_and_renamed_files_are_valid_references(repo: Path) -> None:
+    commit_in_main(repo, {"old.txt": "o\n", "was.txt": "same content here\n" * 5})
+    command = (
+        "git rm -q old.txt && git mv was.txt now.txt && git commit -qm move && "
+        + emitting(block(refs_of("old.txt", "was.txt", "now.txt")))
+    )
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": command, "can_write": True}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert [f["path"] for f in run["handoff"]["refs"]["files"]] == ["old.txt", "was.txt", "now.txt"]
+    assert run["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    ("path", "setup"),
+    [
+        ("ghost.txt", "true"),  # does not exist (also what a file of another repository looks like)
+        ("loose.txt", "echo l > loose.txt"),  # exists, never versioned
+        ("pkg", "mkdir pkg && echo p > pkg/m.txt && git add pkg && git commit -qm pkg"),  # a folder
+        ("A.TXT", "echo a > a.txt && git add a.txt && git commit -qm a"),  # exact match, no case folding
+    ],
+)
+async def test_nonexistent_untracked_folder_and_wrong_case_are_discarded_without_a_resumable_session(
+    repo: Path, path: str, setup: str
+) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": f"{setup} && " + emitting(block(refs_of(path))), "can_write": True}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success" and run["handoff"] == CONTENT  # text kept, references dropped
+    (warning,) = run["warnings"]
+    assert warning["code"] == "handoff_refs_discarded" and warning["reason"] == "existence"
+    assert f"files[0]: '{path}' não é um arquivo versionado deste repositório" in warning["detail"]
+    assert "não havia como pedir correção" in warning["detail"]
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+
+
+async def test_format_problem_without_a_session_is_discarded_with_reason_format(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": emitting(block(refs_of("/etc/passwd")))}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["handoff"] == CONTENT
+    assert run["warnings"][0]["reason"] == "format" and "caminho absoluto" in run["warnings"][0]["detail"]
+
+
+async def test_invalid_reference_gets_the_single_retry_with_the_reason_and_the_fix_is_kept(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixed = {"files": [{"path": "login.py", "note": "entrypoint"}], "checks": [{"name": "pytest", "result": "passed"}]}
+    fake = resumable(tmp_path, monkeypatch, block(refs_of("nope.py")), block(fixed))
+    rec, run = await run_resumable(repo, fake)
+    calls = fake.calls()
+    assert len(calls) == 2  # one model call beyond the answer itself
+    assert calls[1]["resume"] == "sess-r" and calls[1]["can_write_env"] == "0"
+    assert "invalid references: files[0]: 'nope.py' is not a file tracked by git" in calls[1]["prompt"]
+    assert run["handoff"]["refs"] == {
+        "files": [{"path": "login.py", "note": "entrypoint"}],
+        "checks": [{"name": "pytest", "result": "passed", "note": None}],
+    }
+    assert [w["code"] for w in run["warnings"]] == ["handoff_retried"]
+    assert run["output"].endswith("</handoff>") and "login.py" in run["output"]
+
+
+async def test_reference_that_persists_after_the_retry_is_discarded_and_the_column_goes_on(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = resumable(tmp_path, monkeypatch, block(refs_of("nope.py")), block(refs_of("still-nope.py")), block(refs_of("login.py")))
+    rec, run = await run_resumable(repo, fake)
+    assert len(fake.calls()) == 2  # never a second retry
+    assert run["handoff"] == CONTENT
+    (warning,) = run["warnings"]
+    assert warning["code"] == "handoff_refs_discarded" and warning["reason"] == "existence"
+    assert "persistiu após a nova tentativa" in warning["detail"] and "still-nope.py" in warning["detail"]
+    assert "Referências do agente descartadas" in rec.output()
+
+
+async def test_text_retry_that_returns_invalid_references_keeps_the_text_without_a_second_attempt(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = "Done.\n<handoff>" + json.dumps({"summary": "S", "decisions": []}) + "</handoff>"
+    fake = resumable(tmp_path, monkeypatch, broken, block({"files": "a.py"}), block(refs_of("login.py")))
+    rec, run = await run_resumable(repo, fake)
+    assert len(fake.calls()) == 2
+    assert run["handoff"] == CONTENT
+    assert [w["code"] for w in run["warnings"]] == ["handoff_retried", "handoff_refs_discarded"]
+    assert run["warnings"][1]["reason"] == "format" and "files: files não é uma lista" in run["warnings"][1]["detail"]
+
+
+async def test_invalid_reference_whose_retry_loses_the_text_keeps_the_original_text(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = resumable(tmp_path, monkeypatch, block(refs_of("nope.py")), "no block this time")
+    _, run = await run_resumable(repo, fake)
+    assert run["handoff"] == CONTENT
+    assert [w["code"] for w in run["warnings"]] == ["handoff_refs_discarded"]
+    assert "persistiu após a nova tentativa" in run["warnings"][0]["detail"]
+
+
+async def test_valid_references_cost_no_retry(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = resumable(tmp_path, monkeypatch, block(refs_of("login.py", note="the entrypoint")))
+    _, run = await run_resumable(repo, fake)
+    assert len(fake.calls()) == 1
+    assert run["handoff"]["refs"]["files"] == [{"path": "login.py", "note": "the entrypoint"}]
+    assert run["warnings"] == []
+
+
+async def test_references_are_not_checked_when_they_are_absent(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": emits(CONTENT)}], produce_handoff=True))
+    assert rec.of("AGENT_RUN_FINISHED")[0]["handoff"] == CONTENT
+
+
+async def test_unlistable_tracked_files_discard_without_retry(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def boom(*_: Any, **__: Any) -> set[str]:
+        raise git_tools.GitError("git ls-files falhou")
+
+    monkeypatch.setattr(git_tools, "tracked_files", boom)
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": emitting(block(refs_of("a.py")))}], produce_handoff=True)
+    )
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["handoff"] == CONTENT and run["status"] == "success"
+    assert run["warnings"][0]["reason"] == "unverifiable"
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success"

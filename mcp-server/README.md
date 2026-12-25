@@ -64,7 +64,7 @@ Também funciona `uv run python -m agentic_mcp`. O stdout é exclusivo do protoc
 | `results.py` | paginação, truncamento de textos e remoção de segredos |
 | `server.py` | `build_server()`: `MCPServer("agentic-dev")` com as instruções e todas as operações |
 | `http.py` | `build_http_app()`: app Streamable HTTP (stateless, JSON) montado pelo backend em `/mcp`; o token de cada requisição chega ao `ApiClient` por um `ContextVar` |
-| `tools/read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `notes.py`, `config.py`, `templates.py` | as operações (o `kanban.py` inclui `get_card_handoff` e `update_card_handoff`, feature 027, o `config.py` inclui `set_column_handoff`, e o `templates.py` traz `list_repo_templates` e `create_project_from_template`) |
+| `tools/read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `notes.py`, `config.py`, `templates.py` | as operações (o `kanban.py` inclui `get_card_handoff`, que devolve as `refs` de cada versão, e `update_card_handoff`, que não aceita referências e mantém as da versão anterior, feature 027, o `config.py` inclui `set_column_handoff`, e o `templates.py` traz `list_repo_templates` e `create_project_from_template`) |
 
 ## CI
 

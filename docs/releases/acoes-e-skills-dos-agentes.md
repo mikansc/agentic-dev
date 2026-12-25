@@ -3,7 +3,7 @@
 Cada agente passa a escolher quais ações do Agentic Dev (operações do servidor MCP) pode chamar, e a lista de skills do
 cadastro vira regra no Claude. Os agentes existentes foram preenchidos com o uso real dos últimos 90 dias, e o texto do
 agente de card ganha uma parte fixa que o Claude pode reaproveitar entre execuções. **Atualizar o `agentic-runner` é
-obrigatório para executar cards** (protocolo 19). Esta nota é para quem implanta a entrega.
+obrigatório para executar cards** (protocolo 20). Esta nota é para quem implanta a entrega.
 
 ## O que muda
 
@@ -25,7 +25,7 @@ obrigatório para executar cards** (protocolo 19). Esta nota é para quem implan
   Claude (só os bloqueios fixos valem) ou comando personalizado (a plataforma não controla ações, skills nem
   bloqueios). Na execução, `tool_flags_missing` avisa que o `AGENTIC_AGENT_COMMAND` do runner não tem `{tool_flags}` e
   que nem a seleção nem a regra de skills foram aplicadas.
-- **Virada (migração `0060`).** No deploy, cada agente usado em colunas recebe as ações e as skills que chamou nos
+- **Virada (migração `0063`).** No deploy, cada agente usado em colunas recebe as ações e as skills que chamou nos
   últimos 90 dias (só passos com detalhe de uso), sem as bloqueadas, com a versão incrementada e um resumo
   (`rollout_summary`) exibido enquanto a versão for a da virada. Agentes sem histórico ficam sem ações e sem skills,
   marcados. Agentes fora de pipelines de coluna não mudam.
@@ -34,26 +34,26 @@ obrigatório para executar cards** (protocolo 19). Esta nota é para quem implan
   (`--append-system-prompt-file` e `--exclude-dynamic-system-prompt-sections`); `{prompt}` leva só a parte variável.
   Template sem o placeholder, comando próprio e `agy` recebem as duas partes concatenadas, a fixa primeiro.
 - **Protocolo 19.** O `StepSpec` dos jobs de card leva `restricted`, `actions` e `denied_actions`. Jobs de card só são
-  despachados para runners no protocolo 19 ou superior.
+  despachados para runners no protocolo 20 ou superior.
 
 ## O que não muda
 
-- **O mínimo de registro do runner continua 14** (`MIN_RUNNER_PROTOCOL_VERSION`): nenhum runner é desconectado com
-  `4426` na implantação. Discover e jobs de épico continuam aceitando o protocolo 14.
+- **O mínimo de registro do runner continua 19** (`MIN_RUNNER_PROTOCOL_VERSION`, elevado pelo épico 3d19367b): esta
+  entrega não desconecta nenhum runner com `4426`. Discover e jobs de épico continuam aceitando o protocolo 19.
 - **Agentes com comando próprio** não recebem flags: nada é aplicado a eles, e o cadastro avisa disso.
 - **Handoff e veredito** mantêm texto e extração.
 - **Nenhuma mudança de permissão de escrita:** `can_write` e a proteção da worktree funcionam como antes.
 
 ## Como implantar
 
-1. **Implante o backend.** A migração `0060` (`0060_agent_actions_rollout`) roda sozinha no deploy; em ambiente local,
+1. **Implante o backend.** A migração `0063` (`0063_agent_actions_rollout`) roda sozinha no deploy; em ambiente local,
    rode `cd backend && uv sync && uv run alembic upgrade head`. O arquivo `contracts/agent-actions.json` precisa estar na
    imagem do backend. O downgrade restaura as skills e ações anteriores dos agentes que carregam o resumo; a versão não
    volta.
-2. **Atualize o `agentic-runner` em cada máquina antes de rodar cards (obrigatório).** Pacote `agentic-runner` 0.13.0,
-   protocolo 19: `cd runner && uv sync` seguido de `agentic-runner stop && agentic-runner start`. Enquanto o runner
-   estiver abaixo do protocolo 19, o card fica em `queued` com "Runner desatualizado: para executar cards, o servidor
-   exige o protocolo 19. Atualize o agentic-runner; o card segue na fila e roda quando houver um runner atualizado." e
+2. **Atualize o `agentic-runner` em cada máquina antes de rodar cards (obrigatório).** Pacote `agentic-runner` 0.14.0,
+   protocolo 20: `cd runner && uv sync` seguido de `agentic-runner stop && agentic-runner start`. Enquanto o runner
+   estiver abaixo do protocolo 20, o card fica em `queued` com "Runner desatualizado: para executar cards, o servidor
+   exige o protocolo 20. Atualize o agentic-runner; o card segue na fila e roda quando houver um runner atualizado." e
    roda sozinho quando um runner atualizado conectar.
 3. **Confira o `AGENTIC_AGENT_COMMAND`.** Se você o definiu, mantenha `{tool_flags}` (ações e skills) e inclua
    `{system_prompt_flags}` para ganhar a separação do texto; sem o segundo, nada quebra.

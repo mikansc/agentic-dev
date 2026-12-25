@@ -383,7 +383,7 @@ def test_runner_below_v19_receives_no_card_job_so_it_never_gets_the_fallback_tok
     assert stored_runs() == []
     current = client.get(f"/api/v1/cards/{card['id']}").json()
     assert current["status"] == "queued"
-    assert "protocolo 19" in current["last_error"]
+    assert "protocolo 20" in current["last_error"]
 
 
 def test_undecryptable_fallback_profile_marks_it_unavailable_and_still_starts_the_card(client: TestClient) -> None:

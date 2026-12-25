@@ -31,6 +31,7 @@ from app.models import (
     TaskCard,
     UsageRecord,
     UsageRecordModel,
+    UsageRecordPromptParts,
     UsageRecordStep,
     UsageSource,
     UsageState,
@@ -45,6 +46,9 @@ from app.schemas.usage import (
     CallSort,
     EpicUsageRead,
     Granularity,
+    OriginBucket,
+    OriginSplit,
+    OriginTotals,
     RunModelUsageRead,
     SortOrder,
     TokenTotals,
@@ -59,7 +63,7 @@ from app.schemas.usage import (
     UsageSummaryRead,
     UsageTotals,
 )
-from app.schemas.ws_messages import RunUsage
+from app.schemas.ws_messages import MAX_RUN_STEPS, PROMPT_PART_FIELDS, RunUsage
 from app.services.errors import NotFoundError, ValidationFailed
 from app.services.local_days import load_timezone, local_day_range
 
@@ -138,6 +142,35 @@ async def run_stage(session: AsyncSession, run: AgentRun) -> Stage:
 def turn_stage(idea_kind: IdeaKind) -> Stage:
     """The stage of a conversation turn. Closing the conversation (`close`, `tech_close`) stays in its stage."""
     return TECHNICAL_STAGE if idea_kind == IdeaKind.TECHNICAL else DISCOVER_STAGE
+
+
+def _origin_counters(steps: Sequence[Any] | None, truncated: bool = False) -> dict[str, Any]:
+    """The per-origin columns of a call (epic f8e061c6, D4, D20): steps and tokens made by the main agent and by subagents.
+
+    Reported only for a call that has steps and whose every step has an origin: one step of unknown origin makes the
+    whole call unidentified, since its share could not be told. So does a call whose steps the runner cut at its cap
+    (`truncated` with `MAX_RUN_STEPS` steps): the dropped steps' origin is unknown. Then `origin_reported` is false and
+    the counters stay NULL. Computed once, when the call is recorded: the steps are never edited afterwards."""
+    if not steps or any(step.origin is None for step in steps):
+        return {"origin_reported": False}
+    if truncated and len(steps) >= MAX_RUN_STEPS:
+        return {"origin_reported": False}
+    counters: dict[str, Any] = {"origin_reported": True}
+    for side in ("main", "subagent"):
+        own = [step for step in steps if step.origin == side]
+        counters[f"{side}_steps"] = len(own)
+        for name in TOKEN_FIELDS:
+            counters[f"{side}_{name}"] = sum(getattr(step, name) for step in own)
+    return counters
+
+
+def _origin_counters_safely(steps: Sequence[Any] | None, truncated: bool = False) -> dict[str, Any]:
+    """`_origin_counters`, but a failure only leaves the call unidentified: it never loses the call (ADR D10, D21)."""
+    try:
+        return _origin_counters(steps, truncated)
+    except Exception:
+        logger.warning("Could not compute the origin of the steps of a call", exc_info=True)
+        return {"origin_reported": False}
 
 
 def _is_mechanical(step: Any) -> bool:
@@ -253,6 +286,7 @@ async def record_usage(
         steps_count=len(steps) if steps is not None else None,
         mechanical_steps=sum(_is_mechanical(step) for step in steps) if steps is not None else None,
         tool_call_count=sum(len(step.tools) for step in steps) if steps is not None else None,
+        **_origin_counters_safely(steps, usage is not None and usage.truncated),
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
@@ -300,11 +334,24 @@ async def record_usage(
                 position=position,
                 model=step.model,
                 text_chars=step.text_chars,
+                origin=step.origin,
                 tools=[tool.model_dump() for tool in step.tools],
                 **{field: getattr(step, field) for field in TOKEN_FIELDS},
             )
         )
     session.add(record)
+    if source == UsageSource.CARD and usage is not None and usage.prompt_parts is not None:
+        # The sizes of the card prompt (epic f8e061c6, D8), in the call's own savepoint; no row without them. The row has no
+        # relationship to the call, so the call is flushed first to keep the INSERT order under a foreign key.
+        parts = usage.prompt_parts
+        await session.flush()
+        session.add(
+            UsageRecordPromptParts(
+                usage_record_id=record.id,
+                scheme=parts.scheme,
+                **{f"{name}_chars": getattr(parts, name) for name in PROMPT_PART_FIELDS},
+            )
+        )
     return record
 
 
@@ -436,6 +483,8 @@ async def record_backend_usage(
         steps_count=1,
         mechanical_steps=0,
         tool_call_count=0,
+        # A platform call has no agent steps to attribute (D22).
+        origin_reported=False,
         **tokens,
     )
     record.models.append(
@@ -691,9 +740,95 @@ class UsageAcc:
         return sum(self.tokens)
 
 
-def _token_totals(tokens: list[int]) -> TokenTotals:
+def _token_totals(tokens: Sequence[int]) -> TokenTotals:
     i, o, r, w = tokens
     return TokenTotals(input=i, output=o, cache_read=r, cache_write=w, total=i + o + r + w)
+
+
+def splits_by_origin(source: UsageSource, state: UsageState) -> bool:
+    """Whether a call can be split by origin: the platform's own calls and calls without usage data are in no bucket."""
+    return source != UsageSource.BACKEND and state != UsageState.NONE
+
+
+def origin_totals(
+    *,
+    eligible: int,
+    reported: int,
+    main: Sequence[int],
+    subagent: Sequence[int],
+    unidentified: Sequence[int],
+    unidentified_calls: int,
+    partial_calls: int,
+) -> OriginTotals | None:
+    """The one place that builds the per-origin split of a row or group (epic f8e061c6, D5, D11, D15).
+
+    `eligible` counts the calls that can be split (see `splits_by_origin`) and `reported` those among them whose every
+    step has an origin. Null without an eligible call; `main`/`subagent` are null without a reported one, since a zero
+    is real data only when there is a call to say it. Token lists are input, output, cache read and cache write."""
+    if not eligible:
+        return None
+    return OriginTotals(
+        main=_token_totals(main) if reported else None,
+        subagent=_token_totals(subagent) if reported else None,
+        unidentified=_token_totals(unidentified),
+        unidentified_calls=unidentified_calls,
+        partial_calls=partial_calls,
+    )
+
+
+ORIGIN_SIDES = ("main", "subagent")
+
+
+@dataclass
+class OriginAcc:
+    """Running per-origin sums of the calls of one agent row (the Python counterpart of the SQL in `candidates`)."""
+
+    eligible: int = 0
+    reported: int = 0
+    main: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    subagent: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    unidentified: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    unidentified_calls: int = 0
+    partial_calls: int = 0
+
+    def add(self, row: Any) -> None:
+        if not splits_by_origin(row.source, row.state):
+            return
+        self.eligible += 1
+        if (row.steps_count or 0) >= MAX_RUN_STEPS:
+            self.partial_calls += 1
+        if row.origin_reported:
+            self.reported += 1
+            for side in ORIGIN_SIDES:
+                bucket = getattr(self, side)
+                for i, name in enumerate(TOKEN_FIELDS):
+                    bucket[i] += getattr(row, f"{side}_{name}") or 0
+            return
+        self.unidentified_calls += 1
+        for i, name in enumerate(TOKEN_FIELDS):
+            self.unidentified[i] += getattr(row, name)
+
+    def totals(self) -> OriginTotals | None:
+        return origin_totals(
+            eligible=self.eligible,
+            reported=self.reported,
+            main=self.main,
+            subagent=self.subagent,
+            unidentified=self.unidentified,
+            unidentified_calls=self.unidentified_calls,
+            partial_calls=self.partial_calls,
+        )
+
+
+async def origin_since(session: AsyncSession, project_id: uuid.UUID | None = None) -> datetime | None:
+    """Earliest `occurred_at` of a call with the per-origin split; the period and the filters never move it (D13).
+
+    Scoped to the project when there is one, like `steps_since`; otherwise it looks at every project."""
+    query = select(func.min(UsageRecord.occurred_at)).where(UsageRecord.origin_reported.is_(True))
+    if project_id is not None:
+        query = query.where(UsageRecord.project_id == project_id)
+    since = await session.scalar(query)
+    return _utc(since) if since is not None else None
 
 
 def _filters(
@@ -811,6 +946,8 @@ async def summarize(
                 UsageRecord.project_id, UsageRecord.repository_id, UsageRecord.agent_id, UsageRecord.agent_name, UsageRecord.agent_version,
                 UsageRecord.source, UsageRecord.occurred_at, UsageRecord.state, UsageRecord.cost_usd,
                 UsageRecord.duration_ms, UsageRecord.num_turns, *(getattr(UsageRecord, name) for name in TOKEN_FIELDS),
+                UsageRecord.steps_count, UsageRecord.origin_reported,
+                *(getattr(UsageRecord, f"{side}_{name}") for side in ORIGIN_SIDES for name in TOKEN_FIELDS),
             ).where(*conditions)
         )
     ).all()
@@ -830,6 +967,7 @@ async def summarize(
     totals = UsageAcc()
     by_agent: dict[str, UsageAcc] = defaultdict(UsageAcc)
     by_version: dict[str, dict[int | None, UsageAcc]] = defaultdict(lambda: defaultdict(UsageAcc))
+    by_origin: dict[str, OriginAcc] = defaultdict(OriginAcc)
     by_bucket: dict[date, dict[str, UsageAcc]] = defaultdict(lambda: defaultdict(UsageAcc))
     by_repository: dict[uuid.UUID | None, UsageAcc] = defaultdict(UsageAcc)
     repository_projects: dict[uuid.UUID, uuid.UUID] = {}
@@ -843,6 +981,7 @@ async def summarize(
         if row.repository_id is not None:
             repository_projects[row.repository_id] = row.project_id
         by_agent[key].add(row)
+        by_origin[key].add(row)
         by_version[key][row.agent_version].add(row)
         local_day = _utc(row.occurred_at).astimezone(tz).date()
         by_bucket[bucket_start(local_day, granularity)][key].add(row)
@@ -877,6 +1016,7 @@ async def summarize(
                     for version, v in sorted(by_version[key].items(), key=lambda item: -(item[0] or 0))
                     if v.runs
                 ],
+                origin_split=by_origin[key].totals(),
             )
         )
     agents.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.name))
@@ -935,6 +1075,7 @@ async def summarize(
         agents=agents,
         models=model_list,
         by_repository=await _repository_rows(session, by_repository, repository_projects),
+        origin_since=await origin_since(session, project_id),
     )
 
 
@@ -1112,8 +1253,12 @@ async def get_call(session: AsyncSession, project_id: uuid.UUID, call_id: uuid.U
     )
     if record is None:
         raise NotFoundError("Call not found")
-    steps = await session.scalars(
-        select(UsageRecordStep).where(UsageRecordStep.usage_record_id == record.id).order_by(UsageRecordStep.position)
+    steps = list(
+        await session.scalars(
+            select(UsageRecordStep)
+            .where(UsageRecordStep.usage_record_id == record.id)
+            .order_by(UsageRecordStep.position)
+        )
     )
     return AgentCallDetail(
         **_call_read(record),
@@ -1125,7 +1270,46 @@ async def get_call(session: AsyncSession, project_id: uuid.UUID, call_id: uuid.U
                 tokens=_token_totals([getattr(step, name) for name in TOKEN_FIELDS]),
                 text_chars=step.text_chars,
                 tools=[AgentCallStepTool(name=tool["name"], target=tool.get("target")) for tool in step.tools],
+                # A call whose origin was not reported is unidentified as a whole, whatever its steps hold (D13).
+                origin=step.origin if record.origin_reported else None,
+                tokens_reported=any(getattr(step, name) > 0 for name in TOKEN_FIELDS),
             )
             for step in steps
         ],
+        origin_split=_origin_split(record, steps),
+    )
+
+
+def _origin_split(record: UsageRecord, steps: Sequence[UsageRecordStep]) -> OriginSplit | None:
+    """The per-origin summary of a call (epic f8e061c6, D5): null without per-step detail or without steps (D12).
+
+    A reported call reads the counters stored when it was recorded; an unreported one sums its steps into the
+    unidentified bucket, which may not add up to the call's total (the steps can be capped)."""
+    if not record.steps_reported or not steps:
+        return None
+    partial = (record.steps_count or 0) >= MAX_RUN_STEPS
+    if record.origin_reported:
+        return OriginSplit(
+            reported=True,
+            partial=partial,
+            main=_origin_bucket(record, "main"),
+            subagent=_origin_bucket(record, "subagent"),
+            unidentified=None,
+        )
+    return OriginSplit(
+        reported=False,
+        partial=partial,
+        main=None,
+        subagent=None,
+        unidentified=OriginBucket(
+            steps=len(steps),
+            tokens=_token_totals([sum(getattr(step, name) for step in steps) for name in TOKEN_FIELDS]),
+        ),
+    )
+
+
+def _origin_bucket(record: UsageRecord, side: str) -> OriginBucket:
+    return OriginBucket(
+        steps=getattr(record, f"{side}_steps") or 0,
+        tokens=_token_totals([getattr(record, f"{side}_{name}") or 0 for name in TOKEN_FIELDS]),
     )

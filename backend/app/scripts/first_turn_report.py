@@ -602,12 +602,12 @@ async def section_comparison(session: AsyncSession, loaded: Loaded, options: Opt
     ]
 
 
-ROLLOUT_ID = "0060"
+ROLLOUT_ID = "0063"
 
 
 @dataclass(frozen=True)
 class RolloutAgent:
-    """Um agente com o resumo da virada (migração 0060) gravado em `agents.rollout_summary`."""
+    """Um agente com o resumo da virada (migração 0063) gravado em `agents.rollout_summary`."""
 
     project_id: uuid.UUID | None
     name: str
@@ -665,7 +665,7 @@ def section_rollout(agents: Sequence[RolloutAgent]) -> list[str]:
             )
         )
     return [
-        "## Virada das ações e skills (migração 0060)",
+        "## Virada das ações e skills (migração 0063)",
         "",
         "Resumo gravado em cada agente de coluna: skills de antes, ações e skills preenchidas, ações retiradas por"
         " proibidas e a janela de uso. Versão atual diferente da virada = o agente foi editado depois.",

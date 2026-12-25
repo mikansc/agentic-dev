@@ -458,7 +458,7 @@ def _roll_out(agent_id: str, version: int, **summary: Any) -> None:
         assert agent is not None
         agent.version = version
         agent.rollout_summary = {
-            "rollout": "0060",
+            "rollout": "0063",
             "version": version,
             "window": {"days": 90, "from": "2026-09-26T00:00:00+00:00", "to": "2026-12-25T00:00:00+00:00"},
             "previous_skills": [],

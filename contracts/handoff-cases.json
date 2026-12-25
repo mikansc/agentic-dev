@@ -1,0 +1,530 @@
+[
+  {
+    "name": "simple",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "text_before",
+    "output": "I changed files.\n\n<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "last_block_wins",
+    "output": "<handoff>{\"summary\": \"old\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>\nmore\n<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "empty_lists",
+    "output": "<handoff>{\"summary\": \"S\", \"decisions\": [], \"pending\": [], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "S",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    }
+  },
+  {
+    "name": "extra_keys_dropped",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": [], \"extra\": 1}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "strings_stripped",
+    "output": "<handoff>{\"summary\": \"  S  \", \"decisions\": [\" a \"], \"pending\": [], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "S",
+      "decisions": [
+        "a"
+      ],
+      "pending": [],
+      "risks": []
+    }
+  },
+  {
+    "name": "multiline_block",
+    "output": "<handoff>\n{\n  \"summary\": \"Did X\",\n  \"decisions\": [\n    \"d1\"\n  ],\n  \"pending\": [\n    \"p1\"\n  ],\n  \"risks\": []\n}\n</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [
+        "p1"
+      ],
+      "risks": []
+    }
+  },
+  {
+    "name": "no_block",
+    "output": "Done.",
+    "valid": false,
+    "reason": "missing"
+  },
+  {
+    "name": "invalid_json",
+    "output": "<handoff>{summary: 'x'}</handoff>",
+    "valid": false,
+    "reason": "JSON"
+  },
+  {
+    "name": "not_an_object",
+    "output": "<handoff>[1,2]</handoff>",
+    "valid": false,
+    "reason": "object"
+  },
+  {
+    "name": "summary_missing",
+    "output": "<handoff>{\"decisions\": [], \"pending\": [], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "summary"
+  },
+  {
+    "name": "summary_empty",
+    "output": "<handoff>{\"summary\": \"\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "summary"
+  },
+  {
+    "name": "summary_blank",
+    "output": "<handoff>{\"summary\": \"   \", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "summary"
+  },
+  {
+    "name": "decisions_missing",
+    "output": "<handoff>{\"summary\": \"S\", \"pending\": [], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "decisions"
+  },
+  {
+    "name": "item_not_string",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [1], \"risks\": []}</handoff>",
+    "valid": false,
+    "reason": "pending"
+  },
+  {
+    "name": "item_empty_string",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": [\" \"]}</handoff>",
+    "valid": false,
+    "reason": "risks"
+  },
+  {
+    "name": "risks_not_list",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [\"p1\"], \"risks\": \"none\"}</handoff>",
+    "valid": false,
+    "reason": "risks"
+  },
+  {
+    "name": "refs_absent",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": []}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": null,
+      "warnings": []
+    }
+  },
+  {
+    "name": "refs_empty_to_null",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [], \"checks\": []}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": null,
+      "warnings": []
+    }
+  },
+  {
+    "name": "refs_file_simple",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"src/a.py\", \"note\": \"entrypoint\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": {
+        "files": [
+          {
+            "path": "src/a.py",
+            "note": "entrypoint"
+          }
+        ],
+        "checks": []
+      },
+      "warnings": []
+    }
+  },
+  {
+    "name": "refs_file_normalized",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \" src/./x/../a.py \"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": {
+        "files": [
+          {
+            "path": "src/a.py",
+            "note": null
+          }
+        ],
+        "checks": []
+      },
+      "warnings": []
+    }
+  },
+  {
+    "name": "refs_content_extra_dropped",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"a.py\", \"content\": \"secret\", \"diff\": \"+x\"}], \"log\": \"out\"}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": {
+        "files": [
+          {
+            "path": "a.py",
+            "note": null
+          }
+        ],
+        "checks": []
+      },
+      "warnings": []
+    }
+  },
+  {
+    "name": "refs_note_truncated",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"a.py\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": {
+        "files": [
+          {
+            "path": "a.py",
+            "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ],
+        "checks": []
+      },
+      "warnings": [
+        "handoff_note_truncated"
+      ]
+    }
+  },
+  {
+    "name": "refs_note_200_kept",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"a.py\", \"note\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": {
+        "files": [
+          {
+            "path": "a.py",
+            "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ],
+        "checks": []
+      },
+      "warnings": []
+    }
+  },
+  {
+    "name": "refs_check_passed",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"checks\": [{\"name\": \"pytest\", \"result\": \"passed\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": {
+        "files": [],
+        "checks": [
+          {
+            "name": "pytest",
+            "result": "passed",
+            "note": null
+          }
+        ]
+      },
+      "warnings": []
+    }
+  },
+  {
+    "name": "refs_check_not_run",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"checks\": [{\"name\": \"lint\", \"result\": \"not_run\", \"note\": \"no env\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": true,
+      "expected": {
+        "files": [],
+        "checks": [
+          {
+            "name": "lint",
+            "result": "not_run",
+            "note": "no env"
+          }
+        ]
+      },
+      "warnings": []
+    }
+  },
+  {
+    "name": "refs_path_absolute",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"/etc/passwd\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "path"
+    }
+  },
+  {
+    "name": "refs_path_backslash",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"src\\\\a.py\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "path"
+    }
+  },
+  {
+    "name": "refs_path_escapes_root",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"../a.py\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "path"
+    }
+  },
+  {
+    "name": "refs_path_escapes_root_nested",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"a/../../b.py\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "path"
+    }
+  },
+  {
+    "name": "refs_path_dot",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \".\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "path"
+    }
+  },
+  {
+    "name": "refs_path_empty",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"  \"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "path"
+    }
+  },
+  {
+    "name": "refs_path_drive_letter",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"C:/a.py\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "path"
+    }
+  },
+  {
+    "name": "refs_path_control_char",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": [{\"path\": \"a\\u0000b.py\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "path"
+    }
+  },
+  {
+    "name": "refs_check_bad_result",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"checks\": [{\"name\": \"pytest\", \"result\": \"ok\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "result"
+    }
+  },
+  {
+    "name": "refs_check_name_empty",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"checks\": [{\"name\": \"\", \"result\": \"passed\"}]}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "name"
+    }
+  },
+  {
+    "name": "refs_files_not_list",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [], \"pending\": [], \"risks\": [], \"refs\": {\"files\": \"a.py\"}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [],
+      "pending": [],
+      "risks": []
+    },
+    "refs": {
+      "valid": false,
+      "reason": "files"
+    }
+  }
+]

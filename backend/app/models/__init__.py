@@ -66,7 +66,7 @@ from app.models.runner import Runner
 from app.models.session import UserSession
 from app.models.task_card import AgentRunLog, TaskCard
 from app.models.tech_decision import TechDecision, TechDecisionVersion, TechRound
-from app.models.usage import UsageRecord, UsageRecordModel, UsageRecordStep, UsageTriage
+from app.models.usage import UsageRecord, UsageRecordModel, UsageRecordPromptParts, UsageRecordStep, UsageTriage
 from app.models.user import User
 
 __all__ = [
@@ -144,6 +144,7 @@ __all__ = [
     "TokenScope",
     "UsageRecord",
     "UsageRecordModel",
+    "UsageRecordPromptParts",
     "UsageRecordStep",
     "UsageSource",
     "UsageState",

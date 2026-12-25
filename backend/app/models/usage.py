@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, SmallInteger, String
 from sqlalchemy import UniqueConstraint, false, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -95,6 +95,20 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
     steps_count: Mapped[int | None] = mapped_column(Integer, default=None)
     mechanical_steps: Mapped[int | None] = mapped_column(Integer, default=None)
     tool_call_count: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Who made the steps (epic f8e061c6, D4). `origin_reported` is true only when the call has steps and every one has an
+    # origin (main agent or subagent); then the counters below are set, once, when the call is recorded. Otherwise they
+    # stay NULL: older runners, other harnesses, platform calls and calls with a step of unknown origin.
+    origin_reported: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    main_steps: Mapped[int | None] = mapped_column(Integer, default=None)
+    subagent_steps: Mapped[int | None] = mapped_column(Integer, default=None)
+    main_input_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    main_output_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    main_cache_read_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    main_cache_write_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    subagent_input_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    subagent_output_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    subagent_cache_read_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    subagent_cache_write_tokens: Mapped[int | None] = mapped_column(BigInteger, default=None)
 
     models: Mapped[list["UsageRecordModel"]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True, order_by="UsageRecordModel.model", lazy="selectin"
@@ -132,6 +146,27 @@ class UsageRecordStep(UUIDPrimaryKey, Base):
     cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     text_chars: Mapped[int | None] = mapped_column(BigInteger, default=None)
     tools: Mapped[list[dict[str, Any]]] = mapped_column(JSONType, default=list)
+    # `main` or `subagent`; NULL when the runner did not say (older runners, other harnesses).
+    origin: Mapped[str | None] = mapped_column(String(16), default=None)
+
+
+class UsageRecordPromptParts(Base):
+    """Characters of each part of the prompt of a card call, as the runner delimits them under `scheme` (epic f8e061c6,
+    D8). One row per call, only for card calls of a runner that measures its prompt: older calls have none, and nothing
+    is estimated. Sizes only, never content, and no API or screen reads it."""
+
+    __tablename__ = "usage_record_prompt_parts"
+
+    usage_record_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("usage_records.id", ondelete="CASCADE"), primary_key=True
+    )
+    scheme: Mapped[int] = mapped_column(SmallInteger)
+    agent_chars: Mapped[int] = mapped_column(Integer)
+    card_chars: Mapped[int] = mapped_column(Integer)
+    epic_chars: Mapped[int] = mapped_column(Integer)
+    instructions_chars: Mapped[int] = mapped_column(Integer)
+    handoff_chars: Mapped[int] = mapped_column(Integer)
+    chained_chars: Mapped[int] = mapped_column(Integer)
 
 
 class UsageTriage(UUIDPrimaryKey, Timestamps, Base):

@@ -2,7 +2,7 @@ import type { Agent, RolloutSummary } from '../../types/api';
 
 /**
  * The rollout summary to show for `agent`: only while the agent is still on the version the rollout gave it
- * (migration 0060, epic 1cc2aba3, D9). Any later edit bumps the version and hides the note.
+ * (migration 0063, epic 1cc2aba3, D9). Any later edit bumps the version and hides the note.
  */
 export function activeRolloutSummary(agent: Pick<Agent, 'version' | 'rollout_summary'>): RolloutSummary | null {
   const summary = agent.rollout_summary;

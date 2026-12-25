@@ -327,6 +327,52 @@ def test_parser_partial_usage_and_synthetic_tool_step() -> None:
     assert usage["steps"][0]["tools"] == [{"name": "write_to_file", "target": "app.py"}]
 
 
+def _agy_tool(index: int, tool_name: str, **parameters: Any) -> dict[str, Any]:
+    return {
+        "event": "step_update",
+        "step_update": {
+            "step_index": index,
+            "state": "ACTIVE",
+            "step_type": "tool",
+            "tool_name": tool_name,
+            "tool_info": {"parameters": parameters},
+        },
+    }
+
+
+def test_run_command_steps_skip_prefixes_and_resolve_files_from_cwd() -> None:
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {"event": "step_update", "step_update": {"step_index": 0, "step_type": "agent_response", "text_delta": "x", "usage": {"input_tokens": 1}}},
+        _agy_tool(1, "run_command", CommandLine="cd runner && pytest -q"),
+        _agy_tool(2, "run_command", CommandLine="cat a.py", Cwd="/work/repo/docs"),
+        _agy_tool(3, "run_command", CommandLine="cat a.py"),
+        _agy_tool(4, "run_command", CommandLine="cat a.py", Cwd="/elsewhere"),
+        _agy_tool(5, "run_command", CommandLine="head -n 5 $F", Cwd="/work/repo"),
+    )
+    assert parser.usage is not None
+    targets = [t["target"] for t in parser.usage["steps"][0]["tools"]]
+    # No state between commands: the second command's Cwd does not leak into the third.
+    assert targets == ["pytest", "cat docs/a.py", "cat a.py", "cat (fora do repo)", "head"]
+
+
+def test_a_failing_summary_does_not_break_the_agy_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.harnesses.agy.describe_target", boom)
+    parser = AgyOutputParser(REPO)
+    shown = feed(
+        parser,
+        {"event": "step_update", "step_update": {"step_index": 0, "step_type": "agent_response", "text_delta": "x", "usage": {"input_tokens": 1}}},
+        _agy_tool(1, "run_command", CommandLine="cat a.py"),
+        {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
+    )
+    assert shown[1] == "⚙ run_command\n"
+    assert parser.output == "ok" and parser.is_error is False
+
+
 def test_parser_error_status_raw_mode_and_caps() -> None:
     err = AgyOutputParser(REPO)
     feed(err, {"event": "result", "result": {"status": "FAILED", "response": "boom"}})

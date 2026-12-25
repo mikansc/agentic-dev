@@ -42,9 +42,9 @@
 - **Então** a `CardChain` mostra apenas o botão **Executar agente** (sem **Reiniciar**; precedência **Parar** `can_stop` → **Executar agente** `can_run` → **Reiniciar** `can_restart` com status `success`/`failed`); o backend grava runs `isolated = true` no passo original sem `retry_of_run_id`, despacha só aquele `StepSpec` (ou mantém em `queued`/`waiting_slot`/`waiting_clone`) e `CardChain` exibe "O agente {N} executa quando o runner conectar" nesses três status quando `isolated_step_index` está definido; ao concluir com sucesso o card fica `ready_for_review` na coluna atual, e o histórico (`AgentRunList`) rotula o job como "execução isolada do passo {N}" (inclusive no passo 1).
 
 ### CA06 - Runner desatualizado mantém o card na fila
-- **Dado** um usuário cujos runners falam um protocolo abaixo de 19,
+- **Dado** um usuário cujos runners falam um protocolo abaixo de 20,
 - **Quando** dispara ou move um card para uma coluna com agentes,
-- **Então** o card fica em `queued` com a mensagem "Runner desatualizado: para executar cards, o servidor exige o protocolo 19. Atualize o agentic-runner; …" em `last_error` e roda quando um runner atualizado conectar; Discover e épicos não são afetados.
+- **Então** o card fica em `queued` com a mensagem "Runner desatualizado: para executar cards, o servidor exige o protocolo 20. Atualize o agentic-runner; …" em `last_error` e roda quando um runner atualizado conectar; Discover e épicos não são afetados.
 
 ### CA07 - Ações, skills e avisos da execução
 - **Dado** um passo de card no Claude,
@@ -53,8 +53,8 @@
 
 ## 5. Regras e Restrições de Negócio
 - **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry`, `restart_step` e `run_step` executam sempre que solicitados pelo usuário, com a flag ligada ou desligada, **exceto** em cards `type = "epic"` (vinculados ou eventuais registros legados sem épico), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false`, `can_run = false` e controles ocultos no `LogViewer`).
-- **RN05:** Jobs de card exigem runner com protocolo 19 (`CARD_ACTIONS_PROTOCOL_VERSION`); o texto do agente chega em parte fixa (system prompt via `{system_prompt_flags}`) e parte variável (`{prompt}`), concatenadas quando o template não tem o placeholder, o agente tem comando próprio ou o harness não é o Claude.
-- **RN02:** Reinícios parciais (`start_index > 0`) nunca reenviam o handoff da coluna anterior, pois este pertence exclusivamente ao passo `0`.
+- **RN05:** Jobs de card exigem runner com protocolo 20 (`CARD_ACTIONS_PROTOCOL_VERSION`); o texto do agente chega em parte fixa (system prompt via `{system_prompt_flags}`) e parte variável (`{prompt}`), concatenadas quando o template não tem o placeholder, o agente tem comando próprio ou o harness não é o Claude.
+- **RN02:** Em coluna que consome handoff, reinícios parciais (`start_index > 0`) e Play entregam o handoff completo, com as referências, ao passo executado, como a cadeia inteira; sem handoff disponível o card falha com "Handoff indisponível".
 - **RN03:** Compare-and-set no banco impede dois jobs simultâneos para o mesmo card (`409 card_busy`).
 - **RN04 (Play):** `run_step` só aceita passos sem run recente válido (`not_run`, `skipped`, `cancelled`); `success`, `failed`, `running` e `pending` retornam `409 step_not_runnable`. A interface só exibe **Reiniciar** em passos `success`/`failed`; em `cancelled`/`not_run`/`skipped` o botão fica oculto mesmo com `can_restart = true` (`frontend/src/components/runs/CardChain.tsx:96`, D12).
 

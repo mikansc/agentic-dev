@@ -12,7 +12,9 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CloneStatus, ProjectRepository
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION
 from tests.conftest import (
+    simulate_protocol,
     RUNNER_REPOS,
     issue_token,
     machine_online,
@@ -67,10 +69,12 @@ def _old_machine(client: TestClient, name: str, repos: list[str], protocol_versi
                 "runner_name": name,
                 "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
                 "repos": repos,
-                "protocol_version": protocol_version,
+                "protocol_version": MIN_RUNNER_PROTOCOL_VERSION,
             }
         )
-        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        reply = ws.receive_json()
+        assert reply["type"] == "RUNNER_REGISTERED"
+        simulate_protocol(reply["runner_id"], protocol_version)  # the minimum is 19: an older runner is simulated
         yield ws
 
 
@@ -234,7 +238,7 @@ def test_confirming_a_batch_on_another_machine_clones_every_repository_it_lacks(
 def test_an_ended_request_fails_only_the_items_that_waited_on_it(client: TestClient) -> None:
     """R2: the card waits on its target repository, the turn on the batch. Refusing the card's request leaves
     the turn waiting; a failed batch item fails the turn naming the repository, keeps the completed clone and
-    leaves the card waiting. Card jobs need protocol 19 (epic 1cc2aba3, D8): the card's request goes to `zeta`
+    leaves the card waiting. Card jobs need protocol 20 (epic 1cc2aba3, D8): the card's request goes to `zeta`
     (v19) and the batch to the older `alpha` (v16, first by name); a clone that completes on `alpha` cannot run
     the card, which asks for a clone on `zeta`."""
     project = _multi_repo_project(client)
@@ -271,7 +275,7 @@ def test_an_ended_request_fails_only_the_items_that_waited_on_it(client: TestCli
 
         alpha.send_json({"type": "RUNNER_REPOS", "repos": [API]})
         _result(alpha, sent[api_id], cloned=True)
-        # The clone is in place, but only on a machine below protocol 19: no card job goes there, and the card
+        # The clone is in place, but only on a machine below protocol 20: no card job goes there, and the card
         # asks for a clone on the machine that can run it.
         assert _dispatches(sync_runner(alpha)) == []
         assert CloneStatus.SUCCEEDED in _status_of(project, api_id)

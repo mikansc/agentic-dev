@@ -6,8 +6,8 @@
 
 There is no backfill. Downgrade drops both columns and their values are lost.
 
-Revision ID: 0059
-Revises: 0058
+Revision ID: 0062
+Revises: 0061
 Create Date: 2026-12-24
 """
 
@@ -17,8 +17,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0059"
-down_revision: str | None = "0058"
+revision: str = "0062"
+down_revision: str | None = "0061"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

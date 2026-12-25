@@ -167,6 +167,20 @@ describe('AgentRunList', () => {
     expect(screen.getByText(/O handoff recebido era longo demais/)).toBeInTheDocument();
   });
 
+  it('shows the handoff version each run received, and nothing for a run without one', () => {
+    const runs = [
+      makeRun({ id: 'r1', consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 } }),
+      makeRun({ id: 'r2', consumed_handoff: { id: 'h2', column_key: 'doing', version: 3 } }),
+      makeRun({ id: 'r3', consumed_handoff: null }),
+    ];
+    renderWithProviders(<AgentRunList runs={runs} />);
+    const received = screen.getAllByTestId('consumed-handoff');
+    expect(received.map((el) => el.textContent?.trim())).toEqual([
+      'Recebeu handoff de Doing (v2)',
+      'Recebeu handoff de Doing (v3)',
+    ]);
+  });
+
   it('displays clear Portuguese labels for structured output recovery warnings', () => {
     const run = makeRun({
       status: 'success',
@@ -192,6 +206,38 @@ describe('AgentRunList', () => {
     expect(statuses[3]).toHaveTextContent(
       /A saída estruturada foi normalizada automaticamente pela plataforma\..*Normalized CardsEnvelope/,
     );
+  });
+
+  it('explains in Portuguese that the system references were not collected', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_system_refs_failed', detail: 'git merge-base falhou' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Não foi possível levantar arquivos, commits e PR do card.*git merge-base falhou/,
+    );
+  });
+
+  it('explains in Portuguese that the agent references were discarded, with the item and the reason', () => {
+    const detail = "Referências do agente descartadas (arquivo inexistente ou não versionado; o problema persistiu após a nova tentativa): files[0]: 'x.py' não é um arquivo versionado deste repositório";
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_refs_discarded', detail, reason: 'existence' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /As referências informadas pelo agente foram descartadas.*files\[0\]: 'x\.py' não é um arquivo versionado/,
+    );
+  });
+
+  it('explains in Portuguese that long reference notes were cut', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_note_truncated', detail: 'Notas das referências acima de 200 caracteres foram cortadas em 200.' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/Notas das referências do agente acima de 200 caracteres foram cortadas\./);
   });
 
   it('shows the chained input on demand', async () => {

@@ -98,6 +98,12 @@ FORBIDDEN = "Not allowed: permission, token scope or request origin (`forbidden`
 NOT_FOUND = "Not found (`not_found` or a more specific code)."
 CONFLICT = "Conflicts with the current state (`conflict` or a more specific code)."
 
+REFS_READ_ONLY = "References sent in the body (`handoff_refs_read_only`): the new version keeps the previous ones."
+# Errors one operation answers beyond common_errors: (path, method) → status → description.
+OPERATION_ERRORS: dict[tuple[str, str], dict[str, str]] = {
+    ("/api/v1/cards/{card_id}/handoffs", "post"): {"422": REFS_READ_ONLY},
+}
+
 
 def operation_security(path: str) -> list[dict[str, list[str]]] | None:
     """The credentials of one path when they differ from API_SECURITY; [] is open."""
@@ -145,6 +151,9 @@ def document_errors(schema: dict[str, Any]) -> None:
                 responses.setdefault(
                     status, {"description": description, "content": {"application/json": {"schema": ERROR_REF}}}
                 )
+            # FastAPI already documents 422 (its own validation body); only the description is ours.
+            for status, description in OPERATION_ERRORS.get((path, method), {}).items():
+                responses.setdefault(status, {})["description"] = description
 
 
 def install_openapi(app: FastAPI) -> None:

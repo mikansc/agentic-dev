@@ -40,7 +40,9 @@ from app.services.errors import (
     TurnInProgressError,
 )
 from app.services.orchestrator import orchestrator
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION
 from tests.conftest import (
+    simulate_protocol,
     finish_discover_turn,
     get_idea,
     RUNNER_REPOS,
@@ -2001,10 +2003,13 @@ def runner_speaking(
                 "token": token,
                 "runner_name": name,
                 "repos": RUNNER_REPOS.get(token, []),
-                "protocol_version": version,
+                "protocol_version": max(version, MIN_RUNNER_PROTOCOL_VERSION),
             }
         )
-        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        reply = ws.receive_json()
+        assert reply["type"] == "RUNNER_REGISTERED"
+        if version < MIN_RUNNER_PROTOCOL_VERSION:
+            simulate_protocol(reply["runner_id"], version)  # an older runner is refused at the socket
         sync_runner(ws)
         yield ws
 

@@ -16,8 +16,9 @@
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
-  - Listagem e detalhe de chamadas exibem metadados da chamada, passo a passo (`Passo 1..N` com modelo, quebra de tokens `in`/`out`/`cache r`/`cache w`, `text_chars` e ferramentas acionadas sem expor prompts/conteúdo bruto).
-  - Painel **Candidatos à economia** exibe grupos `(stage_kind, stage_key, agent)` com métricas agregadas, assinaturas de ferramentas mais comuns e até 5 sinais de economia ativos com alavanca sugerida.
+  - Listagem e detalhe de chamadas exibem metadados da chamada, passo a passo (`Passo 1..N` com modelo, quebra de tokens `in`/`out`/`cache r`/`cache w`, `text_chars` e ferramentas acionadas sem expor prompts/conteúdo bruto), o selo de origem de cada passo (`agente principal`, `subagente` ou `origem não identificada`) e a seção **Passos por origem** com a contagem de passos e os tokens por origem.
+  - Passo cujo provedor não enviou nenhum contador (os quatro tipos valem zero) mostra `não informado pelo provedor` no lugar dos tokens, e a seção de origem soma `N passos sem tokens informados pelo provedor`.
+  - Painel **Candidatos à economia** exibe grupos `(stage_kind, stage_key, agent)` com métricas agregadas, tokens por origem (**Agente principal**, **Subagentes**, **Origem não identificada**, selo `parcial`), assinaturas de ferramentas mais comuns e até 5 sinais de economia ativos com alavanca sugerida.
   - Decisão de triagem (`script`, `smaller_model`, `cache`, `keep` ou `none` para limpar) salva substituindo a decisão atual do grupo (`decided_by`, `decided_at`, `agent_version`, `note`).
 - **Em caso de falha:**
   - Falha na validação impede gravação de triagem inválida (`422`).
@@ -41,6 +42,17 @@
 - **FA02 - Chamada sem etapa associada:**
   1. Grupos sem etapa (`stage_kind == null`) exibem métricas e sinais normalmente, mas ficam bloqueados para triagem na UI (`"Chamadas sem etapa não podem ser triadas."`).
 
+- **FA03 - Resumo de comandos do terminal:**
+  1. O alvo gravado para um comando de terminal pula os prefixos `cd`, `export` e `pushd` (se só houver prefixo, o resumo é o próprio prefixo), em vez de mostrar `cd`.
+  2. Para `cat`, `sed`, `head`, `tail`, `nl` e `rtk read`, o alvo é `programa caminhos`, com o caminho relativo ao repositório; fora dele aparece `(fora do repo)`. Opções, expressão do `sed` e destino de redirecionamento nunca entram; operando dinâmico reduz o alvo ao programa. O excedente de 200 caracteres vira ` (+N)`.
+  3. No Claude, a pasta corrente é acompanhada entre comandos só no agente principal (e só quando o comando termina sem erro, com destino estático dentro do repositório); subagentes partem da raiz. Chamadas antigas mantêm o resumo antigo.
+- **FA04 - Passos e chamadas sem origem:**
+  1. Passo sem origem informada aparece como `origem não identificada` (nunca presumido agente principal) e a chamada inteira entra no balde não identificado, com a nota de que os tokens somam só os passos coletados e podem não fechar com o total.
+  2. Chamada cortada no limite de passos exibe a nota `Divisão parcial` (`partial = true`).
+- **FA05 - Tokens zerados do OpenRouter (investigação D7):**
+  1. Não há harness OpenRouter: as execuções usam o harness `claude` com `ANTHROPIC_BASE_URL`. O parser do Runner repassa o `usage` de cada mensagem e não inventa valor.
+  2. Conclusão **provisória** (caso B ou C do runbook, sem captura controlada ainda): o provedor não informa os tokens por mensagem no stream normal; por isso não houve correção de parser e a marca `não informado pelo provedor` cobre os passos zerados, sem alterar totais, custos nem sinais. Ver `docs/runbooks/openrouter-tokens-por-passo.md` (o resultado da captura é preenchido por quem opera a instância).
+
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|
@@ -50,11 +62,13 @@
 ## 8. Regras de Negócio
 - **RN01:** Passos de chamada (`UsageRecordStep`) registram apenas métricas numéricas (`tokens`, `text_chars`) e nome/alvo resumido das ferramentas (`MAX_TOOL_TARGET_CHARS = 200`), jamais armazenando prompts ou respostas completas.
 - **RN02:** Chamadas sem uso (`state = "none"`) ficam fora do numerador e denominador dos 5 sinais de economia, garantindo que falta de telemetria não distorça diagnósticos.
-- **RN04:** As ferramentas registradas por passo (`usage_record_steps.tools`) e as skills por execução (`agent_runs.skills_called`) foram a fonte da virada das ações e skills dos agentes (migração `0060`, janela de 90 dias com detalhe, só passos de coluna); a tela de consumo não ganha campo novo por isso. Para ajustar um agente depois da virada, a inspeção mostra o que ele chamou e o cadastro aceita a nova seleção de ações (UC013).
+- **RN04:** As ferramentas registradas por passo (`usage_record_steps.tools`) e as skills por execução (`agent_runs.skills_called`) foram a fonte da virada das ações e skills dos agentes (migração `0063`, janela de 90 dias com detalhe, só passos de coluna); a tela de consumo não ganha campo novo por isso. Para ajustar um agente depois da virada, a inspeção mostra o que ele chamou e o cadastro aceita a nova seleção de ações (UC013).
 - **RN03:** A triagem por grupo armazena apenas a decisão atual (substituição idempotente), sinalizando quando o agente muda de versão depois da decisão.
+- **RN04:** O resumo de comandos guarda só programa, subcomando e caminhos relativos; nenhum comando bruto, prompt, resposta ou conteúdo de arquivo é gravado.
+- **RN05:** `tokens_reported` e `origin_split` são calculados na leitura/gravação a partir dos passos; passos não informados pelo provedor não mudam totais, custos nem os 5 sinais.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/projects/{project_id}/agent-calls`, `GET /api/v1/projects/{project_id}/agent-calls/{call_id}`, `GET /api/v1/projects/{project_id}/agent-call-groups`, `PUT /api/v1/projects/{project_id}/agent-call-groups/triage`.
 - **Modelos / Tabelas Principais:** `usage_records`, `usage_record_steps`, `usage_triages` (e `candidates`/`triage`).
-- **Arquivos de Referência no Código:** `backend/app/api/v1/agent_calls.py`, `backend/app/api/v1/agent_call_groups.py`, `backend/app/services/candidates.py`, `backend/app/services/candidate_signals.py`, `backend/app/services/triage.py`, `backend/app/services/usage.py`, `frontend/src/pages/UsageCallPage.tsx`, `frontend/src/components/usage/UsageCallDetail.tsx`, `frontend/src/components/usage/UsageCallList.tsx`, `frontend/src/components/usage/UsageCandidates.tsx`, `frontend/src/components/usage/UsageTriage.tsx`.
-- **Specs e ADRs Relacionados:** `docs/adr/0be1387e-D1-esquema-da-migracao-0020.md`, `docs/adr/0be1387e-D1-estender-usage-records-e-criar-tabela-de.md`, `docs/adr/0be1387e-D3-contrato-do-runner-usage-steps-aditivo-n.md`, `docs/adr/0be1387e-D9-triagem-por-grupo-so-a-decisao-atual.md`, `docs/adr/1cc2aba3-D9-virada-por-migracao-de-dados-com-acoes-e.md`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/agent_calls.py`, `backend/app/api/v1/agent_call_groups.py`, `backend/app/services/candidates.py`, `backend/app/services/candidate_signals.py`, `backend/app/services/triage.py`, `backend/app/services/usage.py`, `frontend/src/pages/UsageCallPage.tsx`, `frontend/src/components/usage/UsageCallDetail.tsx`, `frontend/src/components/usage/UsageCallList.tsx`, `frontend/src/components/usage/UsageCandidates.tsx`, `frontend/src/components/usage/UsageTriage.tsx`, `frontend/src/components/usage/labels.ts`, `backend/app/schemas/usage.py`, `runner/agentic_runner/tools/agent_output.py`, `runner/tests/test_agent_output_openrouter.py`, `docs/runbooks/openrouter-tokens-por-passo.md`, `specs/020-claude-usage-dashboard/contracts/usage-api.md`.
+- **Specs e ADRs Relacionados:** `docs/adr/0be1387e-D1-esquema-da-migracao-0020.md`, `docs/adr/0be1387e-D1-estender-usage-records-e-criar-tabela-de.md`, `docs/adr/0be1387e-D3-contrato-do-runner-usage-steps-aditivo-n.md`, `docs/adr/0be1387e-D9-triagem-por-grupo-so-a-decisao-atual.md`, `docs/adr/f8e061c6-D1-resumo-de-comandos-pular-prefixos-e-most.md`, `docs/adr/f8e061c6-D2-pasta-corrente-dentro-do-comando-e-no-ag.md`, `docs/adr/f8e061c6-D3-origem-do-passo-capturada-pelo-runner-vi.md`, `docs/adr/f8e061c6-D5-exibicao-da-divisao-por-origem-na-api-e.md`, `docs/adr/f8e061c6-D6-passo-nao-informado-pelo-provedor-calcul.md`, `docs/adr/1cc2aba3-D9-virada-por-migracao-de-dados-com-acoes-e.md`.

@@ -36,7 +36,7 @@
 ## 6. Testes do Backend (`backend/`)
 - Siga as convenções de testes (banco compartilhado pelo worker, clientes extras, trabalho em segundo plano, paralelismo e regressão) em [.agents/rules/backend-tests.md](./.agents/rules/backend-tests.md); `backend/tests/test_conventions.py` trava as que quebram outros testes.
 - Testes de regressão DEVEM ser validados pela verificação negativa (falham sem a correção) e observar diretamente o estado/cache real quando a UI o mascara.
-- Toda rota/parser com `from`/`to`/`tz` DEVE usar a conversão de dias locais de `backend/app/services/local_days.py` e ter teste de datas extremas devolvendo 422 (nunca 500); o gate de convenção em `backend/tests/test_conventions.py` exige essa cobertura.
+- Toda rota/parser com `from`/`to`/`tz` DEVE usar a conversão de dias locais de `backend/app/services/local_days.py` e ter teste de datas extremas devolvendo 422 (nunca 500); o gate de convenção em `backend/tests/test_conventions.py` exige essa cobertura. O mesmo vale para linhas de comando com `--from`/`--to`/`--tz` (`COVERED_CLIS` em `backend/tests/test_extreme_dates.py`).
 
 ## 7. Contrato JSON de templates
 - `parseTemplateJson`/`parseParameterJson` em `frontend/src/components/templates/templateDraft.ts` espelham os schemas Pydantic de `backend/app/schemas/repo_template.py` (`RepoTemplateCreate`, `TemplateDefinition`, `TemplateParameterSpec`). Qualquer alteração nesses schemas ou no parser exige atualizar `contracts/repo-template-cases.json` e rodar as duas suítes; consulte [.agents/rules/template-contract-parity.md](./.agents/rules/template-contract-parity.md).

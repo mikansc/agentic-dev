@@ -820,6 +820,16 @@ def sync_runner(ws: Any) -> list[dict[str, Any]]:
     return received
 
 
+def simulate_protocol(runner_id: uuid.UUID | str, protocol_version: int) -> None:
+    """Records a registered runner as an older protocol.
+
+    The minimum is 19, so a runner below it is refused at the socket; tests of the compatibility with older
+    protocols register normally and downgrade the live connection (what dispatch and gating read)."""
+    conn = manager.get_runner(uuid.UUID(str(runner_id)))
+    assert conn is not None
+    conn.protocol_version = protocol_version
+
+
 def run_in_app[T](client: TestClient, work: Callable[[AsyncSession], Awaitable[T]]) -> T:
     """Like `run_db`, but on the app's event loop: needed when `work` talks to connected sockets
     (dispatching to a runner, broadcasting to browsers)."""
@@ -960,7 +970,7 @@ class _NullSocket:
 
 @pytest.fixture
 def card_jobs_to_any_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Lifts the protocol-19 floor of card jobs (epic 1cc2aba3, D8) so a test can still reach what the cloud does for
+    """Lifts the protocol-20 floor of card jobs (epic 1cc2aba3, D8) so a test can still reach what the cloud does for
     a card job running on an older runner: the effort notice, the outdated-runner fallback and the v15 translation
     stay in the code for jobs already in flight when a runner is replaced, but a new card job never gets there."""
     monkeypatch.setattr("app.services.orchestrator.CARD_ACTIONS_PROTOCOL_VERSION", 0)

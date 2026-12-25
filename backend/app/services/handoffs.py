@@ -2,26 +2,39 @@
 
 A producing column's last agent leaves a structured summary; each successful run of the column saves
 a new immutable version for the card. A consuming column's job carries the newest version of any other
-column of the card's board (research R5), shown to its first agent only.
+column of the card's board (research R5), shown to every agent of the chain (epic 3d19367b, D5).
 """
 
+import logging
+import re
 import uuid
+from typing import Any, Literal, get_args
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CardHandoff, CardStatus, HandoffOrigin, TaskCard, User
+from app.models import CardHandoff, ProjectRepository, CardStatus, HandoffOrigin, TaskCard, User
 from app.schemas.handoff import (
+    REF_LIST_MAX,
+    AgentHandoffRefs,
+    HandoffCheckRef,
+    HandoffCommitRef,
+    HandoffFileRef,
     CardHandoffColumnRead,
+    CardHandoffCommitRead,
     CardHandoffCreate,
     CardHandoffRead,
+    CardHandoffRefsRead,
     CardHandoffsRead,
     CardHandoffVersionItem,
     DispatchHandoff,
     HandoffAuthor,
     HandoffContent,
     HandoffProducer,
+    HandoffRefs,
+    stored_refs,
 )
 from app.schemas.ws_messages import CardHandoffEvent
 from app.services import boards as board_service
@@ -29,6 +42,8 @@ from app.services import structured_output
 from app.services import usage as usage_service
 from app.services.connection_manager import manager
 from app.services.errors import CardRunningError, HandoffColumnNotProducerError, HandoffNotFoundError
+
+logger = logging.getLogger(__name__)
 
 HANDOFF_UNAVAILABLE = "Handoff indisponível: nenhuma coluna produziu handoff para este card."
 HANDOFF_MISSING = "Handoff inválido: a cadeia terminou sem um handoff válido."
@@ -45,7 +60,9 @@ HANDOFF_CONTRACT_INSTRUCTIONS = (
     "or had nothing to report (`FR-008`).\n"
     "- When the raw agent output is empty, blank, a refusal, an error dump without a real work summary, "
     "or lacks substantive information about work performed on the task, you MUST return "
-    "`outcome='unrecoverable'` with a clear `reason` (`SC-002`). Never fabricate a summary."
+    "`outcome='unrecoverable'` with a clear `reason` (`SC-002`). Never fabricate a summary.\n"
+    "- Ignore any files, commits, pull requests, tests or lint results cited in the raw agent output: the "
+    "platform collects references itself and the contract has no field for them. Never invent references."
 )
 
 
@@ -111,6 +128,108 @@ async def to_dispatch(session: AsyncSession, card: TaskCard, handoff: CardHandof
         column_name=await board_service.column_name(session, card.board_id, handoff.column_key),
         version=handoff.version,
         content=HandoffContent.model_validate(handoff.content),
+        refs=_stored_refs(handoff),
+    )
+
+
+def _stored_refs(handoff: CardHandoff) -> HandoffRefs | None:
+    """The references of a version; NULL (and every version saved before migration 0061) reads as None."""
+    return None if handoff.refs is None else HandoffRefs.model_validate(handoff.refs)
+
+
+AgentRefsStatus = Literal["accepted", "discarded", "absent", "recovered"]
+AGENT_REFS_STATUSES: frozenset[str] = frozenset(get_args(AgentRefsStatus))
+
+
+def parse_system_refs(data: Any) -> HandoffRefs | None:
+    """The references the Runner collected (JOB_FINISHED.handoff_system_refs), reduced to what only the system
+    may state: changed files, commits and the PR. A malformed value is dropped with a log, never raised (D19)."""
+    if data is None:
+        return None
+    try:
+        refs = HandoffRefs.model_validate(data)
+    except ValidationError as exc:
+        logger.warning("Discarding malformed handoff_system_refs: %s", exc.errors()[:3])
+        return None
+    return HandoffRefs(
+        files=[f for f in refs.files if f.access == "changed"], commits=refs.commits, pr_url=refs.pr_url
+    )
+
+
+def agent_refs_of(produced: dict[str, Any] | None) -> tuple[AgentHandoffRefs | None, AgentRefsStatus]:
+    """The agent references kept in a run's `produced_handoff` (`refs`, or `refs_discarded`) and the matching
+    `agent_refs_status`: accepted, discarded or absent."""
+    if produced is None:
+        return None, "absent"
+    if produced.get("refs_discarded"):
+        return None, "discarded"
+    raw = produced.get("refs")
+    if raw is None:
+        return None, "absent"
+    try:
+        return AgentHandoffRefs.model_validate(raw), "accepted"
+    except ValidationError:
+        return None, "discarded"
+
+
+REFS_DISCARDED_CODE = "handoff_refs_discarded"
+_REF_ERROR_PT = {
+    "path is empty": "caminho vazio",
+    "path is too long": "caminho longo demais",
+    "path has control characters": "caminho com caracteres de controle",
+    "path has a backslash": "caminho com barra invertida",
+    "path is absolute": "caminho absoluto",
+    "path leaves the repository root": "caminho fora do repositório",
+}
+
+
+def refs_discarded_warning(exc: ValidationError, limit: int = 3) -> dict[str, str]:
+    """The `handoff_refs_discarded` warning for references that fail the format check in the cloud (pt-BR, D12):
+    each item (`files[0].path`) with its reason, the same shape the Runner's own warning has."""
+    shown: list[str] = []
+    for error in exc.errors()[:limit]:
+        item = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error["loc"]).lstrip(".") or "refs"
+        reason = str(error["msg"]).removeprefix("Value error, ")
+        shown.append(f"{item}: {_REF_ERROR_PT.get(reason, reason)}")
+    more = len(exc.errors()) - limit
+    if more > 0:
+        shown.append(f"+{more} outras")
+    detail = f"Referências do agente descartadas (formato inválido; conferido na plataforma): {'; '.join(shown)}"
+    return {"code": REFS_DISCARDED_CODE, "detail": detail, "reason": "format"}
+
+
+def merge_refs(system: HandoffRefs | None, agent: AgentHandoffRefs | None, pr_url: str | None = None) -> HandoffRefs:
+    """Fuses what the Runner collected with what the agent declared (epic 3d19367b, D3).
+
+    Files and commits come from the system. A file the agent names that the system saw changed (by its path or,
+    for a rename, its previous path) stays one `changed` entry and takes the agent's note; any other becomes
+    `read`. Repeated paths are one entry, keeping the first non-empty note. Tests and lint come only from the
+    agent, and the PR from the Runner or, lacking it, `pr_url` (the card's). Lists are cut at REF_LIST_MAX.
+    """
+    entries: dict[str, HandoffFileRef] = {}
+    previous: dict[str, str] = {}
+    for file in system.files if system is not None else []:
+        if file.access != "changed" or file.path in entries:
+            continue
+        entries[file.path] = file
+        if file.previous_path is not None:
+            previous.setdefault(file.previous_path, file.path)
+    for ref in agent.files if agent is not None else []:
+        key = ref.path if ref.path in entries else previous.get(ref.path, ref.path)
+        current = entries.get(key)
+        if current is None:
+            entries[key] = HandoffFileRef(path=key, access="read", note=ref.note)
+        elif current.note is None and ref.note is not None:
+            entries[key] = current.model_copy(update={"note": ref.note})
+    commits: dict[str, HandoffCommitRef] = {}
+    for commit in system.commits if system is not None else []:
+        commits.setdefault(commit.sha, commit)
+    checks = [HandoffCheckRef.model_validate(c.model_dump()) for c in agent.checks] if agent is not None else []
+    return HandoffRefs(
+        files=list(entries.values())[:REF_LIST_MAX],
+        commits=list(commits.values())[:REF_LIST_MAX],
+        pr_url=(system.pr_url if system is not None else None) or pr_url,
+        checks=checks[:REF_LIST_MAX],
     )
 
 
@@ -132,9 +251,13 @@ async def create_version(
     origin: HandoffOrigin,
     agent_run_id: uuid.UUID | None = None,
     edited_by: uuid.UUID | None = None,
+    refs: HandoffRefs | None = None,
+    agent_refs_status: AgentRefsStatus | None = None,
 ) -> CardHandoff:
     """Saves version max + 1 of (card, column) and commits (R9). The card row is locked meanwhile; the
     unique key backs it where the lock is ignored (SQLite), with one retry."""
+    if agent_refs_status is not None and agent_refs_status not in AGENT_REFS_STATUSES:
+        raise ValueError(f"agent_refs_status must be one of {sorted(AGENT_REFS_STATUSES)} or None")
     for attempt in range(2):
         await session.execute(select(TaskCard.id).where(TaskCard.id == card.id).with_for_update())
         handoff = CardHandoff(
@@ -144,6 +267,8 @@ async def create_version(
             column_key=column_key,
             version=await _next_version(session, card.id, column_key),
             content=content.model_dump(),
+            refs=stored_refs(refs),
+            agent_refs_status=agent_refs_status,
             origin=origin,
             agent_run_id=agent_run_id,
             edited_by=edited_by,
@@ -170,6 +295,44 @@ async def broadcast(handoff: CardHandoff) -> None:
 # ---------- reading and human edits (US3) ----------
 
 
+_SSH_SCP = re.compile(r"^[\w.-]+@([\w.-]+):(?!//)(.+)$")
+_SSH_URL = re.compile(r"^ssh://(?:[\w.-]+@)?([\w.-]+)(?::\d+)?/(.+)$", re.I)
+_HTTP_URL = re.compile(r"^(https?)://(?:[^/@\s]+@)?([^/\s]+)/(.+)$", re.I)
+
+
+def commit_url(repo_url: str | None, sha: str) -> str | None:
+    """Link to a commit of the card's repository: SSH forms become https, http(s) keeps its scheme (local
+    mock), `.git` and trailing `/` are dropped. Unknown formats give None; the sha stays visible."""
+    if not repo_url:
+        return None
+    raw = repo_url.strip()
+    if m := _SSH_SCP.match(raw) or _SSH_URL.match(raw):
+        scheme, host, path = "https", m.group(1), m.group(2)
+    elif m := _HTTP_URL.match(raw):
+        scheme, host, path = m.group(1).lower(), m.group(2), m.group(3)
+    else:
+        return None
+    path = path.split("?")[0].split("#")[0].strip("/").removesuffix(".git").strip("/")
+    return f"{scheme}://{host}/{path}/commit/{sha}" if path else None
+
+
+async def _repo_url(session: AsyncSession, card: TaskCard) -> str | None:
+    if card.repository_id is None:
+        return None
+    repository = card.repository or await session.get(ProjectRepository, card.repository_id)
+    return repository.repo_url if repository is not None else None
+
+
+def _read_refs(refs: HandoffRefs | None, repo_url: str | None) -> CardHandoffRefsRead | None:
+    if refs is None:
+        return None
+    data = refs.model_dump()
+    data["commits"] = [
+        CardHandoffCommitRead(**c, url=commit_url(repo_url, c["sha"])) for c in data["commits"]
+    ]
+    return CardHandoffRefsRead.model_validate(data)
+
+
 async def _read(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> CardHandoffRead:
     author = await session.get(User, handoff.edited_by) if handoff.edited_by else None
     return CardHandoffRead(
@@ -182,6 +345,7 @@ async def _read(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> 
         edited_by=HandoffAuthor.model_validate(author) if author is not None else None,
         created_at=handoff.created_at,
         content=HandoffContent.model_validate(handoff.content),
+        refs=_read_refs(_stored_refs(handoff), await _repo_url(session, card)),
     )
 
 
@@ -227,6 +391,17 @@ async def get_version(session: AsyncSession, card: TaskCard, column_key: str, ve
     return await _read(session, card, handoff)
 
 
+async def _latest_refs(session: AsyncSession, card_id: uuid.UUID, column_key: str) -> HandoffRefs | None:
+    """References of the newest version of (card, column): a human edit keeps them (D7); None without one."""
+    latest = await session.scalar(
+        select(CardHandoff)
+        .where(CardHandoff.card_id == card_id, CardHandoff.column_key == column_key)
+        .order_by(CardHandoff.version.desc())
+        .limit(1)
+    )
+    return None if latest is None else _stored_refs(latest)
+
+
 async def create_human(
     session: AsyncSession, card: TaskCard, data: CardHandoffCreate, user_id: uuid.UUID | None
 ) -> CardHandoffRead:
@@ -245,6 +420,7 @@ async def create_human(
         data.content,
         origin=HandoffOrigin.HUMAN,
         edited_by=user_id,
+        refs=await _latest_refs(session, card.id, data.column_key),
     )
     await broadcast(handoff)
     return await _read(session, card, handoff)

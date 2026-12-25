@@ -269,10 +269,20 @@ class RunWarning(BaseModel):
         "skill_not_found", "tool_flags_missing",
     ] | str
     detail: str = ""
+    # v19: why the warning was raised, when the runner says so. Omitted from the dump when absent, so the
+    # warnings stored and sent before v19 keep their exact shape.
+    reason: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_reason(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("reason") is None:
+            data.pop("reason", None)
+        return data
 
 
 class ConsumedHandoffRead(BaseModel):
-    """The handoff version a run's first agent received (feature 027)."""
+    """The handoff version a run received (feature 027)."""
 
     model_config = ConfigDict(from_attributes=True)
 
