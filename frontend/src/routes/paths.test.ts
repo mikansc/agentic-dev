@@ -3,6 +3,8 @@ import {
   boardCardPath,
   boardPath,
   boardSettingsPath,
+  discoverBackPath,
+  discoverState,
   usageCallPath,
   epicBoardPath,
   epicPath,
@@ -223,5 +225,24 @@ describe('notes page', () => {
     expect(isNotesPath('/notes/x')).toBe(true);
     expect(isNotesPath('/notesx')).toBe(false);
     expect(isNotesPath('/projects/a/notes')).toBe(false);
+  });
+});
+
+describe('discoverBackPath', () => {
+  it('returns to the filtered Discover when the state carries a query string', () => {
+    expect(discoverBackPath('a', { discoverSearch: '?status=closed&q=api' })).toBe('/projects/a/discover?status=closed&q=api');
+  });
+
+  it.each([undefined, null, 'x', 3, {}, { discoverSearch: 5 }, { discoverSearch: 'status=closed' }, { discoverSearch: '?' }])(
+    'returns to all the ideas for the invalid state %j',
+    (state) => {
+      expect(discoverBackPath('a', state)).toBe('/projects/a/discover');
+    },
+  );
+
+  it('discoverState keeps only a non-empty search', () => {
+    expect(discoverState('?q=x')).toEqual({ discoverSearch: '?q=x' });
+    expect(discoverState('')).toBeUndefined();
+    expect(discoverState('?')).toBeUndefined();
   });
 });
