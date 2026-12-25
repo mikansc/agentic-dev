@@ -63,7 +63,8 @@ Na dúvida, não corte. O custo de manter uma linha é pequeno; o de uma regress
 Além dos sinais acima, a validação do **Review - Orquestrador** exige:
 
 1. **Falhas técnicas** não maiores que as do original (coluna "Falhas técnicas").
-2. **Taxa de reprovação** compatível: queda forte pode ser Review mais frouxo, não mais barato. Compare com a janela
+2. **Taxa de reprovação** compatível (o relatório a mede por chamada de coluna, não por job; só o aumento gera
+   sinal de piora, a queda forte não): queda forte pode ser Review mais frouxo, não mais barato. Compare com a janela
    anterior e investigue qualquer diferença.
 3. **Amostra lida por pessoa:** pelo menos 5 PRs revisados pela cópia, lidos de ponta a ponta (achados, falsos
    positivos, o que deixou passar), registrados no PR com a chave do card. O relatório não substitui essa leitura.
