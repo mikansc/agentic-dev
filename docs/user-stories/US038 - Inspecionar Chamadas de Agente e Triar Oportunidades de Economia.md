@@ -35,6 +35,7 @@
 ## 5. Regras e Restrições de Negócio
 - **RN01:** `UsageRecordStep` registra apenas contagens numéricas e assinatura/alvo resumido de ferramentas (`MAX_TOOL_TARGET_CHARS = 200`), jamais armazenando prompts ou respostas inteiras.
 - **RN02:** Chamadas sem dados de uso (`state = "none"`) ficam excluídas do numerador e denominador dos 5 sinais para evitar distorção.
+- **RN04:** As ferramentas por passo e as skills por execução são o histórico que alimentou a virada das ações e skills dos agentes (migração `0060`, 90 dias); depois dela, a inspeção serve para revisar a seleção do agente (US015).
 - **RN03:** Grupos sem etapa (`stage_kind == null`) exibem métricas e sinais, porém não aceitam gravação de triagem na UI.
 
 ## 6. Cenários de Borda e Segurança
@@ -44,4 +45,4 @@
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Cálculo dos 5 sinais excluindo `state = "none"`, substituição idempotente de triagem com alerta `agent_changed`, paginação/ordenação de chamadas e detalhe `UsageRecordStep` sem vazar prompts.
 - **Referências no Código:** `backend/app/api/v1/agent_calls.py`, `backend/app/api/v1/agent_call_groups.py`, `backend/app/services/candidates.py`, `backend/app/services/candidate_signals.py`, `backend/app/services/triage.py`, `frontend/src/pages/UsageCallPage.tsx`, `frontend/src/components/usage/UsageCandidates.tsx`, `frontend/src/components/usage/UsageTriage.tsx`.
-- **Specs e ADRs Associados:** `docs/adr/0be1387e-D1-esquema-da-migracao-0020.md`, `docs/adr/0be1387e-D1-estender-usage-records-e-criar-tabela-de.md`, `docs/adr/0be1387e-D3-contrato-do-runner-usage-steps-aditivo-n.md`, `docs/adr/0be1387e-D9-triagem-por-grupo-so-a-decisao-atual.md`.
+- **Specs e ADRs Associados:** `docs/adr/0be1387e-D1-esquema-da-migracao-0020.md`, `docs/adr/0be1387e-D1-estender-usage-records-e-criar-tabela-de.md`, `docs/adr/0be1387e-D3-contrato-do-runner-usage-steps-aditivo-n.md`, `docs/adr/0be1387e-D9-triagem-por-grupo-so-a-decisao-atual.md`, `docs/adr/1cc2aba3-D9-virada-por-migracao-de-dados-com-acoes-e.md`.

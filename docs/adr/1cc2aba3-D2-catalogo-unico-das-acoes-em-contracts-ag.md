@@ -1,10 +1,12 @@
 # ADR: Catálogo único das ações do Agentic Dev
 
 ## Contexto
-As 79 operações do servidor MCP (`mcp-server/agentic_mcp/tools/`) não têm outra classificação além das anotações MCP (`READ_ONLY`, `WRITE`, `DESTRUCTIVE`). O PRD pede três coisas: grupos selecionáveis por agente, bloqueios fixos e ações novas desligadas por padrão. Backend, runner e servidor MCP precisam concordar sobre os nomes das operações.
+As operações do servidor MCP (`mcp-server/agentic_mcp/tools/`, 79 antes do épico e 80 com `list_agent_actions`) não têm outra classificação além das anotações MCP (`READ_ONLY`, `WRITE`, `DESTRUCTIVE`). O PRD pede três coisas: grupos selecionáveis por agente, bloqueios fixos e ações novas desligadas por padrão. Backend, runner e servidor MCP precisam concordar sobre os nomes das operações.
 
 ## Decisão
 `contracts/agent-actions.json` lista cada operação com `group` (consulta, cards, movimentacao, execucao, epicos, discover, notas) ou `blocked` com `reason` (irreversivel, configuracao, aprovacao). O backend usa o arquivo para validar a seleção, servir o catálogo e calcular a lista de ações negadas.
+
+O catálogo cobre as 80 operações: 7 grupos selecionáveis e as bloqueadas com motivo. O backend o serve em `GET /api/v1/agent-actions` (`backend/app/api/v1/agent_actions.py`).
 
 Gates:
 - o mcp-server falha se uma ferramenta registrada não estiver no arquivo;
