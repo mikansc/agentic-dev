@@ -342,7 +342,7 @@ export interface MultiSelectOption {
   label: string;
   /** Texto secundário sob o rótulo (ex.: as ações do grupo); aceita selos. */
   description?: ReactNode;
-  /** Seleção parcial: conta como escolhida e mostra um traço no lugar do check. */
+  /** Seleção parcial: não conta como completa (`aria-checked="mixed"`, `aria-selected` falso), mostra um traço e o clique a completa. */
   partial?: boolean;
 }
 
@@ -350,19 +350,19 @@ export interface MultiSelectOption {
 export const MULTI_SELECT_LABEL_BUDGET = 32;
 
 /**
- * Resume os nomes selecionados num rótulo curto: lista quantos nomes couberem no orçamento de caracteres
- * (sempre ao menos um) e acrescenta `+N` com o que ficou de fora.
+ * Resume os nomes selecionados num rótulo curto: lista quantos nomes couberem no orçamento de caracteres,
+ * já contando o sufixo `+N` com o que ficou de fora. Sempre mostra ao menos o primeiro nome (o gatilho o trunca).
  */
 export function summarizeSelection(labels: readonly string[], budget: number = MULTI_SELECT_LABEL_BUDGET): string {
-  let shown = 0;
-  let text = '';
-  for (const label of labels) {
-    const next = shown === 0 ? label : `${text}, ${label}`;
-    if (shown > 0 && next.length > budget) break;
-    text = next;
+  let shown = 1;
+  while (shown < labels.length) {
+    const hidden = labels.length - (shown + 1);
+    const candidate = `${labels.slice(0, shown + 1).join(', ')}${hidden > 0 ? ` +${hidden}` : ''}`;
+    if (candidate.length > budget) break;
     shown += 1;
   }
   const hidden = labels.length - shown;
+  const text = labels.slice(0, shown).join(', ');
   return hidden > 0 ? `${text} +${hidden}` : text;
 }
 
@@ -398,7 +398,7 @@ export function MultiSelectMenu({
   const dismiss = usePopoverDismiss({ open, onDismiss: close, popoverRef: menuRef, triggerRef });
 
   const selected = options.filter((option) => values.includes(option.value));
-  const names = selected.map((option) => option.label);
+  const names = selected.map((option) => (option.partial ? `${option.label} (parcial)` : option.label));
   const summary = selected.length > 0 ? summarizeSelection(names, labelBudget) : placeholder;
 
   useEffect(() => {
@@ -467,7 +467,8 @@ export function MultiSelectMenu({
                 type="button"
                 role="option"
                 data-option
-                aria-selected={isSelected}
+                aria-selected={isSelected && !option.partial}
+                aria-checked={option.partial ? 'mixed' : undefined}
                 onClick={() => toggle(option.value)}
               >
                 {option.partial ? (

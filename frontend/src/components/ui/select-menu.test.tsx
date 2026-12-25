@@ -242,7 +242,11 @@ describe('summarizeSelection', () => {
   });
 
   it('cuts at the budget and counts the hidden names', () => {
-    expect(summarizeSelection(['Consulta', 'Movimentação', 'Execução', 'Épicos'], 24)).toBe('Consulta, Movimentação +2');
+    expect(summarizeSelection(['Consulta', 'Movimentação', 'Execução', 'Épicos'], 25)).toBe('Consulta, Movimentação +2');
+  });
+
+  it('counts the +N suffix in the budget', () => {
+    expect(summarizeSelection(['Consulta', 'Movimentação', 'Execução', 'Épicos'], 24)).toBe('Consulta +3');
   });
 
   it('always shows the first name, even when it alone passes the budget', () => {
@@ -305,7 +309,17 @@ describe('MultiSelectMenu', () => {
 
     const trigger = screen.getByRole('button', { name: 'Ações' });
     expect(trigger).toHaveTextContent('Consulta, Cards +2');
-    expect(trigger).toHaveAttribute('title', 'Consulta, Cards, Movimentação, Execução');
+    expect(trigger).toHaveAttribute('title', 'Consulta, Cards, Movimentação (parcial), Execução');
+  });
+
+  it('shows a partial option as mixed, not selected, and a click completes it', async () => {
+    renderWithProviders(<Harness initial={['m']} />);
+
+    expect(screen.getByRole('button', { name: 'Ações' })).toHaveTextContent('Movimentação (parcial)');
+    await user.click(screen.getByRole('button', { name: 'Ações' }));
+    const option = screen.getByRole('option', { name: /Movimentação/ });
+    expect(option).toHaveAttribute('aria-selected', 'false');
+    expect(option).toHaveAttribute('aria-checked', 'mixed');
   });
 
   it('toggles with the keyboard and closes with Escape returning focus to the trigger', async () => {

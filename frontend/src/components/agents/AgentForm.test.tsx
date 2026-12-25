@@ -251,7 +251,8 @@ describe('AgentForm', () => {
       const { update } = renderForm(agent);
       const menu = await openMenu();
 
-      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'true');
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-checked', 'mixed');
       expect(option(menu, 'Consulta')).toHaveAttribute('aria-selected', 'false');
 
       await user.click(option(menu, 'Cards'));
