@@ -74,6 +74,8 @@ export const WARNING_TEXT: Record<string, string> = {
   handoff_refs_discarded: 'As referências informadas pelo agente foram descartadas; o handoff seguiu com o texto e as referências do sistema.',
   handoff_note_truncated: 'Notas das referências do agente acima de 200 caracteres foram cortadas.',
   envelope_normalized: 'A saída estruturada foi normalizada automaticamente pela plataforma.',
+  skill_not_found: 'Uma skill do cadastro do agente não foi encontrada e não foi aplicada nesta execução.',
+  tool_flags_missing: 'O comando personalizado do agente não tem {tool_flags}; as restrições de ferramentas não foram aplicadas.',
   effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
 };
 

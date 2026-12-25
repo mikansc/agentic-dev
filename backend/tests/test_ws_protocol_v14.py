@@ -23,9 +23,10 @@ def _finished(**extra: object) -> dict[str, object]:
     }
 
 
-def test_protocol_is_19_and_the_minimum_is_19() -> None:
+def test_protocol_is_20_and_the_minimum_is_19() -> None:
     # Feature 039 raised the minimum to 14 (FR-027); v19 (epic 3d19367b, D6) raised it again to 19.
-    assert RUNNER_PROTOCOL_VERSION == 19
+    # v20 (card actions, epic 1cc2aba3) is additive.
+    assert RUNNER_PROTOCOL_VERSION == 20
     assert MIN_RUNNER_PROTOCOL_VERSION == 19
 
 

@@ -60,7 +60,7 @@ def _machine(client: TestClient, name: str, repos: list[str]) -> str:
 
 
 @contextlib.contextmanager
-def _v15_machine(client: TestClient, name: str, repos: list[str]) -> Iterator[Any]:
+def _old_machine(client: TestClient, name: str, repos: list[str], protocol_version: int) -> Iterator[Any]:
     with client.websocket_connect("/ws/runners") as ws:
         ws.send_json(
             {
@@ -74,7 +74,7 @@ def _v15_machine(client: TestClient, name: str, repos: list[str]) -> Iterator[An
         )
         reply = ws.receive_json()
         assert reply["type"] == "RUNNER_REGISTERED"
-        simulate_protocol(reply["runner_id"], 15)  # the minimum is 19: an older runner is simulated
+        simulate_protocol(reply["runner_id"], protocol_version)  # the minimum is 19: an older runner is simulated
         yield ws
 
 
@@ -238,19 +238,21 @@ def test_confirming_a_batch_on_another_machine_clones_every_repository_it_lacks(
 def test_an_ended_request_fails_only_the_items_that_waited_on_it(client: TestClient) -> None:
     """R2: the card waits on its target repository, the turn on the batch. Refusing the card's request leaves
     the turn waiting; a failed batch item fails the turn naming the repository, keeps the completed clone and
-    leaves the card waiting, which goes on once its repository's clone is in place."""
+    leaves the card waiting. Card jobs need protocol 20 (epic 1cc2aba3, D8): the card's request goes to `zeta`
+    (v19) and the batch to the older `alpha` (v16, first by name); a clone that completes on `alpha` cannot run
+    the card, which asks for a clone on `zeta`."""
     project = _multi_repo_project(client)
     api_id, web_id = _ids(project)
     with (
-        _v15_machine(client, "alpha", []) as alpha,
-        machine_online(client, _machine(client, "beta", []), "beta", sync=False) as beta,
+        _old_machine(client, "alpha", [], 16) as alpha,
+        machine_online(client, _machine(client, "zeta", []), "zeta", sync=False) as zeta,
     ):
         sync_runner(alpha)
         card = _card(client, project["id"], repository_id=api_id)
         assert _move(client, card)["status"] == "waiting_clone"
         [single] = clone_requests(project)
         assert str(single.repository_id) == api_id and single.batch_id is None
-        # Multi-repository planning needs v16: the batch goes to beta (D3).
+        # Multi-repository planning needs v16 only: the batch goes to alpha (D3).
         idea = create(client, project)
         assert idea["active_turn"]["status"] == "waiting_clone"
         batch = [r for r in clone_requests(project) if r.batch_id is not None]
@@ -262,21 +264,25 @@ def test_an_ended_request_fails_only_the_items_that_waited_on_it(client: TestCli
         assert card_of(client, card)["status"] == "waiting_clone"
 
         assert confirm(client, project, str(batch[0].batch_id)).status_code == 200
-        sent = {m["repository_id"]: m for m in _clone_requests_of(beta)}
+        sent = {m["repository_id"]: m for m in _clone_requests_of(alpha)}
         assert set(sent) == {api_id, web_id}
-        _result(beta, sent[web_id], "failed", category="network", message="Rede.")
-        sync_runner(beta)
+        _result(alpha, sent[web_id], "failed", category="network", message="Rede.")
+        sync_runner(alpha)
         body = idea_body(client, idea)
         assert body["active_turn"] is None
         assert body["messages"][-1]["body"] == f"Não foi possível clonar {WEB}: Rede."
         assert card_of(client, card)["status"] == "waiting_clone"
 
-        beta.send_json({"type": "RUNNER_REPOS", "repos": [API]})
-        _result(beta, sent[api_id], cloned=True)
-        [dispatch] = _dispatches(sync_runner(beta))
-        assert dispatch["task_id"] == card["id"] and dispatch["repository_id"] == api_id
-        assert _status_of(project, api_id)[-1] == CloneStatus.SUCCEEDED
+        alpha.send_json({"type": "RUNNER_REPOS", "repos": [API]})
+        _result(alpha, sent[api_id], cloned=True)
+        # The clone is in place, but only on a machine below protocol 20: no card job goes there, and the card
+        # asks for a clone on the machine that can run it.
+        assert _dispatches(sync_runner(alpha)) == []
+        assert CloneStatus.SUCCEEDED in _status_of(project, api_id)
         assert _status_of(project, web_id) == [CloneStatus.FAILED]
+        assert _dispatches(sync_runner(zeta)) == []
+        assert card_of(client, card)["status"] == "waiting_clone"
+        assert _status_of(project, api_id)[-1] == CloneStatus.AWAITING_CONFIRMATION
 
 
 # ---------- criterion 3: multi-repository card generation needs v16 ----------
@@ -291,7 +297,7 @@ def test_multi_repo_card_generation_with_only_v15_machines_fails_as_runner_outda
         epic, _ = refined(client, project, runner, [decision("API e web", [API, WEB])])
     approved = approve(client, epic)
     assert approved.status_code == 200, approved.text
-    with _v15_machine(client, "old", [API, WEB]) as old:
+    with _old_machine(client, "old", [API, WEB], 15) as old:
         # Each repository's preparation runs on v15 too; the generation spans both and needs v16.
         [prepare_api] = epic_dispatches(old)
         # v15 has no repository_id: the repository travels as its URL.
@@ -314,7 +320,7 @@ def test_a_generation_with_one_affected_repository_runs_on_a_v15_machine(client:
     with runner_online(client, project) as runner:
         epic, _ = refined(client, project, runner, [decision("Só a API", [API])])
     assert approve(client, epic).status_code == 200
-    with _v15_machine(client, "old", [API]) as old:
+    with _old_machine(client, "old", [API], 15) as old:
         [prepare] = epic_dispatches(old)
         [generate] = finish_epic_job(old, prepare, pr_url="https://github.com/acme/api/pull/7", pr_state="open")
     assert (generate["action"], generate["repo_url"]) == ("generate_cards", f"https://github.com/{API}")

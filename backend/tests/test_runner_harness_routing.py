@@ -292,6 +292,7 @@ def test_stored_harnesses_distinguishes_legacy_rows_from_explicit_empty(client: 
     assert by_id[empty_id]["harnesses"] == []
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_runner_rejects_v7_v8_and_omitted_harnesses_default_to_claude(client: TestClient) -> None:
     project = make_project(client)
     slug = repo_slug(project["repo_url"])
@@ -610,6 +611,7 @@ def test_fallback_harness_is_not_required_to_start_the_card(client: TestClient) 
 
 
 @pytest.mark.parametrize("protocol_version", [14, 15])
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_pre_v17_runner_starts_the_card_and_reports_outdated_only_on_eligible_failure(
     client: TestClient, protocol_version: int
 ) -> None:
@@ -654,6 +656,7 @@ def test_pre_v17_runner_starts_the_card_and_reports_outdated_only_on_eligible_fa
         ),
     ],
 )
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_pre_v17_runner_non_eligible_failure_keeps_the_primary_error(
     client: TestClient, error: str, extra: dict[str, Any]
 ) -> None:

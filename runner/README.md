@@ -110,7 +110,7 @@ a configuração do runner no ambiente.
 
 As opções `--token`, `--server-url` e `--root` (e as variáveis `AGENTIC_RUNNER_TOKEN` e
 `AGENTIC_SERVER_URL`) foram removidas: rode o `setup`. Continuam valendo, definidas antes do `start`,
-`AGENTIC_AGENT_COMMAND` (template do comando dos agentes do harness `claude`), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
+`AGENTIC_AGENT_COMMAND` (template do comando dos agentes do harness `claude`; placeholders no README da raiz, incluindo `{system_prompt_flags}`), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
 permissões) e `AGENTIC_RUNNER_DATA_DIR` (pasta das worktrees, padrão: a pasta do runner).
 
 ## `status`
@@ -167,7 +167,7 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 19; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
+O runner fala o protocolo 20; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
 recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
 Atualize com `uv sync` e rode `agentic-runner setup`.
 
@@ -177,6 +177,11 @@ rollback é voltar o backend para o mínimo anterior.
 
 O protocolo 19 acrescenta as referências do handoff: `handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`,
 `handoff_system_refs` em `JOB_FINISHED` e o `reason` opcional dos avisos de execução (campos opcionais).
+
+O protocolo 20 acrescenta ao `StepSpec` dos jobs de card `restricted`, `actions` e `denied_actions`: as ações do Agentic
+Dev selecionadas para o agente e as que o harness deve negar. O servidor só envia jobs de card a runners no protocolo 20
+ou superior; com um Runner 19, o card fica na fila com o aviso de runner desatualizado, e Discover e jobs de épico seguem
+rodando. Atualize o runner antes de implantar o backend desta versão.
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,

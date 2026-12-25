@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 import pytest
 from mcp import Client
-from mcp.types import Tool
+from mcp.types import Tool, ToolAnnotations
 
 from agentic_mcp.client import ApiClient
 from agentic_mcp.results import SECRET_KEYS, sanitize
@@ -42,6 +42,7 @@ READ_TOOLS = {
     "get_global_settings",
     "get_card_handoff",
     "list_repo_templates",
+    "list_agent_actions",
 }
 EPIC_TOOLS = {
     "create_epic",
@@ -160,6 +161,7 @@ READ_CALLS = [
     Call("get_project", {"project_id": P}, "GET", f"/projects/{P}"),
     Call("list_project_repositories", {"project_id": P}, "GET", f"/projects/{P}/repositories", response=[]),
     Call("get_global_settings", {}, "GET", "/settings"),
+    Call("list_agent_actions", {}, "GET", "/agent-actions"),
     Call("list_epics", {"project_id": P}, "GET", f"/projects/{P}/epics", response=[]),
     Call("list_epics", {"project_id": P, "archived": True}, "GET", f"/projects/{P}/epics/archived", response=[]),
     Call("get_epic", {"project_id": P, "epic_id": E}, "GET", f"/projects/{P}/epics/{E}"),
@@ -653,6 +655,34 @@ CONFIG_CALLS = [
         "POST",
         f"/projects/{P}/agents",
         body={"name": "Dev Global", "prompt": "Implemente.", "can_write": False, "is_global": True},
+    ),
+    Call(
+        "create_agent",
+        {"project_id": P, "name": "Dev", "prompt": "Implemente.", "skills": ["git"], "actions": ["get_card"]},
+        "POST",
+        f"/projects/{P}/agents",
+        body={
+            "name": "Dev",
+            "prompt": "Implemente.",
+            "skills": ["git"],
+            "actions": ["get_card"],
+            "can_write": False,
+            "is_global": False,
+        },
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "actions": ["get_card"], "skills": []},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"actions": ["get_card"], "skills": []},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "actions": []},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"actions": []},
     ),
     Call(
         "update_agent",
@@ -1293,8 +1323,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_79_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 79
+async def test_catalog_has_80_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 80
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -2326,6 +2356,48 @@ async def test_set_column_handoff_rules_come_from_the_api(
     assert code in text
 
 
+@pytest.mark.parametrize("tool_name", ["create_agent", "update_agent"])
+async def test_invalid_actions_come_back_as_validation_errors_on_actions(
+    mcp: Client, mock_api: MockApi, tool_name: str
+) -> None:
+    detail = {
+        "detail": "Invalid actions",
+        "code": "validation_error",
+        "errors": [{"loc": ["body", "actions", 0], "msg": "blocked action: delete_card"}],
+    }
+    if tool_name == "create_agent":
+        mock_api.respond(f"POST /projects/{P}/agents", detail, status=422)
+        arguments: dict[str, Any] = {"project_id": P, "name": "Dev", "prompt": "x", "actions": ["delete_card"]}
+    else:
+        mock_api.respond(f"PATCH /projects/{P}/agents/{A}", detail, status=422)
+        arguments = {"project_id": P, "agent_id": A, "actions": ["delete_card"]}
+    is_error, text = await call(mcp, tool_name, arguments)
+    assert is_error and text.startswith("validacao: ")
+    assert "actions.0" in text and "blocked action: delete_card" in text
+
+
+@pytest.mark.parametrize("tool_name", ["create_agent", "update_agent"])
+async def test_agent_tools_describe_skills_and_actions_as_rules(mcp: Client, tool_name: str) -> None:
+    schema = (await tools(mcp))[tool_name].input_schema["properties"]
+    for field in ("skills", "actions"):
+        assert "A lista é regra" in schema[field]["description"]
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "rule_phrase"),
+    [
+        ("list_agents", "a seleção é regra"),
+        ("get_agent", "a lista é regra"),
+    ],
+)
+async def test_agent_read_tools_describe_skills_and_actions_as_rules(
+    mcp: Client, tool_name: str, rule_phrase: str
+) -> None:
+    description = (await tools(mcp))[tool_name].description or ""
+    assert "skills" in description and "actions" in description
+    assert rule_phrase in description
+
+
 async def test_review_starting_to_consume_without_the_pr_writer_warns(mcp: Client, mock_api: MockApi) -> None:
     put = {"columns_version": 2, "columns": [{"key": "review", "handoff_consumes": True}]}
     is_error, text = await handoff(
@@ -2449,3 +2521,33 @@ def test_cli_harnesses_description_matches_backend_registry() -> None:
     from agentic_mcp.tools.config import CLI_HARNESSES
 
     assert set(re.findall(r'harness="([^"]+)"', CLI_HARNESSES)) == set(cli_harnesses())
+
+
+AGENT_ACTIONS_FILE = REPO_ROOT / "contracts" / "agent-actions.json"
+
+
+def _catalog_actions() -> dict[str, dict[str, Any]]:
+    actions = json.loads(AGENT_ACTIONS_FILE.read_text(encoding="utf-8"))["actions"]
+    return {action["name"]: action for action in actions}
+
+
+async def test_every_registered_tool_is_in_the_agent_actions_catalog(mcp: Client) -> None:
+    """Epic 1cc2aba3 D2: a tool registered outside contracts/agent-actions.json (or left there after it was
+    removed) fails here, so each new operation is classified in the same PR."""
+    registered = set(await tools(mcp))
+    cataloged = set(_catalog_actions())
+    assert registered - cataloged == set(), "registered tools missing from contracts/agent-actions.json"
+    assert cataloged - registered == set(), "catalog entries without a registered tool"
+
+
+async def test_consulta_group_has_only_read_only_tools(mcp: Client) -> None:
+    registered = await tools(mcp)
+    consulta = {name for name, action in _catalog_actions().items() if action.get("group") == "consulta"}
+    assert consulta
+    assert {name for name in consulta if (registered[name].annotations or ToolAnnotations()).read_only_hint is not True} == set()
+    assert "list_agent_actions" in consulta
+
+
+async def test_list_agent_actions_takes_no_parameters(mcp: Client) -> None:
+    tool = (await tools(mcp))["list_agent_actions"]
+    assert tool.input_schema.get("properties", {}) == {}

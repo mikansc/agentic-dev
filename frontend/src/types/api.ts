@@ -207,6 +207,8 @@ export interface AgentInput {
   model_id: string | null;
   prompt: string;
   skills: string[];
+  /** MCP operations the agent selected (catalog names); empty by default (epic 1cc2aba3, D4). */
+  actions: string[];
   command: string | null;
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
@@ -218,12 +220,52 @@ export interface AgentInput {
   is_global?: boolean;
 }
 
+/** A selectable group of MCP operations in the agent form (GET /agent-actions, epic 1cc2aba3, D4). */
+export interface AgentActionGroup {
+  id: string;
+  label: string;
+  actions: string[];
+}
+
+/** An MCP operation no agent can select, with the id of its reason (`AgentActionReason`). */
+export interface BlockedAgentAction {
+  name: string;
+  reason: string;
+}
+
+export interface AgentActionReason {
+  id: string;
+  label: string;
+}
+
+/** Catalog of MCP operations: selectable ones by group and the always-blocked ones. */
+export interface AgentActionsCatalog {
+  groups: AgentActionGroup[];
+  blocked: BlockedAgentAction[];
+  reasons: AgentActionReason[];
+}
+
+/** Outcome of the rollout that filled the agent's actions and skills (migration 0063, epic 1cc2aba3, D4/D9). */
+export interface RolloutSummary {
+  rollout: string;
+  /** The version the rollout gave the agent: the note shows while the agent is still on it. */
+  version: number;
+  window: { days: number; from: string; to: string };
+  previous_skills: string[];
+  previous_actions: string[];
+  filled: { actions: string[]; skills: string[] };
+  removed_forbidden: string[];
+  no_history: boolean;
+}
+
 export interface Agent extends AgentInput {
   id: string;
   project_id: string | null;
   is_global: boolean;
   model: ModelRef | null;
   fallback_model: ModelRef | null;
+  /** Read only: written by the rollout, never by the API. */
+  rollout_summary?: RolloutSummary | null;
   version: number;
   usage_count: number;
   created_at: string;
@@ -246,12 +288,15 @@ export interface AgentUsage {
 
 export interface AgentDetail extends Agent {
   usages: AgentUsage[];
+  /** Skills the latest run of the current version warned as not found; absent in older responses. */
+  skills_not_found?: string[];
 }
 
 export interface AgentSummary {
   name: string;
   model: ModelRef | null;
   skills: string[];
+  actions?: string[];
   can_write: boolean;
   is_global?: boolean;
 }
@@ -652,7 +697,7 @@ export interface AgentRunLog {
 export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped';
 
 export interface RunWarning {
-  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | string;
+  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | 'skill_not_found' | 'tool_flags_missing' | string;
   detail: string;
   /** Why the warning was raised, when the runner or the platform says so (e.g. `format`, `existence`). */
   reason?: string;

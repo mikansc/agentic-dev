@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.analysis import remeasure
+from app.scripts import first_turn_report
 from app.core.database import db
 from tests.conftest import ORIGIN, make_project, other_client
 
@@ -25,7 +26,8 @@ COVERED_ROUTES = frozenset(ROUTE_PATHS.values())
 
 # Módulos de linha de comando com `--from`/`--to`/`--tz` (gate em test_conventions.py): nome do módulo → `main(argv, engine=)`.
 CLI_MAINS = {"app.analysis.remeasure": remeasure.main}
-COVERED_CLIS = frozenset(CLI_MAINS)
+# `first_turn_report` recebe os dias em `--period ROTULO=DE:ATE` (e `--switch-at`), não em `--from`/`--to`: tem casos próprios.
+COVERED_CLIS = frozenset({*CLI_MAINS, "app.scripts.first_turn_report"})
 
 
 def path_for(route: str, project_id: str) -> str:
@@ -79,3 +81,29 @@ def test_extreme_cli_periods_exit_2_not_crash(
     captured = capsys.readouterr()
     assert (code, captured.out) == (2, "")
     assert captured.err.startswith("Erro: ") and option in captured.err and "Traceback" not in captured.err
+
+
+# O relatório do primeiro turno valida os dias antes de abrir o banco: datas extremas e fuso inválido dão código 2.
+COMPARE = ["--original", "Dev", "--copy", "Dev v2", "--project", "Alpha"]
+FIRST_TURN_PERIODS = [
+    pytest.param(["--period", "a=9999-12-01:9999-12-31", "--tz", "UTC"], "período 'a'", id="date-max"),
+    pytest.param(["--period", "a=0001-01-01:0001-01-31", "--tz", "Asia/Tokyo"], "período 'a'", id="date-min-positive-offset"),
+    pytest.param(["--period", "a=0000-01-01:2026-12-02", "--tz", "UTC"], "período 'a'", id="year-zero"),
+    pytest.param(["--period", "a=2026-12-01:99999-01-01", "--tz", "UTC"], "período 'a'", id="year-five-digits"),
+    pytest.param(["--tz", "Etc/GMT+99"], "fuso horário", id="tz-out-of-range"),
+    pytest.param(["--tz", "America"], "fuso horário", id="tz-directory"),
+    pytest.param(["--tz", ""], "fuso horário", id="tz-empty"),
+    pytest.param(["--tz", "a\x00b"], "fuso horário", id="tz-nul"),
+    pytest.param([*COMPARE, "--switch-at", "9999-12-31", "--tz", "UTC"], "--switch-at", id="switch-date-max"),
+    pytest.param([*COMPARE, "--switch-at", "0001-01-01", "--tz", "Asia/Tokyo"], "--switch-at", id="switch-date-min"),
+]
+
+
+@pytest.mark.parametrize(("argv", "subject"), FIRST_TURN_PERIODS)
+def test_first_turn_report_extreme_periods_exit_2_not_crash(
+    capsys: pytest.CaptureFixture[str], argv: list[str], subject: str
+) -> None:
+    code = first_turn_report.main(argv)
+    captured = capsys.readouterr()
+    assert (code, captured.out) == (2, "")
+    assert captured.err.startswith("first_turn_report: ") and subject in captured.err and "Traceback" not in captured.err

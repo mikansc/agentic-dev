@@ -108,6 +108,46 @@ def test_warning_ignores_the_period_and_unknown_versions(client: TestClient, pro
     assert group(client, other)["agent_changed"] is False
 
 
+def _roll_out(agent_id: str, version: int, *, summary_version: int | None = None) -> None:
+    """What migration 0063 leaves on an agent: a new version and the summary carrying it."""
+
+    async def work(session: AsyncSession) -> None:
+        agent = await session.get(Agent, uuid.UUID(agent_id))
+        assert agent is not None
+        agent.version = version
+        agent.rollout_summary = {"rollout": "0063", "version": summary_version or version}
+
+    run_db(work)
+
+
+def test_rollout_version_warns_triages_made_before_it_without_a_new_call(client: TestClient, project: dict[str, Any]) -> None:
+    agent = make_agent(client, project["id"], name="Implementer")
+    add_call(project["id"], agent_id=uuid.UUID(agent["id"]), agent_version=1)
+    put(client, project, agent_id=agent["id"])
+    assert group(client, project)["agent_changed"] is False
+
+    _roll_out(agent["id"], 2)  # no call ran on version 2 yet: the call history still says 1
+    found = group(client, project)
+    assert found["triage"]["agent_version"] == 1 and found["agent_changed"] is True
+
+    # Deciding again acknowledges the rollout version, even before any call ran on it.
+    put(client, project, agent_id=agent["id"], decision="keep")
+    found = group(client, project)
+    assert found["triage"]["agent_version"] == 2 and found["agent_changed"] is False
+
+    add_call(project["id"], agent_id=uuid.UUID(agent["id"]), agent_version=2, occurred_at=AT + timedelta(days=1))
+    assert group(client, project)["agent_changed"] is False
+
+
+def test_a_summary_of_another_version_is_not_a_rollout_version(client: TestClient, project: dict[str, Any]) -> None:
+    agent = make_agent(client, project["id"], name="Implementer")
+    add_call(project["id"], agent_id=uuid.UUID(agent["id"]), agent_version=1)
+    put(client, project, agent_id=agent["id"])
+
+    _roll_out(agent["id"], 3, summary_version=2)  # edited after the rollout: the version is no longer the rollout's
+    assert group(client, project)["agent_changed"] is False
+
+
 def test_triage_of_a_deleted_agent_is_found_by_its_name(client: TestClient, project: dict[str, Any]) -> None:
     agent = make_agent(client, project["id"], name="Implementer")
     add_call(project["id"], agent_id=uuid.UUID(agent["id"]), agent_version=1)

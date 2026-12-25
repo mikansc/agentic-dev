@@ -59,3 +59,30 @@ def test_documented_code_reference_paths_exist() -> None:
         if not (REPO_ROOT / path).exists()
     ]
     assert missing == [], "UC/US reference code paths that do not exist:\n" + "\n".join(missing)
+
+
+WS_MESSAGES_FILE = REPO_ROOT / "backend" / "app" / "schemas" / "ws_messages.py"
+# Epic 1cc2aba3 (D2, D4, D5, D7, D8, D9, D10, D12): the decisions the product docs and UCs cite as ADRs.
+EPIC_1CC2ABA3_ADR_DECISIONS = ("D2", "D4", "D5", "D7", "D8", "D9", "D10", "D12")
+
+
+def _runner_protocol_version() -> int:
+    source = WS_MESSAGES_FILE.read_text(encoding="utf-8")
+    match = re.search(r"^RUNNER_PROTOCOL_VERSION\s*=\s*(\d+)", source, re.MULTILINE)
+    assert match is not None, "RUNNER_PROTOCOL_VERSION not found in ws_messages.py"
+    return int(match.group(1))
+
+
+def test_epic_1cc2aba3_adrs_exist() -> None:
+    adr_dir = REPO_ROOT / "docs" / "adr"
+    missing = [d for d in EPIC_1CC2ABA3_ADR_DECISIONS if not list(adr_dir.glob(f"1cc2aba3-{d}-*.md"))]
+    assert missing == [], f"missing ADRs of epic 1cc2aba3 in docs/adr: {missing}"
+
+
+def test_documented_runner_protocol_matches_code() -> None:
+    version = _runner_protocol_version()
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"o runner fala o protocolo {version} " in readme, f"README does not state the runner protocol {version}"
+    note = (REPO_ROOT / "docs" / "releases" / "acoes-e-skills-dos-agentes.md").read_text(encoding="utf-8")
+    assert f"protocolo {version}" in note, f"release notes do not state the mandatory runner update to {version}"
+    assert "obrigatório" in note, "release notes do not mark the runner update as mandatory"

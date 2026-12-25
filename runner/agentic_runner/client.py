@@ -51,7 +51,9 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v19: handoff references: `handoff.refs` and `handoff_chars` in AGENT_RUN_FINISHED, `handoff_system_refs` in
 #      JOB_FINISHED and the optional `reason` of a run warning, epic 3d19367b, D6. The cloud refuses runners below
 #      19 on connect (close 4426), so deploy this runner before the backend that raises the minimum.
-PROTOCOL_VERSION = 19
+# v20: `restricted`, `actions` and `denied_actions` in a card StepSpec, the agent's selected Agentic Dev actions and
+#      what the harness must deny; the cloud only sends card jobs to runners at 20 or more, epic 1cc2aba3, D5, D8.
+PROTOCOL_VERSION = 20
 # The largest message the runner accepts from the cloud (the library's default is 1 MiB): a DISCOVER_DISPATCH
 # carries the idea's context, up to 200,000 characters of files, plus the conversation transcript.
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024

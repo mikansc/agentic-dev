@@ -7,6 +7,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 ERRORS_FILE = REPO_ROOT / "backend" / "app" / "services" / "errors.py"
+AGENT_SCHEMAS_FILE = REPO_ROOT / "backend" / "app" / "schemas" / "agents.py"
 MCP_ERROR_TOKEN_RE = re.compile(r"\b(?:conflito|validacao|nao_encontrado|sem_permissao)/([a-z][a-z0-9_]*)")
 # Specs of retired features may be rewritten or explicitly allowlisted; the current spec (016) is not.
 HISTORICAL_SPEC_PREFIXES = ("004-", "014-")
@@ -60,3 +61,41 @@ def test_ci_runs_docs_contract_gate_on_spec_changes() -> None:
     workflow = (REPO_ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
     mcp_filter = workflow.split("            mcp-server:", 1)[1].split("            runner:", 1)[0]
     assert "specs/**" in mcp_filter, "mcp-server CI filter ignores changes under specs/**"
+
+
+WARNING_CITATION_RE = re.compile(r"\baviso\s+`([a-z][a-z0-9_]*)`")
+
+
+def _run_warning_codes() -> set[str]:
+    """The codes in the `RunWarning.code` Literal (`backend/app/schemas/agents.py`)."""
+    tree = ast.parse(AGENT_SCHEMAS_FILE.read_text(encoding="utf-8"), filename=str(AGENT_SCHEMAS_FILE))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "RunWarning":
+            return {
+                const.value
+                for const in ast.walk(node)
+                if isinstance(const, ast.Constant)
+                and isinstance(const.value, str)
+                and re.fullmatch(r"[a-z_]+", const.value)
+            }
+    raise AssertionError("RunWarning not found in backend/app/schemas/agents.py")
+
+
+def test_docs_cite_only_existing_run_warning_codes() -> None:
+    known = _run_warning_codes()
+    assert {"skill_not_found", "tool_flags_missing"} <= known
+    # Only the documents of the actions/skills epic (1cc2aba3): other warnings (e.g. `handoff_retried`) are free
+    # strings.
+    documents = [REPO_ROOT / "docs" / "releases" / "acoes-e-skills-dos-agentes.md"]
+    documents.extend(sorted((REPO_ROOT / "docs" / "adr").glob("1cc2aba3-*.md")))
+    for pattern in ("UC013*", "UC028*"):
+        documents.extend(sorted((REPO_ROOT / "docs" / "use-cases").glob(f"{pattern}.md")))
+    for pattern in ("US015*", "US030*"):
+        documents.extend(sorted((REPO_ROOT / "docs" / "user-stories").glob(f"{pattern}.md")))
+    unknown: list[str] = []
+    for document in documents:
+        for line_number, line in enumerate(document.read_text(encoding="utf-8").splitlines(), start=1):
+            for code in WARNING_CITATION_RE.findall(line):
+                if code not in known:
+                    unknown.append(f"{document.relative_to(REPO_ROOT)}:{line_number}: {code}")
+    assert unknown == [], "docs cite run warning codes that RunWarning does not define:\n" + "\n".join(unknown)

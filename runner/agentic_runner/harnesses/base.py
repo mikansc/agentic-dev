@@ -79,6 +79,7 @@ class HarnessAdapter(Protocol):
         force_read_only: bool = False,
         discover: bool = False,
         command_override: str | None = None,
+        system_prompt_file: Path | None = None,
     ) -> str: ...
 
     def supports_resume(
