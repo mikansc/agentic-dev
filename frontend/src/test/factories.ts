@@ -163,6 +163,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     model,
     prompt: 'Review the diff',
     skills: ['review'],
+    actions: [],
     command: null,
     can_write: false,
     effort: null,

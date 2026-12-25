@@ -42,6 +42,11 @@ def _unique_skills(skills: list[str]) -> list[str]:
     return cleaned
 
 
+def _unique_actions(actions: list[str]) -> list[str]:
+    """The selection as stored: trimmed, without repeats and in alphabetical order (epic 1cc2aba3, D9)."""
+    return sorted({a.strip() for a in actions if a.strip()})
+
+
 # ---------- catalog ----------
 
 
@@ -53,6 +58,8 @@ class AgentCreate(BaseModel):
     model_id: uuid.UUID | None = None
     prompt: str
     skills: list[str] = Field(default_factory=list)
+    # Operations of the MCP catalog the agent may call; checked against the catalog by the service (D4).
+    actions: list[str] = Field(default_factory=list)
     command: str | None = None
     can_write: bool = False
     # One of the model's `available_efforts`; `None` means the agent runs without an explicit effort (D2).
@@ -64,6 +71,7 @@ class AgentCreate(BaseModel):
 
     strip_text = field_validator("name", "prompt")(_strip_required)
     clean_skills = field_validator("skills")(_unique_skills)
+    clean_actions = field_validator("actions")(_unique_actions)
     normalize_command = field_validator("command")(_blank_to_none)
 
 
@@ -77,6 +85,7 @@ class AgentUpdate(BaseModel):
     model_id: uuid.UUID | None = None
     prompt: str | None = None
     skills: list[str] | None = None
+    actions: list[str] | None = None
     command: str | None = None
     can_write: bool | None = None
     # Accepted as null to clear the effort (D2).
@@ -95,6 +104,11 @@ class AgentUpdate(BaseModel):
     @classmethod
     def _skills(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else _unique_skills(value)
+
+    @field_validator("actions")
+    @classmethod
+    def _actions(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else _unique_actions(value)
 
     normalize_command = field_validator("command")(_blank_to_none)
 
@@ -125,12 +139,15 @@ class AgentRead(BaseModel):
     model: ModelRef | None
     prompt: str
     skills: list[str]
+    actions: list[str]
     command: str | None
     can_write: bool
     effort: str | None
     fallback_model_id: uuid.UUID | None
     fallback_model: ModelRef | None
     fallback_effort: str | None
+    # Read only: written by the rollout, never by the API (epic 1cc2aba3, D12).
+    rollout_summary: dict[str, Any] | None = None
     version: int
     usage_count: int = 0
     created_at: datetime
@@ -150,6 +167,7 @@ class AgentSummary(BaseModel):
     name: str
     model: ModelRef | None
     skills: list[str]
+    actions: list[str] = Field(default_factory=list)
     can_write: bool
     is_global: bool = False
 
