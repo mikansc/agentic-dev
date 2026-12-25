@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,6 +76,19 @@ async function replaceWith(text: string) {
 }
 
 describe('IdeaAwaitingPanel', () => {
+  it('renders the idea text as Markdown, without HTML or loaded images', () => {
+    const text = '## Objetivo\n\n- **exportar** PDF\n\n<script>x</script>\n\n![logo](https://exemplo.com/a.png)';
+    renderWithProviders(<Harness initial={awaiting({ initial_text: text })} />);
+
+    const box = screen.getByTestId('idea-initial-text');
+    expect(within(box).getByRole('heading', { name: 'Objetivo' })).toBeInTheDocument();
+    expect(within(box).getByText('exportar').tagName).toBe('STRONG');
+    expect(within(box).getAllByRole('listitem')).toHaveLength(1);
+    expect(box.querySelector('script')).toBeNull();
+    expect(box.querySelector('img')).toBeNull();
+    expect(within(box).getByRole('link', { name: 'logo' })).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+  });
+
   it('shows the registered text, the way to edit it and the next step', () => {
     renderWithProviders(<Harness initial={awaiting({ initial_text: 'Linha 1\nLinha 2' })} />);
     expect(shownText()).toHaveTextContent('Linha 1 Linha 2');

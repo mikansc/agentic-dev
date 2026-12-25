@@ -1,6 +1,6 @@
 import { Pencil, Play } from 'lucide-react';
 import type { Idea } from '../../types/api';
-import { Button, ErrorText, Label, Muted, Notice, Panel, Row, SectionHeader, Stack, Text, TextArea } from '../ui';
+import { Button, ErrorText, Label, Markdown, Muted, Notice, Panel, Row, SectionHeader, Stack, TextArea } from '../ui';
 import { MAX_IDEA_LENGTH, START_BLOCK_TEXT, type StartBlock } from './ideaState';
 import type { IdeaTextEdit } from './useIdeaTextEdit';
 
@@ -17,12 +17,12 @@ interface Props {
 
 const START_BLOCK_ID = 'idea-panel-start-unavailable';
 
-/** What the idea's author registered, read-only: shown as it was written (line breaks kept). */
+/** What the idea's author registered, read-only: rendered as untrusted Markdown (no HTML, no images). */
 function IdeaText({ children }: { children: string }) {
   return (
-    <Text $size="base" $whiteSpace="pre-wrap" $overflowWrap="anywhere" data-testid="idea-initial-text">
-      {children}
-    </Text>
+    <Stack data-testid="idea-initial-text">
+      <Markdown variant="untrusted">{children}</Markdown>
+    </Stack>
   );
 }
 
@@ -47,9 +47,9 @@ export function IdeaEditLostNotice({ idea, edit }: { idea: Idea; edit: IdeaTextE
           rascunho não foi salvo.
         </span>
         {showDraft && (
-          <Text $whiteSpace="pre-wrap" $overflowWrap="anywhere" data-testid="idea-lost-draft">
-            {edit.lostDraft}
-          </Text>
+          <Stack data-testid="idea-lost-draft">
+            <Markdown variant="untrusted">{edit.lostDraft}</Markdown>
+          </Stack>
         )}
       </Stack>
     </Notice>
