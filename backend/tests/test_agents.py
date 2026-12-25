@@ -1149,6 +1149,20 @@ def test_snapshot_carries_the_actions(client: TestClient) -> None:
     assert "rollout_summary" not in snapshot
 
 
+def test_rollout_summary_is_read_only(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    created = client.post(url, json={"name": "RO", "prompt": "Go", "rollout_summary": {"total": 1}})
+    assert created.status_code == 422
+    assert created.json()["detail"][0]["type"] == "extra_forbidden"
+    assert created.json()["detail"][0]["loc"] == ["body", "rollout_summary"]
+    agent = make_agent(client, project["id"], name="RO")
+    patched = client.patch(f"{url}/{agent['id']}", json={"rollout_summary": {"total": 1}})
+    assert patched.status_code == 422
+    assert patched.json()["detail"][0]["type"] == "extra_forbidden"
+    assert patched.json()["detail"][0]["loc"] == ["body", "rollout_summary"]
+
+
 def test_global_selection_is_editable_from_another_project_and_promotion_keeps_it(client: TestClient) -> None:
     proj_a = make_project(client, name="Proj A")
     proj_b = make_project(client, name="Proj B")
