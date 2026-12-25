@@ -53,6 +53,14 @@ describe('StartRefinementDialog', () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+  it('renders the text as Markdown', () => {
+    open(awaiting({ initial_text: '# Titulo\n\n- um\n- dois' }));
+
+    const box = screen.getByTestId('start-text');
+    expect(within(box).getByRole('heading', { name: 'Titulo' })).toBeInTheDocument();
+    expect(within(box).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['um', 'dois']);
+  });
+
   it('cuts a long text to an excerpt that expands and folds back', async () => {
     const text = `${'a'.repeat(START_TEXT_EXCERPT)}FIM DO TEXTO`;
     open(awaiting({ initial_text: text }));
@@ -62,6 +70,17 @@ describe('StartRefinementDialog', () => {
     expect(screen.getByTestId('start-text').textContent).toBe(text);
     await user.click(screen.getByRole('button', { name: 'Mostrar menos' }));
     expect(screen.getByTestId('start-text').textContent).toBe(`${'a'.repeat(START_TEXT_EXCERPT)}…`);
+  });
+
+  it('shows the cut excerpt as plain text, so an open code fence cannot swallow it, and Markdown once expanded', async () => {
+    const text = `\`\`\`\n${'a'.repeat(START_TEXT_EXCERPT)}\nfim\n\`\`\``;
+    open(awaiting({ initial_text: text }));
+
+    const box = screen.getByTestId('start-text');
+    expect(box.querySelector('pre')).toBeNull();
+    expect(box.textContent?.endsWith('…')).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Mostrar o texto completo' }));
+    expect(box.querySelector('pre')).not.toBeNull();
   });
 
   it('shows a short text whole, without the expand button', () => {

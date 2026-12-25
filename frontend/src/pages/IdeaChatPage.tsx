@@ -242,6 +242,13 @@ export function IdeaChatPage() {
   const neverStarted = awaiting || (current.started_at === null && current.messages.length === 0);
   const turn = current.active_turn;
   const pending = pendingQuestions(current);
+  // The idea's own text is the first user text message, when it is the seed (the backend seeds it when the refinement
+  // starts). Without a seed (older ideas) the first typed reply is plain text, not the idea.
+  const firstUserText = current.messages
+    .filter((m) => m.author === 'user' && m.kind === 'text')
+    .sort((a, b) => a.seq - b.seq)[0];
+  const initialMessageId =
+    firstUserText && firstUserText.body?.trim() === current.initial_text.trim() ? firstUserText.id : undefined;
   const retryable = retryableMessage(current);
   const retryableErr = retryableError(current);
   const answers = answersByQuestion(current);
@@ -312,6 +319,7 @@ export function IdeaChatPage() {
               renderMessage={(m) => (
                 <MessageBubble
                   message={m}
+                  markdownBody={m.id === initialMessageId}
                   answers={answers.get(m.id)}
                   canRetry={refining && !turn && retryable?.id === m.id}
                   onRetry={() => retry.mutate(m.id)}

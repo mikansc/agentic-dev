@@ -57,6 +57,8 @@ interface Props {
   reviewHref?: string;
   /** Texts of the prd_status line; the technical conversation generates decisions, not a PRD (feature 029). */
   statusText?: Record<PrdStatus, string>;
+  /** Renders the body as untrusted Markdown (the idea's own text, the first user message); plain text otherwise. */
+  markdownBody?: boolean;
 }
 
 /** Agent replies the conversation can restart from (recomeçar conversas, D11). */
@@ -80,6 +82,7 @@ export function MessageBubble({
   answerDisabled,
   reviewHref,
   statusText = PRD_TEXT,
+  markdownBody = false,
 }: Props) {
   const { author, kind, body, state } = message;
   const restart = onRestart && isRestartable(message) && (
@@ -218,7 +221,9 @@ export function MessageBubble({
     <>
       <ChatBubbleSurface $mine={mine} data-testid={`message-${kind}`} data-author={author}>
         {kind === 'answers' && <Muted>Respostas enviadas</Muted>}
-        {mine || author === 'system' ? (
+        {mine && markdownBody ? (
+          <Markdown variant="untrusted" preserveBreaks>{body ?? ''}</Markdown>
+        ) : mine || author === 'system' ? (
           <Text as="div" $size="base" $whiteSpace="pre-wrap" $overflowWrap="anywhere">
             {body}
           </Text>

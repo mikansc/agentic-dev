@@ -12,6 +12,20 @@ function renderMarkdown(content: string, className?: string) {
 }
 
 describe('Markdown', () => {
+  it('joins single line breaks by default and keeps them as <br> with preserveBreaks', () => {
+    const { container, unmount } = renderMarkdown('a\nb');
+    expect(container.querySelector('br')).toBeNull();
+    unmount();
+    const { container: kept } = render(
+      <ThemeProvider theme={theme}>
+        <Markdown preserveBreaks>{'a\nb\n\n```\nx\ny\n```'}</Markdown>
+      </ThemeProvider>,
+    );
+    const p = kept.querySelector('p')!;
+    expect(p.querySelectorAll('br')).toHaveLength(1);
+    expect(kept.querySelectorAll('br')).toHaveLength(1);
+  });
+
   it('renders GFM tables', () => {
     const content = [
       '| Card | Status |',

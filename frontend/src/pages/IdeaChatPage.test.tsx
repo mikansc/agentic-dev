@@ -92,20 +92,38 @@ describe('IdeaChatPage', () => {
     expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeDisabled();
   });
 
-  it('renders agent text as Markdown and the user text as plain text', async () => {
+  it('renders agent text and the first user message (the idea text) as Markdown, later user text as plain text', async () => {
     renderPage(
       makeIdea({
+        initial_text: '## Ideia\n\n**inicial** em markdown',
         messages: [
-          makeIdeaMessage({ body: '**não** é markdown' }),
+          makeIdeaMessage({ body: '## Ideia\n\n**inicial** em markdown' }),
           makeIdeaMessage({ id: 'm2', seq: 2, author: 'agent', body: 'Ótimo. **Quem** vai usar?\n\n- Admins\n- Membros' }),
+          makeIdeaMessage({ id: 'm3', seq: 3, author: 'user', body: '**não** é markdown' }),
         ],
       }),
     );
     const strong = await screen.findByText('Quem');
     expect(strong.tagName).toBe('STRONG');
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Admins', 'Membros']);
+    expect(screen.getByRole('heading', { name: 'Ideia' })).toBeInTheDocument();
+    expect(screen.getByText('inicial').tagName).toBe('STRONG');
     expect(screen.getByText('**não** é markdown')).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Pensando…' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the first typed reply as plain text when the conversation has no seed of the idea text', async () => {
+    renderPage(
+      makeIdea({
+        initial_text: 'Texto da ideia',
+        messages: [
+          makeIdeaMessage({ id: 'm1', seq: 1, author: 'agent', body: 'Qual o público?' }),
+          makeIdeaMessage({ id: 'm2', seq: 2, author: 'user', body: '**admins** e # membros' }),
+        ],
+      }),
+    );
+    expect(await screen.findByText('**admins** e # membros')).toBeInTheDocument();
+    expect(screen.queryByText('admins')).not.toBeInTheDocument();
   });
 
   it('sends a message and shows the turn the API started', async () => {
