@@ -25,6 +25,7 @@ from app.services.text_search import contains_folded
 NONE_FILTER = "none"
 FilterValue = uuid.UUID | Literal["none"]
 
+
 @dataclass(frozen=True)
 class ArchivedCardFilter:
     q: str | None
