@@ -216,16 +216,40 @@ export interface DisclosureProps extends DetailsHTMLAttributes<HTMLDetailsElemen
   summary: ReactNode;
   /** Tamanho do `summary`: `sm` (12px, padrão) ou `md` (13px). */
   $size?: DisclosureSize;
+  /** `plain` (padrão) é o resumo solto; `panel` é um accordion com borda, fundo e corpo recuado. */
+  $variant?: 'plain' | 'panel';
 }
 
-const DisclosureRoot = styled.details`
+const DisclosureRoot = styled.details<{ $variant?: 'plain' | 'panel' }>`
   margin: 0;
+  ${({ $variant, theme }) =>
+    $variant === 'panel' &&
+    css`
+      border: 1px solid ${theme.colors.border};
+      border-radius: ${theme.radii.sm};
+      background: ${theme.colors.surface};
+      > :not(summary) {
+        padding: ${theme.space(1)} ${theme.space(3)} ${theme.space(3)};
+      }
+    `}
 `;
 
-const DisclosureSummary = styled.summary<{ $size?: DisclosureSize }>`
+const DisclosureSummary = styled.summary<{ $size?: DisclosureSize; $variant?: 'plain' | 'panel' }>`
   cursor: pointer;
   color: ${({ theme }) => theme.colors.textMuted};
   font-size: ${({ $size = 'sm', theme }) => theme.fontSize[$size]};
+  ${({ $variant, theme }) =>
+    $variant === 'panel' &&
+    css`
+      padding: ${theme.space(2)} ${theme.space(3)};
+      color: ${theme.colors.text};
+      font-weight: 600;
+      border-radius: ${theme.radii.sm};
+      &:focus-visible {
+        outline: 2px solid ${theme.colors.primary};
+        outline-offset: -2px;
+      }
+    `}
 `;
 
 /**
@@ -236,10 +260,10 @@ const DisclosureSummary = styled.summary<{ $size?: DisclosureSize }>`
  * recebe `cursor: pointer`, a cor `textMuted` e o tamanho `$size` (`sm` 12px
  * padrão ou `md` 13px); os demais filhos ficam no corpo revelável.
  */
-export function Disclosure({ summary, $size = 'sm', children, ...rest }: DisclosureProps) {
+export function Disclosure({ summary, $size = 'sm', $variant = 'plain', children, ...rest }: DisclosureProps) {
   return (
-    <DisclosureRoot {...rest}>
-      <DisclosureSummary $size={$size}>{summary}</DisclosureSummary>
+    <DisclosureRoot $variant={$variant} {...rest}>
+      <DisclosureSummary $size={$size} $variant={$variant}>{summary}</DisclosureSummary>
       {children}
     </DisclosureRoot>
   );
