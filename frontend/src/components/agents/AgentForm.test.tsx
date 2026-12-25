@@ -76,6 +76,26 @@ describe('AgentForm', () => {
       expect(onClose).toHaveBeenCalled();
     });
 
+    it('creates a global copy with the actions and skills of a global agent', async () => {
+      const globalAgent = makeAgent({
+        id: 'g',
+        project_id: null,
+        is_global: true,
+        skills: ['code'],
+        actions: ['create_card', 'move_card'],
+      });
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={vi.fn()} />);
+
+      expect(await screen.findByLabelText('Agente global')).toBeChecked();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ is_global: true, skills: ['code'], actions: ['create_card', 'move_card'] }),
+      );
+    });
+
     it('copies the effort while the model still offers it', async () => {
       const effortAgent = makeAgent({
         model: makeModel({ id: 'opus', title: 'Opus Principal', available_efforts: ['low', 'high'] }),
