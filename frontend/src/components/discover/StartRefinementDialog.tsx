@@ -47,9 +47,16 @@ export function StartRefinementDialog({ idea, pending, error, changed, onConfirm
         <Stack as="section" aria-label="Texto" $gap={1}>
           <Text $weight={600}>Texto</Text>
           <Stack data-testid="start-text">
-            <Markdown variant="untrusted">
-              {long && !expanded ? `${text.slice(0, START_TEXT_EXCERPT).trimEnd()}…` : text}
-            </Markdown>
+            {long && !expanded ? (
+              // The cut is by characters, so the excerpt is plain text: it could end inside a fence, link or bold.
+              <Text as="div" $whiteSpace="pre-wrap" $overflowWrap="anywhere">
+                {`${text.slice(0, START_TEXT_EXCERPT).trimEnd()}…`}
+              </Text>
+            ) : (
+              <Markdown variant="untrusted" preserveBreaks>
+                {text}
+              </Markdown>
+            )}
           </Stack>
           {long && (
             <Button type="button" $variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

@@ -72,6 +72,17 @@ describe('StartRefinementDialog', () => {
     expect(screen.getByTestId('start-text').textContent).toBe(`${'a'.repeat(START_TEXT_EXCERPT)}…`);
   });
 
+  it('shows the cut excerpt as plain text, so an open code fence cannot swallow it, and Markdown once expanded', async () => {
+    const text = `\`\`\`\n${'a'.repeat(START_TEXT_EXCERPT)}\nfim\n\`\`\``;
+    open(awaiting({ initial_text: text }));
+
+    const box = screen.getByTestId('start-text');
+    expect(box.querySelector('pre')).toBeNull();
+    expect(box.textContent?.endsWith('…')).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Mostrar o texto completo' }));
+    expect(box.querySelector('pre')).not.toBeNull();
+  });
+
   it('shows a short text whole, without the expand button', () => {
     open(awaiting({ initial_text: 'a'.repeat(START_TEXT_EXCERPT) }));
 
