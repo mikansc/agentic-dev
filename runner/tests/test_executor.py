@@ -11,8 +11,10 @@ from typing import Any
 import pytest
 
 from agentic_runner.executor import (
+    build_fallback_step,
     redact,
     AGENTIC_MCP_DENIED,
+    LEGACY_MCP_DENIED,
     DEFAULT_AGENT_COMMAND,
     DISCOVER_AGENT_COMMAND,
     DISCOVER_MCP_DENIED,
@@ -366,7 +368,7 @@ def test_read_only_agents_get_no_write_permissions() -> None:
     assert shlex.split(READ_ONLY_TOOL_FLAGS) == [
         "--setting-sources", "project,local",
         "--allowedTools", "mcp__agentic-dev", *DEFAULT_POLICY.read_only_allowed(),
-        "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *DEFAULT_POLICY.read_only_denied(),
+        "--disallowedTools", "Edit,Write,NotebookEdit", *LEGACY_MCP_DENIED, *DEFAULT_POLICY.read_only_denied(),
     ]
     for step in ({"name": "a", "can_write": False}, {"name": "a"}):
         args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
@@ -409,7 +411,7 @@ def test_writable_agents_get_accept_edits_and_any_shell_command() -> None:
     args = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p"))
     assert args == [
         "claude", "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
-        "--allowedTools", "Bash", "mcp__agentic-dev", "--disallowedTools", *AGENTIC_MCP_DENIED, "--", "p",
+        "--allowedTools", "Bash", "mcp__agentic-dev", "--disallowedTools", *LEGACY_MCP_DENIED, "--", "p",
     ]
 
 
@@ -419,7 +421,7 @@ def test_permissions_file_rules_reach_each_mode() -> None:
     assert "Bash(rtk uv run pytest:*)" in read[read.index("--allowedTools") : read.index("--disallowedTools")]
     write = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p", policy))
     assert write[write.index("--disallowedTools") + 1 : write.index("--")] == [
-        *AGENTIC_MCP_DENIED, "Bash(git push --force:*)", "Bash(rtk git push --force:*)"
+        *LEGACY_MCP_DENIED, "Bash(git push --force:*)", "Bash(rtk git push --force:*)"
     ]
 
 
@@ -433,7 +435,7 @@ async def test_executor_runs_agents_with_its_policy(repo: Path) -> None:
 
 
 def test_agents_never_get_irreversible_mcp_tools() -> None:
-    assert set(AGENTIC_MCP_DENIED) == {
+    assert set(LEGACY_MCP_DENIED) == {
         "mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_epic"
     }
 
@@ -1319,7 +1321,9 @@ async def test_discover_disallows_idea_tools(repo: Path, tmp_path: Path, monkeyp
     args = fake.calls()[0]["args"]
     denied = args[args.index("--disallowedTools") + 1 : args.index("--")]
     assert "mcp__agentic-dev__*idea*" in denied
-    assert "Edit,Write,NotebookEdit" in denied and set(AGENTIC_MCP_DENIED) <= set(denied)
+    assert "Edit,Write,NotebookEdit" in denied and set(LEGACY_MCP_DENIED) <= set(denied)
+    # Discover keeps today's three denials: the fixed blocks are for card jobs only (D6).
+    assert "mcp__agentic-dev__approve_epic" not in denied and "mcp__*__approve_epic" not in denied
     assert set(DEFAULT_POLICY.read_only_denied()) <= set(denied)
     assert "Bash(gh pr view:*)" in args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
     assert "--permission-mode" not in args
@@ -2338,3 +2342,82 @@ def test_discover_repositories_legacy_fallback_sanitizes_folder(repo_url: str, e
     [entry] = discover_repositories(discover_job(repo_url=repo_url))
     assert entry["folder"] == expected
     assert valid_folder(entry["folder"])
+
+
+# ---------- card jobs: selection of actions and fixed blocks (epic 1cc2aba3, D5, D16, D18) ----------
+
+CARD_STEP = {"name": "a", "card_job": True}
+
+
+def _denied(args: list[str]) -> list[str]:
+    return args[args.index("--disallowedTools") + 1 : args.index("--")]
+
+
+def _card_args(step: dict[str, Any]) -> list[str]:
+    return shlex.split(render_command(DEFAULT_AGENT_COMMAND, {**CARD_STEP, **step}, "p"))
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_card_steps_always_deny_the_fixed_blocks_even_without_the_restriction(can_write: bool) -> None:
+    args = _card_args({"can_write": can_write})
+    denied = _denied(args)
+    for op in ("delete_card", "create_agent", "approve_epic", "close_idea", "set_pipeline"):
+        assert f"mcp__agentic-dev__{op}" in denied
+        assert f"mcp__*__{op}" in denied
+    # Not restricted: nothing beyond the fixed blocks, and the server stays allowed.
+    assert "mcp__agentic-dev__*" not in denied and "mcp__agentic-dev__create_card" not in denied
+    assert args[args.index("--allowedTools") + 1 :].count("mcp__agentic-dev") == 1
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_restricted_card_step_denies_what_the_backend_left_out_of_the_selection(can_write: bool) -> None:
+    step = {
+        "can_write": can_write,
+        "restricted": True,
+        "actions": ["get_card"],
+        "denied_actions": ["create_card", "move_card", "delete_card"],
+    }
+    args = _card_args(step)
+    denied = _denied(args)
+    assert {"mcp__agentic-dev__create_card", "mcp__agentic-dev__move_card"} <= set(denied)
+    assert "mcp__agentic-dev__get_card" not in denied
+    assert "mcp__agentic-dev__*" not in denied
+    assert "mcp__agentic-dev" in args[args.index("--allowedTools") :]
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_empty_selection_denies_the_whole_agentic_dev_server(can_write: bool) -> None:
+    args = _card_args({"can_write": can_write, "restricted": True, "actions": [], "denied_actions": ["get_card"]})
+    assert "mcp__agentic-dev__*" in _denied(args)
+    assert "mcp__agentic-dev" in args[args.index("--allowedTools") :]
+
+
+def test_malformed_denied_actions_never_reach_the_command_line() -> None:
+    step = {"restricted": True, "actions": ["get_card"], "denied_actions": ["--dangerously-skip", "ok_op", 3, "a b"]}
+    mcp = [d for d in _denied(_card_args(step)) if d.startswith("mcp__agentic-dev__") and d not in AGENTIC_MCP_DENIED]
+    assert mcp == ["mcp__agentic-dev__ok_op"]
+
+
+def test_custom_command_of_a_card_step_gets_no_flags() -> None:
+    step = {**CARD_STEP, "restricted": True, "actions": [], "denied_actions": ["get_card"], "command": "my-agent --go"}
+    assert render_command(DEFAULT_AGENT_COMMAND, step, "p") == "my-agent --go"
+
+
+async def test_executor_marks_card_job_steps_so_the_fixed_blocks_apply(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="echo {tool_flags}")
+    await executor.run_card_job(card_job([{"name": "A"}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "mcp__*__approve_epic" in rec.output() and "mcp__agentic-dev__create_agent" in rec.output()
+    assert "mcp__agentic-dev__*" not in rec.output().replace("mcp__agentic-dev__*idea*", "")
+
+
+def test_fallback_step_inherits_the_selection_and_the_card_mark() -> None:
+    step = {
+        **CARD_STEP, "model": "a", "command": "custom", "restricted": True, "actions": ["get_card"],
+        "denied_actions": ["create_card"],
+    }
+    fallback_step = build_fallback_step(step, {"model": "b", "harness": "claude"})
+    assert "command" not in fallback_step
+    denied = _denied(shlex.split(render_command(DEFAULT_AGENT_COMMAND, fallback_step, "p")))
+    assert {"mcp__agentic-dev__create_card", "mcp__*__approve_epic"} <= set(denied)

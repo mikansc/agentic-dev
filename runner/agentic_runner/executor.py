@@ -67,6 +67,7 @@ from agentic_runner.harnesses.claude import (
     DISCOVER_AGENT_COMMAND as DISCOVER_AGENT_COMMAND,
     DISCOVER_MCP_DENIED as DISCOVER_MCP_DENIED,
     DISCOVER_TOOL_FLAGS as DISCOVER_TOOL_FLAGS,
+    LEGACY_MCP_DENIED as LEGACY_MCP_DENIED,
     READ_ONLY_TOOL_FLAGS as READ_ONLY_TOOL_FLAGS,
     SESSION_NOT_FOUND as SESSION_NOT_FOUND,
     WRITE_TOOL_FLAGS as WRITE_TOOL_FLAGS,
@@ -1832,6 +1833,9 @@ class Executor:
 
     async def run_card_job(self, job: dict[str, Any], supersedes: Sequence[asyncio.Task[None]] = ()) -> None:
         task_id, job_id = job["task_id"], job["job_id"]
+        # Marks every step as a card job's, so the harnesses deny the fixed blocks even when the backend did not
+        # send `restricted`; the fallback copies the step and inherits the mark (epic 1cc2aba3, D5, D18).
+        job = {**job, "steps": [{**step, "card_job": True} for step in job["steps"]]}
 
         log = LogCoalescer(self.emit, {"task_id": task_id, "job_id": job_id})
 
