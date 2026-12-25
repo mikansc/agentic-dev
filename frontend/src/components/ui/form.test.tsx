@@ -309,6 +309,25 @@ describe('CheckboxField', () => {
   });
 });
 
+describe('CheckboxField indeterminate', () => {
+  it('shows the partial state until the box is checked', () => {
+    const wrap = (checked: boolean, indeterminate: boolean) => (
+      <ThemeProvider theme={theme}>
+        <CheckboxField label="Cards" checked={checked} indeterminate={indeterminate} onChange={() => {}} />
+      </ThemeProvider>
+    );
+    const { rerender } = render(wrap(false, true));
+    expect(screen.getByRole('checkbox', { name: 'Cards' })).toBePartiallyChecked();
+
+    rerender(wrap(false, false));
+    expect(screen.getByRole('checkbox', { name: 'Cards' })).not.toBePartiallyChecked();
+
+    rerender(wrap(true, true));
+    expect(screen.getByRole('checkbox', { name: 'Cards' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Cards' })).not.toBePartiallyChecked();
+  });
+});
+
 describe('RadioField', () => {
   it('renders a native radio with the Cobalt accent and focus ring', () => {
     const css = cssOf(<RadioField label="Plano A" description="Mensal" />);

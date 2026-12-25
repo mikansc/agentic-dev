@@ -220,6 +220,31 @@ export interface AgentInput {
   is_global?: boolean;
 }
 
+/** A selectable group of MCP operations in the agent form (GET /agent-actions, epic 1cc2aba3, D4). */
+export interface AgentActionGroup {
+  id: string;
+  label: string;
+  actions: string[];
+}
+
+/** An MCP operation no agent can select, with the id of its reason (`AgentActionReason`). */
+export interface BlockedAgentAction {
+  name: string;
+  reason: string;
+}
+
+export interface AgentActionReason {
+  id: string;
+  label: string;
+}
+
+/** Catalog of MCP operations: selectable ones by group and the always-blocked ones. */
+export interface AgentActionsCatalog {
+  groups: AgentActionGroup[];
+  blocked: BlockedAgentAction[];
+  reasons: AgentActionReason[];
+}
+
 export interface Agent extends AgentInput {
   id: string;
   project_id: string | null;

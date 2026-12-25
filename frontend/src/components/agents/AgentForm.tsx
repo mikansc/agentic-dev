@@ -27,7 +27,8 @@ import {
 } from '../ui';
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
-import { duplicateEffort, duplicateFallback, duplicateName } from './agentDuplicate';
+import { AgentActionsField } from './AgentActionsField';
+import { duplicateEffort, duplicateFallback, duplicateName, duplicateSelection } from './agentDuplicate';
 
 const CommandLabel = styled(Label)`
   margin-top: ${({ theme }) => theme.space(2)};
@@ -50,7 +51,7 @@ const empty: AgentInput = {
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   if (!agent) return empty;
-  const { name, description, model_id, prompt, skills, actions, command, can_write, effort, is_global } = agent;
+  const { name, description, model_id, prompt, command, can_write, effort } = agent;
   // A custom command replaces the LLM, so it never carries a fallback (backend `_normalize_command`).
   const fallback = command?.trim()
     ? { fallback_model_id: null, fallback_effort: null }
@@ -62,14 +63,12 @@ function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
     description,
     model_id,
     prompt,
-    skills,
-    actions,
     command,
     can_write,
     effort: duplicate ? duplicateEffort(effort, agent.model?.available_efforts) : effort,
     ...fallback,
-    // A copy of a global agent is born global (epic 1cc2aba3, D13).
-    is_global,
+    // Actions, skills and scope of a copy follow the original; a copy of a global agent is born global (D13).
+    ...duplicateSelection(agent),
   };
 }
 
@@ -308,6 +307,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             Skills (separadas por vírgula)
             <Input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} placeholder="review, git, pytest" />
           </Label>
+          <AgentActionsField actions={form.actions} onChange={(actions) => set('actions', actions)} />
           <ChoiceCard
             as="label"
             $selected={form.can_write}

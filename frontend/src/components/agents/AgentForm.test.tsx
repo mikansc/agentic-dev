@@ -3,7 +3,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { makeAgent, makeModel } from '../../test/factories';
+import { makeAgent, makeAgentActionsCatalog, makeModel } from '../../test/factories';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
 
@@ -16,6 +16,7 @@ beforeEach(() => {
 describe('AgentForm', () => {
   beforeEach(() => {
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+    vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
   });
 
@@ -73,6 +74,26 @@ describe('AgentForm', () => {
         is_global: false,
       });
       expect(onClose).toHaveBeenCalled();
+    });
+
+    it('creates a global copy with the actions and skills of a global agent', async () => {
+      const globalAgent = makeAgent({
+        id: 'g',
+        project_id: null,
+        is_global: true,
+        skills: ['code'],
+        actions: ['create_card', 'move_card'],
+      });
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={vi.fn()} />);
+
+      expect(await screen.findByLabelText('Agente global')).toBeChecked();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ is_global: true, skills: ['code'], actions: ['create_card', 'move_card'] }),
+      );
     });
 
     it('copies the effort while the model still offers it', async () => {
@@ -133,6 +154,126 @@ describe('AgentForm', () => {
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update.mock.calls[0]![2]).toMatchObject({ effort: 'high' });
+    });
+  });
+
+  describe('ações por grupo (epic 1cc2aba3, D4)', () => {
+    const GROUPS: Array<[string, string[]]> = [
+      ['Consulta', ['get_card', 'list_epics']],
+      ['Cards', ['create_card', 'update_card']],
+      ['Movimentação', ['move_card']],
+      ['Execução', ['run_card', 'stop_card_agent']],
+      ['Épicos', ['create_epic']],
+      ['Discover', ['create_idea']],
+      ['Notas', ['create_note']],
+    ];
+
+    function renderForm(agent = null as ReturnType<typeof makeAgent> | null, duplicate = false) {
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate={duplicate} onClose={vi.fn()} />);
+      return { create, update };
+    }
+
+    async function fillAndSave() {
+      await user.type(screen.getByLabelText('Nome'), 'Novo');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Faça algo');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+    }
+
+    it('starts a new agent with no group checked and no skills', async () => {
+      const { create } = renderForm();
+      await screen.findByRole('checkbox', { name: /Consulta/ });
+
+      for (const [label] of GROUPS) {
+        expect(screen.getByRole('checkbox', { name: new RegExp(`^${label}`) })).not.toBeChecked();
+      }
+      await fillAndSave();
+
+      expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ actions: [], skills: [] }));
+    });
+
+    it.each(GROUPS)('checks and unchecks the %s group', async (label, names) => {
+      const { create } = renderForm();
+      const box = await screen.findByRole('checkbox', { name: new RegExp(`^${label}`) });
+
+      await user.click(box);
+      expect(box).toBeChecked();
+      await user.click(box);
+      expect(box).not.toBeChecked();
+      await user.click(box);
+      await fillAndSave();
+
+      expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ actions: names }));
+    });
+
+    it('unchecking a group removes only its operations from the saved list', async () => {
+      const agent = makeAgent({ actions: ['get_card', 'list_epics', 'create_card', 'update_card'] });
+      const { update } = renderForm(agent);
+
+      await user.click(await screen.findByRole('checkbox', { name: /^Cards/ }));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card', 'list_epics'] }));
+    });
+
+    it('shows a group as partial when the list holds only part of it, and a click completes it', async () => {
+      const agent = makeAgent({ actions: ['create_card'] });
+      const { update } = renderForm(agent);
+      const box = await screen.findByRole('checkbox', { name: /^Cards/ });
+
+      expect(box).toBePartiallyChecked();
+      expect(screen.getByRole('checkbox', { name: /^Consulta/ })).not.toBePartiallyChecked();
+
+      await user.click(box);
+      expect(box).toBeChecked();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card', 'update_card'] }));
+    });
+
+    it('marks a new operation of a partial group as new and off, and nowhere else', async () => {
+      renderForm(makeAgent({ actions: ['create_card', 'get_card', 'list_epics'] }));
+      const cards = await screen.findByRole('checkbox', { name: /^Cards/ });
+
+      expect(within(cards.closest('label')!).getByText('Nova · desligada')).toBeInTheDocument();
+      expect(within(screen.getByRole('checkbox', { name: /^Consulta/ }).closest('label')!).queryByText(/Nova/)).toBeNull();
+      expect(within(screen.getByRole('checkbox', { name: /^Notas/ }).closest('label')!).queryByText(/Nova/)).toBeNull();
+    });
+
+    it('lists the always-blocked operations with their reason', async () => {
+      renderForm();
+
+      const list = await screen.findByRole('list', { name: 'Ações sempre bloqueadas' });
+      expect(screen.getByText('Sempre bloqueadas')).toBeInTheDocument();
+      const items = within(list).getAllByRole('listitem');
+      expect(items.map((item) => item.textContent)).toEqual([
+        'delete_idea_file — Irreversível',
+        'approve_epic — Aprovação ou fechamento que depende de pessoa',
+      ]);
+      expect(screen.queryByRole('checkbox', { name: /delete_idea_file/ })).toBeNull();
+    });
+
+    it('warns about saved operations outside the catalog and keeps them in the payload', async () => {
+      const agent = makeAgent({ actions: ['get_card', 'removed_tool'] });
+      const { update } = renderForm(agent);
+
+      expect(await screen.findByText(/não estão mais no catálogo: removed_tool/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card', 'removed_tool'] }));
+    });
+
+    it('shows an error when the catalog fails and still saves the stored operations', async () => {
+      vi.spyOn(api, 'getAgentActions').mockRejectedValue(new Error('offline'));
+      const agent = makeAgent({ actions: ['get_card'] });
+      const { update } = renderForm(agent);
+
+      expect(await screen.findByText(/Não foi possível carregar as ações disponíveis/)).toBeInTheDocument();
+      expect(screen.queryByRole('checkbox', { name: /^Consulta/ })).toBeNull();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card'] }));
     });
   });
 

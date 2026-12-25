@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { readAgentCatalogView, writeAgentCatalogView } from '../../services/preferences';
-import { makeAgent, makeAgentUsage, makeMe, makeModel } from '../../test/factories';
+import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeMe, makeModel } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
@@ -32,6 +32,7 @@ describe('AgentCatalog', () => {
     localStorage.clear();
     vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+    vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
   });
 

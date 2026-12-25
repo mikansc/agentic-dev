@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -329,18 +330,26 @@ export interface CheckboxFieldProps extends Omit<InputHTMLAttributes<HTMLInputEl
   label: ReactNode;
   /** Ajuda opcional abaixo do rótulo, em 12px na cor secundária. */
   description?: ReactNode;
+  /** Estado parcial (ex.: grupo com só parte dos itens marcados); só vale enquanto `checked` for falso. */
+  indeterminate?: boolean;
 }
 
 /**
  * Caixa de seleção nativa com rótulo clicável e dica opcional.
  *
  * Mantém `getByRole('checkbox')`, clique e `Space` nativos, além do foco
- * visível em `Blueprint Cobalt`.
+ * visível em `Blueprint Cobalt`. `indeterminate` liga o estado parcial nativo
+ * (`aria-checked="mixed"` para leitores de tela).
  */
-export function CheckboxField({ label, description, ...rest }: CheckboxFieldProps) {
+export function CheckboxField({ label, description, indeterminate = false, ...rest }: CheckboxFieldProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  // `indeterminate` exists only as a DOM property, so it is synced after each render.
+  useEffect(() => {
+    if (inputRef.current) inputRef.current.indeterminate = indeterminate && !rest.checked;
+  }, [indeterminate, rest.checked]);
   return (
     <ChoiceFieldLabel>
-      <CheckboxInput {...rest} />
+      <CheckboxInput ref={inputRef} {...rest} />
       <span>
         {label}
         {description && <FieldHint>{description}</FieldHint>}
