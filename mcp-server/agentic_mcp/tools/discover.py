@@ -58,7 +58,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Lista as ideias de produto (Discover) do projeto, da atividade mais recente para a mais antiga, com "
             "status (awaiting = registrada e ainda não iniciada, refining, closed, discarded), épico gerado e se "
-            "há turno do agente em andamento."
+            "há turno do agente em andamento. Aceita buscar por título (q) e filtrar por várias situações de uma "
+            "vez (status). A resposta traz total (ideias que atendem aos filtros), project_total (ideias do "
+            "projeto sem filtros) e next_offset (offset da próxima página; nulo na última)."
         ),
     )
     async def list_ideas(
@@ -70,10 +72,17 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "uma lista de situações (ex.: [\"awaiting\", \"refining\"]); sem filtro, traz todas."
             ),
         ] = None,
+        q: Annotated[
+            str | None,
+            Field(
+                description="Busca por título: ignora espaços nas pontas, acentos e maiúsculas, e casa se o título "
+                "contém o texto. Vazio não filtra."
+            ),
+        ] = None,
         limit: Limit = None,
         offset: Offset = 0,
     ) -> dict[str, Any]:
-        params = {"status": status, "limit": limit, "offset": offset or None}
+        params = {"status": status, "q": q, "limit": limit, "offset": offset or None}
         result: dict[str, Any] = await client.get(f"/projects/{project_id}/ideas", params=params)
         return result
 
