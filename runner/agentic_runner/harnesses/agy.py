@@ -389,12 +389,14 @@ class AgyAdapter:
         force_read_only: bool = False,
         discover: bool = False,
         command_override: str | None = None,
+        system_prompt_file: Path | None = None,
     ) -> str:
         """Build a shell-quoted `agy` invocation with best-effort `--settings` permissions."""
         if step.get("command"):
             return str(step["command"])
         # FR-016: `--agent-command` / `discover_command` applies exclusively to `claude`.
-        _ = command_override
+        # `system_prompt_file` is Claude's: `agy` gets both parts of the prompt concatenated (epic 1cc2aba3, D10).
+        _ = command_override, system_prompt_file
         model = validate_model_identifier(step.get("model"))
         effort = validate_effort(step.get("effort"), self.effort_levels)
         args: list[str] = ["agy", "--output-format", "stream-json"]

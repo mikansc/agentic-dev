@@ -32,7 +32,9 @@ import contextlib
 import functools
 import json
 import logging
+import os
 import re
+import tempfile
 import uuid
 from dataclasses import dataclass
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
@@ -58,6 +60,7 @@ from agentic_runner.verdict import (
     extract_verdict,
     find_trailing_secret,
 )
+from agentic_runner.harnesses.claude import SYSTEM_PROMPT_PLACEHOLDER
 from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env, prompt_via_stdin
 from agentic_runner.harnesses.claude import (
     AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
@@ -1328,6 +1331,33 @@ class Executor:
                 f"Harness '{adapter.id}' não encontrado nesta máquina (executável '{adapter.binary}' ausente no PATH)"
             )
 
+    def _splits_prompt(self, step: dict[str, Any], adapter: HarnessAdapter | None, prompt: "CardPrompt") -> bool:
+        """Whether the fixed part goes to the system prompt (D10, D11): a Claude step without a command of its own,
+        whose template has `{system_prompt_flags}`, and with a fixed part."""
+        return bool(
+            prompt.fixed
+            and adapter is not None
+            and adapter.id == "claude"
+            and not step.get("command")
+            and SYSTEM_PROMPT_PLACEHOLDER in self.agent_command
+        )
+
+    def _write_system_prompt(self, text: str) -> Path:
+        """The fixed part in a private file of the runner's home, outside every worktree (D10); removed by the
+        caller when the run ends."""
+        folder = self.data_dir / "system-prompts"
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o700)
+        fd, name = tempfile.mkstemp(dir=folder, prefix="prompt-", suffix=".md")
+        path = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return path
+
     async def _run_agent(
         self,
         step: dict[str, Any],
@@ -1344,10 +1374,15 @@ class Executor:
         adapter = _resolve_step_adapter(step)
         step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
         # Both parts reach the agent concatenated, fixed first, unless the harness takes them apart (D10).
-        prompt = prompt.joined() if isinstance(prompt, CardPrompt) else prompt
-        # A prompt too large for argv/env (E2BIG on exec) reaches the agent on stdin, with `AGENTIC_PROMPT` empty;
-        # the harness left it out of the command (`claude -p` reads stdin, `agy` refuses it before the exec).
-        stdin_prompt = prompt_via_stdin(prompt)
+        joined = prompt.joined() if isinstance(prompt, CardPrompt) else prompt
+        # In Claude the fixed part is the system prompt, in a file of the runner's home (D10): the message is the
+        # variable part. Whatever else (agy, own command, template without the placeholder) gets both, joined.
+        split = isinstance(prompt, CardPrompt) and command is None and self._splits_prompt(step, adapter, prompt)
+        message = prompt.variable if isinstance(prompt, CardPrompt) and split else joined
+        # A message too large for argv (E2BIG on exec) reaches the agent on stdin; the harness left it out of the
+        # command (`claude -p` reads stdin, `agy` refuses it before the exec). `AGENTIC_PROMPT` always carries the
+        # whole text, and is empty when that does not fit the environment.
+        stdin_prompt = prompt_via_stdin(message)
         # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
             **step_env,
@@ -1355,7 +1390,7 @@ class Executor:
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
             "AGENTIC_AGENT_EFFORT": step.get("effort") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
-            "AGENTIC_PROMPT": "" if stdin_prompt else prompt,
+            "AGENTIC_PROMPT": "" if prompt_via_stdin(joined) else joined,
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") and not force_read_only else "0",
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
@@ -1387,35 +1422,44 @@ class Executor:
                 await log(stream, shown)
 
         await log("system", f"▶ Agent '{step['name']}' started\n")
-        if command is None:
-            if adapter is None:
-                command = str(step["command"])
-            else:
-                try:
-                    command = adapter.build_command(
-                        step,
-                        prompt,
-                        self.policy,
-                        force_read_only=force_read_only,
-                        command_override=self._command_override(adapter),
-                    )
-                except ValueError as exc:
-                    raise AgentFailed(
-                        f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}",
-                        parser,
-                    ) from exc
-                try:
-                    self._ensure_adapter_available(adapter)
-                except AgentFailed as exc:
-                    raise AgentFailed(str(exc), parser) from exc
-        code = await run_streaming(
-            command,
-            cwd,
-            on_output,
-            env=env,
-            unset_env=RUNNER_CONFIG_ENV,
-            stdin_text=prompt if stdin_prompt else None,
-        )
+        system_prompt_file: Path | None = None
+        try:
+            if command is None:
+                if adapter is None:
+                    command = str(step["command"])
+                else:
+                    try:
+                        if split and isinstance(prompt, CardPrompt):
+                            system_prompt_file = self._write_system_prompt(prompt.fixed)
+                        command = adapter.build_command(
+                            step,
+                            message,
+                            self.policy,
+                            force_read_only=force_read_only,
+                            command_override=self._command_override(adapter),
+                            system_prompt_file=system_prompt_file,
+                        )
+                    except (ValueError, OSError) as exc:
+                        raise AgentFailed(
+                            f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}",
+                            parser,
+                        ) from exc
+                    try:
+                        self._ensure_adapter_available(adapter)
+                    except AgentFailed as exc:
+                        raise AgentFailed(str(exc), parser) from exc
+            code = await run_streaming(
+                command,
+                cwd,
+                on_output,
+                env=env,
+                unset_env=RUNNER_CONFIG_ENV,
+                stdin_text=message if stdin_prompt else None,
+            )
+        finally:
+            # The file lives only as long as the run: it holds the agent's text, outside the worktree (D10).
+            if system_prompt_file is not None:
+                system_prompt_file.unlink(missing_ok=True)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:

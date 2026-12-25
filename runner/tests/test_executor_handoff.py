@@ -35,7 +35,12 @@ calls = state["calls"]
 idx = len(calls)
 resume = args[args.index("--resume") + 1] if "--resume" in args else None
 prompt = args[args.index("--") + 1] if "--" in args else args[-1]
+# The system prompt file only lives while the agent runs: read it now.
+sp_path = args[args.index("--append-system-prompt-file") + 1] if "--append-system-prompt-file" in args else None
+sp_text = open(sp_path).read() if sp_path else None
 calls.append({
+    "system_prompt_file": sp_path,
+    "system_prompt": sp_text,
     "args": args,
     "cwd": os.getcwd(),
     "resume": resume,
@@ -186,7 +191,8 @@ def test_columns_without_handoff_keep_the_same_prompt() -> None:
 def test_default_agent_command_and_render_command_session_flags() -> None:
     assert (
         DEFAULT_AGENT_COMMAND
-        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} "
+        "{system_prompt_flags} -- {prompt}"
     )
     normal = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "Dev", "can_write": True}, "do work"))
     assert "--resume" not in normal
@@ -355,6 +361,25 @@ async def test_uncommitted_files_from_first_run_survive_retry_guard_while_retry_
     worktree = executor.worktrees_of(PROJECT_ID, repo).card_path("task-1")
     assert (worktree / "draft.txt").read_text() == "from-first-run\n"
     assert not (worktree / "extra.txt").exists()
+    assert rec.of("AGENT_RUN_FINISHED")[0]["handoff"] == CONTENT
+
+
+async def test_handoff_instruction_travels_in_the_system_prompt_and_the_retry_resumes_without_it(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D10, D12: the instruction is asked in the fixed part; the `--resume` retry keeps its own short prompt."""
+    turn1 = stream_turn("Done without a block.", session_id="sess-sp", msg_id="m1")
+    turn2 = stream_turn(f"<handoff>{json.dumps(CONTENT)}</handoff>", session_id="sess-sp", msg_id="m2")
+    fake = FakeHandoffClaude(tmp_path, monkeypatch, plan=[{"events": turn1}, {"events": turn2}])
+    rec = Recorder()
+    await Executor(repo.parent, rec, agent_command=fake.command, data_dir=tmp_path / "home").run_card_job(
+        card_job([{"name": "Dev", "prompt": "Be Dev."}], produce_handoff=True)
+    )
+
+    first, retry = fake.calls()
+    assert HANDOFF_INSTRUCTION in first["system_prompt"] and VERDICT_INSTRUCTION in first["system_prompt"]
+    assert HANDOFF_INSTRUCTION not in first["prompt"] and "## Task: Setup" in first["prompt"]
+    assert retry["resume"] == "sess-sp" and retry["system_prompt_file"] is None
     assert rec.of("AGENT_RUN_FINISHED")[0]["handoff"] == CONTENT
 
 
