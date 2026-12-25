@@ -7,7 +7,7 @@ from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import UsageRecord, UsageTriage, UsageTriageDecision, User
+from app.models import Agent, UsageRecord, UsageTriage, UsageTriageDecision, User
 from app.models.mixins import utcnow
 from app.schemas.usage import AgentCallTriageRead, AgentCallTriageWrite
 from app.schemas.user import UserRef
@@ -19,6 +19,32 @@ TriageKey = tuple[str, str, uuid.UUID | None, str | None]
 def triage_key(stage_kind: str, stage_key: str, agent_id: uuid.UUID | None, agent_name: str) -> TriageKey:
     """The agent is told apart by its id, or by its name once it was deleted."""
     return (stage_kind, stage_key, agent_id, None if agent_id is not None else agent_name)
+
+
+def rollout_version(version: int | None, summary: Any) -> int | None:
+    """The version the rollout (migration 0063, D9) gave the agent, while the agent is still on it."""
+    if isinstance(summary, dict) and isinstance(summary.get("version"), int) and summary["version"] == version:
+        return version
+    return None
+
+
+async def rollout_versions(session: AsyncSession, project_id: uuid.UUID) -> dict[uuid.UUID, int]:
+    """The rollout version of each agent of the project that is still on it (D17)."""
+    rows = (
+        await session.execute(
+            select(Agent.id, Agent.version, Agent.rollout_summary).where(
+                Agent.id.in_(select(UsageRecord.agent_id).where(UsageRecord.project_id == project_id).distinct())
+            )
+        )
+    ).all()
+    return {agent_id: found for agent_id, version, summary in rows if (found := rollout_version(version, summary)) is not None}
+
+
+def effective_version(call_version: int | None, rollout: int | None) -> int | None:
+    """The newest version known for a group: the last call's, or the rollout's when it is newer (D17)."""
+    if rollout is None:
+        return call_version
+    return rollout if call_version is None else max(call_version, rollout)
 
 
 def _identity(table: Any, data: AgentCallTriageWrite) -> list[ColumnElement[bool]]:
@@ -70,13 +96,17 @@ async def save(
             await session.commit()
         return None
 
+    rollout = None
+    if data.agent_id is not None:
+        agent = await session.get(Agent, data.agent_id)
+        rollout = rollout_version(agent.version, agent.rollout_summary) if agent is not None else None
     note = (data.note or "").strip() or None
     values: dict[str, Any] = {
         "decision": UsageTriageDecision(data.decision),
         "note": note,
         "decided_by_id": user_id,
         "decided_at": utcnow(),
-        "agent_version": latest.agent_version,
+        "agent_version": effective_version(latest.agent_version, rollout),
     }
     if existing is None:
         existing = UsageTriage(

@@ -941,3 +941,11 @@ class _NullSocket:
 
     async def close(self, code: int = 1000, reason: str | None = None) -> None:
         pass
+
+
+@pytest.fixture
+def card_jobs_to_any_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lifts the protocol-20 floor of card jobs (epic 1cc2aba3, D8) so a test can still reach what the cloud does for
+    a card job running on an older runner: the effort notice, the outdated-runner fallback and the v15 translation
+    stay in the code for jobs already in flight when a runner is replaced, but a new card job never gets there."""
+    monkeypatch.setattr("app.services.orchestrator.CARD_ACTIONS_PROTOCOL_VERSION", 0)

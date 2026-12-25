@@ -10,10 +10,10 @@ cards no Kanban), pipelines configuráveis de agentes e um Kanban reativo cujas 
 | Métrica | Valor (até 25/12/2026) |
 | --- | --- |
 | Criado em | 23/10/2026 |
-| Linhas (arquivos rastreados no Git) | 323.494 |
-| Commits | 2.195 |
-| Pull Requests | 442 |
-| Issues fechadas | 72 |
+| Linhas (arquivos rastreados no Git) | 329.980 |
+| Commits | 2.274 |
+| Pull Requests | 446 |
+| Issues fechadas | 73 |
 
 | Diretório   | Stack                                                        |
 | ----------- | ------------------------------------------------------------ |
@@ -79,8 +79,8 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 18 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
-na reconexão, o modelo de fallback dos passos de card e o contexto da ideia no Discover) e runners abaixo do protocolo 14 são recusados.
+juntos: o runner fala o protocolo 20 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
+na reconexão, o modelo de fallback dos passos de card, o contexto da ideia no Discover, as referências do handoff e a seleção de ações dos passos de card) e runners abaixo do protocolo 19 são recusados; jobs de card só vão para runners no protocolo 20 ou superior.
 
 ### Seed para testes locais
 
@@ -337,6 +337,28 @@ selecionados nos pipelines do projeto (**Propriedades → Pipelines**: Discover,
 de cada coluna de cada quadro (**Propriedades → Quadros Kanban**). Em cada passo dá para ligar
 "usar resposta do passo anterior", que passa a resposta final do agente anterior para o próximo.
 
+**Ações do Agentic Dev e skills:** em **Ações do agente** o cadastro lista as operações do servidor MCP por grupos
+(Consulta, Cards, Movimentação, Execução, Épicos, Discover e Notas). Marcar um grupo grava as ações dele naquele
+momento; o grupo fica parcial quando só parte está marcada e uma ação criada depois nunca entra sozinha. Agentes novos
+nascem sem nenhuma ação. Fora dos grupos, a seção **Sempre bloqueadas** lista as operações que nenhum agente
+executa, cada uma com o motivo: irreversível (por exemplo `delete_card`), configuração (por exemplo `update_agent`) ou
+aprovação ou fechamento que depende de pessoa (por exemplo `approve_epic`). Em jobs de card no Claude, o runner nega
+por nome as ações não selecionadas e as bloqueadas; no `agy` valem só os bloqueios fixos; em agente com comando
+próprio nada é aplicado, e o cadastro avisa quando o modelo (principal ou fallback) está fora do Claude ou há comando
+personalizado. A lista de **skills** passou a ser regra no Claude: o runner desliga as skills do repositório e do
+usuário que não estão nela (lista vazia desliga todas; skills de plugins de marketplace ficam fora do controle). Uma
+skill listada que não existe gera o aviso `skill_not_found` na execução, sem falhar o passo, e o detalhe do agente
+mostra as que a última execução da versão não achou. Se o `AGENTIC_AGENT_COMMAND` do runner não tem `{tool_flags}`,
+nem as ações nem as skills são aplicadas e a execução avisa com `tool_flags_missing`. A garantia é do cliente: em
+agentes com escrita, trate como defesa em profundidade. A seleção depende de o servidor MCP estar registrado no Claude
+Code com o nome `agentic-dev`.
+
+**Virada das ações e skills:** a migração `0063` preencheu, no deploy, as ações e as skills de cada agente usado em
+colunas com o que ele chamou nos últimos 90 dias (só passos com detalhe de uso), sem as operações bloqueadas, subiu a
+versão do agente e gravou o resumo, exibido no agente enquanto a versão for a da virada. Agentes sem histórico ficaram
+sem ações e sem skills, marcados como tal; usos raros fora da janela exigem ajuste manual. Detalhes na
+[nota de release](docs/releases/acoes-e-skills-dos-agentes.md).
+
 Cada execução devolve ao app a **resposta final** do agente, as skills chamadas e eventuais avisos (detalhe do
 card → **Respostas**).
 
@@ -348,16 +370,17 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 [Execução em paralelo e worktrees](#execução-em-paralelo-e-worktrees)), nunca para o seu clone.
 
 Por padrão cada agente é executado com
-`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- <prompt>`; troque com a variável
+`claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} {system_prompt_flags} -- <prompt>`; troque com a variável
 `AGENTIC_AGENT_COMMAND` (definida antes do `start`)
-(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}`, `{tool_flags}` e `{session_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; `{session_flags}` fica vazio na 1ª tentativa e envia `--resume <session_id>` na retomada de handoff; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
+(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}`, `{tool_flags}`, `{session_flags}` e `{system_prompt_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; `{session_flags}` fica vazio na 1ª tentativa e envia `--resume <session_id>` na retomada de handoff; `{system_prompt_flags}` envia a parte fixa do texto do agente de card (prompt do agente, regras de workspace, instruções de handoff e veredito) como system prompt, com `--append-system-prompt-file <arquivo> --exclude-dynamic-system-prompt-sections`, e `{prompt}` leva só a parte variável (card, épico, handoff recebido, saída anterior); o arquivo fica em `<data-dir>/system-prompts/`, fora da worktree, e é removido no fim da execução. Um template sem `{system_prompt_flags}`, um agente com comando próprio e os outros harnesses (`agy`) recebem as duas partes concatenadas em `{prompt}`, a fixa primeiro; para desligar a separação, defina `AGENTIC_AGENT_COMMAND` sem o placeholder; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
 fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta, sem
-nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente:
+nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente (as ações do Agentic Dev e as skills do cadastro entram nas mesmas flags, só em jobs de card no Claude):
 
 | Agente | Permissões |
 |--------|------------|
 | Sem escrita (inclui Discover e geração de cards) | Bloqueia `Edit`, `Write` e `NotebookEdit` (o guard desfaz o resto). Libera comandos de leitura: `git status/diff/log/show/grep/blame/ls-files/…`, `gh pr view/diff/list/checks/status`, `gh issue view/list`, `gh repo view`, `gh run list/view`, `gh release list/view`, `gh search`, `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `tree`, `sort`, `uniq`, `cut`, `jq`, todos também com o prefixo `rtk`, e `rtk gain/discover/ls/grep/find/read/tree`. Nega os comandos com efeito fora da worktree: `git push`, `gh` que cria, edita, mergeia ou apaga (pr, issue, repo, release, label, secret, variable, workflow, run), `gh api` e `npm/pnpm/yarn/cargo/uv/poetry publish`, `twine upload`, `gem push`, com e sem `rtk`. |
 | Com escrita | Aceita edições dentro do repositório (`--permission-mode acceptEdits`) e libera qualquer comando shell (`--allowedTools Bash`), inclusive `git push`, `gh pr create` e `* publish`. |
+| Servidor MCP `agentic-dev` (qualquer agente de card no Claude) | Nega por nome exato cada ação do catálogo fora da seleção do agente e, sempre, as bloqueadas (também como `mcp__*__<operação>`); `restricted`, `actions` e `denied_actions` chegam no `StepSpec` (protocolo 20). |
 
 Agentes sem escrita carregam as suas configurações de usuário do Claude Code; se um hook seu reescreve
 `git status` em `rtk git status`, as duas formas já estão liberadas. `find`, `sed`, `awk` e `rtk proxy`
@@ -757,7 +780,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 79 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 80 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -840,13 +863,13 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (79).** Distribuição por módulo: `read.py` (18), `boards.py` (2), `discover.py` (16),
+**Operações (80).** Distribuição por módulo: `read.py` (19), `boards.py` (2), `discover.py` (16),
 `epics.py` (10), `kanban.py` (14), `config.py` (11), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents`, `get_agent`, `list_models` (ID, título, identificador, `harness`, `instructor_mode` e os níveis de esforço aceitos em
 `available_efforts` do catálogo de modelos),
-`get_pipeline`, `get_global_settings`, `list_boards`, `list_repo_templates` (templates de repositório com
+`get_pipeline`, `get_global_settings`, `list_boards`, `list_agent_actions` (catálogo de ações do MCP, com grupos, ações e bloqueadas), `list_repo_templates` (templates de repositório com
 `parameters`, `project_defaults` e os caminhos dos arquivos, sem o conteúdo). As execuções devolvidas por `list_card_runs` e
 `get_card_chain` (cada passo em `latest_run`) expõem `outcome` (`success`, `error` ou `null`) e
 `outcome_reason` (o motivo do veredito de erro; `null` quando não há); execuções puladas e as anteriores à
@@ -881,7 +904,7 @@ o template embutido `em branco`; aceita `project_id` e `alias` opcionais para vi
 campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolve `conflito` com `last_repository`,
 `repository_unlink_blocked` e os bloqueios, ou `repository_unlinked`),
 `create_agent` e `update_agent` (modelo de harness de CLI, `harness="claude"` ou `harness="agy"`, por `model_id`, de
-`list_models`; em `update_agent`, omitir mantém o atual e `clear_model=true` volta ao padrão; modelo de fallback por
+`list_models`; `actions`, a lista de operações do MCP que o agente pode chamar, validada contra `list_agent_actions` (nome desconhecido ou bloqueado é recusado com `validacao`); em `update_agent`, omitir mantém o atual e `clear_model=true` volta ao padrão; modelo de fallback por
 `fallback_model_id` e esforço dele por `fallback_effort`, um dos `available_efforts` do modelo de fallback; em
 `update_agent`, `clear_fallback_model=true` e `clear_fallback_effort=true` os removem e combinar cada flag com o
 próprio campo é recusado com `validacao` antes de chamar a API; as demais regras do fallback vêm da API, como na
@@ -964,6 +987,15 @@ Com o runner novo, agentes com modelo passam a usá-lo de fato, o que pode mudar
 agentes com `command` próprio e templates de `AGENTIC_AGENT_COMMAND` sem `{model_flags}` não mudam. Detalhes na
 [nota de release](docs/releases/cadastro-de-modelos.md).
 
+### Atualizando para ações e skills dos agentes
+
+A migração `0063` roda sozinha no deploy (em ambiente local, `alembic upgrade head`) e preenche as ações e as skills dos
+agentes de colunas com o uso dos últimos 90 dias. **A atualização do runner é obrigatória:** jobs de card só são
+despachados para runners no protocolo 20 (pacote `agentic-runner` 0.14.0); com runner antigo o card fica em `queued`
+com o aviso "Runner desatualizado" e roda quando houver um runner atualizado. Discover e épicos seguem aceitando o
+protocolo 14. Revise os agentes depois de implantar: quem usava uma ação rara fora da janela precisa marcá-la de novo.
+Detalhes na [nota de release](docs/releases/acoes-e-skills-dos-agentes.md).
+
 ### Atualizando para saídas estruturadas multi-provedor
 
 A migração `0030` estende Perfis de Provedor (7 provedores, mantendo `Anthropic` nos existentes), Modelos (`harness = "litellm"` e `instructor_mode`) e Configurações (`structured_output_model_id`), sem desconectar runners ativos: o protocolo WebSocket permanece na versão `v9` (sem close `4426`). A normalização via `Instructor`/`LiteLLM` em Discover, Refinamento Técnico e Geração de Cards vale assim que o backend sobe, e a retomada `--resume` somente leitura no Handoff com preservação de `commit_hash` entra em vigor conforme cada máquina atualiza o `agentic-runner`. Detalhes na [nota de release](docs/releases/saidas-estruturadas-instructor.md).
@@ -991,7 +1023,7 @@ e `WORKTREE_RELEASE` removem as worktrees encerradas e `JOB_DISPATCH` ganha `set
 as fases pelos épicos: saem `STAGE_DISPATCH`/`STAGE_FINISHED`; entram `EPIC_DISPATCH` (ações `prepare`, `update_adrs`,
 `generate_cards`, `finalize_pr` e `check_pr`) e `EPIC_FINISHED`; `JOB_DISPATCH` ganha `epic` e a ação
 `merge_pull_request`, com `base_branch` na feature branch do épico; `JOB_FINISHED` ganha `error_code`, `pr_url` e
-`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). A versão 18 (épico a3d8de89, D8) acrescenta a `DISCOVER_DISPATCH` o campo opcional `idea_context`, com os arquivos e links de uma ideia de produto, que o runner coloca no prompt de toda sessão nova, e eleva o limite das mensagens da nuvem para 8 MiB; uma ideia com contexto só roda em runner v18 (`runner_outdated`). Mensagens: `JOB_DISPATCH`,
+`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). A versão 18 (épico a3d8de89, D8) acrescenta a `DISCOVER_DISPATCH` o campo opcional `idea_context`, com os arquivos e links de uma ideia de produto, que o runner coloca no prompt de toda sessão nova, e eleva o limite das mensagens da nuvem para 8 MiB; uma ideia com contexto só roda em runner v18 (`runner_outdated`). A versão 19 (épico 3d19367b, D6) acrescenta as referências do handoff (`handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`, `handoff_system_refs` em `JOB_FINISHED`) e eleva o mínimo de registro para 19 (close `4426`). A versão 20 (épico 1cc2aba3, D5, D8) acrescenta ao `StepSpec` dos jobs de card `restricted`, `actions` e `denied_actions`, e jobs de card só vão para runners no protocolo 20 ou superior (o mínimo de registro continua 19, sem close `4426`); com runner antigo o card fica na fila com o aviso de runner desatualizado. Mensagens: `JOB_DISPATCH`,
 `JOB_CANCEL`, `EPIC_DISPATCH`, `DISCOVER_DISPATCH`, `WORKTREE_SYNC`, `WORKTREE_RELEASE` (nuvem → runner); `HEARTBEAT`,
 `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`, `EPIC_FINISHED`, `DISCOVER_FINISHED` (runner →
 nuvem). A versão 9 (épico 3a00a718, D5) traz o clone pelas propriedades do projeto: `CLONE_REQUEST` (nuvem → runner, sem

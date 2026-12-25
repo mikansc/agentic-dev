@@ -53,8 +53,13 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # v19 adds `handoff.refs` and `handoff_chars` to AGENT_RUN_FINISHED, `handoff_system_refs` to JOB_FINISHED and the
 # optional `reason` of a run warning (epic 3d19367b, D6). A runner below 19 would never send them, so the cloud
 # refuses it on connect (close 4426) and the minimum rises to 19. Deploy Runner 19 before the backend.
+# v20 adds `restricted`, `actions` and `denied_actions` to the StepSpec of card jobs (epic 1cc2aba3, D5, D8): the
+# agent's selected Agentic Dev actions and what the runner must deny. A runner below 20 would ignore them and
+# leave every action within the agent's reach, so card jobs only go to runners at 20 or more (the card waits in the
+# queue with a notice); discover, epic and card generation jobs keep going to any runner. The minimum stays 19.
 MIN_RUNNER_PROTOCOL_VERSION = 19
-RUNNER_PROTOCOL_VERSION = 19
+CARD_ACTIONS_PROTOCOL_VERSION = 20
+RUNNER_PROTOCOL_VERSION = 20
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 

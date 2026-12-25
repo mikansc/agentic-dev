@@ -4,6 +4,7 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -351,6 +352,7 @@ def test_fallback_logs_endpoint_redacts_truncates_and_enforces_card_scope(client
     assert client.get(f"/api/v1/cards/{other_card['id']}/runs/{other_run['id']}/fallback-logs").status_code == 404
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_outdated_runner_sets_primary_usage_record_id_and_has_no_fallback_logs(client: TestClient) -> None:
     project = make_project(client)
     primary, _ = _setup_agent_with_fallback(client, project)

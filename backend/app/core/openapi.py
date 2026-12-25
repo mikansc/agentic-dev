@@ -55,6 +55,7 @@ TAGS: list[dict[str, str]] = [
     {"name": "discover", "description": "Ideas refined with the discover agent into a PRD."},
     {"name": "notes", "description": "Personal notes of the signed-in user, optionally linked to a project."},
     {"name": "agents", "description": "Agents of a project."},
+    {"name": "agent-actions", "description": "Catalog of the MCP operations an agent can be allowed to call."},
     {"name": "harnesses", "description": "Pre-registered CLI and platform execution harnesses."},
     {"name": "models", "description": "Catalog of models the agents run."},
     {"name": "provider-profiles", "description": "Provider credentials of the model catalog."},

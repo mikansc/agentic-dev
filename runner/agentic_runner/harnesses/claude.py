@@ -1,5 +1,7 @@
 """Claude Code CLI harness adapter and command rendering helpers."""
 
+import json
+import re
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,12 +15,18 @@ from agentic_runner.harnesses.base import (
     validate_effort,
     validate_model_identifier,
 )
+from agentic_runner.harnesses.blocked_actions import BLOCKED_ACTIONS
 from agentic_runner.tools.agent_output import AgentOutputParser
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy
+from agentic_runner.tools.skills import SKILL_NAME_RE
 
 # `--` ends option parsing: --disallowedTools is variadic and would otherwise swallow the prompt.
+# `{system_prompt_flags}` carries the fixed part of a card prompt as the system prompt (epic 1cc2aba3, D10) and is
+# empty otherwise; a template without it gets the whole prompt in `{prompt}`.
+SYSTEM_PROMPT_PLACEHOLDER = "{system_prompt_flags}"
 DEFAULT_AGENT_COMMAND = (
-    "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+    "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} "
+    "{system_prompt_flags} -- {prompt}"
 )
 # Discover turns: read-only flags plus the discover MCP tools (an agent must not drive its own idea), and
 # `--resume <session>` in {session_flags} when the idea already has a Claude Code session.
@@ -29,11 +37,18 @@ DISCOVER_AGENT_COMMAND = (
 # Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
 # nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
 AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
-AGENTIC_MCP_DENIED = [
+AGENTIC_MCP_SERVER = "mcp__agentic-dev"
+# Jobs that are not card jobs (discover, epic, card generation) keep denying only the irreversible three (D6).
+LEGACY_MCP_DENIED = [
     "mcp__agentic-dev__delete_card",
     "mcp__agentic-dev__delete_agent",
     "mcp__agentic-dev__archive_epic",
 ]
+# Card jobs always deny the fixed blocks (D2, D5): `BLOCKED_ACTIONS` as the Agentic Dev server's tools...
+AGENTIC_MCP_DENIED = [f"{AGENTIC_MCP_SERVER}__{op}" for op in BLOCKED_ACTIONS]
+# ... and under any server name, in case the user registered the MCP server under another one (D16).
+ANY_SERVER_MCP_DENIED = [f"mcp__*__{op}" for op in BLOCKED_ACTIONS]
+_OPERATION_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 DISCOVER_MCP_DENIED = ["mcp__agentic-dev__*idea*"]
 
 # Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
@@ -45,7 +60,56 @@ CLAUDE_SECRET_ENV_KEYS: tuple[str, ...] = ("ANTHROPIC_AUTH_TOKEN",)
 ClaudeOutputParser = AgentOutputParser
 
 
-def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: Sequence[str] = ()) -> str:
+def card_mcp_denied(step: dict[str, Any]) -> list[str]:
+    """What a card job step denies of the Agentic Dev server (epic 1cc2aba3, D5, D16): the fixed blocks always;
+    plus, in a restricted step, every operation the backend left out of the agent's selection, and the whole
+    server when the selection is empty."""
+    denied = [*ANY_SERVER_MCP_DENIED, *AGENTIC_MCP_DENIED]
+    if step.get("restricted"):
+        for op in step.get("denied_actions") or []:
+            entry = f"{AGENTIC_MCP_SERVER}__{op}"
+            if isinstance(op, str) and _OPERATION_RE.match(op) and entry not in denied:
+                denied.append(entry)
+        if not step.get("actions"):
+            denied.append(f"{AGENTIC_MCP_SERVER}__*")
+    return denied
+
+
+def mcp_denied_for(step: dict[str, Any]) -> list[str]:
+    """The MCP denials of a step: the card job's (`card_job`, set by the executor) or the legacy three."""
+    return card_mcp_denied(step) if step.get("card_job") else list(LEGACY_MCP_DENIED)
+
+
+def skill_rule_applies(step: dict[str, Any]) -> bool:
+    """Whether the step's skills are a rule of the CLI (D7): a restricted card step with the rule the executor
+    discovered (`skill_rule`) and no command of its own."""
+    return bool(
+        step.get("card_job") and step.get("restricted") and not step.get("command")
+        and isinstance(step.get("skill_rule"), dict)
+    )
+
+
+def skill_flags(step: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The CLI flags and the `--disallowedTools` entries of a step's skill rule (D7, D10, D15): no listed skill
+    turns slash commands off; else every discovered skill that is not listed is `off` in `skillOverrides`, the
+    bundled ones are disabled, and `Skill(<name>)` is denied too, in case `off` leaves it in the listing."""
+    if not skill_rule_applies(step):
+        return [], []
+    rule = step["skill_rule"]
+    if rule.get("disable_all"):
+        return ["--disable-slash-commands"], []
+    names = [n for n in rule.get("disabled") or [] if isinstance(n, str) and SKILL_NAME_RE.match(n)]
+    settings = {"skillOverrides": {n: "off" for n in names}, "disableBundledSkills": True}
+    return ["--settings", json.dumps(settings, separators=(",", ":"))], [f"Skill({n})" for n in names]
+
+
+def read_only_tool_flags(
+    policy: CommandPolicy = DEFAULT_POLICY,
+    extra_denied: Sequence[str] = (),
+    mcp_denied: Sequence[str] = LEGACY_MCP_DENIED,
+    skills: Sequence[str] = (),
+    skill_denied: Sequence[str] = (),
+) -> str:
     """Flags of agents without write access: the policy's read commands, edit tools and the commands with
     effects outside the worktree denied (the guard still reverts anything else in the repository). User
     settings are skipped as for agents with write access: user hooks and `~/.claude` must not leak in."""
@@ -53,14 +117,16 @@ def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: S
         [
             "--setting-sources",
             "project,local",
+            *skills,
             "--allowedTools",
             AGENTIC_MCP_ALLOWED,
             *policy.read_only_allowed(),
             "--disallowedTools",
             "Edit,Write,NotebookEdit",
-            *AGENTIC_MCP_DENIED,
+            *mcp_denied,
             *policy.read_only_denied(),
             *extra_denied,
+            *skill_denied,
         ]
     )
 
@@ -68,7 +134,12 @@ def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: S
 READ_ONLY_TOOL_FLAGS = read_only_tool_flags()
 
 
-def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY) -> str:
+def write_tool_flags(
+    policy: CommandPolicy = DEFAULT_POLICY,
+    mcp_denied: Sequence[str] = LEGACY_MCP_DENIED,
+    skills: Sequence[str] = (),
+    skill_denied: Sequence[str] = (),
+) -> str:
     """Flags of agents with write access: `claude -p` has nobody to approve prompts, so edits inside the
     repository are auto-accepted and every shell command is allowed, except the permissions file's
     `[write] deny`. User settings are skipped because user hooks may rewrite commands (`git` -> `rtk git`)."""
@@ -78,12 +149,14 @@ def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY) -> str:
             "project,local",
             "--permission-mode",
             "acceptEdits",
+            *skills,
             "--allowedTools",
             "Bash",
             AGENTIC_MCP_ALLOWED,
             "--disallowedTools",
-            *AGENTIC_MCP_DENIED,
+            *mcp_denied,
             *policy.write_denied(),
+            *skill_denied,
         ]
     )
 
@@ -111,6 +184,13 @@ def prompt_argument(prompt: str) -> str:
     return "" if prompt_via_stdin(prompt) else shlex.quote(prompt)
 
 
+def system_prompt_flags(path: Path) -> str:
+    """The flags that put the file's text in the system prompt, after the CLI's own sections: the sections that
+    vary per machine and run (cwd, date, git status) move to the first user message, so the system prompt stays
+    equal between runs and the cache reuses it."""
+    return shlex.join(["--append-system-prompt-file", str(path), "--exclude-dynamic-system-prompt-sections"])
+
+
 def render_discover_command(
     template: str, step: dict[str, Any], prompt: str, session_id: str | None, policy: CommandPolicy = DEFAULT_POLICY
 ) -> str:
@@ -124,6 +204,7 @@ def render_discover_command(
         name=shlex.quote(step["name"]),
         tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
+        system_prompt_flags="",
     )
 
 
@@ -135,20 +216,29 @@ def render_command(
     *,
     session_id: str | None = None,
     force_read_only: bool = False,
+    system_prompt_file: Path | None = None,
 ) -> str:
-    """Format a Claude step command template for read-only or write execution."""
+    """Format a Claude step command template for read-only or write execution. With `system_prompt_file` the
+    template's `{system_prompt_flags}` loads it as the system prompt (the caller sends only the variable part
+    as `prompt`); without it the placeholder is empty."""
     if step.get("command"):
         return str(step["command"])
     if session_id and "{session_flags}" not in template:
         raise ValueError("Agent command template does not include {session_flags}")
     can_write = bool(step.get("can_write")) and not force_read_only
+    skills, skill_denied = skill_flags(step)
     return template.format(
         prompt=prompt_argument(prompt),
         model=shlex.quote(step.get("model") or ""),
         model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),
-        tool_flags=write_tool_flags(policy) if can_write else read_only_tool_flags(policy),
+        tool_flags=(
+            write_tool_flags(policy, mcp_denied_for(step), skills, skill_denied)
+            if can_write
+            else read_only_tool_flags(policy, mcp_denied=mcp_denied_for(step), skills=skills, skill_denied=skill_denied)
+        ),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
+        system_prompt_flags=system_prompt_flags(system_prompt_file) if system_prompt_file else "",
     )
 
 
@@ -175,6 +265,7 @@ class ClaudeAdapter:
         force_read_only: bool = False,
         discover: bool = False,
         command_override: str | None = None,
+        system_prompt_file: Path | None = None,
     ) -> str:
         """Build the `claude` CLI command string for a step or discover turn."""
         if discover:
@@ -188,6 +279,7 @@ class ClaudeAdapter:
             policy,
             session_id=session_id,
             force_read_only=force_read_only,
+            system_prompt_file=system_prompt_file,
         )
 
     def supports_resume(

@@ -42,6 +42,11 @@ def _unique_skills(skills: list[str]) -> list[str]:
     return cleaned
 
 
+def _unique_actions(actions: list[str]) -> list[str]:
+    """The selection as stored: trimmed, without repeats and in alphabetical order (epic 1cc2aba3, D9)."""
+    return sorted({a.strip() for a in actions if a.strip()})
+
+
 # ---------- catalog ----------
 
 
@@ -53,6 +58,8 @@ class AgentCreate(BaseModel):
     model_id: uuid.UUID | None = None
     prompt: str
     skills: list[str] = Field(default_factory=list)
+    # Operations of the MCP catalog the agent may call; checked against the catalog by the service (D4).
+    actions: list[str] = Field(default_factory=list)
     command: str | None = None
     can_write: bool = False
     # One of the model's `available_efforts`; `None` means the agent runs without an explicit effort (D2).
@@ -64,6 +71,7 @@ class AgentCreate(BaseModel):
 
     strip_text = field_validator("name", "prompt")(_strip_required)
     clean_skills = field_validator("skills")(_unique_skills)
+    clean_actions = field_validator("actions")(_unique_actions)
     normalize_command = field_validator("command")(_blank_to_none)
 
 
@@ -77,6 +85,7 @@ class AgentUpdate(BaseModel):
     model_id: uuid.UUID | None = None
     prompt: str | None = None
     skills: list[str] | None = None
+    actions: list[str] | None = None
     command: str | None = None
     can_write: bool | None = None
     # Accepted as null to clear the effort (D2).
@@ -95,6 +104,11 @@ class AgentUpdate(BaseModel):
     @classmethod
     def _skills(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else _unique_skills(value)
+
+    @field_validator("actions")
+    @classmethod
+    def _actions(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else _unique_actions(value)
 
     normalize_command = field_validator("command")(_blank_to_none)
 
@@ -125,12 +139,15 @@ class AgentRead(BaseModel):
     model: ModelRef | None
     prompt: str
     skills: list[str]
+    actions: list[str]
     command: str | None
     can_write: bool
     effort: str | None
     fallback_model_id: uuid.UUID | None
     fallback_model: ModelRef | None
     fallback_effort: str | None
+    # Read only: written by the rollout, never by the API (epic 1cc2aba3, D12).
+    rollout_summary: dict[str, Any] | None = None
     version: int
     usage_count: int = 0
     created_at: datetime
@@ -139,6 +156,9 @@ class AgentRead(BaseModel):
 
 class AgentDetail(AgentRead):
     usages: list[Usage] = Field(default_factory=list)
+    # Skills the agent's latest run of the current version in the project reported as `skill_not_found`; empty
+    # once that run no longer warns of them (epic 1cc2aba3, D11).
+    skills_not_found: list[str] = Field(default_factory=list)
 
 
 # ---------- pipeline steps ----------
@@ -150,6 +170,7 @@ class AgentSummary(BaseModel):
     name: str
     model: ModelRef | None
     skills: list[str]
+    actions: list[str] = Field(default_factory=list)
     can_write: bool
     is_global: bool = False
 
@@ -216,6 +237,12 @@ class StepSpec(BaseModel):
     # Protocol v17 (epic f80aaa16, D2): only card jobs carry it (`step_specs(..., include_fallback=True)` in
     # `_send_card_job`); epic, discover and card generation steps never do. Omitted from the wire when unset.
     fallback: FallbackSpec | None = None
+    # Protocol v19 (epic 1cc2aba3, D5, D12): only card jobs carry them (`step_specs(..., restrict=True)`). `actions`
+    # is what the agent selected (the runner reads it to tell an empty selection); `denied_actions` is the catalog
+    # minus it, blocked operations included. All three are omitted from the wire when `restricted` is false.
+    restricted: bool = False
+    actions: list[str] = Field(default_factory=list)
+    denied_actions: list[str] = Field(default_factory=list)
 
     @model_serializer(mode="wrap")
     def _omit_unset_agent_env(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -224,6 +251,9 @@ class StepSpec(BaseModel):
             data.pop("agent_env", None)
         if data.get("fallback") is None:
             data.pop("fallback", None)
+        if not data.get("restricted"):
+            for key in ("restricted", "actions", "denied_actions"):
+                data.pop(key, None)
         return data
 
 
@@ -231,8 +261,12 @@ class StepSpec(BaseModel):
 
 
 class RunWarning(BaseModel):
+    # `skill_not_found`: a skill listed in the agent's registration exists nowhere the runner looked; `detail`
+    # is its name. The step does not fail (epic 1cc2aba3, D7). `tool_flags_missing`: the runner's command has no
+    # `{tool_flags}`, so the actions and skills were not applied (D11).
     code: Literal[
-        "write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated", "effort_ignored"
+        "write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated", "effort_ignored",
+        "skill_not_found", "tool_flags_missing",
     ] | str
     detail: str = ""
     # v19: why the warning was raised, when the runner says so. Omitted from the dump when absent, so the

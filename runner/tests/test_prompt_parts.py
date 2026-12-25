@@ -37,30 +37,30 @@ EPIC = {"title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": [{"key"
 def frozen_build_card_prompt(
     job: dict[str, Any], step: dict[str, Any], chained: str | None, warnings: list[dict[str, str]]
 ) -> str:
-    """The prompt as `build_card_prompt` assembled it before it was split into parts: a frozen copy, so the split can
-    never change what the agent receives."""
+    """The prompt as the agent reads it, fixed part first (epic 1cc2aba3, D10): a frozen copy, so measuring the parts
+    can never change what the agent receives."""
     board = f", board: {job['board_name']}" if job.get("board_name") else ""
-    parts = [
-        step.get("prompt") or f"You are {step['name']}.",
+    fixed = [step.get("prompt") or f"You are {step['name']}."]
+    if step.get("can_write"):
+        fixed.append(WRITE_AGENT_INSTRUCTION)
+    if job.get("produce_handoff") and is_last_step(job, step):
+        fixed.append(HANDOFF_INSTRUCTION)
+    fixed.append(VERDICT_INSTRUCTION)
+    variable = [
         f"## Task: {job['title']}",
         job.get("description") or "",
         f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board}).",
     ]
     if job.get("epic"):
-        parts.append(render_epic_context(job["epic"], job["base_branch"]))
-    if step.get("can_write"):
-        parts.append(WRITE_AGENT_INSTRUCTION)
+        variable.append(render_epic_context(job["epic"], job["base_branch"]))
     if step.get("skills"):
-        parts.append("Allowed skills: " + ", ".join(step["skills"]))
+        variable.append("Allowed skills: " + ", ".join(step["skills"]))
     # Epic 3d19367b, D5: every agent of the consuming column gets the whole handoff.
     if job.get("handoff"):
-        parts.append(truncate_section(render_handoff(job["handoff"]), warnings, "handoff_truncated", "Handoff"))
+        variable.append(truncate_section(render_handoff(job["handoff"]), warnings, "handoff_truncated", "Handoff"))
     if chained is not None:
-        parts.append(f"## Output of the previous agent\n{chained}")
-    if job.get("produce_handoff") and is_last_step(job, step):
-        parts.append(HANDOFF_INSTRUCTION)
-    parts.append(VERDICT_INSTRUCTION)
-    return "\n\n".join(p for p in parts if p)
+        variable.append(f"## Output of the previous agent\n{chained}")
+    return "\n\n".join(p for p in [*fixed, *variable] if p)
 
 
 CASES: dict[str, dict[str, Any]] = {
@@ -84,7 +84,7 @@ def test_prompt_is_identical_to_the_frozen_reference(name: str) -> None:
         frozen_warnings: list[dict[str, str]] = []
         warnings: list[dict[str, str]] = []
         expected = frozen_build_card_prompt(job, step, case.get("chained"), frozen_warnings)
-        assert build_card_prompt(job, step, case.get("chained"), warnings) == expected
+        assert build_card_prompt(job, step, case.get("chained"), warnings).joined() == expected
         assert warnings == frozen_warnings
 
 
@@ -122,7 +122,7 @@ def test_each_part_counts_its_own_text_without_separators() -> None:
     total = sum(sizes.values())
     # The prompt joins its segments with "\n\n": the sizes are the prompt minus those separators.
     segments = build_card_prompt_parts(job, step, "out", [])
-    assert len(build_card_prompt(job, step, "out")) == total + 2 * (len(segments) - 1)
+    assert len(build_card_prompt(job, step, "out").joined()) == total + 2 * (len(segments) - 1)
 
 
 def test_truncated_handoff_counts_what_is_sent() -> None:
@@ -140,7 +140,9 @@ FALLBACK = {"model": "fallback-model", "title": "Fallback", "harness": "claude",
 
 
 def prompt_sent(fake: FakeHandoffClaude, call: int) -> str:
-    return str(fake.calls()[call]["prompt"])
+    """What the agent received: the system prompt (the fixed part, D10), then the message."""
+    received = fake.calls()[call]
+    return "\n\n".join(p for p in (received.get("system_prompt"), str(received["prompt"])) if p)
 
 
 async def test_usage_of_a_card_step_carries_the_sizes_of_the_prompt_parts(

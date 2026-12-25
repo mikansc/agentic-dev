@@ -3,12 +3,25 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
+import type { RolloutSummary } from '../../types/api';
 import { readAgentCatalogView, writeAgentCatalogView } from '../../services/preferences';
-import { makeAgent, makeAgentUsage, makeMe, makeModel } from '../../test/factories';
+import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeMe, makeModel } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
 import { AgentCatalog } from './AgentCatalog';
+import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
+
+const summary: RolloutSummary = {
+  rollout: '0063',
+  version: 4,
+  window: { days: 90, from: '2026-09-26T00:00:00+00:00', to: '2026-12-25T00:00:00+00:00' },
+  previous_skills: ['old-skill'],
+  previous_actions: [],
+  filled: { actions: ['get_card', 'move_card'], skills: ['review'] },
+  removed_forbidden: ['delete_card'],
+  no_history: false,
+};
 
 let user: ReturnType<typeof setupUser>;
 
@@ -32,7 +45,27 @@ describe('AgentCatalog', () => {
     localStorage.clear();
     vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+    vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    // The edit form reads the agent's detail (skills not found).
+    vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages: [] }));
+  });
+
+  it('avisa do harness e do comando em cada agente que não é restrito pelo Claude', async () => {
+    vi.spyOn(api, 'listAgents').mockResolvedValue([
+      makeAgent({ id: 'a', name: 'Plain', model: makeModel({ harness: 'claude' }) }),
+      makeAgent({ id: 'b', name: 'Other', model: makeModel({ id: 'x', harness: 'agy' }) }),
+      makeAgent({ id: 'c', name: 'Cmd', command: 'make test' }),
+    ]);
+    renderWithProviders(<AgentCatalog projectId="p1" />);
+
+    const plain = await screen.findByTestId('agent-Plain');
+    expect(within(plain).queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
+    expect(within(plain).queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('agent-Other')).getByText(HARNESS_NOTICE)).toBeInTheDocument();
+    const cmd = screen.getByTestId('agent-Cmd');
+    expect(within(cmd).getByText(COMMAND_NOTICE)).toBeInTheDocument();
+    expect(within(cmd).queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
   });
 
   it('lists agents and flags the ones that can write', async () => {
@@ -104,6 +137,7 @@ describe('AgentCatalog', () => {
       model_id: null,
       prompt: 'Gather requirements',
       skills: ['docs', 'search'],
+      actions: [],
       command: null,
       can_write: false,
       effort: null,
@@ -236,6 +270,7 @@ describe('AgentCatalog', () => {
       model: makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' }),
       prompt: 'Implemente a tarefa do card',
       skills: ['code', 'git'],
+      actions: ['get_card'],
       can_write: true,
     });
 
@@ -280,6 +315,7 @@ describe('AgentCatalog', () => {
         model_id: 'opus',
         prompt: 'Implemente a tarefa do card',
         skills: ['code', 'git'],
+        actions: ['get_card'],
         command: null,
         can_write: true,
         effort: null,
@@ -671,5 +707,20 @@ describe('AgentCatalog', () => {
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent('usado em Refinamento técnico, Projeto B · Kanban · Review #2');
     });
+  });
+
+  it('shows the rollout note only on agents still on the rollout version', async () => {
+    vi.spyOn(api, 'listAgents').mockResolvedValue([
+      makeAgent({ id: 'a', name: 'Fresh', version: 4, rollout_summary: summary }),
+      makeAgent({ id: 'b', name: 'Edited', version: 5, rollout_summary: summary }),
+      makeAgent({ id: 'c', name: 'Never', version: 4, rollout_summary: null }),
+    ]);
+    renderWithProviders(<AgentCatalog projectId="p1" />);
+
+    expect(await within(await screen.findByTestId('agent-Fresh')).findByTestId('rollout-note')).toHaveTextContent(
+      'Virada para a v4',
+    );
+    expect(within(screen.getByTestId('agent-Edited')).queryByTestId('rollout-note')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('agent-Never')).queryByTestId('rollout-note')).not.toBeInTheDocument();
   });
 });

@@ -32,7 +32,9 @@ import contextlib
 import functools
 import json
 import logging
+import os
 import re
+import tempfile
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
@@ -69,6 +71,7 @@ from agentic_runner.verdict import (
     extract_verdict,
     find_trailing_secret,
 )
+from agentic_runner.harnesses.claude import SYSTEM_PROMPT_PLACEHOLDER
 from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env, prompt_via_stdin
 from agentic_runner.harnesses.claude import (
     AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
@@ -79,10 +82,12 @@ from agentic_runner.harnesses.claude import (
     DISCOVER_AGENT_COMMAND as DISCOVER_AGENT_COMMAND,
     DISCOVER_MCP_DENIED as DISCOVER_MCP_DENIED,
     DISCOVER_TOOL_FLAGS as DISCOVER_TOOL_FLAGS,
+    LEGACY_MCP_DENIED as LEGACY_MCP_DENIED,
     READ_ONLY_TOOL_FLAGS as READ_ONLY_TOOL_FLAGS,
     SESSION_NOT_FOUND as SESSION_NOT_FOUND,
     WRITE_TOOL_FLAGS as WRITE_TOOL_FLAGS,
     model_flags as model_flags,
+    skill_rule_applies as skill_rule_applies,
     read_only_tool_flags as read_only_tool_flags,
     render_command as render_command,
     render_discover_command as render_discover_command,
@@ -110,6 +115,7 @@ from agentic_runner.tools import git, github, workspace_guard
 from agentic_runner.tools.agent_output import AgentOutputParser, format_denials, merge_usage, redact_text
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy, requires_write
 from agentic_runner.tools.process import run_streaming
+from agentic_runner.tools.skills import build_skill_rule, discover_skills
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +126,9 @@ Log = Callable[[str, str], Awaitable[None]]
 @dataclass(frozen=True)
 class BuiltPrompt:
     """A step's prompt and, for a card, the sizes of its parts (epic f8e061c6, D8); `parts` is None when the prompt has
-    none (card generation) or when measuring them failed."""
+    none (card generation) or when measuring them failed. A card's prompt comes in its two parts (epic 1cc2aba3, D10)."""
 
-    text: str
+    prompt: "str | CardPrompt"
     parts: dict[str, int] | None = None
 
 
@@ -457,7 +463,39 @@ def build_fallback_step(step: Mapping[str, Any], fallback: Mapping[str, Any]) ->
     )
     if isinstance(fallback.get("agent_env"), Mapping):
         fallback_step["agent_env"] = dict(fallback["agent_env"])
+    if fallback_step["harness"] != "claude":
+        # The skill rule is Claude's: another harness gets the sentence back in its prompt (D7).
+        fallback_step.pop("skill_rule", None)
     return fallback_step
+
+
+TOOL_FLAGS_MISSING_DETAIL = (
+    "AGENTIC_AGENT_COMMAND não tem {tool_flags}: as ações e as skills do agente não são aplicadas nesta execução."
+)
+
+
+def apply_skill_rule(
+    step: dict[str, Any], cwd: Path, warnings: list[dict[str, str]], *, tool_flags_in_command: bool = True
+) -> dict[str, Any]:
+    """The step with the skills of its registration as a rule (D7): only a restricted card step run by Claude
+    without a command of its own. It records `skill_rule` (what to turn off) and warns, by name, of each
+    listed skill that exists nowhere (`skill_not_found`, RF-14) without failing the step."""
+    if (
+        not (step.get("card_job") and step.get("restricted"))
+        or step.get("command")
+        or str(step.get("harness") or "claude") != "claude"
+    ):
+        return step
+    if not tool_flags_in_command:
+        # The command ignores the permission flags, so neither the selection nor the skill rule reaches Claude (D11).
+        warning = {"code": "tool_flags_missing", "detail": TOOL_FLAGS_MISSING_DETAIL}
+        if warning not in warnings:
+            warnings.append(warning)
+        return step
+    rule = build_skill_rule(step.get("skills") or [], discover_skills(cwd))
+    for name in rule.missing:
+        warnings.append({"code": "skill_not_found", "detail": name})
+    return {**step, "skill_rule": {"disable_all": rule.disable_all, "disabled": list(rule.disabled)}}
 
 
 def _fallback_secrets(fallback_step: Mapping[str, Any]) -> list[str]:
@@ -536,6 +574,23 @@ def build_pr_body(description: str, github_issue_number: int | None) -> str:
     return f"{description.rstrip()}\n\nCloses #{github_issue_number}"
 
 
+@dataclass(frozen=True)
+class CardPrompt:
+    """The text of a card agent in two parts (epic 1cc2aba3, D10): `fixed` is what is equal between runs of the
+    same agent (its prompt and the rules and instructions of the runner) and `variable` what changes (card, epic,
+    handoff received, previous output). In Claude the fixed part goes to the system prompt, ahead of the
+    cache's breakpoint; everywhere else both reach the agent concatenated, fixed first."""
+
+    fixed: str
+    variable: str
+
+    def joined(self) -> str:
+        return "\n\n".join(p for p in (self.fixed, self.variable) if p)
+
+    def with_variable(self, extra: str) -> "CardPrompt":
+        return CardPrompt(self.fixed, "\n\n".join(p for p in (self.variable, extra) if p))
+
+
 # Delimitation of the card prompt's parts (epic f8e061c6, D8, `scheme: 1`). Each segment of the prompt belongs to one part:
 # the agent's own prompt (`agent`); the card's title, description and branch/column line (`card`); the epic context
 # (`epic`); the fixed instructions, the allowed skills, the handoff and verdict instructions (`instructions`); the
@@ -546,39 +601,53 @@ PROMPT_PART_NAMES = ("agent", "card", "epic", "instructions", "handoff", "chaine
 PromptSegments = list[tuple[str, str]]
 
 
+def split_card_prompt_parts(
+    job: dict[str, Any],
+    step: dict[str, Any],
+    chained: str | None = None,
+    warnings: list[dict[str, str]] | None = None,
+) -> tuple[PromptSegments, PromptSegments]:
+    """The card prompt as ordered `(part, text)` segments, the fixed ones and the variable ones (epic 1cc2aba3, D10):
+    first the agent's prompt, the workspace rules of a write agent, the handoff instruction of the chain's last step
+    and the verdict instruction; then what varies per run. An empty segment is left out."""
+    board = f", board: {job['board_name']}" if job.get("board_name") else ""
+    fixed: PromptSegments = [("agent", step.get("prompt") or f"You are {step['name']}.")]
+    if step.get("can_write"):
+        fixed.append(("instructions", WRITE_AGENT_INSTRUCTION))
+    if job.get("produce_handoff") and is_last_step(job, step):
+        fixed.append(("instructions", HANDOFF_INSTRUCTION))
+    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
+    fixed.append(("instructions", VERDICT_INSTRUCTION))
+    variable: PromptSegments = [
+        ("card", f"## Task: {job['title']}"),
+        ("card", job.get("description") or ""),
+        ("card", f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board})."),
+    ]
+    if job.get("epic"):
+        variable.append(("epic", render_epic_context(job["epic"], job["base_branch"])))
+    # In Claude the listed skills are a rule of the CLI (D7), not a sentence of the prompt.
+    if step.get("skills") and not skill_rule_applies(step):
+        variable.append(("instructions", "Allowed skills: " + ", ".join(step["skills"])))
+    # Epic 3d19367b, D5: every agent of the consuming column gets the whole handoff, wherever the run starts.
+    if job.get("handoff"):
+        section = render_handoff(job["handoff"])
+        variable.append(
+            ("handoff", truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
+        )
+    if chained is not None:
+        variable.append(("chained", f"## Output of the previous agent\n{chained}"))
+    return [seg for seg in fixed if seg[1]], [seg for seg in variable if seg[1]]
+
+
 def build_card_prompt_parts(
     job: dict[str, Any],
     step: dict[str, Any],
     chained: str | None = None,
     warnings: list[dict[str, str]] | None = None,
 ) -> PromptSegments:
-    """The card prompt as ordered `(part, text)` segments; an empty segment is left out. The prompt is their join."""
-    board = f", board: {job['board_name']}" if job.get("board_name") else ""
-    segments: PromptSegments = [
-        ("agent", step.get("prompt") or f"You are {step['name']}."),
-        ("card", f"## Task: {job['title']}"),
-        ("card", job.get("description") or ""),
-        ("card", f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board})."),
-    ]
-    if job.get("epic"):
-        segments.append(("epic", render_epic_context(job["epic"], job["base_branch"])))
-    if step.get("can_write"):
-        segments.append(("instructions", WRITE_AGENT_INSTRUCTION))
-    if step.get("skills"):
-        segments.append(("instructions", "Allowed skills: " + ", ".join(step["skills"])))
-    # Epic 3d19367b, D5: every agent of the consuming column gets the whole handoff, wherever the run starts.
-    if job.get("handoff"):
-        section = render_handoff(job["handoff"])
-        segments.append(
-            ("handoff", truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
-        )
-    if chained is not None:
-        segments.append(("chained", f"## Output of the previous agent\n{chained}"))
-    if job.get("produce_handoff") and is_last_step(job, step):
-        segments.append(("instructions", HANDOFF_INSTRUCTION))
-    # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
-    segments.append(("instructions", VERDICT_INSTRUCTION))
-    return [(part, text) for part, text in segments if text]
+    """The card prompt as ordered `(part, text)` segments, fixed ones first; the prompt is their join."""
+    fixed, variable = split_card_prompt_parts(job, step, chained, warnings)
+    return fixed + variable
 
 
 def join_prompt_segments(segments: PromptSegments) -> str:
@@ -598,8 +667,9 @@ def build_card_prompt(
     step: dict[str, Any],
     chained: str | None = None,
     warnings: list[dict[str, str]] | None = None,
-) -> str:
-    return join_prompt_segments(build_card_prompt_parts(job, step, chained, warnings))
+) -> CardPrompt:
+    fixed, variable = split_card_prompt_parts(job, step, chained, warnings)
+    return CardPrompt(join_prompt_segments(fixed), join_prompt_segments(variable))
 
 
 def build_card_prompt_with_parts(
@@ -610,14 +680,14 @@ def build_card_prompt_with_parts(
 ) -> BuiltPrompt:
     """The card prompt with the sizes of its parts, measured best effort: a failure is logged and the prompt is sent
     without them, never interrupting the run (D10)."""
-    segments = build_card_prompt_parts(job, step, chained, warnings)
-    text = join_prompt_segments(segments)
+    fixed, variable = split_card_prompt_parts(job, step, chained, warnings)
+    prompt = CardPrompt(join_prompt_segments(fixed), join_prompt_segments(variable))
     try:
-        parts: dict[str, int] | None = {"scheme": PROMPT_PARTS_SCHEME, **prompt_part_sizes(segments)}
+        parts: dict[str, int] | None = {"scheme": PROMPT_PARTS_SCHEME, **prompt_part_sizes(fixed + variable)}
     except Exception:  # noqa: BLE001 - measuring is optional telemetry
         logger.warning("Could not measure the prompt parts of job %s", job.get("job_id"), exc_info=True)
         parts = None
-    return BuiltPrompt(text, parts)
+    return BuiltPrompt(prompt, parts)
 
 
 def consumed_handoff_chars(job: dict[str, Any]) -> int | None:
@@ -875,6 +945,10 @@ class Executor:
         self.root_dir = root_dir
         self.emit = emit
         self.agent_command = agent_command
+        if "{tool_flags}" not in agent_command:
+            logger.warning(
+                "AGENTIC_AGENT_COMMAND has no {tool_flags}: the actions and skills of restricted agents are not applied"
+            )
         self.data_dir = data_dir or DEFAULT_DATA_DIR
         self.discover_command = discover_command
         # Shell commands of each agent mode, with the operator's permissions file (ADR-0020).
@@ -1376,10 +1450,37 @@ class Executor:
                 f"Harness '{adapter.id}' não encontrado nesta máquina (executável '{adapter.binary}' ausente no PATH)"
             )
 
+    def _splits_prompt(self, step: dict[str, Any], adapter: HarnessAdapter | None, prompt: "CardPrompt") -> bool:
+        """Whether the fixed part goes to the system prompt (D10, D11): a Claude step without a command of its own,
+        whose template has `{system_prompt_flags}`, and with a fixed part."""
+        return bool(
+            prompt.fixed
+            and adapter is not None
+            and adapter.id == "claude"
+            and not step.get("command")
+            and SYSTEM_PROMPT_PLACEHOLDER in self.agent_command
+        )
+
+    def _write_system_prompt(self, text: str) -> Path:
+        """The fixed part in a private file of the runner's home, outside every worktree (D10); removed by the
+        caller when the run ends."""
+        folder = self.data_dir / "system-prompts"
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o700)
+        fd, name = tempfile.mkstemp(dir=folder, prefix="prompt-", suffix=".md")
+        path = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return path
+
     async def _run_agent(
         self,
         step: dict[str, Any],
-        prompt: str,
+        prompt: str | CardPrompt,
         emit_log: Log,
         *,
         cwd: Path,
@@ -1391,9 +1492,16 @@ class Executor:
     ) -> OutputParser:
         adapter = _resolve_step_adapter(step)
         step_env = agent_env(step) if adapter is None else filter_agent_env(step, adapter.allowed_env_keys)
-        # A prompt too large for argv/env (E2BIG on exec) reaches the agent on stdin, with `AGENTIC_PROMPT` empty;
-        # the harness left it out of the command (`claude -p` reads stdin, `agy` refuses it before the exec).
-        stdin_prompt = prompt_via_stdin(prompt)
+        # Both parts reach the agent concatenated, fixed first, unless the harness takes them apart (D10).
+        joined = prompt.joined() if isinstance(prompt, CardPrompt) else prompt
+        # In Claude the fixed part is the system prompt, in a file of the runner's home (D10): the message is the
+        # variable part. Whatever else (agy, own command, template without the placeholder) gets both, joined.
+        split = isinstance(prompt, CardPrompt) and command is None and self._splits_prompt(step, adapter, prompt)
+        message = prompt.variable if isinstance(prompt, CardPrompt) and split else joined
+        # A message too large for argv (E2BIG on exec) reaches the agent on stdin; the harness left it out of the
+        # command (`claude -p` reads stdin, `agy` refuses it before the exec). `AGENTIC_PROMPT` always carries the
+        # whole text, and is empty when that does not fit the environment.
+        stdin_prompt = prompt_via_stdin(message)
         # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
             **step_env,
@@ -1401,7 +1509,7 @@ class Executor:
             "AGENTIC_AGENT_MODEL": step.get("model") or "",
             "AGENTIC_AGENT_EFFORT": step.get("effort") or "",
             "AGENTIC_SKILLS": ",".join(step.get("skills") or []),
-            "AGENTIC_PROMPT": "" if stdin_prompt else prompt,
+            "AGENTIC_PROMPT": "" if prompt_via_stdin(joined) else joined,
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") and not force_read_only else "0",
         }
         # The caller may own the parser, so a cancelled run still reports what it consumed.
@@ -1433,35 +1541,44 @@ class Executor:
                 await log(stream, shown)
 
         await log("system", f"▶ Agent '{step['name']}' started\n")
-        if command is None:
-            if adapter is None:
-                command = str(step["command"])
-            else:
-                try:
-                    command = adapter.build_command(
-                        step,
-                        prompt,
-                        self.policy,
-                        force_read_only=force_read_only,
-                        command_override=self._command_override(adapter),
-                    )
-                except ValueError as exc:
-                    raise AgentFailed(
-                        f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}",
-                        parser,
-                    ) from exc
-                try:
-                    self._ensure_adapter_available(adapter)
-                except AgentFailed as exc:
-                    raise AgentFailed(str(exc), parser) from exc
-        code = await run_streaming(
-            command,
-            cwd,
-            on_output,
-            env=env,
-            unset_env=RUNNER_CONFIG_ENV,
-            stdin_text=prompt if stdin_prompt else None,
-        )
+        system_prompt_file: Path | None = None
+        try:
+            if command is None:
+                if adapter is None:
+                    command = str(step["command"])
+                else:
+                    try:
+                        if split and isinstance(prompt, CardPrompt):
+                            system_prompt_file = self._write_system_prompt(prompt.fixed)
+                        command = adapter.build_command(
+                            step,
+                            message,
+                            self.policy,
+                            force_read_only=force_read_only,
+                            command_override=self._command_override(adapter),
+                            system_prompt_file=system_prompt_file,
+                        )
+                    except (ValueError, OSError) as exc:
+                        raise AgentFailed(
+                            f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}",
+                            parser,
+                        ) from exc
+                    try:
+                        self._ensure_adapter_available(adapter)
+                    except AgentFailed as exc:
+                        raise AgentFailed(str(exc), parser) from exc
+            code = await run_streaming(
+                command,
+                cwd,
+                on_output,
+                env=env,
+                unset_env=RUNNER_CONFIG_ENV,
+                stdin_text=message if stdin_prompt else None,
+            )
+        finally:
+            # The file lives only as long as the run: it holds the agent's text, outside the worktree (D10).
+            if system_prompt_file is not None:
+                system_prompt_file.unlink(missing_ok=True)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:
@@ -1490,6 +1607,9 @@ class Executor:
         final answer or raises."""
         index = step["step_index"]
         warnings: list[dict[str, str]] = []
+        tool_flags_in_command = "{tool_flags}" in self.agent_command
+        # Discovery walks the disk: off the event loop.
+        step = await asyncio.to_thread(apply_skill_rule, step, cwd, warnings, tool_flags_in_command=tool_flags_in_command)
         chained = chained_input(previous, warnings) if step.get("chain_previous") and previous is not None else None
         result: dict[str, Any] = {
             "type": "AGENT_RUN_FINISHED",
@@ -1508,6 +1628,12 @@ class Executor:
         attempt_parts = _AttemptParts()
         fallback = step.get("fallback") if isinstance(step.get("fallback"), Mapping) else None
         fallback_step = build_fallback_step(step, fallback) if fallback is not None else None
+        if fallback_step is not None and "skill_rule" not in step:
+            # The primary was not Claude-restricted (other harness or own command), so it has no rule: a Claude
+            # fallback still gets it, warning of missing skills only here.
+            fallback_step = await asyncio.to_thread(
+                apply_skill_rule, fallback_step, cwd, warnings, tool_flags_in_command=tool_flags_in_command
+            )
         # Both attempts' secrets are redacted during the whole step (D4): an error of one may quote the other's.
         fallback_secrets = _fallback_secrets(fallback_step) if fallback_step is not None else []
         secrets = [*_step_secrets(step, None), *fallback_secrets]
@@ -1542,7 +1668,7 @@ class Executor:
                 built = build_prompt(step, chained, warnings)
                 attempt_parts.primary = attempt_parts.current = built.parts
                 await self._attempt(
-                    step, built.text, primary_log_fn, warnings, cwd=cwd, parser=parser,
+                    step, built.prompt, primary_log_fn, warnings, cwd=cwd, parser=parser,
                     extra_secrets=fallback_secrets, workspace=workspace, force_read_only=force_read_only,
                 )
             except AgentFailed as exc:
@@ -1629,7 +1755,7 @@ class Executor:
     async def _attempt(
         self,
         step: dict[str, Any],
-        prompt: str,
+        prompt: str | CardPrompt,
         log: Log,
         warnings: list[dict[str, str]],
         *,
@@ -1739,9 +1865,13 @@ class Executor:
             raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
         # Same logical input as the primary; its warnings (e.g. truncation) were already recorded.
         built = build_prompt(fallback_step, chained, [])
-        prompt, fallback_parts = built.text, built.parts
+        prompt, fallback_parts = built.prompt, built.parts
         if step.get("can_write") and not force_read_only:
-            prompt = f"{prompt}\n\n{FALLBACK_CONTINUATION_INSTRUCTION}"
+            prompt = (
+                prompt.with_variable(FALLBACK_CONTINUATION_INSTRUCTION)
+                if isinstance(prompt, CardPrompt)
+                else f"{prompt}\n\n{FALLBACK_CONTINUATION_INSTRUCTION}"
+            )
             if fallback_parts is not None:
                 # The continuation is one more fixed instruction, without the separator (D8).
                 fallback_parts = {
@@ -2103,6 +2233,9 @@ class Executor:
 
     async def run_card_job(self, job: dict[str, Any], supersedes: Sequence[asyncio.Task[None]] = ()) -> None:
         task_id, job_id = job["task_id"], job["job_id"]
+        # Marks every step as a card job's, so the harnesses deny the fixed blocks even when the backend did not
+        # send `restricted`; the fallback copies the step and inherits the mark (epic 1cc2aba3, D5, D18).
+        job = {**job, "steps": [{**step, "card_job": True} for step in job["steps"]]}
 
         log = LogCoalescer(self.emit, {"task_id": task_id, "job_id": job_id})
 

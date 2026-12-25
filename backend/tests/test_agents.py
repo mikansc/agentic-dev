@@ -1076,3 +1076,198 @@ def test_duplicate_and_promote_preserve_fallback(client: TestClient) -> None:
     assert promoted["fallback_model"]["identifier"] == "gemini-2.5-pro"
     assert promoted["fallback_effort"] == "high"
 
+
+
+# ---------- seleção de ações (epic 1cc2aba3, D4/D9/D10/D12/D13) ----------
+
+
+def _actions_url(project: dict[str, Any]) -> str:
+    return f"/api/v1/projects/{project['id']}/agents"
+
+
+def test_new_agent_starts_with_no_actions_and_no_skills(client: TestClient) -> None:
+    project = make_project(client)
+    created = client.post(_actions_url(project), json={"name": "Blank", "prompt": "Go"}).json()
+    assert (created["actions"], created["skills"], created["rollout_summary"]) == ([], [], None)
+    assert all("actions" in a for a in client.get(_actions_url(project)).json())
+
+
+def test_actions_are_stored_sorted_without_repeats(client: TestClient) -> None:
+    project = make_project(client)
+    created = client.post(
+        _actions_url(project),
+        json={"name": "Sel", "prompt": "Go", "actions": ["list_projects", "get_card", "get_card"]},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["actions"] == ["get_card", "list_projects"]
+
+
+def test_unknown_or_blocked_action_is_rejected_with_loc_in_actions(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    created = client.post(url, json={"name": "Bad", "prompt": "Go", "actions": ["get_card", "nope", "delete_card"]})
+    assert created.status_code == 422
+    errors = created.json()["errors"]
+    # Sorted before validation: delete_card < get_card < nope.
+    assert sorted((tuple(e["loc"]), e["msg"]) for e in errors) == [
+        (("body", "actions", 0), "blocked action: delete_card"),
+        (("body", "actions", 2), "unknown action: nope"),
+    ]
+    agent = make_agent(client, project["id"], name="Ok")
+    patched = client.patch(f"{url}/{agent['id']}", json={"actions": ["delete_agent"]})
+    assert patched.status_code == 422
+    assert patched.json()["errors"][0]["loc"] == ["body", "actions", 0]
+    assert client.get(f"{url}/{agent['id']}").json()["actions"] == []
+
+
+def test_changing_actions_or_skills_creates_a_new_version(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    agent = make_agent(client, project["id"], name="Versioned")
+    base = f"{url}/{agent['id']}"
+    first = client.patch(base, json={"actions": ["get_card"]}).json()
+    assert (first["actions"], first["version"]) == (["get_card"], agent["version"] + 1)
+    same = client.patch(base, json={"actions": ["get_card"]}).json()
+    assert same["version"] == first["version"]
+    skills = client.patch(base, json={"skills": ["review"]}).json()
+    assert skills["version"] == first["version"] + 1
+    cleared = client.patch(base, json={"actions": []}).json()
+    assert (cleared["actions"], cleared["version"]) == ([], skills["version"] + 1)
+
+
+def test_snapshot_carries_the_actions(client: TestClient) -> None:
+    project = make_project(client)
+    agent = client.post(_actions_url(project), json={"name": "Snap", "prompt": "Go", "actions": ["get_card"]}).json()
+
+    async def snap(session: AsyncSession) -> dict[str, Any]:
+        row = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert row is not None
+        return row.snapshot()
+
+    snapshot = run_db(snap)
+    assert snapshot["actions"] == ["get_card"]
+    assert "rollout_summary" not in snapshot
+
+
+def test_rollout_summary_is_read_only(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    created = client.post(url, json={"name": "RO", "prompt": "Go", "rollout_summary": {"total": 1}})
+    assert created.status_code == 422
+    assert created.json()["detail"][0]["type"] == "extra_forbidden"
+    assert created.json()["detail"][0]["loc"] == ["body", "rollout_summary"]
+    agent = make_agent(client, project["id"], name="RO")
+    patched = client.patch(f"{url}/{agent['id']}", json={"rollout_summary": {"total": 1}})
+    assert patched.status_code == 422
+    assert patched.json()["detail"][0]["type"] == "extra_forbidden"
+    assert patched.json()["detail"][0]["loc"] == ["body", "rollout_summary"]
+
+
+def test_global_selection_is_editable_from_another_project_and_promotion_keeps_it(client: TestClient) -> None:
+    proj_a = make_project(client, name="Proj A")
+    proj_b = make_project(client, name="Proj B")
+    local = client.post(
+        _actions_url(proj_a), json={"name": "Promo", "prompt": "Go", "skills": ["s"], "actions": ["get_card"]}
+    ).json()
+    promoted = client.patch(f"{_actions_url(proj_a)}/{local['id']}", json={"is_global": True}).json()
+    assert (promoted["is_global"], promoted["actions"], promoted["skills"]) == (True, ["get_card"], ["s"])
+    edited = client.patch(f"{_actions_url(proj_b)}/{local['id']}", json={"actions": ["list_projects"]})
+    assert edited.status_code == 200, edited.text
+    seen = {a["name"]: a for a in client.get(_actions_url(proj_a)).json()}
+    assert seen["Promo"]["actions"] == ["list_projects"]
+
+
+def test_duplicating_a_global_agent_with_the_read_contract_keeps_actions_skills_and_scope(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    original = client.post(
+        url, json={"name": "Glob", "prompt": "Go", "skills": ["s"], "actions": ["get_card"], "is_global": True}
+    ).json()
+    fetched = client.get(f"{url}/{original['id']}").json()
+    duplicate = client.post(
+        url,
+        json={
+            "name": "Glob (copy)",
+            "prompt": fetched["prompt"],
+            "skills": fetched["skills"],
+            "actions": fetched["actions"],
+            "is_global": fetched["is_global"],
+        },
+    ).json()
+    assert (duplicate["is_global"], duplicate["actions"], duplicate["skills"]) == (True, ["get_card"], ["s"])
+
+
+# ---------- skills_not_found (epic 1cc2aba3, D11) ----------
+
+
+def _run_with_warnings(
+    card: dict[str, Any], agent_id: str, version: int, names: list[str], minute: int
+) -> None:
+    """A finished run of the agent at `version`, minute `minute` of an hour, warning of each name."""
+    from datetime import UTC, datetime
+
+    from app.models import AgentRun, AgentRunStatus, PipelineScope
+
+    async def work(session: AsyncSession) -> None:
+        session.add(
+            AgentRun(
+                project_id=uuid.UUID(card["project_id"]),
+                job_id=uuid.uuid4(),
+                card_id=uuid.UUID(card["id"]),
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                step_index=0,
+                agent_id=uuid.UUID(agent_id),
+                agent_snapshot={"name": "agent", "version": version},
+                warnings=[{"code": "skill_not_found", "detail": n} for n in names],
+                status=AgentRunStatus.SUCCESS,
+                created_at=datetime(2026, 1, 1, 10, minute, tzinfo=UTC),
+            )
+        )
+
+    run_db(work)
+
+
+def test_agent_detail_reports_the_skills_not_found_of_the_current_version(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev", skills=["ghost", "review"])
+    card = chain_card(client, project["id"])
+    url = f"/api/v1/projects/{project['id']}/agents/{agent['id']}"
+    assert client.get(url).json()["skills_not_found"] == []
+
+    _run_with_warnings(card, agent["id"], 1, ["ghost"], minute=1)
+    assert client.get(url).json()["skills_not_found"] == ["ghost"]
+
+    # A newer run of the same version without the warning clears it.
+    _run_with_warnings(card, agent["id"], 1, [], minute=2)
+    assert client.get(url).json()["skills_not_found"] == []
+
+
+def test_skills_not_found_only_holds_for_the_current_version(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev", skills=["ghost"])
+    card = chain_card(client, project["id"])
+    _run_with_warnings(card, agent["id"], 1, ["ghost"], minute=1)
+    url = f"/api/v1/projects/{project['id']}/agents/{agent['id']}"
+
+    response = client.patch(url, json={"skills": ["review"]})
+    assert response.json()["version"] == 2
+    assert response.json()["skills_not_found"] == []
+    assert client.get(url).json()["skills_not_found"] == []
+
+
+def test_skills_not_found_ignores_runs_of_other_projects(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    other = make_project(client, name="Other")
+    agent = make_agent(client, project["id"], name="Shared", skills=["ghost"], is_global=True)
+    other_card = chain_card(client, other["id"])
+    _run_with_warnings(other_card, agent["id"], 1, ["ghost"], minute=1)
+
+    assert client.get(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").json()["skills_not_found"] == []
+    assert client.get(f"/api/v1/projects/{other['id']}/agents/{agent['id']}").json()["skills_not_found"] == ["ghost"]

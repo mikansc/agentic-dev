@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from pydantic import ValidationError
 
+from app.core.agent_actions import denied_actions
 from app.core.config import get_settings
 from app.core.database import db
 from app.core.harnesses import missing_harness_error, required_harnesses
@@ -65,6 +66,7 @@ from app.schemas.handoff import AgentHandoffRefs, HandoffContent
 from app.schemas.slot_queue import SlotQueueItem, SlotQueueRead
 from app.schemas.task_card import TaskCardRead
 from app.schemas.ws_messages import (
+    CARD_ACTIONS_PROTOCOL_VERSION,
     AgentRunFinished,
     AgentRunStarted,
     AgentRunUpdated,
@@ -142,6 +144,12 @@ RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCE
 QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 # Statuses of a card waiting to be dispatched, which keep `queued_at` and the restart's step (RF-03).
 WAITING_CARD_STATUSES = (*QUEUE_CARD_STATUSES, CardStatus.WAITING_CLONE)
+# Shown in the card's `last_error` while it waits in the queue because the owner's runners only speak a protocol
+# below the one card jobs need (epic 1cc2aba3, D8, D14): such a runner would leave every action in the agent's reach.
+OUTDATED_RUNNER_FOR_CARD = (
+    f"Runner desatualizado: para executar cards, o servidor exige o protocolo {CARD_ACTIONS_PROTOCOL_VERSION}. "
+    "Atualize o agentic-runner; o card segue na fila e roda quando houver um runner atualizado."
+)
 
 WorktreeKind = Literal["card", "epic"]
 # Why a column was triggered: `auto` is a reaction of the platform (entry in a column, auto-advance,
@@ -167,13 +175,20 @@ def _fallback_spec(snapshot: dict[str, Any]) -> FallbackSpec | None:
 
 
 def step_specs(
-    steps: list[PipelineStep], start_index: int = 0, *, isolated: bool = False, include_fallback: bool = False
+    steps: list[PipelineStep],
+    start_index: int = 0,
+    *,
+    isolated: bool = False,
+    include_fallback: bool = False,
+    restrict: bool = False,
 ) -> list[StepSpec]:
     """Snapshots each step's agent as it is now: later edits only affect later dispatches.
 
     From `start_index` on (a restarted chain), keeping each step's original index; `isolated` takes
     only the step at `start_index` (Play). `include_fallback` attaches the agent's fallback model, and only
     `_send_card_job` asks for it: epic, discover and card generation steps never carry one (RF-08, D2).
+    `restrict` marks the step with the agent's selected actions and what the runner must deny (epic 1cc2aba3,
+    D5, D6): also only `_send_card_job` asks for it.
     """
     specs: list[StepSpec] = []
     for i, s in enumerate(steps):
@@ -183,6 +198,10 @@ def step_specs(
         spec = StepSpec(step_index=i, agent_id=s.agent_id, chain_previous=s.chain_previous and i > 0, **snapshot)
         if include_fallback:
             spec.fallback = _fallback_spec(snapshot)
+        if restrict:
+            spec.restricted = True
+            spec.actions = sorted(set(snapshot.get("actions") or []))
+            spec.denied_actions = denied_actions(spec.actions)
         specs.append(spec)
     return specs
 
@@ -282,13 +301,17 @@ def _derive_run_outcome(
 
 def _run_snapshot(spec: StepSpec) -> dict[str, Any]:
     """The agent snapshot persisted on a run. The fallback goes along (without `agent_env`) only when dispatched,
-    so the end of a run from a pre-v17 runner knows the step had one (D2)."""
+    so the end of a run from a pre-v17 runner knows the step had one (D2). A restricted (card) step also records the
+    selected actions and the mark, so the run shows what its agent could reach (epic 1cc2aba3, D5)."""
     snapshot = spec.model_dump(
         mode="json",
         include={"name", "model", "harness", "prompt", "skills", "command", "can_write", "effort", "version"},
     )
     if spec.fallback is not None:
         snapshot["fallback"] = spec.fallback.model_dump(mode="json", exclude={"agent_env"})
+    if spec.restricted:
+        snapshot["actions"] = list(spec.actions)
+        snapshot["restricted"] = True
     return snapshot
 
 
@@ -720,6 +743,8 @@ class Orchestrator:
                             )
                         touched.add(item.project_id)
                         continue
+                    # Card jobs only go to runners that apply the agent's actions (D8, D15); epic jobs take any.
+                    min_protocol = None if epic_job else CARD_ACTIONS_PROTOCOL_VERSION
                     # A card runs in its target repository: only a machine with that clone can take it (R1).
                     target, by_repo = (
                         (item.project_id, False)
@@ -730,19 +755,24 @@ class Orchestrator:
                         # A queued card waits for a machine of the owner; one online without the target
                         # repository's clone makes it wait for the clone instead, through the same dispatch (D1, RF-02).
                         if self.connections.needs_clone(
-                            owner_id, target, harnesses=harnesses, repository=by_repo
+                            owner_id, target, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
                         ):
                             await self.trigger_column(
                                 session, item, inherit_slot=True, retry=auto_resume, origin="manual"
                             )
                             continue
                         if not self.connections.has_runner_for(
-                            owner_id, target, harnesses=harnesses, repository=by_repo
+                            owner_id, target, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
                         ):
                             continue
                     if (
                         self.connections.pick_runner(
-                            owner_id, target, any_machine=epic_job, harnesses=harnesses, repository=by_repo
+                            owner_id,
+                            target,
+                            any_machine=epic_job,
+                            harnesses=harnesses,
+                            min_protocol=min_protocol,
+                            repository=by_repo,
                         )
                         is None
                     ):
@@ -764,7 +794,11 @@ class Orchestrator:
                     card_harnesses = await self._card_required_harnesses(session, card)
                     card_target, card_by_repo = await self._dispatch_target(session, card)
                     if self.connections.has_runner_for(
-                        owner_id, card_target, harnesses=card_harnesses, repository=card_by_repo
+                        owner_id,
+                        card_target,
+                        harnesses=card_harnesses,
+                        min_protocol=CARD_ACTIONS_PROTOCOL_VERSION,
+                        repository=card_by_repo,
                     ):
                         leftover.append(card)
                 for card in leftover:
@@ -1130,13 +1164,28 @@ class Orchestrator:
             # The job runs in the target repository (`_send_card_job`): a machine with only another
             # repository of the project cannot take it (R1).
             target, by_repo = await self._dispatch_target(session, card)
-            if self.connections.needs_clone(owner_id, target, harnesses=harnesses, repository=by_repo):
-                await self._wait_for_clone(session, card, owner_id, start_index, required_harnesses=harnesses)
-                return
-            if not self.connections.has_runner_for(owner_id, target, harnesses=harnesses, repository=by_repo):
+            # Card jobs only go to runners at protocol 20 or more (D8, D15): with only older ones online the card
+            # waits in the queue, with a notice, until one is updated.
+            min_protocol = CARD_ACTIONS_PROTOCOL_VERSION
+            if self.connections.has_outdated_only(owner_id, harnesses, min_protocol=min_protocol):
+                card.last_error = OUTDATED_RUNNER_FOR_CARD
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
                 return
-            runner = self.connections.pick_runner(owner_id, target, harnesses=harnesses, repository=by_repo)
+            if card.last_error == OUTDATED_RUNNER_FOR_CARD:
+                card.last_error = None
+            if self.connections.needs_clone(
+                owner_id, target, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
+            ):
+                await self._wait_for_clone(session, card, owner_id, start_index, required_harnesses=harnesses)
+                return
+            if not self.connections.has_runner_for(
+                owner_id, target, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
+            ):
+                await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
+                return
+            runner = self.connections.pick_runner(
+                owner_id, target, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
+            )
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_card=card.id)
             ):
@@ -1267,6 +1316,7 @@ class Orchestrator:
             self.connections,
             required_harnesses=required_harnesses,
             repository_ids=[repo.id],
+            min_protocol=CARD_ACTIONS_PROTOCOL_VERSION,
         )
         if request is None:
             return
@@ -1298,7 +1348,9 @@ class Orchestrator:
             return
         harnesses = await self._card_required_harnesses(session, card)
         target, by_repo = await self._dispatch_target(session, card)
-        if self.connections.needs_clone(owner_id, target, harnesses=harnesses, repository=by_repo):
+        if self.connections.needs_clone(
+            owner_id, target, harnesses=harnesses, min_protocol=CARD_ACTIONS_PROTOCOL_VERSION, repository=by_repo
+        ):
             await self._wait_for_clone(session, card, owner_id, 0, required_harnesses=harnesses)
             return
         await self._enqueue_card(session, card, CardStatus.QUEUED, 0)
@@ -1557,7 +1609,9 @@ class Orchestrator:
         isolated: bool = False,
     ) -> None:
         # Only card jobs carry the fallback (RF-08); epic cards never reach this point, the guard keeps it so.
-        specs = step_specs(steps, start_index, isolated=isolated, include_fallback=card.type != CardType.EPIC)
+        specs = step_specs(
+            steps, start_index, isolated=isolated, include_fallback=card.type != CardType.EPIC, restrict=True
+        )
         try:
             # Resolved at every send, before the card changes state: the token only lives in this message (D4).
             # A fallback whose profile cannot be decrypted only marks `profile_unavailable` (D2, RF-14).

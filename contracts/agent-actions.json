@@ -1,0 +1,389 @@
+{
+  "groups": [
+    {
+      "id": "consulta",
+      "label": "Consulta"
+    },
+    {
+      "id": "cards",
+      "label": "Cards"
+    },
+    {
+      "id": "movimentacao",
+      "label": "Movimentação"
+    },
+    {
+      "id": "execucao",
+      "label": "Execução"
+    },
+    {
+      "id": "epicos",
+      "label": "Épicos"
+    },
+    {
+      "id": "discover",
+      "label": "Discover"
+    },
+    {
+      "id": "notas",
+      "label": "Notas"
+    }
+  ],
+  "reasons": [
+    {
+      "id": "irreversivel",
+      "label": "Irreversível"
+    },
+    {
+      "id": "configuracao",
+      "label": "Configuração"
+    },
+    {
+      "id": "aprovacao",
+      "label": "Aprovação ou fechamento que depende de pessoa"
+    }
+  ],
+  "actions": [
+    {
+      "name": "get_current_user",
+      "group": "consulta"
+    },
+    {
+      "name": "list_projects",
+      "group": "consulta"
+    },
+    {
+      "name": "get_project",
+      "group": "consulta"
+    },
+    {
+      "name": "list_project_repositories",
+      "group": "consulta"
+    },
+    {
+      "name": "get_global_settings",
+      "group": "consulta"
+    },
+    {
+      "name": "list_epics",
+      "group": "consulta"
+    },
+    {
+      "name": "get_epic",
+      "group": "consulta"
+    },
+    {
+      "name": "get_epic_report",
+      "group": "consulta"
+    },
+    {
+      "name": "get_kanban_board",
+      "group": "consulta"
+    },
+    {
+      "name": "list_epic_cards",
+      "group": "consulta"
+    },
+    {
+      "name": "get_card",
+      "group": "consulta"
+    },
+    {
+      "name": "list_card_runs",
+      "group": "consulta"
+    },
+    {
+      "name": "get_card_chain",
+      "group": "consulta"
+    },
+    {
+      "name": "get_card_logs",
+      "group": "consulta"
+    },
+    {
+      "name": "list_agents",
+      "group": "consulta"
+    },
+    {
+      "name": "get_agent",
+      "group": "consulta"
+    },
+    {
+      "name": "list_models",
+      "group": "consulta"
+    },
+    {
+      "name": "get_pipeline",
+      "group": "consulta"
+    },
+    {
+      "name": "list_boards",
+      "group": "consulta"
+    },
+    {
+      "name": "get_card_handoff",
+      "group": "consulta"
+    },
+    {
+      "name": "list_repo_templates",
+      "group": "consulta"
+    },
+    {
+      "name": "list_agent_actions",
+      "group": "consulta"
+    },
+    {
+      "name": "create_card",
+      "group": "cards"
+    },
+    {
+      "name": "update_card",
+      "group": "cards"
+    },
+    {
+      "name": "update_card_handoff",
+      "group": "cards"
+    },
+    {
+      "name": "move_card",
+      "group": "movimentacao"
+    },
+    {
+      "name": "archive_card",
+      "group": "movimentacao"
+    },
+    {
+      "name": "run_card",
+      "group": "execucao"
+    },
+    {
+      "name": "retry_card",
+      "group": "execucao"
+    },
+    {
+      "name": "cancel_card",
+      "group": "execucao"
+    },
+    {
+      "name": "run_card_agent",
+      "group": "execucao"
+    },
+    {
+      "name": "restart_card_agent",
+      "group": "execucao"
+    },
+    {
+      "name": "stop_card_agent",
+      "group": "execucao"
+    },
+    {
+      "name": "set_card_agentic_execution",
+      "group": "execucao"
+    },
+    {
+      "name": "create_epic",
+      "group": "epicos"
+    },
+    {
+      "name": "start_technical_refinement",
+      "group": "epicos"
+    },
+    {
+      "name": "send_technical_message",
+      "group": "epicos"
+    },
+    {
+      "name": "answer_technical_questions",
+      "group": "epicos"
+    },
+    {
+      "name": "retry_epic_preparation",
+      "group": "epicos"
+    },
+    {
+      "name": "generate_epic_cards_for_changes",
+      "group": "epicos"
+    },
+    {
+      "name": "list_ideas",
+      "group": "discover"
+    },
+    {
+      "name": "get_idea",
+      "group": "discover"
+    },
+    {
+      "name": "get_idea_file",
+      "group": "discover"
+    },
+    {
+      "name": "create_idea",
+      "group": "discover"
+    },
+    {
+      "name": "update_idea_text",
+      "group": "discover"
+    },
+    {
+      "name": "add_idea_files",
+      "group": "discover"
+    },
+    {
+      "name": "delete_idea_file",
+      "group": "discover"
+    },
+    {
+      "name": "add_idea_link",
+      "group": "discover"
+    },
+    {
+      "name": "delete_idea_link",
+      "group": "discover"
+    },
+    {
+      "name": "start_idea_refinement",
+      "group": "discover"
+    },
+    {
+      "name": "send_idea_message",
+      "group": "discover"
+    },
+    {
+      "name": "answer_idea_questions",
+      "group": "discover"
+    },
+    {
+      "name": "cancel_idea_turn",
+      "group": "discover"
+    },
+    {
+      "name": "list_notes",
+      "group": "notas"
+    },
+    {
+      "name": "get_note",
+      "group": "notas"
+    },
+    {
+      "name": "create_note",
+      "group": "notas"
+    },
+    {
+      "name": "update_note",
+      "group": "notas"
+    },
+    {
+      "name": "archive_note",
+      "group": "notas"
+    },
+    {
+      "name": "reopen_note",
+      "group": "notas"
+    },
+    {
+      "name": "delete_card",
+      "blocked": true,
+      "reason": "irreversivel"
+    },
+    {
+      "name": "delete_agent",
+      "blocked": true,
+      "reason": "irreversivel"
+    },
+    {
+      "name": "archive_epic",
+      "blocked": true,
+      "reason": "irreversivel"
+    },
+    {
+      "name": "create_project",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "update_project",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "add_project_repository",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "update_project_repository",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "unlink_project_repository",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "create_agent",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "update_agent",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "set_pipeline",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "set_column_auto_advance",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "set_column_handoff",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "set_board_default_repository",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "create_project_from_template",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "approve_epic",
+      "blocked": true,
+      "reason": "aprovacao"
+    },
+    {
+      "name": "submit_technical_review",
+      "blocked": true,
+      "reason": "aprovacao"
+    },
+    {
+      "name": "close_idea",
+      "blocked": true,
+      "reason": "aprovacao"
+    },
+    {
+      "name": "confirm_idea",
+      "blocked": true,
+      "reason": "aprovacao"
+    },
+    {
+      "name": "discard_idea",
+      "blocked": true,
+      "reason": "aprovacao"
+    },
+    {
+      "name": "close_technical_refinement",
+      "blocked": true,
+      "reason": "aprovacao"
+    }
+  ]
+}
