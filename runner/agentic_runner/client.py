@@ -47,8 +47,10 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v17: optional `fallback` in a card StepSpec, tried once in the same slot and job when the primary fails for
 #      an eligible reason, and optional `fallback`/`primary_attempt` in AGENT_RUN_FINISHED, epic f80aaa16, D2;
 # v18: optional `idea_context` in DISCOVER_DISPATCH, the files and links of a product idea, put in the prompt of a
-#      new Discover session; the messages of the cloud may be as large as MAX_MESSAGE_BYTES, epic a3d8de89, D8.
-PROTOCOL_VERSION = 18
+#      new Discover session; the messages of the cloud may be as large as MAX_MESSAGE_BYTES, epic a3d8de89, D8;
+# v19: `restricted`, `actions` and `denied_actions` in a card StepSpec, the agent's selected Agentic Dev actions and
+#      what the harness must deny; the cloud only sends card jobs to runners at 19 or more, epic 1cc2aba3, D5, D8.
+PROTOCOL_VERSION = 19
 # The largest message the runner accepts from the cloud (the library's default is 1 MiB): a DISCOVER_DISPATCH
 # carries the idea's context, up to 200,000 characters of files, plus the conversation transcript.
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024

@@ -1,5 +1,6 @@
 """Claude Code CLI harness adapter and command rendering helpers."""
 
+import re
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,6 +14,7 @@ from agentic_runner.harnesses.base import (
     validate_effort,
     validate_model_identifier,
 )
+from agentic_runner.harnesses.blocked_actions import BLOCKED_ACTIONS
 from agentic_runner.tools.agent_output import AgentOutputParser
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, CommandPolicy
 
@@ -29,11 +31,18 @@ DISCOVER_AGENT_COMMAND = (
 # Every agent may call the Agentic Dev MCP server (e.g. `create_card` from a review), since `claude -p` has
 # nobody to approve the call. Irreversible tools stay denied: the server asks for user confirmation first.
 AGENTIC_MCP_ALLOWED = "mcp__agentic-dev"
-AGENTIC_MCP_DENIED = [
+AGENTIC_MCP_SERVER = "mcp__agentic-dev"
+# Jobs that are not card jobs (discover, epic, card generation) keep denying only the irreversible three (D6).
+LEGACY_MCP_DENIED = [
     "mcp__agentic-dev__delete_card",
     "mcp__agentic-dev__delete_agent",
     "mcp__agentic-dev__archive_epic",
 ]
+# Card jobs always deny the fixed blocks (D2, D5): `BLOCKED_ACTIONS` as the Agentic Dev server's tools...
+AGENTIC_MCP_DENIED = [f"{AGENTIC_MCP_SERVER}__{op}" for op in BLOCKED_ACTIONS]
+# ... and under any server name, in case the user registered the MCP server under another one (D16).
+ANY_SERVER_MCP_DENIED = [f"mcp__*__{op}" for op in BLOCKED_ACTIONS]
+_OPERATION_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 DISCOVER_MCP_DENIED = ["mcp__agentic-dev__*idea*"]
 
 # Error of `--resume` with a session the CLI no longer has (other machine, cleaned up, ...).
@@ -45,7 +54,31 @@ CLAUDE_SECRET_ENV_KEYS: tuple[str, ...] = ("ANTHROPIC_AUTH_TOKEN",)
 ClaudeOutputParser = AgentOutputParser
 
 
-def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: Sequence[str] = ()) -> str:
+def card_mcp_denied(step: dict[str, Any]) -> list[str]:
+    """What a card job step denies of the Agentic Dev server (epic 1cc2aba3, D5, D16): the fixed blocks always;
+    plus, in a restricted step, every operation the backend left out of the agent's selection, and the whole
+    server when the selection is empty."""
+    denied = [*ANY_SERVER_MCP_DENIED, *AGENTIC_MCP_DENIED]
+    if step.get("restricted"):
+        for op in step.get("denied_actions") or []:
+            entry = f"{AGENTIC_MCP_SERVER}__{op}"
+            if isinstance(op, str) and _OPERATION_RE.match(op) and entry not in denied:
+                denied.append(entry)
+        if not step.get("actions"):
+            denied.append(f"{AGENTIC_MCP_SERVER}__*")
+    return denied
+
+
+def mcp_denied_for(step: dict[str, Any]) -> list[str]:
+    """The MCP denials of a step: the card job's (`card_job`, set by the executor) or the legacy three."""
+    return card_mcp_denied(step) if step.get("card_job") else list(LEGACY_MCP_DENIED)
+
+
+def read_only_tool_flags(
+    policy: CommandPolicy = DEFAULT_POLICY,
+    extra_denied: Sequence[str] = (),
+    mcp_denied: Sequence[str] = LEGACY_MCP_DENIED,
+) -> str:
     """Flags of agents without write access: the policy's read commands, edit tools and the commands with
     effects outside the worktree denied (the guard still reverts anything else in the repository). User
     settings are skipped as for agents with write access: user hooks and `~/.claude` must not leak in."""
@@ -58,7 +91,7 @@ def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: S
             *policy.read_only_allowed(),
             "--disallowedTools",
             "Edit,Write,NotebookEdit",
-            *AGENTIC_MCP_DENIED,
+            *mcp_denied,
             *policy.read_only_denied(),
             *extra_denied,
         ]
@@ -68,7 +101,7 @@ def read_only_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, extra_denied: S
 READ_ONLY_TOOL_FLAGS = read_only_tool_flags()
 
 
-def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY) -> str:
+def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY, mcp_denied: Sequence[str] = LEGACY_MCP_DENIED) -> str:
     """Flags of agents with write access: `claude -p` has nobody to approve prompts, so edits inside the
     repository are auto-accepted and every shell command is allowed, except the permissions file's
     `[write] deny`. User settings are skipped because user hooks may rewrite commands (`git` -> `rtk git`)."""
@@ -82,7 +115,7 @@ def write_tool_flags(policy: CommandPolicy = DEFAULT_POLICY) -> str:
             "Bash",
             AGENTIC_MCP_ALLOWED,
             "--disallowedTools",
-            *AGENTIC_MCP_DENIED,
+            *mcp_denied,
             *policy.write_denied(),
         ]
     )
@@ -147,7 +180,11 @@ def render_command(
         model=shlex.quote(step.get("model") or ""),
         model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),
-        tool_flags=write_tool_flags(policy) if can_write else read_only_tool_flags(policy),
+        tool_flags=(
+            write_tool_flags(policy, mcp_denied_for(step))
+            if can_write
+            else read_only_tool_flags(policy, mcp_denied=mcp_denied_for(step))
+        ),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
     )
 

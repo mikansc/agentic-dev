@@ -50,8 +50,13 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # idea, put in the prompt of a new session, and WebSocket messages of up to 8 MiB. A runner below 18 would ignore
 # it and the agent would answer without the context, so the cloud refuses a turn with context when the owner has
 # none at 18 or more (`runner_outdated`); an idea without context runs on any runner. The minimum stays 14.
+# v19 adds `restricted`, `actions` and `denied_actions` to the StepSpec of card jobs (epic 1cc2aba3, D5, D8): the
+# agent's selected Agentic Dev actions and what the runner must deny. A runner below 19 would ignore them and
+# leave every action within the agent's reach, so card jobs only go to runners at 19 or more (the card waits in the
+# queue with a notice); discover, epic and card generation jobs keep going to any runner. The minimum stays 14.
 MIN_RUNNER_PROTOCOL_VERSION = 14
-RUNNER_PROTOCOL_VERSION = 18
+CARD_ACTIONS_PROTOCOL_VERSION = 19
+RUNNER_PROTOCOL_VERSION = 19
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 

@@ -3,6 +3,7 @@
 import uuid
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.schemas.ws_messages import (
@@ -37,7 +38,7 @@ def _conn(protocol_version: int) -> RunnerConnection:
 
 
 def test_protocol_version_constants() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 18
+    assert RUNNER_PROTOCOL_VERSION == 19
     assert MIN_RUNNER_PROTOCOL_VERSION == 14
 
 
@@ -113,6 +114,7 @@ def test_runner_message_adapter_accepts_v16_and_v15_repo_stats() -> None:
     assert v15.resolved_repository_id == repo_id  # type: ignore[union-attr]
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_v15_runner_executes_card_in_multi_repo_project(client: TestClient) -> None:
     project = make_project(
         client,

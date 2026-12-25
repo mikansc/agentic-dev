@@ -85,7 +85,7 @@ async def test_register_heartbeat_dispatch_and_finish(repo: Path) -> None:
         assert client.executor.on_clone_used == client.sizes.request
         # Protocol 16: repository_id in repository-scoped messages on top of v15 reconnect claims.
         register = fake.registers[0]
-        assert register["protocol_version"] == PROTOCOL_VERSION == 18
+        assert register["protocol_version"] == PROTOCOL_VERSION == 19
         assert register["session_id"] == client.session_id
         assert register["active_jobs"] == []
         assert isinstance(register["harnesses"], list)
@@ -209,8 +209,8 @@ async def test_stop_disconnects_promptly(repo: Path) -> None:
         await asyncio.wait_for(task, 1)
 
 
-def test_protocol_version_is_18() -> None:
-    assert PROTOCOL_VERSION == 18
+def test_protocol_version_is_19() -> None:
+    assert PROTOCOL_VERSION == 19
 
 
 async def test_accepts_messages_larger_than_the_library_default(repo: Path) -> None:
@@ -796,7 +796,7 @@ async def test_register_includes_detected_harnesses(repo: Path, monkeypatch: pyt
     async with serve(fake.handler, "127.0.0.1", 0) as server:
         client, stop, task = await start_client(fake, server.sockets[0].getsockname()[1], repo)
         register = fake.registers[0]
-        assert register["protocol_version"] == 18
+        assert register["protocol_version"] == 19
         assert register["harnesses"] == ["agy", "claude"]
         assert client.harnesses == ["agy", "claude"]
         stop.set()

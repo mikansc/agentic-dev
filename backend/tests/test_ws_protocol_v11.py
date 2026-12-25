@@ -36,10 +36,10 @@ PROJECT_ID = uuid.uuid4()
 REQUEST_ID = uuid.uuid4()
 
 
-def test_protocol_is_18_and_the_minimum_stays_14() -> None:
-    # v15 (runner disconnections), v16 (repository links), v17 (fallback model, epic f80aaa16) and v18 (idea context, epic a3d8de89) are additive;
+def test_protocol_is_19_and_the_minimum_stays_14() -> None:
+    # v15 (runner disconnections), v16 (repository links), v17 (fallback model, epic f80aaa16), v18 (idea context, epic a3d8de89) and v19 (card actions, epic 1cc2aba3) are additive;
     # the minimum still refuses anything below 14.
-    assert RUNNER_PROTOCOL_VERSION == 18
+    assert RUNNER_PROTOCOL_VERSION == 19
     # Feature 039: the agent verdict needs v14, so the minimum rises to 14 and older runners are refused
     # with 4426 (FR-027); this supersedes the v9 minimum asserted here before.
     assert MIN_RUNNER_PROTOCOL_VERSION == 14
@@ -227,7 +227,9 @@ def test_registration_at_the_minimum_records_the_deletion_capability(client: Tes
 
 
 @pytest.mark.parametrize("version", [14])
-def test_runner_at_the_minimum_keeps_running_card_jobs(client: TestClient, version: int) -> None:
+def test_runner_at_the_minimum_stays_connected_but_gets_no_card_job(client: TestClient, version: int) -> None:
+    """Card jobs need protocol 19 (epic 1cc2aba3, D8): a runner at the minimum is still accepted, but the card
+    waits in the queue with the outdated-runner notice instead of running."""
     project = make_project(client)
     make_chain(client, project["id"], ("Dev",))
     card = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Fix login"}).json()
@@ -236,10 +238,9 @@ def test_runner_at_the_minimum_keeps_running_card_jobs(client: TestClient, versi
         _register(ws, token, version, ["acme/demo"])
         assert ws.receive_json()["type"] == "WORKTREE_SYNC"
         moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).json()
-        assert moved["status"] == "running"
-        [dispatch] = sync_runner(ws)
-        assert dispatch["type"] == "JOB_DISPATCH"
-        assert (dispatch["project_id"], dispatch["task_id"]) == (project["repositories"][0]["id"], card["id"])
+        assert moved["status"] == "queued"
+        assert "Runner desatualizado" in moved["last_error"]
+        assert sync_runner(ws) == []
 
 
 @pytest.mark.parametrize("version", [14])

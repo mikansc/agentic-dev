@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 
-from agentic_runner.harnesses.agy import AGY_DISCOVER_MCP_DENIED, AGY_MCP_DENIED, AgyAdapter, AgyOutputParser
+from agentic_runner.harnesses.agy import (
+    AGY_DISCOVER_MCP_DENIED,
+    AGY_LEGACY_MCP_DENIED,
+    AGY_MCP_DENIED,
+    AgyAdapter,
+    AgyOutputParser,
+)
 from agentic_runner.tools.agent_output import MAX_STEP_TOOLS, MAX_STEPS, MAX_TOOL_TARGET_CHARS
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
 from tests.conftest import GITHUB_TOKEN_PREFIX
@@ -88,7 +94,7 @@ def test_build_command_read_only_and_discover_flags() -> None:
     deny = set(settings["permissions"]["deny"])
     assert {"mcp(agentic-dev)", "read_file(*)", "command(uv run pytest *)", "command(uv run pytest)"} <= allow
     assert {"command(rtk uv run pytest *)", "command(rtk git status *)", "command(rtk ls *)"} <= allow
-    assert {"write_file(*)", *AGY_MCP_DENIED, "command(git push *)", "command(rtk git push *)"} <= deny
+    assert {"write_file(*)", *AGY_LEGACY_MCP_DENIED, "command(git push *)", "command(rtk git push *)"} <= deny
     assert "mcp(agentic-dev:*idea*)" not in deny
 
     # Discover forces read-only even if can_write=True and denies *idea* MCP tools.
@@ -125,7 +131,7 @@ def test_build_command_write_mode_and_force_read_only() -> None:
     assert settings["toolPermission"] == "always-proceed"
     assert settings["permissions"]["allow"] == ["command(*)", "write_file(*)", "read_file(*)", "mcp(agentic-dev)"]
     assert set(settings["permissions"]["deny"]) == {
-        *AGY_MCP_DENIED,
+        *AGY_LEGACY_MCP_DENIED,
         "command(git push --force *)",
         "command(git push --force)",
         "command(rtk git push --force *)",
@@ -520,3 +526,23 @@ def test_agy_numeric_error_code_sets_error_subtype() -> None:
     bool_parser = AgyOutputParser(REPO)
     feed(bool_parser, {"event": "error", "error": {"code": True, "message": "Ignored bool"}})
     assert bool_parser.error_subtype is None
+
+
+def _deny_of(step: dict[str, object]) -> set[str]:
+    command = AgyAdapter().build_command(step, "Go", CommandPolicy(write_deny=("git push --force",)))
+    return set(_settings_from_args(shlex.split(command))["permissions"]["deny"])
+
+
+def test_card_job_denies_only_the_fixed_blocks_in_reading_and_writing() -> None:
+    for can_write in (False, True):
+        # Even a restricted step: agy has no per-agent selection, only the 21 fixed blocks (D5).
+        deny = _deny_of({"name": "Dev", "can_write": can_write, "card_job": True, "restricted": True, "actions": []})
+        assert set(AGY_MCP_DENIED) <= deny
+        assert {"mcp(agentic-dev:approve_epic)", "mcp(agentic-dev:create_agent)", "mcp(agentic-dev:delete_card)"} <= deny
+        assert not [d for d in deny if d.startswith("mcp(agentic-dev:") and d not in AGY_MCP_DENIED]
+
+
+def test_non_card_agy_steps_keep_the_three_legacy_denials() -> None:
+    deny = _deny_of({"name": "Dev", "can_write": True})
+    assert {d for d in deny if d.startswith("mcp(")} == set(AGY_LEGACY_MCP_DENIED)
+    assert "mcp(agentic-dev:approve_epic)" not in deny

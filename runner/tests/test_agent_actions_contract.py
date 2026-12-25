@@ -5,39 +5,12 @@ import json
 from pathlib import Path
 
 from agentic_runner.harnesses.agy import AGY_MCP_DENIED
-from agentic_runner.harnesses.claude import AGENTIC_MCP_DENIED
+from agentic_runner.harnesses.blocked_actions import BLOCKED_ACTIONS
+from agentic_runner.harnesses.claude import AGENTIC_MCP_DENIED, ANY_SERVER_MCP_DENIED
 
 CATALOG = Path(__file__).resolve().parents[2] / "contracts" / "agent-actions.json"
 CLAUDE_PREFIX = "mcp__agentic-dev__"
 AGY_PREFIX, AGY_SUFFIX = "mcp(agentic-dev:", ")"
-
-# Blocked in the catalog but not yet denied by the runner: AD-423 aligns both lists with the file and empties
-# this set. Until then the test pins the divergence exactly, so it cannot grow or hide a new one.
-PENDING_RUNNER_ALIGNMENT = frozenset(
-    {
-        # configuracao
-        "create_project",
-        "update_project",
-        "add_project_repository",
-        "update_project_repository",
-        "unlink_project_repository",
-        "create_agent",
-        "update_agent",
-        "set_pipeline",
-        "set_column_auto_advance",
-        "set_column_handoff",
-        "set_board_default_repository",
-        "create_project_from_template",
-        # aprovacao
-        "approve_epic",
-        "submit_technical_review",
-        "close_idea",
-        "confirm_idea",
-        "discard_idea",
-        "close_technical_refinement",
-    }
-)
-
 
 def _blocked_in_catalog() -> set[str]:
     actions = json.loads(CATALOG.read_text(encoding="utf-8"))["actions"]
@@ -65,7 +38,13 @@ def test_the_runner_never_denies_what_the_catalog_does_not_block() -> None:
     assert _agy_denied() - _blocked_in_catalog() == set()
 
 
-def test_the_runner_list_diverges_from_the_catalog_only_by_the_pending_alignment() -> None:
+def test_the_runner_copy_equals_the_catalog_blocks_exactly() -> None:
+    assert len(BLOCKED_ACTIONS) == len(set(BLOCKED_ACTIONS))
+    assert set(BLOCKED_ACTIONS) == _blocked_in_catalog()
+
+
+def test_claude_and_agy_deny_exactly_the_catalog_blocks() -> None:
     blocked = _blocked_in_catalog()
-    assert blocked - _claude_denied() == PENDING_RUNNER_ALIGNMENT
-    assert blocked - _agy_denied() == PENDING_RUNNER_ALIGNMENT
+    assert _claude_denied() == blocked
+    assert _agy_denied() == blocked
+    assert {entry.removeprefix("mcp__*__") for entry in ANY_SERVER_MCP_DENIED} == blocked

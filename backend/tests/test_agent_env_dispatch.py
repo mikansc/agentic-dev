@@ -365,27 +365,25 @@ def test_card_step_carries_the_fallback_with_its_own_agent_env_never_stored(
     assert FALLBACK_SENTINEL not in client.get(f"/api/v1/cards/{card['id']}/runs").text
 
 
-@pytest.mark.parametrize("protocol_version", [14, 15])
-def test_pre_v17_runner_receives_the_fallback_spec_without_its_token(
-    client: TestClient, caplog: pytest.LogCaptureFixture, protocol_version: int
+@pytest.mark.parametrize("protocol_version", [14, 15, 17, 18])
+def test_runner_below_v19_receives_no_card_job_so_it_never_gets_the_fallback_token(
+    client: TestClient, protocol_version: int
 ) -> None:
-    """Least privilege: a runner that never runs the fallback never receives its credential."""
-    caplog.set_level(logging.DEBUG)
+    """Least privilege (epic 1cc2aba3, D8): a runner that does not apply the agent's actions gets no card job,
+    so neither the fallback spec nor any credential reaches it; the card waits in the queue with a notice."""
     project = make_project(client)
     card = doing_card_with_fallback(client, project, make_model())
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"], protocol_version=protocol_version)
         client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
-        dispatch = runner.receive_json()
-        sync_runner(runner)
+        received = sync_runner(runner)
 
-    [step] = dispatch["steps"]
-    assert step["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == SENTINEL
-    assert step["fallback"]["model"] == "glm-4.5-air"
-    assert "agent_env" not in step["fallback"]
-    assert FALLBACK_SENTINEL not in json.dumps(dispatch)
-    [run] = stored_runs()
-    assert run.agent_snapshot["fallback"]["model"] == "glm-4.5-air"
+    assert [m for m in received if m["type"] == "JOB_DISPATCH"] == []
+    assert FALLBACK_SENTINEL not in json.dumps(received)
+    assert stored_runs() == []
+    current = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert current["status"] == "queued"
+    assert "protocolo 19" in current["last_error"]
 
 
 def test_undecryptable_fallback_profile_marks_it_unavailable_and_still_starts_the_card(client: TestClient) -> None:
