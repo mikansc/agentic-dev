@@ -71,6 +71,8 @@ export const WARNING_TEXT: Record<string, string> = {
   handoff_unparsed: 'O bloco de handoff não pôde ser lido diretamente no runner e foi encaminhado à plataforma.',
   handoff_normalized: 'O handoff foi normalizado automaticamente pela plataforma.',
   envelope_normalized: 'A saída estruturada foi normalizada automaticamente pela plataforma.',
+  skill_not_found: 'Uma skill do cadastro do agente não foi encontrada e não foi aplicada nesta execução.',
+  tool_flags_missing: 'O comando personalizado do agente não tem {tool_flags}; as restrições de ferramentas não foram aplicadas.',
   effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
 };
 

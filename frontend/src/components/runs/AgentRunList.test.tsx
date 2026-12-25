@@ -144,6 +144,19 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('explains skill and tool flags warnings in Portuguese instead of the raw code', () => {
+    const warnings = [
+      { code: 'skill_not_found', detail: 'ghost' },
+      { code: 'tool_flags_missing', detail: '' },
+    ];
+    renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', warnings })]} />);
+    const [skill, flags] = screen.getAllByRole('status');
+    expect(skill).toHaveTextContent(/skill do cadastro do agente não foi encontrada.*\(ghost\)/);
+    expect(skill).not.toHaveTextContent('skill_not_found');
+    expect(flags).toHaveTextContent(/comando personalizado do agente não tem \{tool_flags\}/);
+    expect(flags).not.toHaveTextContent('tool_flags_missing');
+  });
+
   it('shows the consumed handoff and its truncation warning', () => {
     const run = makeRun({
       consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 },
