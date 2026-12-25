@@ -7,7 +7,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { ideaPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import type { IdeaPage, IdeaSummary } from '../../types/api';
-import { Button, ErrorText, InsetCard, LoadingState, Muted, Notice, Panel, PlainList, Text } from '../ui';
+import { Button, EmptyState, ErrorText, InsetCard, LoadingState, Muted, Notice, Panel, PlainList, Text } from '../ui';
 import { IdeaFilters } from './IdeaFilters';
 import { relativeTime } from './ideaState';
 import { IdeaStatusBadge } from './IdeaStatusBadge';
@@ -34,7 +34,7 @@ function uniqueIdeas(pages: IdeaPage[] | undefined): IdeaSummary[] {
 
 /** The project's ideas, most recent activity first, filtered by situation and title. */
 export function IdeaList({ projectId }: { projectId: string }) {
-  const { filters, query, setSearch, setStatuses } = useIdeaFilters();
+  const { filters, query, setSearch, setStatuses, clear } = useIdeaFilters();
   const queryClient = useQueryClient();
   const ideasKey = useMemo(() => queryKeys.ideas(projectId, query), [projectId, query]);
   const previousKey = useRef<readonly unknown[] | null>(null);
@@ -59,6 +59,8 @@ export function IdeaList({ projectId }: { projectId: string }) {
 
   const items = useMemo(() => uniqueIdeas(ideas.data?.pages), [ideas.data]);
   const total = ideas.data?.pages.at(-1)?.total ?? 0;
+  // The project's own count (ignoring filters) tells an empty project from a filter without results.
+  const projectTotal = ideas.data?.pages.at(-1)?.project_total ?? 0;
   const firstLoadFailed = ideas.isError && ideas.data === undefined;
 
   return (
@@ -75,7 +77,17 @@ export function IdeaList({ projectId }: { projectId: string }) {
           <Text as="p" $size="sm" $tone="muted" role="status" aria-live="polite" data-testid="ideas-total">
             {total} {total === 1 ? 'ideia' : 'ideias'}
           </Text>
-          {items.length === 0 ? (
+          {items.length === 0 && projectTotal > 0 ? (
+            <EmptyState
+              title="Nenhuma ideia encontrada"
+              description="Nenhuma ideia corresponde aos filtros aplicados."
+              action={
+                <Button type="button" onClick={clear}>
+                  Limpar filtros
+                </Button>
+              }
+            />
+          ) : items.length === 0 ? (
             <Muted data-testid="ideas-empty">
               Nenhuma ideia ainda. Descreva uma ideia acima e registre-a: ela fica em Aguardando refinamento, sem
               acionar o agente. Depois, na tela da ideia, inicie o refinamento: o agente faz perguntas até virar um PRD,
