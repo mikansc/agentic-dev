@@ -47,6 +47,8 @@ describe('useInfiniteQuery next-page error', () => {
     await screen.findByText(/falhou página 2/);
 
     expect(screen.getByText('Primeira ideia')).toBeInTheDocument();
+    expect(screen.getByTestId('ideas-total')).toHaveTextContent('2 ideias');
+    expect(screen.getByRole('button', { name: 'Carregar mais' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
     await screen.findByText('Segunda ideia');
     expect(screen.getByText('Primeira ideia')).toBeInTheDocument();

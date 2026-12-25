@@ -51,8 +51,22 @@ export function useIdeaFilters() {
     [setParams],
   );
 
+  /** Clears the search (field and link) and the checked situations, keeping the other parameters. */
+  const clear = useCallback(() => {
+    setInput('');
+    setParams(
+      (prev) => {
+        const copy = new URLSearchParams(prev);
+        copy.delete('status');
+        copy.delete('q');
+        return copy;
+      },
+      { replace: true },
+    );
+  }, [setParams, setInput]);
+
   const query = useMemo(() => toIdeaQuery(statuses, applied), [statuses, applied]);
   const filters = useMemo(() => ({ q: input, status: statuses }), [input, statuses]);
 
-  return { filters, query, setSearch: setInput, setStatuses };
+  return { filters, query, setSearch: setInput, setStatuses, clear };
 }
