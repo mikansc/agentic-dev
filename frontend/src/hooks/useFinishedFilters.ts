@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import type { ArchivedCardQuery } from '../types/api';
+import { useDebouncedSearchParam } from './useDebouncedSearchParam';
 import { browserTimeZone } from './useUsageFilters';
 
 /** Atraso antes de gravar a busca na URL e consultar o servidor. */
@@ -88,43 +89,8 @@ export function toArchivedCardQuery(filters: FinishedFilterValues): ArchivedCard
  */
 export function useFinishedFilters() {
   const [params, setParams] = useSearchParams();
-  // `useSearchParams` recria o setter a cada mudança de URL; o debounce lê o atual por ref para
-  // não reiniciar a contagem quando outro filtro muda.
-  const setParamsRef = useRef(setParams);
-  useEffect(() => {
-    setParamsRef.current = setParams;
-  }, [setParams]);
   const urlFilters = useMemo(() => parseFinishedFilters(params), [params]);
-  const urlQKey = String(urlFilters.q);
-  const [qInput, setQInput] = useState(urlQKey);
-  // Último valor de `q` gravado por este hook: evita reinterpretar o eco da própria gravação como
-  // uma navegação externa e descartar o que o usuário continuou digitando.
-  const writtenQ = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (writtenQ.current === urlQKey) {
-      writtenQ.current = null;
-      return;
-    }
-    setQInput(urlQKey);
-  }, [urlQKey]);
-
-  useEffect(() => {
-    if (qInput === urlQKey) return;
-    const timer = setTimeout(() => {
-      writtenQ.current = qInput;
-      setParamsRef.current(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (qInput) next.set('q', qInput);
-          else next.delete('q');
-          return next;
-        },
-        { replace: true },
-      );
-    }, FINISHED_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [qInput, urlQKey]);
+  const { input: qInput, setInput: setQInput } = useDebouncedSearchParam('q', FINISHED_SEARCH_DEBOUNCE_MS);
 
   const update = useCallback(
     (patch: Partial<FinishedFilterValues>) => {
@@ -144,7 +110,7 @@ export function useFinishedFilters() {
         { replace: true },
       );
     },
-    [setParams],
+    [setParams, setQInput],
   );
 
   const clear = useCallback(() => {
@@ -157,7 +123,7 @@ export function useFinishedFilters() {
       },
       { replace: true },
     );
-  }, [setParams]);
+  }, [setParams, setQInput]);
 
   const filters = useMemo<FinishedFilterValues>(() => ({ ...urlFilters, q: qInput }), [urlFilters, qInput]);
   const query = useMemo(() => toArchivedCardQuery(urlFilters), [urlFilters]);

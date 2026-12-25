@@ -37,9 +37,9 @@ describe('useInfiniteQuery next-page error', () => {
     const user = setupUser();
     const listSpy = vi
       .spyOn(api, 'listIdeas')
-      .mockResolvedValueOnce({ items: [makeIdea({ id: 'i1', title: 'Primeira ideia' })], next_offset: 1 })
+      .mockResolvedValueOnce({ items: [makeIdea({ id: 'i1', title: 'Primeira ideia' })], next_offset: 1, total: 2, project_total: 2 })
       .mockRejectedValueOnce(new Error('falhou página 2'))
-      .mockResolvedValue({ items: [makeIdea({ id: 'i2', title: 'Segunda ideia' })], next_offset: null });
+      .mockResolvedValue({ items: [makeIdea({ id: 'i2', title: 'Segunda ideia' })], next_offset: null, total: 1, project_total: 1 });
 
     renderWithProviders(<IdeaList projectId="p1" />, { route: '/' });
     await screen.findByText('Primeira ideia');
