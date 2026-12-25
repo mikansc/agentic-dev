@@ -523,14 +523,19 @@ def section_validation(
     return [
         "### Sinais da validação",
         "",
-        f"Todas as chamadas de coluna da janela (a do original vai do início da referência até a troca). Falha técnica:"
+        f"Todas as chamadas de coluna da janela (a do original vai do início da referência até a troca; a da cópia não é limitada por `--reference-runs`). Falha técnica:"
         f" `run_status` diferente de `success`. Reprovação: `success` com `outcome` de erro (só aparece se o Review marcar"
         f" a reprovação como erro). Mínimo: {MIN_COPY_RUNS} execuções da cópia e {MIN_COPY_DAYS} dias entre a troca e a"
         " última execução.",
         "",
         *_table(["Lado", "Chamadas", "Concluídas sem erro", "Tentativas extras", "Custo médio", "Falhas técnicas", "Reprovações"], rows),
         f"- **Mínimo:** {verdict}.",
-        "- **Piora:** " + (("; ".join(flags) + " → devolver a coluna ao original, com o motivo") if flags else "nenhuma"),
+        "- **Piora:** "
+        + (
+            "indeterminada: o original não tem chamadas na janela, sem base de comparação"
+            if not original_calls
+            else (("; ".join(flags) + " → devolver a coluna ao original, com o motivo") if flags else "nenhuma")
+        ),
         "",
     ]
 

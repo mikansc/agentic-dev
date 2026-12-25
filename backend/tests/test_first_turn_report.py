@@ -408,6 +408,21 @@ def test_validation_signals_flag_worsening_and_the_minimum(client: TestClient) -
     assert "devolver a coluna ao original" in section
 
 
+def test_validation_without_original_calls_in_the_window_is_not_reported_as_no_worsening(client: TestClient) -> None:
+    seed = seed_project(client)
+    add_call(seed, agent="Copy", when=d(5), cost="0.50")
+    options = report.Options(
+        original="Orig",
+        copy="Copy",
+        project=str(seed.project_id),
+        switch_at=report.parse_switch("2026-12-04", SP),
+        reference_runs=1,
+    )
+    section = make_report(options).split("### Sinais da validação")[1]
+    assert "**Piora:** nenhuma" not in section
+    assert "sem base de comparação" in section
+
+
 def test_validation_minimum_is_reached_with_20_runs_and_14_days(client: TestClient) -> None:
     seed = seed_project(client)
     add_call(seed, agent="Orig", when=d(1))
