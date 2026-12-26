@@ -328,7 +328,7 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
         </Collapsible>
       )}
       {run.status === 'success' || run.output ? (
-        <Collapsible label="Resposta" initiallyOpen>
+        <Collapsible label="Resposta">
           <CodeBlock data-testid="run-output" $maxHeight={360} $wrap>
             {run.output || '(resposta vazia)'}
           </CodeBlock>

@@ -35,7 +35,11 @@ describe('AgentRunList', () => {
     expect(latest).toHaveAccessibleName('Execução mais recente');
     const steps = within(latest!).getAllByRole('listitem');
     expect(steps.map((s) => s.querySelector('strong')?.textContent)).toEqual(['1. Reviewer', '2. Docs']);
+    expect(within(steps[0]!).queryByTestId('run-output')).not.toBeInTheDocument();
+    await user.click(within(steps[0]!).getByRole('button', { name: 'Resposta' }));
     expect(within(steps[0]!).getByTestId('run-output')).toHaveTextContent('Found 2 issues');
+    await user.click(within(steps[0]!).getByRole('button', { name: 'Resposta' }));
+    expect(within(steps[0]!).queryByTestId('run-output')).not.toBeInTheDocument();
     expect(within(steps[0]!).getByText('Skills chamadas: review, git')).toBeInTheDocument();
     expect(within(steps[0]!).getByRole('status')).toHaveTextContent(/alterações foram desfeitas.*Reverted: notes\.md/);
     expect(within(steps[1]!).getByText('Não executado')).toBeInTheDocument();
@@ -77,7 +81,7 @@ describe('AgentRunList', () => {
     expect(previous).toHaveTextContent('Quadro: AD · Kanban - agentic-dev');
   });
 
-  it('shows no board label when the board was removed (D14)', () => {
+  it('shows no board label when the board was removed (D14)', async () => {
     renderWithProviders(
       <AgentRunList
         runs={[makeRun({ id: 'o1', board_id: null, board_prefix: null, board_name: null, status: 'success', output: 'ok' })]}
@@ -85,6 +89,7 @@ describe('AgentRunList', () => {
     );
     const [only] = screen.getAllByRole('region');
     expect(only).not.toHaveTextContent('Quadro:');
+    await user.click(within(only!).getByRole('button', { name: 'Resposta' }));
     expect(within(only!).getByTestId('run-output')).toHaveTextContent('ok');
   });
 
@@ -255,7 +260,9 @@ describe('AgentRunList', () => {
     act(() =>
       applyServerEvent(client, 'p1', { type: 'AGENT_RUN_UPDATED', run: makeRun({ status: 'success', output: 'Done!' }) }),
     );
-    expect(await screen.findByTestId('run-output')).toHaveTextContent('Done!');
+    expect(await screen.findByText('Concluído')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Resposta' }));
+    expect(screen.getByTestId('run-output')).toHaveTextContent('Done!');
     expect(screen.getByText('Concluído')).toBeInTheDocument();
   });
 

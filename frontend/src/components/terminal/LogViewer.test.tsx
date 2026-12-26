@@ -171,7 +171,8 @@ describe('LogViewer', () => {
       makeRun({ status: 'success', output: 'LGTM', skills_called: ['review'] }),
     ]);
     renderWithProviders(<LogViewer card={makeCard({ column: 'review' })} onClose={() => {}} />);
-    expect(await screen.findByTestId('run-output')).toHaveTextContent('LGTM');
+    await user.click(await screen.findByRole('button', { name: 'Resposta' }));
+    expect(screen.getByTestId('run-output')).toHaveTextContent('LGTM');
     expect(screen.getByText('Skills chamadas: review')).toBeInTheDocument();
   });
 
