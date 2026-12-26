@@ -37,9 +37,9 @@ describe('useInfiniteQuery next-page error', () => {
     const user = setupUser();
     const listSpy = vi
       .spyOn(api, 'listIdeas')
-      .mockResolvedValueOnce({ items: [makeIdea({ id: 'i1', title: 'Primeira ideia' })], next_offset: 1 })
+      .mockResolvedValueOnce({ items: [makeIdea({ id: 'i1', title: 'Primeira ideia' })], next_offset: 1, total: 2, project_total: 2 })
       .mockRejectedValueOnce(new Error('falhou página 2'))
-      .mockResolvedValue({ items: [makeIdea({ id: 'i2', title: 'Segunda ideia' })], next_offset: null });
+      .mockResolvedValue({ items: [makeIdea({ id: 'i2', title: 'Segunda ideia' })], next_offset: null, total: 1, project_total: 1 });
 
     renderWithProviders(<IdeaList projectId="p1" />, { route: '/' });
     await screen.findByText('Primeira ideia');
@@ -47,6 +47,8 @@ describe('useInfiniteQuery next-page error', () => {
     await screen.findByText(/falhou página 2/);
 
     expect(screen.getByText('Primeira ideia')).toBeInTheDocument();
+    expect(screen.getByTestId('ideas-total')).toHaveTextContent('2 ideias');
+    expect(screen.getByRole('button', { name: 'Carregar mais' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
     await screen.findByText('Segunda ideia');
     expect(screen.getByText('Primeira ideia')).toBeInTheDocument();

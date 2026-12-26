@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Download, Lightbulb } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { ideaPath } from '../../routes/paths';
+import { discoverState, ideaPath } from '../../routes/paths';
 import { api } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import { Button, ErrorText, Label, Muted, Panel, Row, Stack, TextArea } from '../ui';
@@ -19,6 +19,7 @@ import { ImportIdeasModal } from './ImportIdeasModal';
 export function IdeaComposer({ projectId, sources }: { projectId: string; sources?: IdeaSource[] }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { search } = useLocation();
   const agentMissing = useDiscoverAgentMissing(projectId);
   const [text, setText] = useState('');
   const [importing, setImporting] = useState(false);
@@ -30,7 +31,7 @@ export function IdeaComposer({ projectId, sources }: { projectId: string; source
     onSuccess: (idea) => {
       queryClient.setQueryData(queryKeys.idea(idea.id), idea);
       void queryClient.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
-      void navigate(ideaPath(projectId, idea.id));
+      void navigate(ideaPath(projectId, idea.id), { state: discoverState(search) });
     },
     onSettled: () => {
       submitting.current = false;

@@ -53,7 +53,7 @@ import type {
   IdeaFilesAdded,
   IdeaLinkInput,
   IdeaPage,
-  IdeaStatus,
+  IdeaQuery,
   DiscoverAnswer,
   ColumnKey,
   AuditEventPage,
@@ -513,8 +513,9 @@ export const api = {
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/stop`, { agent_id: agentId })),
 
   // Discover (feature 019, contracts/discover-api.md).
-  listIdeas: (projectId: string, params: { status?: IdeaStatus; limit?: number; offset?: number } = {}) =>
-    data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params })),
+  /** `status` goes as a repeated parameter (`status=a&status=b`), as the API expects. */
+  listIdeas: (projectId: string, params: IdeaQuery & { limit?: number; offset?: number } = {}) =>
+    data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params, paramsSerializer: { indexes: null } })),
   getIdea: (ideaId: string) => data<Idea>(http.get(`/ideas/${ideaId}`)),
   createIdea: (projectId: string, text: string) => data<Idea>(http.post(`/projects/${projectId}/ideas`, { text })),
   /** Edits the text of an `awaiting` idea; `expectedRevision` is the `context_revision` the editor read. */

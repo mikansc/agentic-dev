@@ -1,6 +1,7 @@
 import { ExternalLink, FileCheck2, FileText, Play, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import styled from 'styled-components';
+import { useLocation } from 'react-router';
 import { epicPath, ideaReviewPath } from '../../routes/paths';
 import type { Idea } from '../../types/api';
 import { Button, ButtonLink, ConfirmDialog, DescriptionList, ErrorText, Muted, Panel, Row } from '../ui';
@@ -51,6 +52,7 @@ export function IdeaSideCard({
   onStart,
   startBlock = null,
 }: Props) {
+  const location = useLocation();
   const [confirming, setConfirming] = useState(false);
   const refining = idea.status === 'refining';
   const awaiting = idea.status === 'awaiting';
@@ -77,7 +79,7 @@ export function IdeaSideCard({
         {hasActions && (
           <Row $gap={2}>
             {refining && idea.draft && (
-              <ButtonLink to={ideaReviewPath(idea.project_id, idea.id)}>
+              <ButtonLink to={ideaReviewPath(idea.project_id, idea.id)} state={location.state}>
                 <FileText size={14} aria-hidden /> Revisar PRD
               </ButtonLink>
             )}

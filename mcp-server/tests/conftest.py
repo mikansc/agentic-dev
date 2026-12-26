@@ -22,6 +22,7 @@ class Recorded:
     params: dict[str, str]
     body: Any
     headers: httpx.Headers
+    query: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -49,6 +50,7 @@ class MockApi:
                 params=dict(request.url.params),
                 body=json.loads(content) if content else None,
                 headers=request.headers,
+                query=list(request.url.params.multi_items()),
             )
         )
         if self.error is not None:

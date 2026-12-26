@@ -43,13 +43,14 @@ async def _require_dispatch_access(
 async def list_ideas(
     project_id: uuid.UUID,
     session: SessionDep,
-    status_filter: Annotated[IdeaStatus | None, Query(alias="status")] = None,
+    status_filter: Annotated[list[IdeaStatus] | None, Query(alias="status")] = None,
+    q: Annotated[str | None, Query(description="Texto do título, sem acentos nem maiúsculas")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> IdeaPage:
     """Most recent activity first; `next_offset` is null on the last page."""
     await project_service.get_project(session, project_id)
-    return await service.list_ideas(session, project_id, status_filter, limit, offset)
+    return await service.list_ideas(session, project_id, status_filter, limit, offset, q)
 
 
 @router.post("/projects/{project_id}/ideas", response_model=IdeaRead, status_code=status.HTTP_201_CREATED)

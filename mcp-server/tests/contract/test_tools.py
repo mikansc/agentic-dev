@@ -2126,6 +2126,31 @@ async def test_send_idea_message_with_pending_questions_is_a_conflict(mcp: Clien
     assert (payload["code"], payload["status"]) == ("questions_pending", 409)
 
 
+async def test_list_ideas_sends_several_statuses_as_a_repeated_param(mcp: Client, mock_api: MockApi) -> None:
+    is_error, _ = await call(mcp, "list_ideas", {"project_id": P, "status": ["awaiting", "refining"]})
+    assert not is_error
+    assert mock_api.requests[0].query == [("status", "awaiting"), ("status", "refining")]
+    is_error, _ = await call(mcp, "list_ideas", {"project_id": P, "status": ["awaiting", "open"]})
+    assert is_error
+    assert len(mock_api.requests) == 1
+
+
+async def test_list_ideas_sends_q_and_passes_the_totals_through(mcp: Client, mock_api: MockApi) -> None:
+    body = {"items": [], "next_offset": 50, "total": 7, "project_total": 30}
+    mock_api.responses[f"GET /projects/{P}/ideas"] = (200, body)
+    is_error, text = await call(mcp, "list_ideas", {"project_id": P, "q": "Média"})
+    payload = json.loads(text)
+    assert not is_error
+    assert mock_api.requests[0].query == [("q", "Média")]
+    assert (payload["total"], payload["project_total"], payload["next_offset"]) == (7, 30, 50)
+
+
+async def test_list_ideas_description_mentions_search_statuses_and_totals(mcp: Client) -> None:
+    description = (await tools(mcp))["list_ideas"].description or ""
+    for term in ("título", "várias situações", "total", "project_total", "next_offset"):
+        assert term in description
+
+
 async def test_list_ideas_filters_by_status(mcp: Client, mock_api: MockApi) -> None:
     status = (await tools(mcp))["list_ideas"].input_schema["properties"]["status"]
     assert "awaiting" in json.dumps(status) and "refining" in json.dumps(status) and "discarded" in json.dumps(status)

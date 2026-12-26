@@ -55,6 +55,8 @@ interface Props {
   answerDisabled?: boolean;
   /** Link of the PRD review, for a ready prd_status line. */
   reviewHref?: string;
+  /** History state the review link carries (the Discover view of origin). */
+  reviewState?: unknown;
   /** Texts of the prd_status line; the technical conversation generates decisions, not a PRD (feature 029). */
   statusText?: Record<PrdStatus, string>;
   /** Renders the body as untrusted Markdown (the idea's own text, the first user message); plain text otherwise. */
@@ -81,6 +83,7 @@ export function MessageBubble({
   onAnswer,
   answerDisabled,
   reviewHref,
+  reviewState,
   statusText = PRD_TEXT,
   markdownBody = false,
 }: Props) {
@@ -128,7 +131,9 @@ export function MessageBubble({
           {status === 'ready' && reviewHref && (
             <>
               {' — '}
-              <Link to={reviewHref}>Revisar</Link>
+              <Link to={reviewHref} state={reviewState}>
+                Revisar
+              </Link>
             </>
           )}
         </SystemLineText>

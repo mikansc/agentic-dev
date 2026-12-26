@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useLocation, useParams } from 'react-router';
 import styled from 'styled-components';
 import { ChatInput } from '../components/discover/ChatInput';
 import { ChatThread } from '../components/discover/ChatThread';
@@ -27,7 +27,7 @@ import { useProjectContext } from '../components/layout/ProjectContext';
 import { EmptyState, ErrorText, LoadingState, Notice, SmartLink, Stack } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { queryKeys } from '../hooks/useWebSocket';
-import { epicPath, ideaReviewPath, projectPath, SECTION_LABELS } from '../routes/paths';
+import { discoverBackPath, epicPath, ideaReviewPath, SECTION_LABELS } from '../routes/paths';
 import { api, errorCode, errorMessage } from '../services/api';
 import { dispatchErrorMessage } from '../components/projects/repositoryErrors';
 import { down } from '../styles/theme';
@@ -98,6 +98,7 @@ function canReopen(epic: Epic | undefined): boolean {
 
 /** The conversation with the discover agent; "thinking" comes only from `idea.active_turn`. */
 export function IdeaChatPage() {
+  const location = useLocation();
   const { project } = useProjectContext();
   const { ideaId = '' } = useParams();
   const queryClient = useQueryClient();
@@ -229,7 +230,7 @@ export function IdeaChatPage() {
       <EmptyState
         title="Ideia não encontrada"
         description="Esta ideia não existe mais ou o endereço está incorreto."
-        action={<SmartLink to={projectPath(project.id, 'discover')}>Voltar às ideias</SmartLink>}
+        action={<SmartLink to={discoverBackPath(project.id, location.state)}>Voltar às ideias</SmartLink>}
       />
     );
   }
@@ -286,7 +287,11 @@ export function IdeaChatPage() {
         />
         <ChatColumn>
           {prdReady && current.draft && refining && (
-            <Notice $tone="success" role="status" action={<Link to={reviewHref}>Revisar PRD</Link>}>
+            <Notice $tone="success" role="status" action={
+                <Link to={reviewHref} state={location.state}>
+                  Revisar PRD
+                </Link>
+              }>
               PRD gerado.
             </Notice>
           )}
@@ -333,6 +338,7 @@ export function IdeaChatPage() {
                   }
                   answerDisabled={Boolean(turn) || answer.isPending || missing}
                   reviewHref={refining && current.draft ? reviewHref : undefined}
+                  reviewState={location.state}
                 />
               )}
             >
