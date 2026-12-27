@@ -1616,7 +1616,6 @@ async def test_us4_global_agents_create_promote_read_and_delete_conflict(env: En
     }
 
 
-
 @requires_discover_backend
 async def test_discover_title_adjust_is_read_back_and_does_not_start_the_agent(env: Env) -> None:
     project, runner, idea = await _registered(env, "Login com GitHub\nDetalhes do fluxo")
@@ -1633,7 +1632,10 @@ async def test_discover_title_adjust_is_read_back_and_does_not_start_the_agent(e
 
     # The title is independent of the text: editing the text leaves it as adjusted.
     edited = await env.write.call(
-        "update_idea_text", idea_id=idea["id"], text="Outra primeira linha", expected_revision=adjusted["context_revision"]
+        "update_idea_text",
+        idea_id=idea["id"],
+        text="Outra primeira linha",
+        expected_revision=adjusted["context_revision"],
     )
     assert edited["title"] == "Entrada com conta"
 
