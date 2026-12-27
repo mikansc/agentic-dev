@@ -220,6 +220,16 @@ class IdeaTextUpdate(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
+class IdeaTitleUpdate(BaseModel):
+    """`expected_title` is the title the editor read: a different one is refused (D3). Both fields are only
+    bounded here; the service normalizes and validates the new title (D4)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(max_length=1000)
+    expected_title: str = Field(max_length=1000)
+
+
 class IdeaStart(BaseModel):
     """`expected_revision` is the `context_revision` the confirmation summarized: a stale one is refused (D6)."""
 

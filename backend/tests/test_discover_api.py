@@ -32,6 +32,8 @@ from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION
 from tests.conftest import (
     simulate_protocol,
     ADMIN_LOGIN,
+    bearer,
+    issue,
     finish_discover_turn,
     get_user,
     machine_online,
@@ -2364,3 +2366,470 @@ def test_failed_precondition_before_start_turn_preserves_active_errors(client: T
 
     reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
     assert reread["messages"] == failed["messages"]
+
+
+# ---------- title normalization (ajuste do título, D4) ----------
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [
+        ("  Exportar PDF  ", "Exportar PDF"),
+        ("Exportar\nPDF", "Exportar PDF"),
+        ("Exportar\r\n\nPDF", "Exportar PDF"),
+        ("\tExportar\tPDF\t", "Exportar PDF"),
+        ("Exportar  PDF", "Exportar  PDF"),
+        ("🚀" * 120, "🚀" * 120),
+        ("x" * 120, "x" * 120),
+    ],
+)
+def test_normalize_idea_title_accepts_and_cleans(raw: str, stored: str) -> None:
+    from app.services.discover import normalize_idea_title
+
+    assert normalize_idea_title(raw) == stored
+
+
+@pytest.mark.parametrize(
+    "raw", ["", "   ", "\n\t ", "x" * 121, "🚀" * 121, "a\x00b", "a\x1fb", "\x1fa", "a\x85", "a\x7fb"]
+)
+def test_normalize_idea_title_refuses(raw: str) -> None:
+    from app.services.discover import normalize_idea_title
+    from app.services.errors import IdeaTitleInvalidError
+
+    with pytest.raises(IdeaTitleInvalidError):
+        normalize_idea_title(raw)
+
+
+# ---------- PUT /ideas/{id}/title (ajuste do título, D2, D3, D4) ----------
+
+
+def rename(client: TestClient, idea: dict[str, Any], title: str, expected: str | None = None) -> Any:
+    """PUT /ideas/{id}/title: `expected` defaults to the title the idea was read with."""
+    return client.put(
+        f"/api/v1/ideas/{idea['id']}/title",
+        json={"title": title, "expected_title": idea["title"] if expected is None else expected},
+    )
+
+
+def set_idea(idea: dict[str, Any], **values: Any) -> None:
+    async def work(session: AsyncSession) -> None:
+        row = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+        assert row is not None
+        for name, value in values.items():
+            setattr(row, name, value)
+
+    run_db(work)
+
+
+def read_idea(client: TestClient, idea: dict[str, Any]) -> dict[str, Any]:
+    return client.get(f"/api/v1/ideas/{idea['id']}").json()  # type: ignore[no-any-return]
+
+
+def untouched_except_title(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    ignored = {"title", "updated_at"}
+    return {k: v for k, v in before.items() if k not in ignored} == {k: v for k, v in after.items() if k not in ignored}
+
+
+def stored_messages(project_id: str) -> int:
+    async def work(session: AsyncSession) -> int:
+        return int(
+            await session.scalar(
+                select(func.count())
+                .select_from(DiscoverMessage)
+                .join(DiscoverIdea, DiscoverIdea.id == DiscoverMessage.idea_id)
+                .where(DiscoverIdea.project_id == uuid.UUID(project_id))
+            )
+            or 0
+        )
+
+    return run_db(work)
+
+
+def test_rename_an_awaiting_idea_without_runner_agent_or_repository_access(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto original")
+    authorize()
+    _real_gate(monkeypatch, "denied")
+    before = read_idea(client, idea)
+
+    response = rename(client, idea, "Novo título")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["title"] == "Novo título" and body["status"] == "awaiting"
+    assert body["updated_at"] > before["updated_at"]
+    assert untouched_except_title(before, body)
+    assert read_idea(client, idea)["title"] == "Novo título"
+    assert stored_turns(project["id"]) == 0 and stored_messages(project["id"]) == 0
+
+
+def test_rename_a_refining_idea_with_an_active_turn_leaves_the_conversation_alone(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = create(client, project, "Texto original")
+        assert dispatches(runner)
+        before = read_idea(client, idea)
+        assert before["active_turn"] is not None
+        turns, messages = stored_turns(project["id"]), stored_messages(project["id"])
+        agent_session = stored_idea(idea["id"]).agent_session_id
+
+        response = rename(client, idea, "Outro nome")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["title"] == "Outro nome" and response.json()["status"] == "refining"
+    assert untouched_except_title(before, response.json())
+    assert (stored_turns(project["id"]), stored_messages(project["id"])) == (turns, messages)
+    assert stored_idea(idea["id"]).agent_session_id == agent_session
+    assert stored_idea(idea["id"]).initial_text == "Texto original"
+
+
+def test_rename_an_idea_with_a_draft_keeps_the_draft(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea = drafted_idea(client, project, runner)
+    before = read_idea(client, idea)
+    assert before["draft"]["title"] == PRD["title"]
+
+    response = rename(client, idea, "Título ajustado")
+
+    assert response.status_code == 200, response.text
+    after = response.json()
+    assert after["title"] == "Título ajustado"
+    assert after["draft"] == before["draft"]
+    assert untouched_except_title(before, after)
+
+
+def test_rename_an_idea_reopened_from_an_epic_keeps_the_epic(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        idea, epic = confirmed_idea(client, project, runner)
+        assert client.post(restart_url(idea, 2)).status_code == 202
+        reopened = read_idea(client, idea)
+        assert reopened["status"] == "refining"
+        stored_epic = stored_idea(idea["id"]).epic_id
+
+        response = rename(client, reopened, "Título depois de reabrir")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["title"] == "Título depois de reabrir"
+    assert stored_idea(idea["id"]).epic_id == stored_epic
+    assert untouched_except_title(reopened, response.json())
+
+
+@pytest.mark.parametrize("status", [IdeaStatus.CLOSED, IdeaStatus.DISCARDED])
+def test_rename_a_finished_idea_is_refused(client: TestClient, status: IdeaStatus) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Encerrada")
+    set_idea(idea, status=status)
+    before = read_idea(client, idea)
+
+    response = rename(client, idea, "Outro")
+
+    assert response.status_code == 409 and error_code(response) == "idea_not_refining"
+    assert read_idea(client, idea) == before
+
+
+def test_rename_a_technical_conversation_is_refused_with_its_own_message(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Técnica")
+    set_idea(idea, kind=IdeaKind.TECHNICAL)
+    before = read_idea(client, idea)
+
+    response = rename(client, idea, "Outro")
+
+    assert response.status_code == 409 and error_code(response) == "technical_conversation"
+    assert "título" in response.json()["detail"] and "fechada pelo épico" not in response.json()["detail"]
+    assert read_idea(client, idea) == before
+
+
+def test_rename_an_unknown_idea_is_404(client: TestClient) -> None:
+    response = client.put(f"/api/v1/ideas/{uuid.uuid4()}/title", json={"title": "x", "expected_title": "y"})
+    assert response.status_code == 404
+
+
+def test_rename_requires_authentication(client: TestClient, anonymous_client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    response = anonymous_client.put(
+        f"/api/v1/ideas/{idea['id']}/title", json={"title": "x", "expected_title": idea["title"]}
+    )
+    assert response.status_code == 401
+
+
+def test_rename_with_a_read_token_is_forbidden(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    _, token = issue(scope="read")
+
+    response = client.put(
+        f"/api/v1/ideas/{idea['id']}/title",
+        json={"title": "Novo", "expected_title": idea["title"]},
+        headers=bearer(token),
+    )
+
+    assert response.status_code == 403 and response.json()["code"] == "token_read_only"
+    assert read_idea(client, idea)["title"] == idea["title"]
+
+
+def test_rename_with_a_write_token_works(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project)
+    _, token = issue(scope="write")
+
+    response = client.put(
+        f"/api/v1/ideas/{idea['id']}/title",
+        json={"title": "Via assistente", "expected_title": idea["title"]},
+        headers=bearer(token),
+    )
+
+    assert response.status_code == 200 and response.json()["title"] == "Via assistente"
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        ("  Com pontas  ", "Com pontas"),
+        ("Duas\nlinhas", "Duas linhas"),
+        ("Com\ttab", "Com tab"),
+        ("🚀 Foguete", "🚀 Foguete"),
+        ("x" * 120, "x" * 120),
+        ("🚀" * 120, "🚀" * 120),
+    ],
+)
+def test_rename_accepts_and_normalizes_the_title(client: TestClient, sent: str, stored: str) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+
+    response = rename(client, idea, sent)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["title"] == stored
+
+
+@pytest.mark.parametrize(
+    "sent", ["", "   ", "\n\t", "x" * 121, "🚀" * 121, "a\x00b", "a\x07b", "a\x1fb", "a\x7fb", "a\x85b"]
+)
+def test_rename_refuses_an_invalid_title_whole(client: TestClient, sent: str) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+    before = read_idea(client, idea)
+
+    response = rename(client, idea, sent)
+
+    assert response.status_code == 422 and error_code(response) == "idea_title_invalid"
+    assert response.json()["detail"] and isinstance(response.json()["detail"], str)
+    assert read_idea(client, idea) == before
+
+
+def test_rename_refuses_a_payload_above_the_bound_and_extra_fields(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+    url = f"/api/v1/ideas/{idea['id']}/title"
+
+    assert client.put(url, json={"title": "x" * 1001, "expected_title": idea["title"]}).status_code == 422
+    assert client.put(url, json={"title": "Novo", "expected_title": "x" * 1001}).status_code == 422
+    assert client.put(url, json={"title": "Novo"}).status_code == 422
+    assert client.put(url, json={"title": "Novo", "expected_title": idea["title"], "text": "x"}).status_code == 422
+    assert read_idea(client, idea)["title"] == idea["title"]
+
+
+def test_rename_to_a_title_used_by_another_idea_is_allowed(client: TestClient) -> None:
+    project = make_project(client)
+    first = register(client, project, "Repetido")
+    second = register(client, project, "Outra")
+
+    response = rename(client, second, first["title"])
+
+    assert response.status_code == 200 and response.json()["title"] == first["title"]
+
+
+def test_rename_to_the_same_title_changes_nothing_and_sends_no_event(client: TestClient) -> None:
+    project = make_project(client)
+    first = register(client, project, "Primeira")
+    second = register(client, project, "Segunda")
+    before = read_idea(client, first)
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        same = rename(client, first, first["title"])
+        padded = rename(client, first, f"  {first['title']}\n")
+        probe = rename(client, second, "Segunda ajustada")
+        event = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
+
+    assert same.status_code == 200 and padded.status_code == 200
+    assert same.json() == before and padded.json() == before
+    assert event["idea_id"] == second["id"]  # the first event is the probe's: the unchanged ones sent none
+    page = client.get(ideas_url(project)).json()
+    assert [i["id"] for i in page["items"]] == [second["id"], first["id"]]
+    assert read_idea(client, first)["updated_at"] == before["updated_at"]
+
+
+def test_rename_checks_for_no_change_before_the_conflict(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+    before = read_idea(client, idea)
+
+    response = rename(client, idea, idea["title"], expected="Um título que já mudou")
+
+    assert response.status_code == 200 and response.json() == before
+
+
+def test_rename_with_a_stale_expected_title_is_a_conflict_with_the_current_title(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+    assert rename(client, idea, "Título da outra pessoa").status_code == 200
+    changed = read_idea(client, idea)
+
+    response = rename(client, idea, "Meu título")
+
+    assert response.status_code == 409 and error_code(response) == "idea_title_changed"
+    assert response.json()["current_title"] == "Título da outra pessoa"
+    assert "alterado" in response.json()["detail"]
+    assert read_idea(client, idea) == changed
+
+
+def test_rename_compares_the_expected_title_exactly(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+
+    response = rename(client, idea, "Novo", expected=f" {idea['title']}")
+
+    assert response.status_code == 409 and error_code(response) == "idea_title_changed"
+    assert response.json()["current_title"] == idea["title"]
+
+
+def test_a_double_submit_adjusts_the_title_once(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        first = rename(client, idea, "Ajustado")
+        second = rename(client, idea, "Ajustado")
+        receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
+        after_first = read_idea(client, idea)
+        rename(client, after_first, "Depois")
+        event = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
+
+    assert first.status_code == 200 and second.status_code == 200
+    assert second.json()["updated_at"].rstrip("Z") == first.json()["updated_at"].rstrip("Z")
+    assert {**second.json(), "updated_at": ""} == {**first.json(), "updated_at": ""}
+    assert event["idea_id"] == idea["id"]
+
+
+def test_a_rename_broadcasts_one_event_to_the_project(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+
+    with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        assert rename(client, idea, "Ajustado").status_code == 200
+        event = receive_until(browser, lambda m: m["type"] == "DISCOVER_UPDATED")
+
+    assert event["idea_id"] == idea["id"]
+
+
+def test_a_rename_lifts_the_idea_to_the_top_of_the_list_only_when_it_changes(client: TestClient) -> None:
+    project = make_project(client)
+    older = register(client, project, "Mais antiga")
+    newer = register(client, project, "Mais nova")
+    assert [i["id"] for i in client.get(ideas_url(project)).json()["items"]] == [newer["id"], older["id"]]
+
+    assert rename(client, older, older["title"]).status_code == 200
+    assert [i["id"] for i in client.get(ideas_url(project)).json()["items"]] == [newer["id"], older["id"]]
+
+    renamed = rename(client, older, "Mais antiga ajustada")
+    assert renamed.status_code == 200
+    page = client.get(ideas_url(project)).json()
+    assert [i["id"] for i in page["items"]] == [older["id"], newer["id"]]
+    assert page["items"][0]["updated_at"].rstrip("Z") == renamed.json()["updated_at"].rstrip("Z")
+
+
+def test_a_start_with_a_revision_read_before_the_rename_is_still_accepted(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Texto")
+    revision = idea["context_revision"]
+
+    assert rename(client, idea, "Título ajustado").status_code == 200
+    assert read_idea(client, idea)["context_revision"] == revision
+    with runner_online(client, project):
+        response = start(client, idea, revision)
+
+    assert response.status_code == 202, response.text
+    assert response.json()["title"] == "Título ajustado"
+
+
+def test_search_finds_the_new_title_and_no_longer_the_old_one(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Exportação de Relatórios")
+    old_term = "Exportação"
+    assert rename(client, idea, "Painel de Métricas").status_code == 200
+
+    def found(term: str) -> list[str]:
+        return [i["id"] for i in client.get(ideas_url(project), params={"q": term}).json()["items"]]
+
+    assert found("metricas") == [idea["id"]] and found("PAINEL DE MÉTRICAS") == [idea["id"]]
+    assert found(old_term) == [] and found("exportacao") == []
+    # The title is independent of the text: a word only in the text does not find the idea (D7).
+    assert found("relatorios") == []
+
+
+# ---------- title logs (ajuste do título, D9) ----------
+
+MARKER = "MARCADOR-SECRETO-do-titulo"
+
+
+def title_logs(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("discover.title_")]
+
+
+def test_title_logs_carry_identifiers_and_channel_and_never_the_content(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    idea = register(client, project, f"Texto {MARKER}")
+    user = str(get_user().id)
+    _, token = issue(scope="write")
+
+    with caplog.at_level("INFO"):
+        assert rename(client, idea, f"Título {MARKER}").status_code == 200
+        current = read_idea(client, idea)
+        assert rename(client, current, current["title"]).status_code == 200
+        assert rename(client, idea, f"Outro {MARKER}", expected=f"Esperado {MARKER}").status_code == 409
+        assert rename(client, current, "").status_code == 422
+        assert rename(client, current, MARKER * 20).status_code == 422
+        via_token = client.put(
+            f"/api/v1/ideas/{idea['id']}/title",
+            json={"title": f"Pelo assistente {MARKER}", "expected_title": current["title"]},
+            headers=bearer(token),
+        )
+        assert via_token.status_code == 200
+        set_idea(idea, status=IdeaStatus.CLOSED)
+        assert rename(client, read_idea(client, idea), f"Fechada {MARKER}").status_code == 409
+
+    base = f"idea={idea['id']} user={user}"
+    assert title_logs(caplog) == [
+        f"discover.title_updated {base} channel=web",
+        f"discover.title_unchanged {base} channel=web",
+        f"discover.title_conflict {base} channel=web",
+        f"discover.title_rejected {base} channel=web code=idea_title_invalid reason=empty",
+        f"discover.title_rejected {base} channel=web code=idea_title_invalid reason=too_long",
+        f"discover.title_updated {base} channel=assistant",
+        f"discover.title_rejected {base} channel=web code=idea_not_refining reason=closed",
+    ]
+    assert MARKER not in "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("app."))
+
+
+def test_title_log_of_a_technical_conversation_has_the_reason(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Técnica")
+    set_idea(idea, kind=IdeaKind.TECHNICAL)
+
+    with caplog.at_level("INFO"):
+        assert rename(client, idea, f"Outro {MARKER}").status_code == 409
+
+    assert title_logs(caplog) == [
+        f"discover.title_rejected idea={idea['id']} user={get_user().id} channel=web "
+        "code=technical_conversation reason=technical_conversation"
+    ]
