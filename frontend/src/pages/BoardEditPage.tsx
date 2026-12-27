@@ -57,7 +57,7 @@ export function BoardEditPage() {
   });
 
   if (boards.isLoading) return <LoadingState label="Carregando quadro…" />;
-  if (boards.error) return <ErrorText>{errorMessage(boards.error)}</ErrorText>;
+  if (boards.error) return <ErrorText role="alert">{errorMessage(boards.error)}</ErrorText>;
   // A board created or renamed elsewhere may be on its way: wait for the refetch before giving up.
   if (!board && boards.isFetching) return <LoadingState label="Carregando quadro…" />;
   if (!board) return <Navigate replace to={listPath} state={{ notFound: true } satisfies BoardsLocationState} />;

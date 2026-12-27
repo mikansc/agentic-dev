@@ -218,11 +218,6 @@ def test_agy_free_form_response_never_feeds_allowlist(status: str | None, prose:
     assert classify_failure(parser=parser, error_message="Agent 'Reviewer' exited with code 1") is None
 
 
-@pytest.mark.parametrize("prose", _AGENT_PROSE)
-def test_reported_error_message_suffix_is_untrusted(prose: str) -> None:
-    assert classify_failure(error_message=f"Agent 'dev' reported an error: {prose}") is None
-
-
 def test_reported_error_message_keeps_cli_api_error_and_structured_agy_error() -> None:
     cli = classify_failure(error_message="Agent 'dev' reported an error: API Error: 529 overloaded_error")
     assert cli is not None

@@ -146,7 +146,7 @@ export function IdeaReviewPage() {
   useDocumentTitle('Revisar PRD', SECTION_LABELS.discover, project.name);
 
   if (idea.isLoading) return <LoadingState label="Carregando ideia…" />;
-  if (idea.error || !idea.data) return <ErrorText>{errorMessage(idea.error)}</ErrorText>;
+  if (idea.error || !idea.data) return <ErrorText role="alert">{errorMessage(idea.error)}</ErrorText>;
   const { draft } = idea.data;
   // Nothing to review (no PRD yet, or the idea already left refinement): back to the conversation.
   if (!draft || idea.data.status !== 'refining') return <Navigate replace to={ideaPath(project.id, ideaId)} state={location.state} />;

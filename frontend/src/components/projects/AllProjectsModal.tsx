@@ -79,7 +79,7 @@ export function AllProjectsModal({ onClose, onCreateProject }: Props) {
           <Plus size={14} /> Novo projeto
         </CreateProjectButton>
       </Row>
-      {projects.error && <ErrorText>{errorMessage(projects.error)}</ErrorText>}
+      {projects.error && <ErrorText role="alert">{errorMessage(projects.error)}</ErrorText>}
       {projects.isPending ? (
         <LoadingState />
       ) : (

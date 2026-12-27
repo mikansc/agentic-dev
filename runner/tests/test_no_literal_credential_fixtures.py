@@ -19,6 +19,7 @@ from tests.conftest import (
 )
 
 TESTS_DIR = Path(__file__).parent
+CONTRACTS_DIR = TESTS_DIR.parents[1] / "contracts"
 SCANNED_SUFFIXES = {".py", ".json"}
 
 # Patterns are assembled from parts so this file never matches itself.
@@ -36,11 +37,20 @@ LITERAL_CREDENTIAL_PATTERNS = {
 }
 
 
+def _scanned_files() -> list[Path]:
+    """Runner test sources/fixtures plus the shared fallback contracts, which both suites read (issue #460)."""
+    tests = [p for p in sorted(TESTS_DIR.rglob("*")) if p.suffix in SCANNED_SUFFIXES and "__pycache__" not in p.parts]
+    return [*tests, *sorted(CONTRACTS_DIR.glob("fallback*.json"))]
+
+
+def _label(path: Path) -> str:
+    return str(path.relative_to(TESTS_DIR) if path.is_relative_to(TESTS_DIR) else path.relative_to(CONTRACTS_DIR.parent))
+
+
 def _offenders() -> list[str]:
     return [
-        f"{path.relative_to(TESTS_DIR)}:{lineno}:{kind}"
-        for path in sorted(TESTS_DIR.rglob("*"))
-        if path.suffix in SCANNED_SUFFIXES and "__pycache__" not in path.parts
+        f"{_label(path)}:{lineno}:{kind}"
+        for path in _scanned_files()
         for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
         for kind, pattern in LITERAL_CREDENTIAL_PATTERNS.items()
         if pattern.search(line)
@@ -49,6 +59,11 @@ def _offenders() -> list[str]:
 
 def test_runner_tests_have_no_literal_credentials() -> None:
     assert _offenders() == []
+
+
+def test_scan_covers_the_shared_fallback_contracts() -> None:
+    scanned = {path.name for path in _scanned_files()}
+    assert {"fallback-cases.json", "fallback-mirror-cases.json"} <= scanned
 
 
 @pytest.mark.parametrize(

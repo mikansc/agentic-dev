@@ -27,7 +27,7 @@ from app.services.runners import repo_slug as slug_of_url
 
 # What a workspace folder may not contain (D4): anything but letters, digits, dots, dashes and underscores.
 _FOLDER_UNSAFE = re.compile(r"[^a-z0-9._-]+")
-# Matches runner's `FOLDER_PATTERN` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`).
+# Shared with the runner's `FOLDER_MAX_LENGTH`: contracts/workspace-folder-cases.json (issue #447).
 _FOLDER_MAX_LENGTH = 100
 
 
