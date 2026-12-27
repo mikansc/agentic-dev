@@ -53,7 +53,7 @@ export function BoardsSettingsPage() {
         </Notice>
       )}
       {boards.isLoading && <LoadingState label="Carregando quadros…" role="status" />}
-      {boards.error && <ErrorText>{errorMessage(boards.error)}</ErrorText>}
+      {boards.error && <ErrorText role="alert">{errorMessage(boards.error)}</ErrorText>}
       <PlainList $gap={2} aria-label="Quadros do projeto">
         {boards.data?.map((board) => {
           const defaultRepo = project.repositories.find(

@@ -208,7 +208,7 @@ export function TasksTab({ epic }: { epic: Epic }) {
   if (boardIds.length === 0) boardIds.push(epic.target_board_id ?? boards.data?.find((b) => b.is_default)?.id ?? '');
   const linked = (boards.data ?? []).filter((b) => boardIds.includes(b.id));
 
-  if (progress.error) return <ErrorText>{errorMessage(progress.error)}</ErrorText>;
+  if (progress.error) return <ErrorText role="alert">{errorMessage(progress.error)}</ErrorText>;
   const data = progress.data;
   return (
     <Panel $gap={4}>

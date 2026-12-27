@@ -120,7 +120,7 @@ export function TechnicalChat({
   // The agent reply the restart dialog is open for.
   const [restartFrom, setRestartFrom] = useState<string | null>(null);
 
-  if (idea.error) return <ErrorText>{errorMessage(idea.error)}</ErrorText>;
+  if (idea.error) return <ErrorText role="alert">{errorMessage(idea.error)}</ErrorText>;
   if (!idea.data) return <Muted>Carregando conversa…</Muted>;
 
   const current = idea.data;

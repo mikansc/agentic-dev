@@ -31,7 +31,7 @@ export function CardChain({ cardId, readOnly = false }: { cardId: string; readOn
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.cardChain(cardId) }),
   });
 
-  if (chain.error) return <ErrorText>{errorMessage(chain.error)}</ErrorText>;
+  if (chain.error) return <ErrorText role="alert">{errorMessage(chain.error)}</ErrorText>;
   const data = chain.data;
   if (!data?.steps.length) return null;
   const resumeAt = data.card_status === 'queued' && data.resume_step_index !== null ? data.steps[data.resume_step_index] : undefined;

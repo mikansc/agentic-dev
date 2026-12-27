@@ -236,7 +236,7 @@ export function IdeaChatPage() {
       />
     );
   }
-  if (idea.error || !idea.data) return <ErrorText>{errorMessage(idea.error)}</ErrorText>;
+  if (idea.error || !idea.data) return <ErrorText role="alert">{errorMessage(idea.error)}</ErrorText>;
 
   const current = idea.data;
   const refining = current.status === 'refining';

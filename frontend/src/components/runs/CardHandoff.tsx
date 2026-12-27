@@ -212,7 +212,7 @@ export function CardHandoff({ card }: { card: TaskCard }) {
   const [mode, setMode] = useState<'view' | 'edit' | 'create'>('view');
 
   if (handoffs.isLoading) return <Muted>Carregando handoff…</Muted>;
-  if (handoffs.error) return <ErrorText>{errorMessage(handoffs.error)}</ErrorText>;
+  if (handoffs.error) return <ErrorText role="alert">{errorMessage(handoffs.error)}</ErrorText>;
   const data = handoffs.data ?? { producers: [], columns: [] };
   const editable = !card.is_archived && card.status !== 'running';
   const missing = data.producers.filter((p) => !data.columns.some((c) => c.column_key === p.key));

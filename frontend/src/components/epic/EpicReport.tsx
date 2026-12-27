@@ -359,6 +359,6 @@ export function EpicReport({ projectId, epicId }: { projectId: string; epicId: s
     queryFn: () => api.getEpicReport(projectId, epicId),
   });
   if (report.isLoading) return <Muted>Carregando relatório…</Muted>;
-  if (report.error || !report.data) return <ErrorText>{errorMessage(report.error)}</ErrorText>;
+  if (report.error || !report.data) return <ErrorText role="alert">{errorMessage(report.error)}</ErrorText>;
   return <ReportView report={report.data} />;
 }
