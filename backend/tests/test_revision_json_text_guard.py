@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 
-from tests.test_migration_conventions import violations
+from tests.test_revision_conventions import violations
 
 JSON_TYPE = sa.JSON().with_variant(JSONB(), "postgresql")
 ORIGINAL_0051 = "UPDATE tech_decision_versions SET repository_ids = :repo_ids WHERE decision_id = :id"
