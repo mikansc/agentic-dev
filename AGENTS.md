@@ -41,6 +41,7 @@
 
 ## 7. Contrato JSON de templates
 - `parseTemplateJson`/`parseParameterJson` em `frontend/src/components/templates/templateDraft.ts` espelham os schemas Pydantic de `backend/app/schemas/repo_template.py` (`RepoTemplateCreate`, `TemplateDefinition`, `TemplateParameterSpec`). Qualquer alteração nesses schemas ou no parser exige atualizar `contracts/repo-template-cases.json` e rodar as duas suítes; consulte [.agents/rules/template-contract-parity.md](./.agents/rules/template-contract-parity.md).
+- A regra de pasta de workspace (`_safe_folder`/`workspace_folders` no backend e `safe_folder`/`FOLDER_PATTERN`/`valid_folder` no runner) é travada por `contracts/workspace-folder-cases.json`; qualquer alteração exige atualizar o fixture e rodar as duas suítes de contrato. Consulte [.agents/rules/workspace-folder-contract.md](./.agents/rules/workspace-folder-contract.md).
 
 ## 8. Contratos de Documentação (UCs/USs, README/PRODUCT e specs)
 - Status HTTP, códigos de erro, campos de payload, colunas físicas, regras de validação e semântica de falha documentados em UCs/USs, `README.md`, `PRODUCT.md` e `specs/**/contracts/` devem ser derivados do código e dos testes correspondentes; consulte [.agents/rules/docs-contracts.md](./.agents/rules/docs-contracts.md). Os gates em `mcp-server/tests/contract/test_docs_contracts*.py` validam que os caminhos citados existem e que códigos de erro explícitos existem no backend.
