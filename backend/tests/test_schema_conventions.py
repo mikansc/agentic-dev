@@ -11,13 +11,15 @@ from typing import Annotated, Any
 
 import annotated_types
 import pytest
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator
 
 from app import schemas
 
 # Modules without request bodies: server-to-client messages and usage read models.
 EXCLUDED_MODULES = {"ws_messages", "usage"}
-# `Model.field` entries that may keep min_length without a strip; each needs a justification.
+# `<module>.<Model>.<field>` entries (without the `app.schemas.` prefix, e.g. `epic.EpicCreate.title`)
+# that may keep min_length without rejecting blanks; each needs a justification. An entry that is no
+# longer an offender fails `test_allowlist_has_no_stale_entries`.
 ALLOWLIST: set[str] = set()
 
 
@@ -60,6 +62,15 @@ def _has_field_validator(model: type[BaseModel], field_name: str) -> bool:
     return False
 
 
+def _rejects_blank(model: type[BaseModel], field_name: str) -> bool:
+    """True when assigning `"   "` to the field raises: a validator that does not reject is no guard."""
+    try:
+        model.__pydantic_validator__.validate_assignment(model.model_construct(), field_name, "   ")
+    except ValidationError:
+        return True
+    return False
+
+
 def find_blank_string_offenders(models: list[type[BaseModel]]) -> list[str]:
     """`Module.Model.field` of every str field with min_length>=1 that still accepts a blank string."""
     offenders: list[str] = []
@@ -68,7 +79,9 @@ def find_blank_string_offenders(models: list[type[BaseModel]]) -> list[str]:
             metadata = list(field_info.metadata)
             if field_info.annotation not in (str, str | None) or not _has_min_len(metadata):
                 continue
-            if _has_strip_whitespace(metadata) or _has_field_validator(model, field_name):
+            if _has_strip_whitespace(metadata):
+                continue
+            if _has_field_validator(model, field_name) and _rejects_blank(model, field_name):
                 continue
             offenders.append(f"{model.__module__}.{model.__name__}.{field_name}")
     return offenders
@@ -84,6 +97,11 @@ def test_input_schemas_with_min_length_reject_blank_strings() -> None:
         "Input schema fields with min_length>=1 must use StringConstraints(strip_whitespace=True) "
         f"(e.g. NonEmptyStr) or a @field_validator that rejects blank values: {offenders}"
     )
+
+
+def test_allowlist_has_no_stale_entries() -> None:
+    current = {name.removeprefix("app.schemas.") for name in find_blank_string_offenders(_input_models())}
+    assert ALLOWLIST <= current, f"stale or misspelled ALLOWLIST entries: {sorted(ALLOWLIST - current)}"
 
 
 def test_gate_scans_input_models() -> None:
@@ -114,6 +132,24 @@ class _Validated(BaseModel):
         return value
 
 
+class _NonRejectingValidator(BaseModel):
+    title: str = Field(min_length=1)
+
+    @field_validator("title")
+    @classmethod
+    def _check(cls, value: str) -> str:
+        return value.upper()
+
+
+class _BeforeNonRejecting(BaseModel):
+    title: str = Field(min_length=1)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _check(cls, value: object) -> object:
+        return value
+
+
 class _NoMinLength(BaseModel):
     title: str = ""
 
@@ -125,6 +161,8 @@ class _NoMinLength(BaseModel):
         (_BareOptional, True),
         (_Stripped, False),
         (_Validated, False),
+        (_NonRejectingValidator, True),
+        (_BeforeNonRejecting, True),
         (_NoMinLength, False),
     ],
 )
