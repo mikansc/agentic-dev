@@ -220,8 +220,9 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   aberta (`409 idea_changed`) o resumo é atualizado, e quem perdeu um início concorrente (`409 idea_already_started`)
   vê o aviso e a ideia em modo consulta. Uma ideia aguardando mostra o texto em destaque com a orientação do
   próximo passo, deixa **Fechar ideia** indisponível (com a explicação) e pode ser **Descartada** com confirmação
-  própria. **Editar** troca o texto e o título na própria tela, com contador de 20 mil caracteres, salvar e
-  cancelar; a edição manda a revisão lida (`PATCH /ideas/{id}`, `expected_revision`) e, se outra pessoa alterou a
+  própria. **Editar** troca só o texto, na própria tela, com contador de 20 mil caracteres, salvar e
+  cancelar (o título não acompanha mais o texto: ele é ajustado no topo da tela, em **Editar título**, em Aguardando
+  refinamento e em Em refinamento, e fica fixo em ideia fechada ou descartada); a edição manda a revisão lida (`PATCH /ideas/{id}`, `expected_revision`) e, se outra pessoa alterou a
   ideia antes (`409 idea_changed`), a tela mantém o rascunho e mostra o texto atual. Depois que o refinamento
   começa o texto é fixo (`409 idea_already_started`) e passa a ser a primeira mensagem da conversa. Qualquer
   participante do projeto pode editar, e os outros navegadores veem a mudança sem recarregar.
