@@ -938,7 +938,7 @@ def edit(client: TestClient, idea: dict[str, Any], text: str, revision: int | No
     return client.patch(f"/api/v1/ideas/{idea['id']}", json={"text": text, "expected_revision": expected})
 
 
-def test_edit_an_awaiting_idea_updates_text_title_and_revision(client: TestClient) -> None:
+def test_edit_an_awaiting_idea_updates_text_and_revision_but_keeps_the_title(client: TestClient) -> None:
     project = make_project(client)
     idea = register(client, project, "Primeira linha\nDetalhe")
     before = client.get(f"/api/v1/projects/{project['id']}/ideas").json()["items"][0]["updated_at"]
@@ -948,12 +948,39 @@ def test_edit_an_awaiting_idea_updates_text_title_and_revision(client: TestClien
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["initial_text"] == "Segunda ideia\nOutro detalhe"
-    assert body["title"] == "Segunda ideia"
+    assert body["title"] == "Primeira linha"
     assert body["context_revision"] == idea["context_revision"] + 1
     assert body["updated_at"] > before
     assert body["status"] == "awaiting" and body["messages"] == [] and body["active_turn"] is None
     stored = client.get(f"/api/v1/ideas/{idea['id']}").json()
-    assert (stored["initial_text"], stored["title"]) == ("Segunda ideia\nOutro detalhe", "Segunda ideia")
+    assert (stored["initial_text"], stored["title"]) == ("Segunda ideia\nOutro detalhe", "Primeira linha")
+
+
+def test_editing_the_first_line_of_a_never_adjusted_idea_keeps_the_title(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Título original\nDetalhe")
+
+    response = edit(client, idea, "Primeira linha nova\nDetalhe")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["initial_text"].startswith("Primeira linha nova")
+    assert response.json()["title"] == "Título original"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["title"] == "Título original"
+
+
+def test_editing_the_text_keeps_a_title_that_differs_from_the_first_line(client: TestClient) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Primeira linha\nDetalhe")
+
+    async def adjust(session: AsyncSession) -> None:
+        await session.execute(update(DiscoverIdea).where(DiscoverIdea.id == uuid.UUID(idea["id"])).values(title="Título ajustado"))
+
+    run_db(adjust)
+    response = edit(client, idea, "Outro texto\nDetalhe")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["title"] == "Título ajustado"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["title"] == "Título ajustado"
 
 
 def test_edit_with_the_same_text_changes_nothing(client: TestClient) -> None:
@@ -1060,7 +1087,7 @@ def test_any_user_can_edit_and_the_project_sees_it_live(client: TestClient, logi
 
     assert response.status_code == 200, response.text
     assert update["idea_id"] == idea["id"]
-    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["title"] == "Texto de outra pessoa"
+    assert client.get(f"/api/v1/ideas/{idea['id']}").json()["title"] == idea["title"]
 
 
 def test_editing_dispatches_nothing(client: TestClient) -> None:
