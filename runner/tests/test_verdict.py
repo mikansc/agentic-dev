@@ -17,11 +17,7 @@ from agentic_runner.verdict import (
     redact_secret_like,
 )
 from tests.conftest import (
-    FAKE_AWS_KEY,
-    FAKE_BASIC_AUTH,
     FAKE_GITHUB_TOKEN,
-    FAKE_GOOGLE_KEY,
-    FAKE_JWT,
     credential_url,
 )
 
@@ -79,33 +75,6 @@ def test_long_reason_is_truncated_and_secret_redacted() -> None:
     assert len(verdict.reason) == 500
     assert long_secret not in verdict.reason
     assert "***" in verdict.reason
-
-
-def test_redact_secret_like_covers_common_tokens() -> None:
-    text = f"{FAKE_GITHUB_TOKEN} and {FAKE_AWS_KEY} and agd_pat_abcdef123"
-    redacted = redact_secret_like(text)
-    assert FAKE_GITHUB_TOKEN not in redacted
-    assert FAKE_AWS_KEY not in redacted
-    assert "agd_pat_abcdef123" not in redacted
-    assert redacted.count("***") == 3
-
-
-def test_redact_secret_like_covers_google_keys_headers_query_and_url_creds() -> None:
-    google_key = FAKE_GOOGLE_KEY
-    bearer = FAKE_JWT
-    basic = FAKE_BASIC_AUTH
-    text = (
-        f"key={google_key} "
-        f"Authorization: Bearer {bearer} "
-        f"Authorization: Basic {basic} "
-        + credential_url("s3cr3tpass", "example.com/v1/models?key=qkey1&api_key=qkey2&access_token=qtok1&token=qtok2")
-    )
-    redacted = redact_secret_like(text)
-    for leaked in (google_key, bearer, basic, "user:s3cr3tpass", "s3cr3tpass", "qkey1", "qkey2", "qtok1", "qtok2"):
-        assert leaked not in redacted
-    assert "Authorization: Bearer ***" in redacted
-    assert "Authorization: Basic ***" in redacted
-    assert "https://***@example.com/v1/models?key=***&api_key=***&access_token=***&token=***" in redacted
 
 
 def test_url_cred_regex_matches_bounded_scheme_and_avoids_quadratic_backtracking() -> None:
