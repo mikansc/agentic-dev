@@ -16,3 +16,8 @@ Criar a ferramenta MCP `update_idea_title(idea_id, title, expected_title)`, anot
 - **Ação bloqueada.** Impediria liberá-la de forma deliberada.
 - **Campo título em `update_idea_text`.** Mistura regras.
 - **Adiar para outra entrega.** Deixaria RF-15 de fora.
+
+## Notas de implementação
+- Tool `update_idea_title` em `mcp-server/agentic_mcp/tools/discover.py`, chamando `PUT /ideas/{id}/title`; ação registrada no grupo `discover` de `contracts/agent-actions.json`, fora das bloqueadas e selecionável (`backend/tests/test_agent_actions_catalog.py`, `test_update_idea_title_is_a_discover_action_outside_blocked`).
+- A negação ao agente de Discover está travada em `runner/tests/test_agent_actions_contract.py`, `test_update_idea_title_is_denied_to_the_discover_agent_in_both_harnesses`. Testes de contrato da tool: `mcp-server/tests/contract/test_tools.py`, `test_update_idea_title_*`; o catálogo tem 81 operações (`test_catalog_has_81_operations`).
+- Documentação: `specs/019-product-discover-flow/contracts/mcp-tools.md`, `mcp-server/README.md` e a nota de versão.

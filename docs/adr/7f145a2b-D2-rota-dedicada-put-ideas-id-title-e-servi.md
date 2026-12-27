@@ -14,3 +14,9 @@ Criar `PUT /api/v1/ideas/{idea_id}/title` com corpo `{title, expected_title}`. A
 ## Alternativas
 - **Campo `title` opcional em `PATCH /ideas/{id}`.** Mistura regras e controles de concorrência diferentes no mesmo corpo.
 - **Aumentar `context_revision` no ajuste.** Causa conflitos falsos no início e na edição do texto.
+
+## Notas de implementação
+- Rota em `backend/app/api/v1/discover.py` (`PUT /ideas/{idea_id}/title`) e serviço `update_idea_title` em `backend/app/services/discover.py`, na ordem da decisão. O corpo (`IdeaTitleUpdate`) limita cada campo a 1000 caracteres; excesso ou campo extra é `422` de formato.
+- Só `title` e `updated_at` mudam; o canal do log é `web` (sessão) ou `assistant` (token pessoal), e o log nunca leva o título. Token só de leitura recebe `403`; sem login, `401`.
+- Testes: `backend/tests/test_discover_api.py`, `test_rename_*` (por exemplo `test_rename_an_awaiting_idea_without_runner_agent_or_repository_access`, `test_rename_a_finished_idea_is_refused`, `test_rename_a_technical_conversation_is_refused_with_its_own_message`).
+- Contrato documentado em `specs/019-product-discover-flow/contracts/discover-api.md`.

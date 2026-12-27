@@ -15,3 +15,7 @@ O serviço normaliza o título: quebras de linha e tabulações viram um espaço
 - **Recusar quebras de linha.** Mais atrito na colagem.
 - **Manter só a primeira linha.** Corta sem avisar.
 - **Validar no Pydantic.** Sem código estável e com mensagens em inglês.
+
+## Notas de implementação
+- `normalize_idea_title` (`backend/app/services/discover.py`) troca sequências de `\r`, `\n` e tabulação por um espaço, recusa outros caracteres de controle (categoria `Cc`) antes de aparar, e recusa vazio ou acima de `IDEA_TITLE_MAX` (120) com `IdeaTitleInvalidError` (`idea_title_invalid`, `422`). O motivo (`empty`, `too_long`, `control`) vai só para o log.
+- Teste: `backend/tests/test_discover_api.py`, `test_rename_accepts_and_normalizes_the_title` e `test_rename_refuses_an_invalid_title_whole`. A tela aplica a mesma normalização na colagem (`frontend/src/components/discover/ideaState.ts`).

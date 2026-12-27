@@ -17,3 +17,7 @@ O PRD exige que quem salva depois de outra pessoa seja avisado com o título atu
 - **`context_revision`.** Conflitos falsos no início e no texto.
 - **`updated_at`.** Muda com mensagens e turnos.
 - **Último a salvar vence.** Viola RF-12.
+
+## Notas de implementação
+- O serviço compara primeiro o título normalizado com o gravado (igual devolve `200` sem efeito e sem evento) e só depois `expected_title` com o gravado (`IdeaTitleChangedError`, código `idea_title_changed`, `current_title` no corpo). A comparação é exata. Testes: `backend/tests/test_discover_api.py`, `test_rename_checks_for_no_change_before_the_conflict`, `test_rename_with_a_stale_expected_title_is_a_conflict_with_the_current_title`, `test_rename_compares_the_expected_title_exactly`.
+- Na tela, `useIdeaTitleEdit` mantém o rascunho e mostra o título atual no conflito (`idea-title-conflict`).
