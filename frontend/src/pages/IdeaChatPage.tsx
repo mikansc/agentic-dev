@@ -23,6 +23,7 @@ import { RestartDialog } from '../components/discover/RestartDialog';
 import { StartRefinementDialog } from '../components/discover/StartRefinementDialog';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
 import { useIdeaTextEdit } from '../components/discover/useIdeaTextEdit';
+import { useIdeaTitleEdit } from '../components/discover/useIdeaTitleEdit';
 import { useProjectContext } from '../components/layout/ProjectContext';
 import { EmptyState, ErrorText, LoadingState, Notice, SmartLink, Stack } from '../components/ui';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -189,6 +190,7 @@ export function IdeaChatPage() {
     },
   });
   const edit = useIdeaTextEdit(ideaId, idea.data, apply);
+  const titleEdit = useIdeaTitleEdit(ideaId, idea.data, apply);
   const clearErrors = (active?: 'send' | 'answer' | 'retry' | 'retryTurn' | 'cancel' | 'close') => {
     const mutations = { send, answer, retry, retryTurn, cancel, close };
     for (const [key, mutation] of Object.entries(mutations)) {
@@ -272,7 +274,7 @@ export function IdeaChatPage() {
 
   return (
     <Stack $gap={4}>
-      <IdeaHeader idea={current} />
+      <IdeaHeader idea={current} edit={titleEdit} />
       <Layout>
         <IdeaSideCard
           idea={current}
