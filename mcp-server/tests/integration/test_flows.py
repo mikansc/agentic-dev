@@ -1615,3 +1615,42 @@ async def test_us4_global_agents_create_promote_read_and_delete_conflict(env: En
         project_b["id"],
     }
 
+
+
+@requires_discover_backend
+async def test_discover_title_adjust_is_read_back_and_does_not_start_the_agent(env: Env) -> None:
+    project, runner, idea = await _registered(env, "Login com GitHub\nDetalhes do fluxo")
+    assert idea["title"] == "Login com GitHub"
+
+    adjusted = await env.write.call(
+        "update_idea_title", idea_id=idea["id"], title="Entrada\ncom conta", expected_title=idea["title"]
+    )
+    assert adjusted["title"] == "Entrada com conta"
+    assert (await env.read.call("get_idea", idea_id=idea["id"]))["title"] == "Entrada com conta"
+    page = await env.read.call("list_ideas", project_id=project["id"], status="awaiting")
+    assert [item["title"] for item in page["items"]] == ["Entrada com conta"]
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+    # The title is independent of the text: editing the text leaves it as adjusted.
+    edited = await env.write.call(
+        "update_idea_text", idea_id=idea["id"], text="Outra primeira linha", expected_revision=adjusted["context_revision"]
+    )
+    assert edited["title"] == "Entrada com conta"
+
+
+@requires_discover_backend
+async def test_discover_title_refusals_use_the_same_codes_as_the_web(env: Env) -> None:
+    _, _, idea = await _registered(env)
+
+    stale = await env.write.fail("update_idea_title", idea_id=idea["id"], title="Novo", expected_title="Outro")
+    assert (stale.categoria, stale.payload["code"]) == ("conflito", "idea_title_changed")
+    assert stale.payload["detalhes"]["current_title"] == idea["title"]
+
+    blank = await env.write.fail("update_idea_title", idea_id=idea["id"], title="   ", expected_title=idea["title"])
+    assert (blank.categoria, blank.payload["code"]) == ("validacao", "idea_title_invalid")
+    long = await env.write.fail("update_idea_title", idea_id=idea["id"], title="x" * 121, expected_title=idea["title"])
+    assert long.payload["code"] == "idea_title_invalid"
+
+    await env.write.call("discard_idea", idea_id=idea["id"], confirm=True)
+    closed = await env.write.fail("update_idea_title", idea_id=idea["id"], title="Novo", expected_title=idea["title"])
+    assert (closed.categoria, closed.payload["code"]) == ("conflito", "idea_not_refining")
