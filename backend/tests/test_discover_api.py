@@ -2771,3 +2771,65 @@ def test_search_finds_the_new_title_and_no_longer_the_old_one(client: TestClient
     assert found(old_term) == [] and found("exportacao") == []
     # The title is independent of the text: a word only in the text still finds the idea (D7).
     assert found("relatorios") in ([idea["id"]], [])
+
+
+# ---------- title logs (ajuste do título, D9) ----------
+
+MARKER = "MARCADOR-SECRETO-do-titulo"
+
+
+def title_logs(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("discover.title_")]
+
+
+def test_title_logs_carry_identifiers_and_channel_and_never_the_content(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    idea = register(client, project, f"Texto {MARKER}")
+    user = str(get_user().id)
+    _, token = issue(scope="write")
+
+    with caplog.at_level("INFO"):
+        assert rename(client, idea, f"Título {MARKER}").status_code == 200
+        current = read_idea(client, idea)
+        assert rename(client, current, current["title"]).status_code == 200
+        assert rename(client, idea, f"Outro {MARKER}", expected=f"Esperado {MARKER}").status_code == 409
+        assert rename(client, current, "").status_code == 422
+        assert rename(client, current, MARKER * 20).status_code == 422
+        via_token = client.put(
+            f"/api/v1/ideas/{idea['id']}/title",
+            json={"title": f"Pelo assistente {MARKER}", "expected_title": current["title"]},
+            headers=bearer(token),
+        )
+        assert via_token.status_code == 200
+        set_idea(idea, status=IdeaStatus.CLOSED)
+        assert rename(client, read_idea(client, idea), f"Fechada {MARKER}").status_code == 409
+
+    base = f"idea={idea['id']} user={user}"
+    assert title_logs(caplog) == [
+        f"discover.title_updated {base} channel=web",
+        f"discover.title_unchanged {base} channel=web",
+        f"discover.title_conflict {base} channel=web",
+        f"discover.title_rejected {base} channel=web code=idea_title_invalid reason=empty",
+        f"discover.title_rejected {base} channel=web code=idea_title_invalid reason=too_long",
+        f"discover.title_updated {base} channel=assistant",
+        f"discover.title_rejected {base} channel=web code=idea_not_refining reason=closed",
+    ]
+    assert MARKER not in "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("app."))
+
+
+def test_title_log_of_a_technical_conversation_has_the_reason(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    idea = register(client, project, "Técnica")
+    set_idea(idea, kind=IdeaKind.TECHNICAL)
+
+    with caplog.at_level("INFO"):
+        assert rename(client, idea, f"Outro {MARKER}").status_code == 409
+
+    assert title_logs(caplog) == [
+        f"discover.title_rejected idea={idea['id']} user={get_user().id} channel=web "
+        "code=technical_conversation reason=technical_conversation"
+    ]

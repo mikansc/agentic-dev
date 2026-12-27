@@ -409,6 +409,11 @@ class IdeaTitleInvalidError(ValidationFailed):
 
     code = "idea_title_invalid"
 
+    def __init__(self, detail: str, reason: str) -> None:
+        super().__init__(detail)
+        # `empty`, `too_long` or `control`: for the logs only, never part of the response.
+        self.reason = reason
+
 
 class IdeaNotStartedError(ConflictError):
     """A conversation action on an idea still `awaiting`: the refinement has not started (D1)."""

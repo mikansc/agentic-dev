@@ -1020,12 +1020,12 @@ def normalize_idea_title(value: str) -> str:
     spaced = _TITLE_LINE_BREAKS.sub(" ", value)
     # Before trimming: `str.strip` would swallow control characters such as U+001F or U+0085 at the ends.
     if any(unicodedata.category(char) == "Cc" for char in spaced):
-        raise IdeaTitleInvalidError(IDEA_TITLE_CONTROL_MESSAGE)
+        raise IdeaTitleInvalidError(IDEA_TITLE_CONTROL_MESSAGE, "control")
     title = spaced.strip()
     if not title:
-        raise IdeaTitleInvalidError(IDEA_TITLE_EMPTY_MESSAGE)
+        raise IdeaTitleInvalidError(IDEA_TITLE_EMPTY_MESSAGE, "empty")
     if len(title) > IDEA_TITLE_MAX:
-        raise IdeaTitleInvalidError(IDEA_TITLE_LONG_MESSAGE)
+        raise IdeaTitleInvalidError(IDEA_TITLE_LONG_MESSAGE, "too_long")
     return title
 
 
@@ -1033,26 +1033,49 @@ IDEA_TITLE_CHANGED_MESSAGE = "O título da ideia foi alterado por outra pessoa: 
 
 
 async def update_idea_title(
-    session: AsyncSession, idea_id: uuid.UUID, title: str, expected_title: str
+    session: AsyncSession,
+    idea_id: uuid.UUID,
+    title: str,
+    expected_title: str,
+    user_id: uuid.UUID | None = None,
+    channel: str = "web",
 ) -> IdeaRead:
     """Adjusts the title of an `awaiting` or `refining` idea (D2, D3, D4).
 
     Checked under the lock, in order: technical conversation, status, the new title, no change (200 without
     effect) and `expected_title` against the stored one. Only the title and `updated_at` change: no revision
-    bump, message or turn, and nothing is dispatched. Any user may adjust it."""
+    bump, message or turn, and nothing is dispatched. Any user may adjust it.
+
+    The logs carry the idea, the user and the channel (`web` or `assistant`), never the title, the text or
+    `expected_title` (D9)."""
     idea = await lock_idea(session, idea_id)
     if idea.kind != IdeaKind.PRODUCT:
+        _log_title_rejected(idea, user_id, channel, TechnicalConversationError.code, "technical_conversation")
         raise TechnicalConversationError("A conversa técnica não tem o título ajustado: ele vem do épico")
     if idea.status not in (IdeaStatus.AWAITING, IdeaStatus.REFINING):
+        _log_title_rejected(idea, user_id, channel, IdeaNotRefiningError.code, idea.status.value)
         raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
-    new_title = normalize_idea_title(title)
+    try:
+        new_title = normalize_idea_title(title)
+    except IdeaTitleInvalidError as error:
+        _log_title_rejected(idea, user_id, channel, error.code, error.reason)
+        raise
     if new_title == idea.title:
+        logger.info("discover.title_unchanged idea=%s user=%s channel=%s", idea.id, user_id, channel)
         return await get_idea_read(session, idea.id)
     if expected_title != idea.title:
+        logger.info("discover.title_conflict idea=%s user=%s channel=%s", idea.id, user_id, channel)
         raise IdeaTitleChangedError(IDEA_TITLE_CHANGED_MESSAGE, current_title=idea.title)
     idea.title = new_title
     idea.touch()
+    logger.info("discover.title_updated idea=%s user=%s channel=%s", idea.id, user_id, channel)
     return await _broadcast(session, idea)
+
+
+def _log_title_rejected(idea: DiscoverIdea, user_id: uuid.UUID | None, channel: str, code: str, reason: str) -> None:
+    logger.info(
+        "discover.title_rejected idea=%s user=%s channel=%s code=%s reason=%s", idea.id, user_id, channel, code, reason
+    )
 
 
 def check_context_editable(idea: DiscoverIdea) -> None:
