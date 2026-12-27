@@ -35,6 +35,7 @@
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Todo projeto mantém exatamente um quadro `is_default = true`; excluir o quadro padrão (`409 board_is_default`) ou quadro com cards ativos (`409 board_has_cards`) é bloqueado.
 - **RN02:** `backlog` (`role = initial`) é sempre a 1ª coluna e `production` (`role = final`) é sempre a última; colunas livres não podem ser removidas enquanto tiverem cards ativos (`409 column_has_cards`).
+- **RN02a:** Ligar `handoff_consumes` faz todos os agentes da coluna receberem o handoff da última coluna que produziu, com as referências (arquivos, commits, PR, testes e lint); a ajuda "Consome handoff" da tela e a descrição de `set_column_handoff` dizem o mesmo.
 - **RN03:** Coluna com `handoff_produces = true` exige pelo menos 1 agente configurado na cadeia (`422 validation_error` / `columns_invalid`).
 - **RN04:** O repositório padrão do quadro (`default_repository_id`) é opcional, configurável na UI (`BoardHeaderForm`, `NewBoardDialog`), API (`PATCH /boards/{id}`) e MCP (`set_board_default_repository` por ID ou rótulo), e é limpo automaticamente quando o vínculo correspondente é desvinculado do projeto (D7).
 

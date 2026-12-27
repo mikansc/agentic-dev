@@ -7,6 +7,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import get_settings, normalize_database_url
 from app.main import create_app
+from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
 from app.services.sessions import SESSION_COOKIE
 from tests.conftest import make_project, other_client, sign_in
 
@@ -67,7 +68,7 @@ def test_runner_websocket_uses_token_not_login(hosted: TestClient, signed_in: Te
     project = make_project(signed_in)
     with hosted.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 14}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": RUNNER_PROTOCOL_VERSION}
         )
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
 

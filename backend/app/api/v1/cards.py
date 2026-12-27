@@ -270,7 +270,10 @@ async def read_card_handoff_version(
 async def create_card_handoff(
     card_id: uuid.UUID, data: CardHandoffCreate, session: SessionDep, user: CurrentUserDep
 ) -> CardHandoffRead:
-    """A new human version of a producing column's handoff; refused while the card's job runs."""
+    """A new human version of a producing column's handoff; refused while the card's job runs.
+
+    The new version keeps the references of the previous one; sending `refs` (top level or inside `content`)
+    answers `422 handoff_refs_read_only`."""
     return await handoff_service.create_human(session, await get_card(session, card_id), data, user.id)
 
 

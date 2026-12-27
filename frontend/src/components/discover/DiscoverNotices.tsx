@@ -6,11 +6,15 @@ import { api, errorCode } from '../../services/api';
 import { Notice as UiNotice } from '../ui';
 import { AGENT_MISSING } from './ideaState';
 
-/** Shown when the project has no discover agent linked (409 discover_agent_missing or an empty pipeline step). */
-export function AgentMissingNotice({ projectId }: { projectId: string }) {
+/**
+ * Shown when the project has no discover agent linked (409 discover_agent_missing or an empty pipeline step).
+ * `informative`: registering an idea needs no agent, so the notice only says where to configure it for later.
+ */
+export function AgentMissingNotice({ projectId, informative = false }: { projectId: string; informative?: boolean }) {
   return (
-    <UiNotice $tone="warning" role="status">
-      {AGENT_MISSING}. <Link to={projectSettingsPath(projectId, 'pipelines', 'discover')}>Configurar em Propriedades → Pipelines → Discover</Link>
+    <UiNotice $tone={informative ? 'info' : 'warning'} role="status">
+      {AGENT_MISSING}.{informative && ' Você pode registrar a ideia, mas precisará de um agente para iniciar o refinamento.'}{' '}
+      <Link to={projectSettingsPath(projectId, 'pipelines', 'discover')}>Configurar em Propriedades → Pipelines → Discover</Link>
     </UiNotice>
   );
 }

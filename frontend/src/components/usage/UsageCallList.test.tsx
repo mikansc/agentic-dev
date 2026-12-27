@@ -69,6 +69,19 @@ describe('UsageCallList', () => {
     expect(within(row).getByRole('link')).toHaveAttribute('href', '/projects/p1/settings/usage/calls/c1');
   });
 
+  it('keeps a call with zero tokens as "0": "não informado pelo provedor" belongs to the steps of the detail', async () => {
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
+    vi.mocked(api.getAgentCalls).mockResolvedValue(
+      makeAgentCallPage({ items: [makeAgentCall({ id: 'c3', tokens: zero, cost_usd: 0.42 })] }),
+    );
+    render();
+    const row = (await screen.findAllByTestId('call-row'))[0]!;
+    expect(row).toHaveTextContent('in 0 · out 0 · cache r 0 · cache w 0');
+    expect(row).toHaveTextContent('US$ 0,42');
+    expect(row).not.toHaveTextContent('não informado pelo provedor');
+    expect(row).not.toHaveTextContent('origem não identificada');
+  });
+
   it('marks a call without steps and shows the date since which steps are recorded (CA-06)', async () => {
     render();
     const rows = await screen.findAllByTestId('call-row');

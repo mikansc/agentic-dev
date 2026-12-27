@@ -17,7 +17,18 @@ from agentic_runner.executor import (
 from agentic_runner.fallback import MAX_SUMMARY_CHARS, classify_failure, classify_failure_text
 from agentic_runner.harnesses.agy import AgyAdapter, AgyOutputParser
 from agentic_runner.tools.agent_output import AgentOutputParser
-from tests.conftest import PROJECT_ID, Recorder, card_job
+from tests.conftest import (
+    FAKE_ANTHROPIC_KEY,
+    FAKE_ANTHROPIC_KEY_PREFIX,
+    FAKE_JWT,
+    GITHUB_TOKEN_PREFIX,
+    GOOGLE_KEY_PREFIX,
+    PROJECT_ID,
+    SLACK_BOT_TOKEN_PREFIX,
+    Recorder,
+    card_job,
+    credential_url,
+)
 from tests.test_executor_handoff import FakeHandoffClaude, stream_turn
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "contracts" / "fallback-cases.json"
@@ -243,7 +254,7 @@ def test_exception_types_and_structural_flags_are_never_eligible() -> None:
 
 def test_summary_redacts_secrets_and_truncates_to_300_chars() -> None:
     custom_secret = "super-secret-provider-key-999"
-    api_key = "sk-ant-api03-1234567890abcdef1234567890"
+    api_key = FAKE_ANTHROPIC_KEY
     long_error = f"HTTP 429 Too Many Requests token={custom_secret} key={api_key} " + ("x" * 500)
     trigger = classify_failure(error_message=long_error, secrets=[custom_secret])
     assert trigger is not None
@@ -810,7 +821,7 @@ def test_primary_log_buffer_redacts_pattern_secrets_across_tail_boundary() -> No
 
     # Token suffix is shorter than limit so it would survive raw truncation if prefix were dropped first.
     suffix = "SECRETVALUE1234567890"
-    api_key = f"sk-ant-api03-{suffix}"
+    api_key = FAKE_ANTHROPIC_KEY_PREFIX + suffix
     buf = _PrimaryLogBuffer(limit=len(suffix) + 10)
     buf.append(("X" * 100) + f" {api_key} END")
     text, truncated = buf.snapshot()
@@ -820,7 +831,7 @@ def test_primary_log_buffer_redacts_pattern_secrets_across_tail_boundary() -> No
     assert "*** END" in text
 
     # Also covers pattern secrets split across consecutive appends before truncation.
-    bearer_suffix = "eyJhbGciOiJIUzI1NiJ9.payload.sig"
+    bearer_suffix = FAKE_JWT
     buf_split = _PrimaryLogBuffer(limit=len(bearer_suffix) + 8)
     buf_split.append(("Y" * 100) + " Authorization: Be")
     buf_split.append(f"arer {bearer_suffix} END")
@@ -833,7 +844,7 @@ def test_primary_log_buffer_redacts_pattern_secrets_across_tail_boundary() -> No
     # URL credentials crossing the tail boundary.
     url_pass = "s3cr3tpass123"
     buf_url = _PrimaryLogBuffer(limit=len(url_pass) + 12)
-    buf_url.append(("Z" * 100) + f" https://user:{url_pass}@host END")
+    buf_url.append(("Z" * 100) + " " + credential_url(url_pass, "host END"))
     url_text, url_truncated = buf_url.snapshot()
     assert url_truncated is True
     assert url_text is not None
@@ -844,18 +855,18 @@ def test_primary_log_buffer_redacts_pattern_secrets_across_tail_boundary() -> No
 @pytest.mark.parametrize(
     ("prefix", "chunk1", "chunk2", "leaked_tail", "expected"),
     [
-        ("key=", "sk-ant-api03-ABCDEFGHIJK", "LMNOPQRSTUVWXYZ999\n", "LMNOPQRSTUVWXYZ999", "key=***\n"),
-        ("tok=", "ghp_12345678901234567890", "SECRETTAIL9876\n", "SECRETTAIL9876", "tok=***\n"),
-        ("", "AIza" + "A" * 35, "SECRET_GOOGLE_TAIL\n", "SECRET_GOOGLE_TAIL", "***\n"),
+        ("key=", FAKE_ANTHROPIC_KEY_PREFIX + "ABCDEFGHIJK", "LMNOPQRSTUVWXYZ999\n", "LMNOPQRSTUVWXYZ999", "key=***\n"),
+        ("tok=", GITHUB_TOKEN_PREFIX + "12345678901234567890", "SECRETTAIL9876\n", "SECRETTAIL9876", "tok=***\n"),
+        ("", GOOGLE_KEY_PREFIX + "A" * 35, "SECRET_GOOGLE_TAIL\n", "SECRET_GOOGLE_TAIL", "***\n"),
         ("", "github_pat_" + "A" * 22, "PAT_TAIL_1234\n", "PAT_TAIL_1234", "***\n"),
         ("", "glpat-" + "A" * 18, "GLPAT_TAIL_5678\n", "GLPAT_TAIL_5678", "***\n"),
-        ("", "xoxb-123456789012", "-SLACKTAIL\n", "SLACKTAIL", "***\n"),
+        ("", SLACK_BOT_TOKEN_PREFIX + "123456789012", "-SLACKTAIL\n", "SLACKTAIL", "***\n"),
         ("", "agd_pat_12345678", "AGDTAIL999\n", "AGDTAIL999", "***\n"),
         (
             "",
-            "Authorization: Bearer eyJhbGciOiJIUzI1",
-            "NiJ9.payload.sig\n",
-            "NiJ9.payload.sig",
+            f"Authorization: Bearer {FAKE_JWT[:16]}",
+            f"{FAKE_JWT[16:]}\n",
+            FAKE_JWT[16:],
             "Authorization: Bearer ***\n",
         ),
     ],
@@ -878,13 +889,13 @@ def test_primary_log_buffer_redacts_split_variable_length_secrets_below_limit(
 @pytest.mark.parametrize(
     ("chunk1_tail", "chunk2", "leaked_tail", "expected_suffix"),
     [
-        ("sk-ant-api03-ABCDEF", "GHIJKLMNOPQRSTUVWXYZ\n", "GHIJKLMNOPQRSTUVWXYZ", "***\n"),
-        ("ghp_12345678901234567890", "SECRETTAIL9876\n", "SECRETTAIL9876", "***\n"),
-        ("AIza" + "A" * 35, "SECRET_GOOGLE_TAIL\n", "SECRET_GOOGLE_TAIL", "***\n"),
+        (FAKE_ANTHROPIC_KEY_PREFIX + "ABCDEF", "GHIJKLMNOPQRSTUVWXYZ\n", "GHIJKLMNOPQRSTUVWXYZ", "***\n"),
+        (GITHUB_TOKEN_PREFIX + "12345678901234567890", "SECRETTAIL9876\n", "SECRETTAIL9876", "***\n"),
+        (GOOGLE_KEY_PREFIX + "A" * 35, "SECRET_GOOGLE_TAIL\n", "SECRET_GOOGLE_TAIL", "***\n"),
         (
-            "Authorization: Bearer eyJhbGciOi",
-            "JIUzI1NiJ9.payload.sig\n",
-            "JIUzI1NiJ9.payload.sig",
+            f"Authorization: Bearer {FAKE_JWT[:10]}",
+            f"{FAKE_JWT[10:]}\n",
+            FAKE_JWT[10:],
             "Authorization: Bearer ***\n",
         ),
         (
@@ -920,9 +931,11 @@ def test_primary_log_buffer_redacts_split_secret_after_newline_across_compact() 
     buf = _PrimaryLogBuffer(limit=100)
     buf.append(
         "X" * 100
-        + "sk-ant-api03-FIRSTSECRET12345\n"
+        + FAKE_ANTHROPIC_KEY_PREFIX
+        + "FIRSTSECRET12345\n"
         + "Y" * 55
-        + "ghp_12345678901234567890"
+        + GITHUB_TOKEN_PREFIX
+        + "12345678901234567890"
     )
     buf.append("SECONDTAIL9876\n")
     text, truncated = buf.snapshot()
@@ -939,7 +952,7 @@ def test_primary_log_buffer_drops_continuation_of_overlong_secret_exceeding_limi
     from agentic_runner.executor import _PrimaryLogBuffer
 
     buf = _PrimaryLogBuffer(limit=100)
-    buf.append("X" * 50 + "sk-ant-api03-" + "A" * 200)
+    buf.append("X" * 50 + FAKE_ANTHROPIC_KEY_PREFIX + "A" * 200)
     buf.append("OVERLONG_SECRET_TAIL")
     buf.append(" AFTER_SPACE\n")
     text, truncated = buf.snapshot()

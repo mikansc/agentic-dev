@@ -64,11 +64,11 @@
   },
   {
     "name": "secret_like_token_redacted",
-    "output": "<agent_status>{\"status\":\"error\",\"reason\":\"leaked ghp_0123456789abcdefghijklmnopqrstuvwx token\"}</agent_status>",
+    "output": "<agent_status>{\"status\":\"error\",\"reason\":\"leaked <FAKE_GITHUB_TOKEN> token\"}</agent_status>",
     "kind": "ok",
     "status": "error",
     "reason_contains": ["***"],
-    "reason_not_contains": ["ghp_0123456789abcdefghijklmnopqrstuvwx"]
+    "reason_not_contains": ["<FAKE_GITHUB_TOKEN>"]
   },
   {
     "name": "fenced_example_then_real_block",

@@ -98,6 +98,7 @@ def _finish(
     last_warnings: list[dict[str, str]] | None = None,
     commit_hash: str | None = None,
     pr_url: str | None = None,
+    system_refs: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Reports every step as successful (the last one with `handoff`) and the job; returns what the
     cloud sent meanwhile (e.g. the next column's dispatch)."""
@@ -126,6 +127,8 @@ def _finish(
         job_msg["commit_hash"] = commit_hash
     if pr_url is not None:
         job_msg["pr_url"] = pr_url
+    if system_refs is not None:
+        job_msg["handoff_system_refs"] = system_refs
     runner.send_json(job_msg)
     return sync_runner(runner)
 
@@ -138,6 +141,16 @@ def _versions(card_id: str) -> list[tuple[str, int, str]]:
             )
         ).all()
         return [(h.column_key, h.version, h.origin.value) for h in rows]
+
+    return run_db(work)
+
+
+def _job_runs(job_id: str) -> list[AgentRun]:
+    async def work(session: AsyncSession) -> list[AgentRun]:
+        rows = await session.scalars(
+            select(AgentRun).where(AgentRun.job_id == uuid.UUID(job_id)).order_by(AgentRun.step_index)
+        )
+        return list(rows)
 
     return run_db(work)
 
@@ -179,7 +192,13 @@ def test_producing_column_saves_a_version_the_consumer_receives(client: TestClie
         review = _move(client, runner, card, "review")
     assert review is not None
     assert review["produce_handoff"] is False
-    assert review["handoff"] == {"column_key": "doing", "column_name": "Doing", "version": 1, "content": CONTENT}
+    assert review["handoff"] == {
+        "column_key": "doing",
+        "column_name": "Doing",
+        "version": 1,
+        "content": CONTENT,
+        "refs": None,
+    }
     first = _first_run(review["job_id"])
     assert first.consumed_handoff_id is not None
 
@@ -193,8 +212,8 @@ def test_runs_list_shows_the_consumed_version(client: TestClient) -> None:
         _move(client, runner, card, "review")
     runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
     consumed = [r["consumed_handoff"] for r in runs if r["target"] == "review"]
-    assert consumed[0]["column_key"] == "doing" and consumed[0]["version"] == 1
-    assert consumed[1] is None
+    assert len(consumed) == 2
+    assert all(c["column_key"] == "doing" and c["version"] == 1 for c in consumed)
 
 
 def test_auto_advance_dispatches_the_next_column_with_the_new_version(client: TestClient) -> None:
@@ -342,7 +361,7 @@ def test_each_successful_run_adds_a_version_and_failures_add_none(client: TestCl
     assert review["handoff"]["content"]["summary"] == "success"
 
 
-def test_restart_from_a_later_step_does_not_send_the_handoff(client: TestClient) -> None:
+def test_restart_from_a_later_step_sends_the_handoff(client: TestClient) -> None:
     project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
     with runner_online(client, project) as runner:
         doing = _move(client, runner, card, "doing")
@@ -358,9 +377,39 @@ def test_restart_from_a_later_step_does_not_send_the_handoff(client: TestClient)
         )
         assert response.status_code == 200, response.text
         restarted = next(m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH")
-    # The handoff still travels (the runner shows it to step 0 only), but no run records consuming it.
+    # A restart from step N > 0 delivers the handoff too and the run records the version it received (D5).
     assert [s["step_index"] for s in restarted["steps"]] == [1]
-    assert _first_run(restarted["job_id"]).consumed_handoff_id is None
+    assert restarted["handoff"]["version"] == 1
+    assert _first_run(restarted["job_id"]).consumed_handoff_id is not None
+
+
+def test_every_run_of_a_consuming_job_records_the_version_and_the_delivered_chars(client: TestClient) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    with runner_online(client, project) as runner:
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        _finish(runner, card, doing, handoff=CONTENT)
+        review = _move(client, runner, card, "review")
+        assert review is not None
+        for step in review["steps"]:
+            runner.send_json(
+                {
+                    "type": "AGENT_RUN_FINISHED",
+                    "job_id": review["job_id"],
+                    "step_index": step["step_index"],
+                    "status": "success",
+                    "output": "ok",
+                    "handoff_chars": 120 + step["step_index"],
+                }
+            )
+        sync_runner(runner)
+    runs = _job_runs(review["job_id"])
+    assert len(runs) == 2
+    assert runs[0].consumed_handoff_id is not None
+    assert runs[0].consumed_handoff_id == runs[1].consumed_handoff_id
+    assert [r.consumed_handoff_chars for r in runs] == [120, 121]
+    # The producing column's runs consumed nothing.
+    assert all(r.consumed_handoff_id is None and r.consumed_handoff_chars is None for r in _job_runs(doing["job_id"]))
 
 
 def test_restart_of_a_consumer_sends_the_newest_version(client: TestClient) -> None:
@@ -940,21 +989,27 @@ def test_play_step_zero_of_a_consumer_requires_and_receives_the_handoff(client: 
     assert _first_run(dispatch["job_id"]).consumed_handoff_id is not None
 
 
-@pytest.mark.parametrize("with_handoff", [False, True])
-def test_play_from_a_later_step_in_a_consumer_does_not_require_or_attach_handoff(
-    client: TestClient, with_handoff: bool
-) -> None:
+def test_play_from_a_later_step_in_a_consumer_without_handoff_fails_as_unavailable(client: TestClient) -> None:
     project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
     set_card(card["id"], column="review", status="failed")
-    if with_handoff:
-        _human_version(client, card, "doing", CONTENT)
+    with runner_online(client, project) as runner:
+        played, sent = _play(client, runner, card, 1)
+    assert (played["column"], played["status"]) == ("review", "failed")
+    assert played["last_error"] == handoff_service.HANDOFF_UNAVAILABLE
+    assert sent == []
+
+
+def test_play_from_a_later_step_in_a_consumer_attaches_handoff_and_records_it(client: TestClient) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    set_card(card["id"], column="review", status="failed")
+    _human_version(client, card, "doing", CONTENT)
     with runner_online(client, project) as runner:
         played, sent = _play(client, runner, card, 1)
     assert played["status"] == "running"
     [dispatch] = sent
     assert [s["step_index"] for s in dispatch["steps"]] == [1]
-    assert dispatch["handoff"] is None
-    assert _first_run(dispatch["job_id"]).consumed_handoff_id is None
+    assert dispatch["handoff"]["version"] == 1
+    assert _first_run(dispatch["job_id"]).consumed_handoff_id is not None
 
 
 def test_play_of_a_middle_step_creates_no_handoff_version_and_does_not_fail(client: TestClient) -> None:
@@ -1096,3 +1151,171 @@ def test_play_last_step_produces_handoff_when_job_finished_omits_job_id(client: 
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert (stored["column"], stored["status"]) == ("doing", "ready_for_review")
     assert client.get(f"/api/v1/cards/{card['id']}/chain").json()["isolated_step_index"] is None
+
+
+# ---------- system references (epic 3d19367b, D2/D3) ----------
+
+SHA_A, SHA_B = "a" * 40, "b" * 40
+SYSTEM_REFS = {
+    "files": [
+        {"path": "src/a.py", "access": "changed", "change": "modified"},
+        {"path": "src/b.py", "access": "changed", "change": "created"},
+        {"path": "src/new.py", "access": "changed", "change": "renamed", "previous_path": "src/old.py"},
+    ],
+    "commits": [{"sha": SHA_A}, {"sha": SHA_B}],
+    "pr_url": "https://github.com/acme/demo/pull/5",
+}
+
+
+def _saved(card_id: str) -> list[CardHandoff]:
+    async def work(session: AsyncSession) -> list[CardHandoff]:
+        rows = await session.scalars(
+            select(CardHandoff).where(CardHandoff.card_id == uuid.UUID(card_id)).order_by(CardHandoff.created_at)
+        )
+        return list(rows)
+
+    return run_db(work)
+
+
+def _produce(client: TestClient, **finish: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    with runner_online(client, project) as runner:
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        _finish(runner, card, doing, **finish)
+    return card, doing
+
+
+def test_version_carries_the_commits_files_and_pr_the_runner_collected(client: TestClient) -> None:
+    card, _ = _produce(client, handoff=CONTENT, system_refs=SYSTEM_REFS)
+    [saved] = _saved(card["id"])
+    assert saved.agent_refs_status == "absent"
+    assert saved.refs is not None
+    assert [c["sha"] for c in saved.refs["commits"]] == [SHA_A, SHA_B]
+    assert [(f["path"], f["access"]) for f in saved.refs["files"]] == [
+        ("src/a.py", "changed"), ("src/b.py", "changed"), ("src/new.py", "changed")
+    ]
+    assert saved.refs["pr_url"] == "https://github.com/acme/demo/pull/5"
+    read = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["columns"][0]["latest"]
+    assert len(read["refs"]["files"]) == 3
+
+
+def test_column_that_changed_nothing_saves_a_valid_version_without_references(client: TestClient) -> None:
+    card, _ = _produce(client, handoff=CONTENT, system_refs={})
+    [saved] = _saved(card["id"])
+    assert saved.refs is None and saved.content["summary"] == CONTENT["summary"]
+
+
+def test_card_pr_stands_in_when_the_runner_found_none(client: TestClient) -> None:
+    card, _ = _produce(client, handoff=CONTENT, system_refs={}, pr_url="https://github.com/acme/demo/pull/8")
+    [saved] = _saved(card["id"])
+    assert saved.refs == {"files": [], "commits": [], "pr_url": "https://github.com/acme/demo/pull/8", "checks": []}
+
+
+def test_agent_references_are_merged_and_its_commits_ignored(client: TestClient) -> None:
+    refs = {
+        "files": [
+            {"path": "src/a.py", "note": "core"},
+            {"path": "src/old.py", "note": "moved"},
+            {"path": "docs/x.md"},
+            {"path": "docs/x.md", "note": "context"},
+        ],
+        "commits": [{"sha": "c" * 40}],
+        "checks": [{"name": "pytest", "result": "passed"}],
+    }
+    card, doing = _produce(client, handoff={**CONTENT, "refs": refs}, system_refs=SYSTEM_REFS)
+    [saved] = _saved(card["id"])
+    assert saved.agent_refs_status == "accepted"
+    assert saved.refs is not None
+    assert [c["sha"] for c in saved.refs["commits"]] == [SHA_A, SHA_B]
+    files = {f["path"]: f for f in saved.refs["files"]}
+    assert (files["src/a.py"]["access"], files["src/a.py"]["note"]) == ("changed", "core")
+    assert (files["src/new.py"]["change"], files["src/new.py"]["note"]) == ("renamed", "moved")
+    assert (files["docs/x.md"]["access"], files["docs/x.md"]["note"]) == ("read", "context")
+    assert len(files) == 4 and [c["name"] for c in saved.refs["checks"]] == ["pytest"]
+    assert _last_run_row(doing["job_id"]).produced_handoff["refs"]["checks"][0]["name"] == "pytest"
+
+
+def test_malformed_agent_references_are_discarded_but_the_handoff_is_kept(client: TestClient) -> None:
+    bad = {"files": [{"path": "../../etc/passwd"}]}
+    card, doing = _produce(client, handoff={**CONTENT, "refs": bad}, system_refs=SYSTEM_REFS)
+    [saved] = _saved(card["id"])
+    assert saved.agent_refs_status == "discarded"
+    assert saved.refs is not None and len(saved.refs["files"]) == 3 and saved.refs["checks"] == []
+    run = _last_run_row(doing["job_id"])
+    assert run.status == "success" and "refs" not in run.produced_handoff
+    assert run.warnings == [
+        {
+            "code": "handoff_refs_discarded",
+            "detail": "Referências do agente descartadas (formato inválido; conferido na plataforma): "
+            "files[0].path: caminho fora do repositório",
+            "reason": "format",
+        }
+    ]
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "ready_for_review"
+
+
+def test_references_the_runner_discarded_are_saved_as_discarded_with_its_warning(client: TestClient) -> None:
+    warning = {"code": "handoff_refs_discarded", "detail": "Referências do agente descartadas", "reason": "existence"}
+    card, doing = _produce(client, handoff=CONTENT, system_refs=SYSTEM_REFS, last_warnings=[warning])
+    [saved] = _saved(card["id"])
+    assert saved.agent_refs_status == "discarded"
+    assert saved.refs is not None and len(saved.refs["files"]) == 3 and saved.refs["checks"] == []
+    assert _last_run_row(doing["job_id"]).warnings == [warning]  # kept as sent, not duplicated
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "ready_for_review"
+
+
+def test_malformed_system_references_never_fail_the_column(client: TestClient) -> None:
+    card, _ = _produce(client, handoff=CONTENT, system_refs={"commits": [{"sha": "not-a-sha"}]})
+    [saved] = _saved(card["id"])
+    assert saved.refs is None
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "ready_for_review"
+
+
+@pytest.mark.parametrize("job_status", ["failed", "cancelled"])
+def test_failed_or_cancelled_jobs_save_no_version_even_with_references(client: TestClient, job_status: str) -> None:
+    card, _ = _produce(client, handoff=CONTENT, system_refs=SYSTEM_REFS, job_status=job_status)
+    assert _saved(card["id"]) == []
+
+
+def test_play_of_the_last_step_saves_the_system_references(client: TestClient) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    set_card(card["id"], column="doing", status="failed")
+    with runner_online(client, project) as runner:
+        _, [dispatch] = _play(client, runner, card, 1)
+        _finish(runner, card, dispatch, handoff=CONTENT, system_refs=SYSTEM_REFS)
+    [saved] = _saved(card["id"])
+    assert saved.refs is not None and len(saved.refs["commits"]) == 2
+
+
+def test_recovered_handoff_keeps_the_system_references_and_none_from_the_agent(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    _seed_structured_model(
+        identifier="gemini-2.5-flash", provider=ProviderKind.GEMINI, harness=ModelHarness.LITELLM, set_as_global=True
+    )
+    seen: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> ModelResponse:
+        seen.append(kwargs)
+        return _instructor_union_response(
+            {"outcome": "extracted", "data": {**CONTENT}}, kwargs=kwargs, prompt_tokens=10, completion_tokens=5
+        )
+
+    monkeypatch.setattr(structured_output, "acompletion", fake_acompletion)
+    with runner_online(client, project) as runner:
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        _finish(
+            runner, card, doing, handoff=None, last_output="Changed src/zzz.py, see commit 1234567",
+            last_warnings=[{"code": "handoff_unparsed", "detail": "missing <handoff> block"}],
+            system_refs=SYSTEM_REFS,
+        )
+    assert "src/zzz.py" not in json.dumps(_saved(card["id"])[0].refs)
+    [saved] = _saved(card["id"])
+    assert saved.agent_refs_status == "recovered"
+    assert saved.refs is not None
+    assert [c["sha"] for c in saved.refs["commits"]] == [SHA_A, SHA_B] and len(saved.refs["files"]) == 3
+    assert saved.refs["checks"] == [] and saved.refs["pr_url"] == SYSTEM_REFS["pr_url"]
+    assert "Ignore any files, commits" in seen[0]["messages"][0]["content"]

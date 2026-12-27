@@ -13,9 +13,16 @@ from app.schemas.discover import (
     IdeaConfirm,
     IdeaConfirmed,
     IdeaCreate,
+    IdeaFileContentRead,
+    IdeaFilesAdded,
+    IdeaFilesCreate,
+    IdeaLinkCreate,
     IdeaMessageCreate,
     IdeaPage,
     IdeaRead,
+    IdeaStart,
+    IdeaTextUpdate,
+    IdeaTitleUpdate,
     RestartPreview,
 )
 from app.services import discover as service
@@ -37,18 +44,19 @@ async def _require_dispatch_access(
 async def list_ideas(
     project_id: uuid.UUID,
     session: SessionDep,
-    status_filter: Annotated[IdeaStatus | None, Query(alias="status")] = None,
+    status_filter: Annotated[list[IdeaStatus] | None, Query(alias="status")] = None,
+    q: Annotated[str | None, Query(description="Texto do título, sem acentos nem maiúsculas")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> IdeaPage:
     """Most recent activity first; `next_offset` is null on the last page."""
     await project_service.get_project(session, project_id)
-    return await service.list_ideas(session, project_id, status_filter, limit, offset)
+    return await service.list_ideas(session, project_id, status_filter, limit, offset, q)
 
 
 @router.post("/projects/{project_id}/ideas", response_model=IdeaRead, status_code=status.HTTP_201_CREATED)
 async def create_idea(project_id: uuid.UUID, data: IdeaCreate, session: SessionDep, user: CurrentUserDep) -> IdeaRead:
-    """The idea with the user's first message, its first turn already running."""
+    """Registers the idea `awaiting` its refinement: no message, turn or agent is involved (D1)."""
     await project_service.get_project(session, project_id)
     await repo_access.require_dispatch_access(session, user, project_id, action="discover.create_idea")
     return await service.create_idea(session, project_id, data.text, user.id)
@@ -57,6 +65,70 @@ async def create_idea(project_id: uuid.UUID, data: IdeaCreate, session: SessionD
 @router.get("/ideas/{idea_id}", response_model=IdeaRead)
 async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
     return await service.get_idea_read(session, idea_id)
+
+
+@router.patch("/ideas/{idea_id}", response_model=IdeaRead)
+async def update_idea_text(idea_id: uuid.UUID, data: IdeaTextUpdate, session: SessionDep) -> IdeaRead:
+    """Edits the text of an `awaiting` idea; any user may, and nothing is dispatched (D6)."""
+    return await service.update_idea_text(session, idea_id, data.text, data.expected_revision)
+
+
+@router.put("/ideas/{idea_id}/title", response_model=IdeaRead)
+async def update_idea_title(
+    idea_id: uuid.UUID, data: IdeaTitleUpdate, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """Adjusts the title of an `awaiting` or `refining` idea; any user may. Nothing is dispatched, so it needs
+    no runner, agent or repository access (D2). The channel of the logs is how the caller signed in: the
+    browser session is `web`, a personal token (the assistant) is `assistant` (D9)."""
+    channel = "web" if user.auth_method == "session" else "assistant"
+    return await service.update_idea_title(session, idea_id, data.title, data.expected_title, user.id, channel)
+
+
+@router.post("/ideas/{idea_id}/start", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)
+async def start_refinement(
+    idea_id: uuid.UUID, data: IdeaStart, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """Starts the refinement of an `awaiting` idea: the only trigger of the agent. Any user may; the turn runs
+    on the runners of who starts it, and the start is refused (409 `idea_changed`) when the text or the context
+    changed since the revision the confirmation summarized (D6, D7)."""
+    await _require_dispatch_access(session, user, idea_id, action="discover.start_refinement")
+    return await service.start_refinement(session, idea_id, data.expected_revision, user.id)
+
+
+@router.post("/ideas/{idea_id}/files", response_model=IdeaFilesAdded)
+async def add_idea_files(
+    idea_id: uuid.UUID, data: IdeaFilesCreate, session: SessionDep, user: CurrentUserDep
+) -> IdeaFilesAdded:
+    """Attaches Markdown files to an `awaiting` idea; each one is checked on its own and the ones refused come
+    back in `rejected` (status 200 even when none was taken). Any user may attach (D3, D4)."""
+    return await service.add_idea_files(session, idea_id, [(f.name, f.content) for f in data.files], user.id)
+
+
+@router.post("/ideas/{idea_id}/links", response_model=IdeaRead, status_code=status.HTTP_201_CREATED)
+async def add_idea_link(
+    idea_id: uuid.UUID, data: IdeaLinkCreate, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """Attaches a reference link to an `awaiting` idea; a refused one is a 422 (`link_invalid`, `link_duplicate`)
+    or a 409 (`idea_context_limit`). The address is never opened. Any user may attach (D3, D5)."""
+    return await service.add_idea_link(session, idea_id, data.url, data.title, data.description, user.id)
+
+
+@router.delete("/ideas/{idea_id}/links/{link_id}", response_model=IdeaRead)
+async def remove_idea_link(idea_id: uuid.UUID, link_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    """Removes a link of an `awaiting` idea, whoever attached it (D3, D5)."""
+    return await service.remove_idea_link(session, idea_id, link_id)
+
+
+@router.get("/ideas/{idea_id}/files/{file_id}", response_model=IdeaFileContentRead)
+async def get_idea_file(idea_id: uuid.UUID, file_id: uuid.UUID, session: SessionDep) -> IdeaFileContentRead:
+    """A file with its content, at any stage of the idea and with the access of `GET /ideas/{id}` (D3)."""
+    return await service.get_idea_file(session, idea_id, file_id)
+
+
+@router.delete("/ideas/{idea_id}/files/{file_id}", response_model=IdeaRead)
+async def delete_idea_file(idea_id: uuid.UUID, file_id: uuid.UUID, session: SessionDep) -> IdeaRead:
+    """Takes a file out of the context of an `awaiting` idea; any user may, and nothing is dispatched (D3)."""
+    return await service.delete_idea_file(session, idea_id, file_id)
 
 
 @router.post("/ideas/{idea_id}/messages", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)

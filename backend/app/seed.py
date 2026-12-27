@@ -60,6 +60,8 @@ from app.models import (
     DecisionReviewState,
     DiscoverAuthor,
     DiscoverIdea,
+    DiscoverIdeaFile,
+    DiscoverIdeaLink,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
@@ -104,6 +106,7 @@ from app.models import (
     TokenScope,
     UsageRecord,
     UsageRecordModel,
+    UsageRecordPromptParts,
     UsageRecordStep,
     UsageSource,
     UsageState,
@@ -133,6 +136,7 @@ _SEED_TOKEN_TTL = timedelta(days=30)
 # Ordem de exclusão no `--reset`: dependentes antes das tabelas que eles referenciam.
 # Coberta por teste contra `Base.metadata.tables` (ver `tests/test_seed.py`).
 RESET_ORDER: tuple[str, ...] = (
+    "usage_record_prompt_parts",
     "usage_record_steps",
     "usage_record_models",
     "usage_triages",
@@ -151,6 +155,8 @@ RESET_ORDER: tuple[str, ...] = (
     "discover_restarts",
     "discover_messages",
     "discover_turns",
+    "discover_idea_files",
+    "discover_idea_links",
     "discover_ideas",
     "notes",
     "pipeline_steps",
@@ -1563,6 +1569,49 @@ async def _seed_discover(session: AsyncSession, context: _Context, now: datetime
     )
     session.add(discarded)
 
+    awaiting = DiscoverIdea(
+        project_id=context.projects["p1"].id,
+        kind=IdeaKind.PRODUCT,
+        title="Atalhos de teclado no quadro",
+        initial_text="Quero mover cards entre colunas e abrir o detalhe sem tirar a mão do teclado.",
+        status=IdeaStatus.AWAITING,
+        created_by_id=bruno.id,
+        context_revision=4,
+    )
+    session.add(awaiting)
+    await session.flush()
+    for name, content, author in (
+        ("atalhos-atuais.md", "# Atalhos atuais\n\n- `?` abre a ajuda\n- `/` foca a busca\n", bruno),
+        ("Referencias.markdown", "# Referências\n\nTeclas de outros quadros Kanban para comparar.\n", ana),
+    ):
+        session.add(
+            DiscoverIdeaFile(
+                idea_id=awaiting.id,
+                name=name,
+                name_key=name.casefold(),
+                content=content,
+                char_count=len(content),
+                byte_size=len(content.encode("utf-8")),
+                created_by_id=author.id,
+                created_at=now - timedelta(hours=3),
+            )
+        )
+    for url, title, description, author in (
+        ("https://github.com/mikansc/agentic-dev/issues/12", "Pedido original dos atalhos", None, ana),
+        ("http://wiki.interno/produto/atalhos", None, "Página do wiki da equipe sobre teclado.", bruno),
+    ):
+        session.add(
+            DiscoverIdeaLink(
+                idea_id=awaiting.id,
+                url=url,
+                url_key=url,
+                title=title,
+                description=description,
+                created_by_id=author.id,
+                created_at=now - timedelta(hours=2),
+            )
+        )
+
     restarted = DiscoverIdea(
         project_id=context.projects["p1"].id,
         kind=IdeaKind.TECHNICAL,
@@ -2293,6 +2342,16 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 cache_read_tokens=500,
                 text_chars=1_800,
                 tools=[{"name": "Bash", "count": 2}],
+            ),
+            UsageRecordPromptParts(
+                usage_record_id=usage_run.id,
+                scheme=1,
+                agent_chars=420,
+                card_chars=1_300,
+                epic_chars=360,
+                instructions_chars=2_100,
+                handoff_chars=900,
+                chained_chars=0,
             ),
             UsageTriage(
                 project_id=context.projects["p1"].id,

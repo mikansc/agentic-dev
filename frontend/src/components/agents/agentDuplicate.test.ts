@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_NAME_MAX_LENGTH, DUPLICATE_SUFFIX, duplicateEffort, duplicateFallback, duplicateName } from './agentDuplicate';
+import { AGENT_NAME_MAX_LENGTH, DUPLICATE_SUFFIX, duplicateEffort, duplicateFallback, duplicateName, duplicateSelection } from './agentDuplicate';
 
 describe('duplicateName', () => {
   it('appends the suffix to the original name', () => {
@@ -65,5 +65,27 @@ describe('duplicateFallback', () => {
 
   it('copies no fallback effort when there is no fallback model', () => {
     expect(duplicateFallback(null, 'high', ['high'])).toEqual({ fallback_model_id: null, fallback_effort: null });
+  });
+});
+
+describe('duplicateSelection', () => {
+  it('copies the exact actions and skills and keeps a global agent global', () => {
+    expect(duplicateSelection({ actions: ['get_card', 'create_card'], skills: ['code', 'git'], is_global: true })).toEqual({
+      actions: ['get_card', 'create_card'],
+      skills: ['code', 'git'],
+      is_global: true,
+    });
+  });
+
+  it('keeps a local agent local and does not share the original lists', () => {
+    const original = { actions: ['get_card'], skills: ['code'], is_global: false };
+    const copy = duplicateSelection(original);
+
+    copy.actions.push('list_epics');
+    copy.skills.push('git');
+
+    expect(copy.is_global).toBe(false);
+    expect(original.actions).toEqual(['get_card']);
+    expect(original.skills).toEqual(['code']);
   });
 });

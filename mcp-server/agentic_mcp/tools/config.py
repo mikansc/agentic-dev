@@ -77,7 +77,26 @@ FallbackEffort = Annotated[
         "exige fallback_model_id. Não combina com command."
     ),
 ]
-Skills = Annotated[list[str] | None, Field(description="Skills disponíveis ao agente (nomes).")]
+Skills = Annotated[
+    list[str] | None,
+    Field(
+        description=(
+            "Skills do agente (nomes). A lista é regra: o agente usa só as skills listadas; lista vazia significa "
+            "nenhuma skill. Em update_agent, omitido mantém as atuais e [] limpa a lista."
+        )
+    ),
+]
+Actions = Annotated[
+    list[str] | None,
+    Field(
+        description=(
+            "Operações do MCP que o agente pode chamar, pelo nome (list_agent_actions mostra o catálogo). A lista é "
+            "regra: o agente chama só as listadas; lista vazia significa nenhuma operação. Nome desconhecido ou "
+            "bloqueado retorna erro de validação no campo actions. Em update_agent, omitido mantém a seleção atual e "
+            "[] a limpa."
+        )
+    ),
+]
 Command = Annotated[str | None, Field(description="Comando customizado que o runner executa no lugar do padrão.")]
 
 
@@ -221,7 +240,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Cadastra um agente no catálogo do projeto (ou global para todos os projetos com is_global=true; project_id continua obrigatório na chamada). "
             "Depois, coloque-o num pipeline do projeto ou numa coluna com set_pipeline. "
             f"can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com {CLI_HARNESSES}. "
-            "fallback_model_id e fallback_effort definem o modelo de fallback e o esforço dele, validados pela API como na interface web."
+            "fallback_model_id e fallback_effort definem o modelo de fallback e o esforço dele, validados pela API como na interface web. "
+            "skills e actions são regra: o agente usa só o que está listado, e um agente novo nasce sem nenhuma ação nem skill."
         ),
     )
     async def create_agent(
@@ -231,6 +251,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description: Description = None,
         model_id: ModelId = None,
         skills: Skills = None,
+        actions: Actions = None,
         command: Command = None,
         fallback_model_id: FallbackModelId = None,
         fallback_effort: FallbackEffort = None,
@@ -246,6 +267,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "description": description,
             "model_id": model_id,
             "skills": skills,
+            "actions": actions,
             "command": command,
             "fallback_model_id": fallback_model_id,
             "fallback_effort": fallback_effort,
@@ -263,7 +285,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "is_global=true promove um agente local a global de forma unilateral (tentar rebaixar com is_global=false retorna erro de validação 422). "
             f"Sem model_id, o modelo atual é mantido; model_id aceita apenas modelos com {CLI_HARNESSES}; clear_model=true volta ao padrão do runner. "
             "fallback_model_id/fallback_effort trocam o modelo de fallback e o esforço dele; clear_fallback_model=true e "
-            "clear_fallback_effort=true os removem. As regras do fallback são validadas pela API como na interface web."
+            "clear_fallback_effort=true os removem. As regras do fallback são validadas pela API como na interface web. "
+            "skills e actions são regra e valem para todos os projetos em agente global; alterá-las cria nova versão do agente, e actions=[] limpa a seleção."
         ),
     )
     async def update_agent(
@@ -278,6 +301,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         ] = None,
         clear_model: Annotated[bool, Field(description="true para o agente voltar ao modelo padrão do runner.")] = False,
         skills: Skills = None,
+        actions: Actions = None,
         command: Command = None,
         fallback_model_id: FallbackModelId = None,
         clear_fallback_model: Annotated[
@@ -318,6 +342,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "description": description,
             "model_id": model_id,
             "skills": skills,
+            "actions": actions,
             "command": command,
             "fallback_model_id": fallback_model_id,
             "fallback_effort": fallback_effort,
@@ -423,7 +448,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Liga ou desliga o handoff de uma coluna de um quadro Kanban (board_id; omitido, o quadro padrão): "
             "produces faz os agentes da coluna gravarem um handoff (resumo, decisões, pendências, riscos) e consumes "
-            "faz a coluna receber o handoff das anteriores. Só as flags enviadas mudam; envie ao menos uma. A coluna "
+            "faz todos os agentes da coluna receberem o handoff da última coluna que produziu, com as referências "
+            "(arquivos, commits, PR e checks). Só as flags enviadas mudam; envie ao menos uma. A coluna "
             "inicial não aceita handoff e produzir exige agentes na coluna: use junto com set_pipeline, que define os "
             "agentes. Ao ligar consumes na review sem o PR writer como primeiro passo, a resposta traz um warning; a "
             "tool não altera os agentes."

@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { makeUsageAgent } from '../../test/usage';
+import { makeOriginTotals, makeUsageAgent } from '../../test/usage';
 import { UsageAgentTable } from './UsageAgentTable';
 
 let user: ReturnType<typeof setupUser>;
@@ -26,7 +26,7 @@ describe('UsageAgentTable', () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const versions = screen.getByRole('table', { name: 'Versões de Implementer' });
-    expect(versions.closest('td')).toHaveAttribute('colspan', '8');
+    expect(versions.closest('td')).toHaveAttribute('colspan', '11');
     expect(versions.closest('td')).toHaveStyle({ backgroundColor: '#0d1015' });
     expect(within(versions).getAllByRole('row').map((r) => r.textContent)).toEqual([
       'VersãoRunsCusto médio',
@@ -49,5 +49,75 @@ describe('UsageAgentTable', () => {
     const rows = screen.getAllByRole('row');
     expect(rows[1]).toHaveTextContent('Shared Reviewer · Global');
     expect(rows[2]).toHaveTextContent('Scoped Global · Alpha');
+  });
+
+  describe('tokens by origin', () => {
+    const tokens = (total: number) => ({ input: total, output: 0, cache_read: 0, cache_write: 0, total });
+    /** The three origin cells of the row of an agent, in column order. */
+    const originCells = (name: string) => {
+      const row = screen.getByRole('row', { name: new RegExp(name) });
+      return within(row).getAllByRole('cell').slice(3, 6);
+    };
+
+    it('shows the main agent, the subagents and the unidentified tokens apart, each under its header', () => {
+      renderWithProviders(
+        <UsageAgentTable
+          agents={[
+            makeUsageAgent({
+              origin_split: makeOriginTotals({
+                main: tokens(3000),
+                subagent: tokens(1200),
+                unidentified: tokens(450),
+                unidentified_calls: 2,
+              }),
+            }),
+          ]}
+        />,
+      );
+      expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(
+        expect.arrayContaining(['Agente principal', 'Subagentes', 'Origem não identificada']),
+      );
+      expect(originCells('Implementer').map((c) => c.textContent)).toEqual(['3 mil', '1,2 mil', '450']);
+    });
+
+    it('shows a dash for main and subagents, and everything as unidentified, when no call has an origin', () => {
+      renderWithProviders(
+        <UsageAgentTable
+          agents={[
+            makeUsageAgent({
+              origin_split: makeOriginTotals({ main: null, subagent: null, unidentified: tokens(4000), unidentified_calls: 40 }),
+            }),
+          ]}
+        />,
+      );
+      expect(originCells('Implementer').map((c) => c.textContent)).toEqual(['—', '—', '4 mil']);
+    });
+
+    it('keeps a real zero apart from the dash', () => {
+      renderWithProviders(
+        <UsageAgentTable agents={[makeUsageAgent({ origin_split: makeOriginTotals({ main: tokens(3000), subagent: tokens(0) }) })]} />,
+      );
+      expect(originCells('Implementer').map((c) => c.textContent)).toEqual(['3 mil', '0', '0']);
+    });
+
+    it('leaves the three cells empty for a row with no call that can be split', () => {
+      renderWithProviders(<UsageAgentTable agents={[makeUsageAgent({ name: 'Platform', origin_split: null })]} />);
+      expect(originCells('Platform').map((c) => c.textContent)).toEqual(['—', '—', '—']);
+    });
+
+    it('marks the main agent cell as partial only when a call hit the step cap, and keeps the cost per call', () => {
+      renderWithProviders(
+        <UsageAgentTable
+          agents={[
+            makeUsageAgent({ origin_split: makeOriginTotals({ partial_calls: 1 }) }),
+            makeUsageAgent({ key: 'b', agent_id: 'b', name: 'Reviewer', origin_split: makeOriginTotals() }),
+          ]}
+        />,
+      );
+      expect(within(originCells('Implementer')[0]!).getByText('parcial')).toBeInTheDocument();
+      expect(within(originCells('Reviewer')[0]!).queryByText('parcial')).not.toBeInTheDocument();
+      // The dollar value stays the call's: the split adds no US$ per origin.
+      expect(screen.getByRole('row', { name: /Implementer/ })).toHaveTextContent('US$ 7,10');
+    });
   });
 });

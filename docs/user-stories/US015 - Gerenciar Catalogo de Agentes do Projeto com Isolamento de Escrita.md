@@ -4,7 +4,7 @@
 - **ID:** US015
 - **Épico / Domínio:** Portfólio, Projetos, Pipelines e Agentes
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`/projects/:projectId/settings/agents`), API REST (`GET/POST /api/v1/projects/{project_id}/agents`, `POST /api/v1/projects/{project_id}/agents/presets/pr-writer`, `GET/PATCH/DELETE /api/v1/projects/{project_id}/agents/{agent_id}`), MCP (`list_agents`, `get_agent`, `create_agent`, `update_agent`, `delete_agent`), WebSocket (`AGENTS_CHANGED`)
+- **Superfícies:** Interface Web (`/projects/:projectId/settings/agents`), API REST (`GET/POST /api/v1/projects/{project_id}/agents`, `POST /api/v1/projects/{project_id}/agents/presets/pr-writer`, `GET/PATCH/DELETE /api/v1/projects/{project_id}/agents/{agent_id}`), MCP (`list_agents`, `get_agent`, `create_agent`, `update_agent`, `delete_agent`, `list_agent_actions`), API de catálogo (`GET /api/v1/agent-actions`), WebSocket (`AGENTS_CHANGED`)
 - **Casos de Uso Relacionados:** [UC013](../use-cases/UC013%20-%20Gerenciar%20Catalogo%20de%20Agentes%20do%20Projeto.md)
 
 ## 2. História de Usuário
@@ -23,7 +23,7 @@
 
 ### CA02 - Versionamento automático em mudanças de execução
 - **Dado** um agente existente editado pelo usuário,
-- **Quando** altera qualquer campo em `EXECUTION_FIELDS` (`model_id`, `prompt`, `skills`, `command`, `can_write`, `effort`),
+- **Quando** altera qualquer campo em `EXECUTION_FIELDS` (`model_id`, `prompt`, `skills`, `command`, `can_write`, `effort`, `fallback_model_id`, `fallback_effort`, `actions`),
 - **Então** `agent.version` é incrementado em `+1`, preservando execuções antigas que carregam o `agent_snapshot` anterior (inclusive o `effort` da época) e permitindo reiniciar cards na versão mais nova; se `model_id` mudar sem envio de `effort` compatível, o campo derivado `effort` é limpo automaticamente para `null`.
 
 ### CA03 - Instanciação do preset `PR writer` e trava de exclusão em uso
@@ -31,12 +31,24 @@
 - **Quando** aciona `POST .../presets/pr-writer` ou tenta `DELETE .../agents/{id}`,
 - **Então** o preset `"PR writer"` (`can_write = true`) é criado de forma idempotente sem modificar pipelines existentes, enquanto a exclusão de agente em uso é recusada com `409 conflict` listando onde está referenciado (`usages`).
 
+### CA04 - Ações por grupos, bloqueios fixos e skills como regra
+- **Dado** um usuário (ou assistente via MCP) editando um agente,
+- **Quando** marca ações por grupo em **Ações do agente** (ou envia `actions` em `create_agent`/`update_agent`, após `list_agent_actions`),
+- **Então** a lista de operações é gravada exatamente como escolhida (grupo marcado grava as ações atuais dele, grupo parcial quando só parte está marcada, ação nova nunca entra sozinha), as operações bloqueadas aparecem em **Sempre bloqueadas** com o motivo e nome desconhecido ou bloqueado é recusado com `422 validation_error`; no Claude, o runner nega o que não foi selecionado e as skills fora da lista, e o cadastro avisa quando o agente usa modelo fora do Claude ou comando personalizado, onde só os bloqueios fixos (ou nada) valem.
+
+### CA05 - Virada com resumo visível
+- **Dado** um agente de coluna existente quando a migração `0063` rodou,
+- **Quando** o usuário abre o agente enquanto a `version` é a da virada,
+- **Então** vê o resumo (`rollout_summary`) com as ações e skills preenchidas pelos últimos 90 dias de uso, as retiradas por serem proibidas e as skills anteriores, ou a marca de agente sem histórico com ações e skills vazias; a primeira edição de execução esconde a nota.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** `can_write` inicia sempre `false`; habilitar exige consentimento explícito em **Pode gravar no repositório**.
 - **RN02:** Exclusão de agente não referenciado preserva registros históricos de `agent_runs` e `usage_records`.
 - **RN03:** Via MCP `update_agent`, omitir `model_id` mantém o modelo atual; enviar `clear_model = true` limpa `model_id` voltando ao modelo padrão (e limpando eventual `effort` associado).
 - **RN04:** `effort` só é válido com `model_id` definido e pertencente a `model.available_efforts` (`422` caso contrário); `effort = null` delega ao padrão da CLI.
 - **RN05:** O modelo de fallback (`fallback_model_id`, harness CLI, diferente do principal) e o esforço dele (`fallback_effort`, entre os `available_efforts` do modelo de fallback) são opcionais, incompatíveis com comando customizado e validados pela API (`422 validation_error`); suas mudanças incrementam `version` (`backend/tests/test_agents.py`).
+- **RN07:** `actions` é lista explícita validada contra `contracts/agent-actions.json`; agentes novos e ações novas começam desligados, e os bloqueios fixos (`irreversivel`, `configuracao`, `aprovacao`) valem em todo job de card, em qualquer harness. A garantia é do cliente (runner), então num agente com escrita é defesa em profundidade.
+- **RN08:** A lista de `skills` é regra no Claude (desliga as não listadas; lista vazia desliga todas) e uma skill listada que não existe gera o aviso `skill_not_found` sem falhar o passo; `rollout_summary` é somente leitura.
 - **RN06:** Via MCP, `create_agent` aceita `fallback_model_id` e `fallback_effort`, e `update_agent` aceita também `clear_fallback_model = true` e `clear_fallback_effort = true` (enviando `null`); cada flag combinada com o próprio campo é recusada com `validacao` sem chamar a API (`mcp-server/tests/contract/test_tools.py`).
 
 ## 6. Cenários de Borda e Segurança
@@ -47,5 +59,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** CRUD completo + duplicação + busca, seleção e validação de `effort`, bump automático de `version` em `EXECUTION_FIELDS`, bloqueio de `litellm`, `409` em exclusão em uso e preset `PR writer`.
-- **Referências no Código:** `backend/app/api/v1/agents.py`, `backend/app/services/agents.py`, `backend/app/services/agent_presets.py`, `backend/app/schemas/agents.py`, `frontend/src/pages/AgentsPage.tsx`, `frontend/src/components/agents/AgentCatalog.tsx`, `frontend/src/components/agents/AgentForm.tsx`, `frontend/src/components/agents/agentDuplicate.ts`, `mcp-server/agentic_mcp/tools/config.py`, `backend/tests/test_agents.py`, `mcp-server/tests/integration/test_flows.py`.
-- **Specs e ADRs Associados:** `specs/002-agent-catalog/spec.md`, `specs/002-agent-catalog/adr-0001-agent-catalog-readonly-runs.md`, `specs/003-write-agent-permissions/spec.md`, `specs/018-agent-search-field/spec.md`, `docs/adr/f3dacad3-D2-agente-referencia-o-catalogo-por-fk-e-o.md`, `docs/adr/f075e931-D2-colunas-de-esforco-no-modelo-e-no-agente.md`, `docs/adr/f075e931-D6-esforco-do-agente-validado-contra-o-mode.md`.
+- **Referências no Código:** `backend/app/api/v1/agent_actions.py`, `contracts/agent-actions.json`, `backend/tests/test_agent_actions_catalog.py`, `frontend/src/components/agents/AgentActionsField.tsx`, `frontend/src/components/agents/RolloutNote.tsx`, `backend/app/api/v1/agents.py`, `backend/app/services/agents.py`, `backend/app/services/agent_presets.py`, `backend/app/schemas/agents.py`, `frontend/src/pages/AgentsPage.tsx`, `frontend/src/components/agents/AgentCatalog.tsx`, `frontend/src/components/agents/AgentForm.tsx`, `frontend/src/components/agents/agentDuplicate.ts`, `mcp-server/agentic_mcp/tools/config.py`, `backend/tests/test_agents.py`, `mcp-server/tests/integration/test_flows.py`.
+- **Specs e ADRs Associados:** `docs/adr/1cc2aba3-D2-catalogo-unico-das-acoes-em-contracts-ag.md`, `docs/adr/1cc2aba3-D4-selecao-guardada-como-lista-explicita-de.md`, `docs/adr/1cc2aba3-D7-skills-como-regra-desligar-as-nao-listad.md`, `docs/adr/1cc2aba3-D9-virada-por-migracao-de-dados-com-acoes-e.md`, `specs/002-agent-catalog/spec.md`, `specs/002-agent-catalog/adr-0001-agent-catalog-readonly-runs.md`, `specs/003-write-agent-permissions/spec.md`, `specs/018-agent-search-field/spec.md`, `docs/adr/f3dacad3-D2-agente-referencia-o-catalogo-por-fk-e-o.md`, `docs/adr/f075e931-D2-colunas-de-esforco-no-modelo-e-no-agente.md`, `docs/adr/f075e931-D6-esforco-do-agente-validado-contra-o-mode.md`.

@@ -14,6 +14,7 @@ from app.core.security import hash_token
 from app.models import User, UserSession, UserStatus
 from app.models.mixins import utcnow
 from app.schemas.personal_token import as_utc
+from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
 from app.services.sessions import SESSION_COOKIE
 from tests.conftest import bearer, expire_session, get_user, issue, make_project, run_db
 
@@ -132,7 +133,7 @@ def test_runner_socket_and_health_stay_open(client: TestClient, anonymous_client
     assert anonymous_client.get("/health").json() == {"status": "ok"}
     with anonymous_client.websocket_connect("/ws/runners") as ws:
         ws.send_json(
-            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": 14}
+            {"type": "RUNNER_REGISTER", "token": project["runner_token"], "runner_name": "r", "protocol_version": RUNNER_PROTOCOL_VERSION}
         )
         assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
 
