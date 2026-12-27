@@ -23,7 +23,7 @@ def test_the_catalog_lives_in_the_contracts_folder() -> None:
     assert CATALOG_PATH == REPO_ROOT / "contracts" / "agent-actions.json"
 
 
-def test_the_catalog_classifies_the_80_operations_of_d3() -> None:
+def test_the_catalog_classifies_the_81_operations_of_d3() -> None:
     catalog = get_catalog()
     sizes = {group.id: len(group.actions) for group in catalog.groups}
     assert sizes == {
@@ -32,7 +32,7 @@ def test_the_catalog_classifies_the_80_operations_of_d3() -> None:
         "movimentacao": 2,
         "execucao": 7,
         "epicos": 6,
-        "discover": 13,
+        "discover": 14,
         "notas": 6,
     }
     by_reason: dict[str, set[str]] = {}
@@ -45,7 +45,15 @@ def test_the_catalog_classifies_the_80_operations_of_d3() -> None:
     }
     assert by_reason["irreversivel"] == {"delete_card", "delete_agent", "archive_epic"}
     assert catalog.selectable.isdisjoint(catalog.blocked_names)
-    assert len(catalog.selectable) + len(catalog.blocked_names) == 80
+    assert len(catalog.selectable) + len(catalog.blocked_names) == 81
+
+
+def test_update_idea_title_is_a_discover_action_outside_blocked() -> None:
+    catalog = get_catalog()
+    discover = next(group for group in catalog.groups if group.id == "discover")
+    assert "update_idea_title" in set(discover.actions)
+    assert "update_idea_title" not in catalog.blocked_names
+    assert "update_idea_title" in catalog.selectable
 
 
 def test_list_agent_actions_is_in_consulta() -> None:
