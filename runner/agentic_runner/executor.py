@@ -429,6 +429,16 @@ def build_fallback_step(step: Mapping[str, Any], fallback: Mapping[str, Any]) ->
     return fallback_step
 
 
+def _discover_workspace_key(project_id: str) -> str:
+    """Key of the project's discover workspace in `Executor._workspaces`; it lives as long as the runner."""
+    return f"discover:{project_id}"
+
+
+def _epic_workspace_key(project_id: str, epic_id: str) -> str:
+    """Key of an epic's card generation workspace in `Executor._workspaces`; removed when the epic is released."""
+    return f"epic:{project_id}:{epic_id}"
+
+
 def _fallback_secrets(fallback_step: Mapping[str, Any]) -> list[str]:
     """Secrets of the fallback's credentials, redacted from the primary attempt too (D4)."""
     try:
@@ -1151,7 +1161,7 @@ class Executor:
             path = epic_workspace_path(self.data_dir, canonical_project, epic_id)
         except ValueError:
             return
-        key = f"epic:{canonical_project}:{path.name}"
+        key = _epic_workspace_key(canonical_project, path.name)
         workspace = self._workspaces.get(key)
         try:
             if workspace is not None:
@@ -1180,7 +1190,7 @@ class Executor:
                 keep.add(str(uuid.UUID(str(raw_epic))))
             except (TypeError, ValueError):
                 continue
-        prefix = f"epic:{canonical_project}:"
+        prefix = _epic_workspace_key(canonical_project, "")
         candidates = {key.removeprefix(prefix) for key in list(self._workspaces) if key.startswith(prefix)}
         epics_root = workspaces_root(self.data_dir, canonical_project) / "epics"
         if epics_root.is_dir():
@@ -2031,11 +2041,15 @@ class Executor:
     # ---------- discover turns ----------
 
     def _workspace_of(self, project_id: str) -> PlanningWorkspace:
-        workspace = self._workspaces.get(project_id)
+        return self._cached_workspace(
+            _discover_workspace_key(project_id), lambda: discover_workspace_path(self.data_dir, project_id)
+        )
+
+    def _cached_workspace(self, key: str, path: Callable[[], Path]) -> PlanningWorkspace:
+        """The only writer of `_workspaces`: the entry of `key`, created on first use (issue #456)."""
+        workspace = self._workspaces.get(key)
         if workspace is None:
-            workspace = self._workspaces[project_id] = PlanningWorkspace(
-                discover_workspace_path(self.data_dir, project_id)
-            )
+            workspace = self._workspaces[key] = PlanningWorkspace(path())
         return workspace
 
     async def _resolve_workspace_repositories(
@@ -2100,10 +2114,7 @@ class Executor:
             raise RepositoryError(str(exc)) from exc
         requested = _workspace_repositories(job, fallback_ref=str(job.get("feature_branch") or ""))
         resolved = await self._resolve_workspace_repositories(job, requested)
-        key = f"epic:{project_id}:{path.name}"
-        workspace = self._workspaces.get(key)
-        if workspace is None:
-            workspace = self._workspaces[key] = PlanningWorkspace(path)
+        workspace = self._cached_workspace(_epic_workspace_key(project_id, path.name), lambda: path)
         return workspace, resolved
 
     async def _discover_workspace(self, job: dict[str, Any]) -> tuple[PlanningWorkspace, list[WorkspaceRepository]]:
