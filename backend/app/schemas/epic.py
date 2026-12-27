@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.models.enums import EpicStatus, FeaturePrState, PrepareAction, PrepareStatus
-from app.schemas.task_card import TaskCardRead
+from app.schemas.task_card import TaskCardRead, _clean_title
 from app.schemas.tech_decision import TechDecisionRead, TechRoundRead
 
 
@@ -17,6 +17,11 @@ class EpicCreate(BaseModel):
     prd: str = ""
     board_id: uuid.UUID | None = None
 
+    @field_validator("title")
+    @classmethod
+    def _title(cls, title: str) -> str:
+        return _clean_title(title)
+
 
 class EpicUpdate(BaseModel):
     """Partial edit; the PRD only while the epic is being planned."""
@@ -26,6 +31,11 @@ class EpicUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=300)
     objective: str | None = None
     prd: str | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, title: str | None) -> str | None:
+        return None if title is None else _clean_title(title)
 
 
 class ArchiveRequest(BaseModel):

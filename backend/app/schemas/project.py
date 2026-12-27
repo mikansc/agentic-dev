@@ -28,6 +28,20 @@ def normalize_name(value: str) -> str:
     return value
 
 
+def validate_default_branch(value: str) -> str:
+    """Normalizes a default branch and refuses names GitHub would reject (D11).
+
+    Git refs cannot hold whitespace or control characters (incl. DEL); the length check is reachable
+    from the provisioning service, whose template defaults carry no `Field(max_length=...)`.
+    """
+    value = value.strip()
+    if not value or any(ch.isspace() or not ch.isprintable() for ch in value):
+        raise ValueError("default_branch must not be blank or contain whitespace/control characters")
+    if len(value) > MAX_DEFAULT_BRANCH:
+        raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")
+    return value
+
+
 def _normalize_description(value: object) -> object:
     # Blank descriptions mean "no description".
     return None if isinstance(value, str) and not value.strip() else value
@@ -41,16 +55,6 @@ def _validate_adr_dir(value: str | None) -> str:
     parts = value.split("/")
     if not value or value.startswith("~") or "\\" in value or any(p in ("", ".", "..") for p in parts):
         raise ValueError("adr_dir must be a relative directory of the repository, without '..'")
-    return value
-
-
-def validate_default_branch(value: str) -> str:
-    """Normalizes a default branch and refuses names GitHub would reject; public for provisioning (D11)."""
-    value = value.strip()
-    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
-        raise ValueError("default_branch must not be blank or contain whitespace/control characters")
-    if len(value) > MAX_DEFAULT_BRANCH:
-        raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")
     return value
 
 

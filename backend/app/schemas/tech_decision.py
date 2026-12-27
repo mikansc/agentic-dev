@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.models.enums import DecisionReviewState, TechRoundKind
 
@@ -58,7 +58,7 @@ class TechRoundRead(BaseModel):
 class ReviewItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    key: str = Field(min_length=1, max_length=10)
+    key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10)]
     comment: str | None = Field(default=None, max_length=5000)
 
 

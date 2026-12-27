@@ -27,6 +27,7 @@ from app.models.enums import COLUMN_KEY_MAX, HandoffOrigin
 from app.services.errors import HandoffRefsReadOnlyError
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+ColumnKeyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=COLUMN_KEY_MAX)]
 
 # Last <handoff>…</handoff> block of an agent's answer (research R1).
 HANDOFF_BLOCK = re.compile(r"<handoff>(.*?)</handoff>", re.S)
@@ -211,7 +212,7 @@ def stored_refs(refs: HandoffRefs | None) -> dict[str, Any] | None:
 class DispatchHandoff(BaseModel):
     """The handoff a consuming column's job carries in JOB_DISPATCH."""
 
-    column_key: Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
+    column_key: ColumnKeyStr
     column_name: str
     version: int
     content: HandoffContent
@@ -294,5 +295,5 @@ class CardHandoffCreate(BaseModel):
                 )
         return data
 
-    column_key: Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
+    column_key: ColumnKeyStr
     content: HandoffContent

@@ -33,11 +33,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.current_user import CurrentUser
 from app.models import Project, ProjectRepository
 from app.models.mixins import utcnow
-from app.schemas.project import MAX_PROJECT_NAME, ProjectCreate, ProjectRepositoryCreate, normalize_name
+from app.schemas.project import (
+    MAX_PROJECT_NAME,
+    ProjectCreate,
+    ProjectRepositoryCreate,
+    normalize_name,
+    validate_default_branch,
+)
 from app.schemas.repo_template import (
     MAX_REPO_NAME,
     TemplateProjectDefaults,
-    validate_default_branch,
     validate_owner,
     validate_repo_name,
 )

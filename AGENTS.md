@@ -35,6 +35,7 @@
 
 ## 6. Testes do Backend (`backend/`)
 - Siga as convenções de testes (banco compartilhado pelo worker, clientes extras, trabalho em segundo plano, paralelismo e regressão) em [.agents/rules/backend-tests.md](./.agents/rules/backend-tests.md); `backend/tests/test_conventions.py` trava as que quebram outros testes.
+- Schemas Pydantic de entrada em `backend/app/schemas/`: campo `str` obrigatório com `min_length>=1` DEVE rejeitar texto em branco (`strip_whitespace=True` ou `@field_validator`); siga [.agents/rules/backend-schemas.md](./.agents/rules/backend-schemas.md); o gate `backend/tests/test_schema_conventions.py` trava a regra.
 - Testes de regressão DEVEM ser validados pela verificação negativa (falham sem a correção) e observar diretamente o estado/cache real quando a UI o mascara.
 - Toda rota/parser com `from`/`to`/`tz` DEVE usar a conversão de dias locais de `backend/app/services/local_days.py` e ter teste de datas extremas devolvendo 422 (nunca 500); o gate de convenção em `backend/tests/test_conventions.py` exige essa cobertura. O mesmo vale para linhas de comando com `--from`/`--to`/`--tz` (`COVERED_CLIS` em `backend/tests/test_extreme_dates.py`).
 - Não crie testes de migration do Alembic (upgrade/downgrade, `alembic check`, conteúdo de revisão): nenhum arquivo em `backend/tests/` importa `alembic` nem leva `migration` no nome; o gate `test_no_test_module_tests_migrations` em `backend/tests/test_conventions.py` reprova.

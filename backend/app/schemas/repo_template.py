@@ -13,6 +13,7 @@ from app.schemas.project import (
     _normalize_description,
     _validate_adr_dir,
     normalize_name,
+    validate_default_branch,
 )
 from app.schemas.project import validate_default_branch as validate_default_branch
 

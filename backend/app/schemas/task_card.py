@@ -1,9 +1,18 @@
 import re
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, PrivateAttr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, CardType, LogStream
 
@@ -258,7 +267,7 @@ class ArchivedCardPage(BaseModel):
 class CardMove(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    column: str = Field(min_length=1, max_length=COLUMN_KEY_MAX)
+    column: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=COLUMN_KEY_MAX)]
     position: int | None = None
     # Required to interrupt a running agent job (the UI asks the user to confirm first).
     force: bool = False
