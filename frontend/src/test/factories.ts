@@ -2,6 +2,7 @@ import {
   DEFAULT_COLUMN_KEYS,
   DEFAULT_COLUMN_LABELS,
   type Agent,
+  type AgentActionsCatalog,
   type AgentRun,
   type AgentUsage,
   type AppSettings,
@@ -13,18 +14,25 @@ import {
   type ProviderProfile,
   type EpicSummary,
   type Epic,
+  type EpicRepository,
   type GitHubOwnerList,
   type GitHubRepoOptions,
   type GitHubRepository,
   type GitHubRepositoryList,
+  type HandoffRefs,
   type HarnessInfo,
   type Idea,
+  type IdeaContext,
+  type IdeaFile,
+  type IdeaFileContent,
+  type IdeaLink,
   type IdeaMessage,
   type IdeaTurn,
   type Me,
   type Note,
   type Pipeline,
   type Project,
+  type ProjectRepository,
   type OperationsSummary,
   type RepoTemplate,
   type RunnerMachine,
@@ -37,16 +45,35 @@ import {
  * precisa de um objeto pode carregar este módulo sem puxar styled-components, react-query e o layout.
  */
 
+export function makeProjectRepository(overrides: Partial<ProjectRepository> = {}): ProjectRepository {
+  const slug = overrides.repo_slug ?? 'acme/demo';
+  return {
+    id: 'repo-1',
+    project_id: 'p1',
+    repo_url: `https://github.com/${slug}`,
+    repo_slug: slug,
+    alias: null,
+    label: slug,
+    default_branch: 'main',
+    worktree_setup_command: null,
+    adr_dir: 'docs/adr',
+    position: 0,
+    unlinked_at: null,
+    unlinked_by_id: null,
+    created_at: '2026-10-25T00:00:00Z',
+    updated_at: '2026-10-25T00:00:00Z',
+    ...overrides,
+  };
+}
+
 export function makeProject(overrides: Partial<Project> = {}): Project {
   return {
     id: 'p1',
     name: 'Demo',
     description: null,
-    repo_url: 'https://github.com/acme/demo',
-    default_branch: 'main',
+    repositories: [makeProjectRepository()],
     created_at: '2026-10-25T00:00:00Z',
     updated_at: '2026-10-25T00:00:00Z',
-    worktree_setup_command: null,
     ...overrides,
   };
 }
@@ -125,8 +152,35 @@ export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardC
   };
 }
 
+/** Catalog of MCP operations with the seven selectable groups of the contract and two blocked operations. */
+export function makeAgentActionsCatalog(overrides: Partial<AgentActionsCatalog> = {}): AgentActionsCatalog {
+  const group = (id: string, label: string, actions: string[]) => ({ id, label, actions });
+  return {
+    groups: [
+      group('consulta', 'Consulta', ['get_card', 'list_epics']),
+      group('cards', 'Cards', ['create_card', 'update_card']),
+      group('movimentacao', 'Movimentação', ['move_card']),
+      group('execucao', 'Execução', ['run_card', 'stop_card_agent']),
+      group('epicos', 'Épicos', ['create_epic']),
+      group('discover', 'Discover', ['create_idea']),
+      group('notas', 'Notas', ['create_note']),
+    ],
+    blocked: [
+      { name: 'delete_idea_file', reason: 'irreversivel' },
+      { name: 'approve_epic', reason: 'aprovacao' },
+    ],
+    reasons: [
+      { id: 'irreversivel', label: 'Irreversível' },
+      { id: 'configuracao', label: 'Configuração' },
+      { id: 'aprovacao', label: 'Aprovação ou fechamento que depende de pessoa' },
+    ],
+    ...overrides,
+  };
+}
+
 export function makeAgent(overrides: Partial<Agent> = {}): Agent {
   const model = overrides.model === undefined ? makeModel() : overrides.model;
+  const fallbackModel = overrides.fallback_model === undefined ? null : overrides.fallback_model;
   return {
     id: 'agent-1',
     project_id: 'p1',
@@ -137,9 +191,13 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     model,
     prompt: 'Review the diff',
     skills: ['review'],
+    actions: [],
     command: null,
     can_write: false,
     effort: null,
+    fallback_model_id: fallbackModel?.id ?? null,
+    fallback_model: fallbackModel,
+    fallback_effort: null,
     version: 1,
     usage_count: 0,
     created_at: '2026-10-24T00:00:00Z',
@@ -215,6 +273,28 @@ export function makeEpicSummary(overrides: Partial<EpicSummary> = {}): EpicSumma
   };
 }
 
+export function makeEpicRepository(overrides: Partial<EpicRepository> = {}): EpicRepository {
+  return {
+    repository_id: 'r1',
+    label: 'api',
+    repo_url: 'https://github.com/acme/api',
+    default_branch: 'main',
+    adr_dir: 'docs/adr',
+    position: 0,
+    status: null,
+    action: 'prepare',
+    error: null,
+    has_branch: false,
+    feature_pr_url: null,
+    feature_pr_state: null,
+    attempts: 0,
+    failures: 0,
+    cards_total: 0,
+    cards_done: 0,
+    ...overrides,
+  };
+}
+
 export function makeEpic(overrides: Partial<Epic> = {}): Epic {
   return {
     ...makeEpicSummary(),
@@ -235,6 +315,8 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     completed_at: null,
     job_action: null,
     job_state: null,
+    job_repository_id: null,
+    repositories: [],
     source_idea_id: null,
     technical_conversation_id: null,
     open_round: null,
@@ -294,7 +376,7 @@ export function makeProviderProfile(overrides: Partial<ProviderProfile> = {}): P
 }
 
 export function makeModelUsage(overrides: Partial<CatalogModelUsage> = {}): CatalogModelUsage {
-  return { project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev', ...overrides };
+  return { project_id: 'p1', project_name: 'Alpha', agent_id: 'a1', agent_name: 'Dev', role: 'primary', ...overrides };
 }
 
 /** A project served by a machine, with its clone measured on demand (epic 2866c246, D7). */
@@ -464,6 +546,47 @@ export function makeIdeaTurn(overrides: Partial<IdeaTurn> = {}): IdeaTurn {
   };
 }
 
+export function makeIdeaFile(overrides: Partial<IdeaFile> = {}): IdeaFile {
+  return {
+    id: 'f1',
+    name: 'notas.md',
+    char_count: 120,
+    byte_size: 130,
+    created_by: { id: 'u1', email: 'ana@example.com', github_login: 'ana' },
+    created_at: '2026-10-28T10:00:00Z',
+    ...overrides,
+  };
+}
+
+export function makeIdeaFileContent(overrides: Partial<IdeaFileContent> = {}): IdeaFileContent {
+  return { ...makeIdeaFile(), content: '# Notas\n\nTexto do arquivo', ...overrides };
+}
+
+export function makeIdeaLink(overrides: Partial<IdeaLink> = {}): IdeaLink {
+  return {
+    id: 'l1',
+    url: 'https://exemplo.com/docs',
+    title: 'Documentação',
+    description: null,
+    created_by: { id: 'u1', email: 'ana@example.com', github_login: 'ana' },
+    created_at: '2026-10-28T10:00:00Z',
+    ...overrides,
+  };
+}
+
+/** The context of `files` and `links`, with the limits of the backend (5 files, 200 000 characters, 10 links). */
+export function makeIdeaContext(files: IdeaFile[] = [], links: IdeaLink[] = []): IdeaContext {
+  return {
+    files,
+    links,
+    limits: {
+      files: { used: files.length, max: 5 },
+      chars: { used: files.reduce((sum, file) => sum + file.char_count, 0), max: 200_000 },
+      links: { used: links.length, max: 10 },
+    },
+  };
+}
+
 export function makeIdea(overrides: Partial<Idea> = {}): Idea {
   return {
     id: 'i1',
@@ -480,6 +603,9 @@ export function makeIdea(overrides: Partial<Idea> = {}): Idea {
     draft: null,
     closed_at: null,
     discarded_at: null,
+    started_at: '2026-10-28T10:00:00Z',
+    context_revision: 0,
+    context: makeIdeaContext(),
     retry_turn_id: null,
     ...overrides,
   };
@@ -497,4 +623,20 @@ export function makeNote(overrides: Partial<Note> = {}): Note {
     archived_at: null,
     ...overrides,
   };
+}
+
+/** Handoff references; `files` is generated when `fileCount` is given (alternating changed and read). */
+export function makeHandoffRefs(overrides: Partial<HandoffRefs> & { fileCount?: number } = {}): HandoffRefs {
+  const { fileCount, ...rest } = overrides;
+  const files =
+    fileCount === undefined
+      ? []
+      : Array.from({ length: fileCount }, (_, i) => ({
+          path: `src/modulo/arquivo-${i}.ts`,
+          access: i % 2 === 0 ? ('changed' as const) : ('read' as const),
+          change: i % 2 === 0 ? ('modified' as const) : null,
+          previous_path: null,
+          note: null,
+        }));
+  return { files, commits: [], pr_url: null, checks: [], ...rest };
 }

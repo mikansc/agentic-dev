@@ -31,6 +31,9 @@ BoardRef = Annotated[
     Field(description="Quadro: ID (UUID) ou prefixo (ex.: SPEC). Omitido = quadro padrão. Use list_boards para descobrir."),
 ]
 AgentId = Annotated[str, Field(description="ID (UUID) do agente. Use list_agents para descobrir.")]
+RepositoryId = Annotated[
+    str, Field(description="ID (UUID) do vínculo de repositório. Use list_project_repositories para descobrir.")
+]
 StepIndex = Annotated[int, Field(ge=0, description="Posição do agente na cadeia da coluna (de get_card_chain).")]
 ChainAgentId = Annotated[
     str,

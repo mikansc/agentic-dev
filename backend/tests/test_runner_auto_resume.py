@@ -550,3 +550,24 @@ def test_a_play_with_the_agentic_flag_off_is_not_resumed_automatically(client: T
     state = _card_state(client, card)
     assert (state.status, state.auto_resume_attempts) == (CardStatus.RUNNER_DISCONNECTED, 0)
     assert (state.isolated_step_index, state.isolated_agent_id) == (1, uuid.UUID(agents[1]["id"]))
+
+
+def test_the_automatic_resume_restarts_the_chain_from_the_primary_model(client: TestClient) -> None:
+    """Epic f80aaa16, D4: a machine lost past the grace during a fallback leaves no fallback state behind; the
+    resumed card starts again from step 0 with the primary model and only the fallback spec (RF-10)."""
+    project = make_project(client)
+    model = client.post(
+        "/api/v1/models", json={"title": "Gemini 4 Neon", "identifier": "gemini-4-neon", "harness": "agy"}
+    ).json()
+    dev = make_agent(client, project["id"], name="Dev", skills=[], fallback_model_id=model["id"])
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": dev["id"]}], False)})
+    card = _disconnected_card(client, project, get_user().id)
+
+    with runner_online(client, project) as runner:
+        [dispatch] = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
+
+    assert dispatch["task_id"] == card["id"]
+    assert dispatch.get("previous_output") is None
+    [step] = dispatch["steps"]
+    assert (step["step_index"], step["harness"]) == (0, "claude")
+    assert step["fallback"]["model"] == "gemini-4-neon"

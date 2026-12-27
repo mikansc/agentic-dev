@@ -94,6 +94,7 @@ def _machine(
     owner = owner_id or get_user().id
     token_id, _ = issue(owner, scope="runner")
     project_id = uuid.UUID(project["id"])
+    repo_id = uuid.UUID(project["repositories"][0]["id"])
 
     async def create(session: AsyncSession) -> Runner:
         runner = Runner(
@@ -104,6 +105,7 @@ def _machine(
                 "root_dir": "/home/dev/code",
                 "repos": [repo_slug(project["repo_url"])],
                 "projects": [str(project_id)] if serves else [],
+                "repositories": [str(repo_id)] if serves else [],
             },
             online=True,
         )
@@ -120,6 +122,7 @@ def _machine(
         token_id=runner.token_id,
         name=name,
         projects=frozenset({project_id}) if serves else frozenset(),
+        repositories=frozenset({repo_id}) if serves else frozenset(),
         protocol_version=protocol_version,
     )
     socket.conn = conn
@@ -127,9 +130,16 @@ def _machine(
     return runner, conn, socket
 
 
-def _seed_stat(runner_id: uuid.UUID, project_id: uuid.UUID) -> None:
+def _seed_stat(runner_id: uuid.UUID, project_or_repo_id: uuid.UUID) -> None:
     async def work(session: AsyncSession) -> None:
-        session.add(RunnerRepoStat(runner_id=runner_id, project_id=project_id, size_bytes=5000))
+        from sqlalchemy import select
+
+        from app.models import ProjectRepository
+
+        repo_id = await session.scalar(
+            select(ProjectRepository.id).where(ProjectRepository.project_id == project_or_repo_id).limit(1)
+        )
+        session.add(RunnerRepoStat(runner_id=runner_id, repository_id=repo_id or project_or_repo_id, size_bytes=5000))
 
     run_db(work)
 
@@ -161,11 +171,18 @@ def _delete(
     return run_db(work)
 
 
-def _stored(runner_id: uuid.UUID, project_id: uuid.UUID) -> tuple[Runner | None, RunnerRepoStat | None]:
+def _stored(runner_id: uuid.UUID, project_or_repo_id: uuid.UUID) -> tuple[Runner | None, RunnerRepoStat | None]:
     async def work(session: AsyncSession) -> tuple[Runner | None, RunnerRepoStat | None]:
+        from sqlalchemy import select
+
+        from app.models import ProjectRepository
+
+        repo_id = await session.scalar(
+            select(ProjectRepository.id).where(ProjectRepository.project_id == project_or_repo_id).limit(1)
+        )
         return (
             await session.get(Runner, runner_id),
-            await session.get(RunnerRepoStat, (runner_id, project_id)),
+            await session.get(RunnerRepoStat, (runner_id, repo_id or project_or_repo_id)),
         )
 
     return run_db(work)
@@ -188,7 +205,7 @@ def test_deleted_cleans_the_state_and_returns_the_not_cloned_row(client: TestCli
         {
             "type": "CLONE_DELETE",
             "request_id": socket.sent[0]["request_id"],
-            "project_id": project["id"],
+            "project_id": project["repositories"][0]["id"],
             "repo_url": "https://github.com/acme/demo",
             "force": False,
         }
@@ -394,6 +411,7 @@ def test_a_clone_in_flight_blocks_the_deletion(client: TestClient) -> None:
         session.add(
             CloneRequest(
                 project_id=uuid.UUID(project["id"]),
+                repository_id=uuid.UUID(project["repositories"][0]["id"]),
                 runner_id=runner.id,
                 status=CloneStatus.CLONING,
             )
@@ -440,13 +458,13 @@ def test_one_deletion_at_a_time_per_machine_and_project(client: TestClient) -> N
     project = make_project(client)
     connections = ConnectionManager()
     runner, _, socket = _machine(connections, project, responder=lambda msg: _result(msg, "deleted"))
-    project_id = uuid.UUID(project["id"])
-    assert connections.begin_clone_deletion(runner.id, project_id) is True
+    repo_id = uuid.UUID(project["repositories"][0]["id"])
+    assert connections.begin_clone_deletion(runner.id, repo_id) is True
     try:
         with pytest.raises(CloneDeleteInProgressError) as raised:
             _delete(connections, project, runner.id)
     finally:
-        connections.end_clone_deletion(runner.id, project_id)
+        connections.end_clone_deletion(runner.id, repo_id)
 
     assert raised.value.code == "clone_delete_in_progress"
     assert socket.sent == []
@@ -495,3 +513,21 @@ def test_an_unknown_machine_is_not_found(client: TestClient) -> None:
 
     with pytest.raises(NotFoundError):
         _delete(connections, project, uuid.uuid4())
+
+
+def test_active_job_in_other_project_sharing_slug_blocks_deletion(client: TestClient) -> None:
+    """D5/RNF-02: an active job on another project sharing the same repo_slug blocks deletion."""
+    p1 = make_project(client, name="P1", repo_url="https://github.com/acme/shared")
+    p2 = make_project(client, name="P2", repo_url="https://github.com/acme/shared")
+    connections = ConnectionManager()
+    runner, conn, socket = _machine(connections, p1, responder=lambda msg: _result(msg, "deleted"))
+    p2_repo_id = uuid.UUID(p2["repositories"][0]["id"])
+    conn.repositories = conn.repositories | {p2_repo_id}
+    conn.projects = conn.projects | {uuid.UUID(p2["id"])}
+    conn.active_jobs[uuid.uuid4()] = ActiveJob(
+        JobKind.CARD, uuid.uuid4(), project_id=uuid.UUID(p2["id"]), repository_ids=frozenset({p2_repo_id})
+    )
+
+    with pytest.raises(CloneActiveJobsError):
+        _delete(connections, p1, runner.id)
+    assert socket.sent == []

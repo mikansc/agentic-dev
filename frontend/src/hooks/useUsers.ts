@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
 import type { User, UserCreate, UserUpdate } from '../types/api';
-import { queryKeys } from './useWebSocket';
+import { queryKeyPrefixes, queryKeys } from './useWebSocket';
 
 /** Every user of the instance (admins only), newest first. */
 export function useUsers() {
@@ -17,7 +17,7 @@ export function useUserMutations() {
   const client = useQueryClient();
   const onSuccess = () => {
     void client.invalidateQueries({ queryKey: queryKeys.users });
-    void client.invalidateQueries({ queryKey: ['auditEvents'] });
+    void client.invalidateQueries({ queryKey: queryKeyPrefixes.auditEvents });
   };
   return {
     create: useMutation({ mutationFn: (body: UserCreate) => api.createUser(body), onSuccess }),

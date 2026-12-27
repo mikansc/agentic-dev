@@ -2,7 +2,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { makeBoard, makeEpic } from '../../test/factories';
+import { makeBoard, makeEpic, makeEpicRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { ApprovalBar, canDecide } from './ApprovalBar';
 
@@ -14,7 +14,11 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const refined = makeEpic({ technical_conversation_id: 'tc1', technical_revision: 2 });
+const refined = makeEpic({
+  technical_conversation_id: 'tc1',
+  technical_revision: 2,
+  repositories: [makeEpicRepository()],
+});
 
 function conflict(code: string) {
   return new AxiosError('conflict', '409', undefined, undefined, {

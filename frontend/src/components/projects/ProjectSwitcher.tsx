@@ -8,7 +8,7 @@ import { useSelectedProject } from '../../hooks/useSelectedProject';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { down } from '../../styles/theme';
-import { DropdownItem, DropdownMenu, DropdownSeparator, MenuAnchor, MenuTrigger } from '../ui';
+import { Badge, DropdownItem, DropdownMenu, DropdownSeparator, MenuAnchor, MenuTrigger } from '../ui';
 import { PROJECT_SWITCHER_WIDTH } from '../layout/navbarLayout';
 
 /** Navbar chrome: the selector may shrink when the narrow layout runs out of room (specs/017 R4/R5). */
@@ -94,6 +94,11 @@ export function ProjectSwitcher({ onViewAll }: { onViewAll: () => void }) {
             onClick={() => select(project.id)}
           >
             <ProjectItemName>{project.name}</ProjectItemName>
+            {project.repositories.length > 1 && (
+              <Badge $tone="neutral" $size="sm">
+                {project.repositories.length} repositórios
+              </Badge>
+            )}
           </DropdownItem>
         ))}
         {listed.length > 0 && <DropdownSeparator />}

@@ -130,7 +130,7 @@ def test_initialize_brings_the_instructions(client: TestClient) -> None:
 
 def test_write_and_business_refusal_match_stdio(client: TestClient) -> None:
     _, token = issue(scope="write")
-    project = parsed(client, "create_project", token, name="Remoto", repo_url="https://github.com/acme/remoto")
+    project = parsed(client, "create_project", token, name="Remoto", repositories=[{"repo_url": "https://github.com/acme/remoto"}])
     assert any(p["id"] == project["id"] for p in client.get("/api/v1/projects").json())
     epic = parsed(client, "create_epic", token, project_id=project["id"], title="Auth")
     archived = {"project_id": project["id"], "epic_id": epic["id"], "reason": "Feito", "confirm": True}
@@ -149,7 +149,7 @@ _REAL_DISPATCH_ACCESS = repo_access._dispatch_access
 def test_dispatch_tools_go_through_the_dispatch_gate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The Kanban tools call the same routes, so a user without a GitHub authorization is refused there (D2)."""
     _, token = issue(scope="write")
-    project = parsed(client, "create_project", token, name="Remoto", repo_url="https://github.com/acme/remoto")
+    project = parsed(client, "create_project", token, name="Remoto", repositories=[{"repo_url": "https://github.com/acme/remoto"}])
     card = parsed(client, "create_card", token, project_id=project["id"], title="Login")
     monkeypatch.setattr(repo_access, "_dispatch_access", _REAL_DISPATCH_ACCESS)
     refused = f"conflito: {repo_access.DISPATCH_SIGN_IN}\n"
@@ -244,7 +244,7 @@ def test_session_cookie_does_not_open_mcp(client: TestClient) -> None:
 def test_read_token_reads_but_cannot_write(client: TestClient) -> None:
     _, token = issue(scope="read")
     assert parsed(client, "list_projects", token)["items"] == []
-    is_error, text = call(client, "create_project", token, name="X", repo_url="https://github.com/acme/x")
+    is_error, text = call(client, "create_project", token, name="X", repositories=[{"repo_url": "https://github.com/acme/x"}])
     assert is_error
     assert text.startswith("sem_permissao: ")
     payload = json.loads(text.partition("\n")[2])
@@ -305,13 +305,13 @@ def test_concurrent_writes_keep_each_tokens_scope(client: TestClient) -> None:
     scoped = {"read": issue(scope="read")[1], "write": issue(scope="write")[1]}
     calls = [("read" if i % 2 else "write", i) for i in range(1, 51)]
     # The first project lazily creates the app settings row, which concurrent creations would race for.
-    parsed(client, "create_project", scoped["write"], name="p-write-0", repo_url="https://github.com/acme/p0")
+    parsed(client, "create_project", scoped["write"], name="p-write-0", repositories=[{"repo_url": "https://github.com/acme/p0"}])
 
     def create(item: tuple[str, int]) -> tuple[str, bool]:
         scope, index = item
         name = f"p-{scope}-{index}"
         repo_url = f"https://github.com/acme/{name}"
-        is_error, _ = call(client, "create_project", scoped[scope], name=name, repo_url=repo_url)
+        is_error, _ = call(client, "create_project", scoped[scope], name=name, repositories=[{"repo_url": repo_url}])
         return scope, is_error
 
     with ThreadPoolExecutor(max_workers=16) as pool:
@@ -373,7 +373,7 @@ def test_tokens_of_disabled_users_are_refused(client: TestClient) -> None:
 
 def test_notes_tools_with_write_token_roundtrip(client: TestClient) -> None:
     _, token = issue(scope="write")
-    project = parsed(client, "create_project", token, name="Notas", repo_url="https://github.com/acme/notas")
+    project = parsed(client, "create_project", token, name="Notas", repositories=[{"repo_url": "https://github.com/acme/notas"}])
     created = parsed(client, "create_note", token, text="  Ideia inicial  ", project_id=project["id"])
     assert created["text"] == "Ideia inicial"
     assert created["project_id"] == project["id"]

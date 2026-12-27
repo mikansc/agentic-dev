@@ -105,8 +105,8 @@ export function ModelFormDialog({
   const effortsMessage = serverErrors.efforts;
   const adjustedMessage =
     adjusted === 1
-      ? '1 agente usava um nível de esforço removido e teve o esforço limpo.'
-      : `${adjusted} agentes usavam níveis de esforço removidos e tiveram o esforço limpo.`;
+      ? '1 agente usava um nível de esforço removido (no modelo principal ou de fallback) e teve o esforço limpo.'
+      : `${adjusted} agentes usavam níveis de esforço removidos (no modelo principal ou de fallback) e tiveram o esforço limpo.`;
   // The saved profile stays selectable by name while the list loads, or if it is gone from it.
   const profileOptions = compatibleProfiles(profiles.data ?? [], form.harness, harnesses);
   const savedProfile = model?.provider_profile_id;

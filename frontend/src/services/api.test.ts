@@ -43,11 +43,16 @@ describe('listGitHubIssues', () => {
       requested = http.getUri(config);
       return { data: { items: [], next_page: null, truncated: false }, status: 200, statusText: 'OK', headers: {}, config };
     };
-    await api.listGitHubIssues('p1', 2, { q: 'pdf', labels: ['bug', 'good first issue'], order: 'asc' });
+    await api.listGitHubIssues('p1', 2, { q: 'pdf', labels: ['bug', 'good first issue'], order: 'asc' }, 'repo-1');
     const url = new URL(requested, 'http://localhost');
     expect(url.pathname).toMatch(/\/projects\/p1\/github\/issues$/);
     expect(url.searchParams.getAll('labels')).toEqual(['bug', 'good first issue']);
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ page: '2', q: 'pdf', order: 'asc' });
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      page: '2',
+      repository_id: 'repo-1',
+      q: 'pdf',
+      order: 'asc',
+    });
   });
 });
 
@@ -138,6 +143,72 @@ describe('agent calls (registro de chamadas, D7)', () => {
   });
 });
 
+describe('listArchivedCards', () => {
+  it('requests the finalized cards of the project with limit and offset', async () => {
+    let requested = '';
+    const page = { items: [makeCard({ is_archived: true, archived_at: '2026-12-01T10:00:00Z' })], total: 31, next_offset: 30 };
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requested = http.getUri(config);
+      return { data: page, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    const response = await api.listArchivedCards('p1', { limit: 30, offset: 30 });
+    const url = new URL(requested, 'http://localhost');
+    expect(url.pathname).toMatch(/\/projects\/p1\/cards\/archived$/);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ limit: '30', offset: '30' });
+    expect(response).toEqual(page);
+  });
+
+  it('forwards the search, local period, epic and requester filters as query params', async () => {
+    let requested = '';
+    const page = { items: [], total: 0, next_offset: null };
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requested = http.getUri(config);
+      return { data: page, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.listArchivedCards('p1', {
+      q: 'login',
+      from: '2026-12-01',
+      to: '2026-12-15',
+      tz: 'America/Sao_Paulo',
+      epic_id: 'e1',
+      requested_by_id: 'none',
+      limit: 30,
+      offset: 30,
+    });
+    const url = new URL(requested, 'http://localhost');
+    expect(url.pathname).toMatch(/\/projects\/p1\/cards\/archived$/);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      q: 'login',
+      from: '2026-12-01',
+      to: '2026-12-15',
+      tz: 'America/Sao_Paulo',
+      epic_id: 'e1',
+      requested_by_id: 'none',
+      limit: '30',
+      offset: '30',
+    });
+  });
+});
+
+describe('getArchivedCardFilters', () => {
+  it('requests the filter options of the project', async () => {
+    let requested = '';
+    const options = {
+      epics: [{ id: 'e1', title: 'Autenticação', archived: false }],
+      requesters: [{ id: 'u1', name: 'Ana' }],
+      has_unrequested: true,
+    };
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requested = http.getUri(config);
+      return { data: options, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    const response = await api.getArchivedCardFilters('p1');
+    const url = new URL(requested, 'http://localhost');
+    expect(url.pathname).toMatch(/\/projects\/p1\/cards\/archived\/filters$/);
+    expect(response).toEqual(options);
+  });
+});
+
 describe('moveCard', () => {
   function captureRequests() {
     const requests: { method?: string; url: URL; body: unknown }[] = [];
@@ -186,5 +257,124 @@ describe('provider profiles', () => {
     await api.deleteProviderProfile('pp1');
     expect(requests[0]?.method).toBe('delete');
     expect(requests[0]?.url.pathname).toMatch(/\/provider-profiles\/pp1$/);
+  });
+});
+
+describe('updateIdeaText', () => {
+  it('patches the idea with the text and the revision the editor read, the fields the API reads', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.updateIdeaText('i1', 'Novo texto', 3);
+    expect(requests[0]?.method).toBe('patch');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ text: 'Novo texto', expected_revision: 3 });
+  });
+});
+
+describe('updateIdeaTitle', () => {
+  it('puts the new title with the title the editor read, the fields the API reads', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.updateIdeaTitle('i1', 'Novo título', 'Título antigo');
+    expect(requests[0]?.method).toBe('put');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/title$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ title: 'Novo título', expected_title: 'Título antigo' });
+  });
+});
+
+describe('startIdeaRefinement', () => {
+  it('posts the revision the confirmation summarized to the start route', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 202, statusText: 'Accepted', headers: {}, config };
+    };
+    await api.startIdeaRefinement('i1', 4);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/start$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ expected_revision: 4 });
+  });
+});
+
+describe('getIdeaFile and deleteIdeaFile', () => {
+  function recordRequests() {
+    const requests: { method?: string; url: URL }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost') });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    return requests;
+  }
+
+  it('reads the file of the idea with a GET on its own path', async () => {
+    const requests = recordRequests();
+    await api.getIdeaFile('i1', 'f9');
+    expect(requests.map((r) => [r.method, r.url.pathname.replace(/^.*\/ideas/, '/ideas')])).toEqual([['get', '/ideas/i1/files/f9']]);
+  });
+
+  it('deletes the file of the idea with a DELETE on its own path', async () => {
+    const requests = recordRequests();
+    await api.deleteIdeaFile('i1', 'f9');
+    expect(requests.map((r) => [r.method, r.url.pathname.replace(/^.*\/ideas/, '/ideas')])).toEqual([['delete', '/ideas/i1/files/f9']]);
+  });
+});
+
+describe('addIdeaFiles', () => {
+  it('posts every file in one request, the {files:[{name,content}]} body the API reads', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.addIdeaFiles('i1', [
+      { name: 'a.md', content: '# A' },
+      { name: 'b.markdown', content: 'B' },
+    ]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/files$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      files: [
+        { name: 'a.md', content: '# A' },
+        { name: 'b.markdown', content: 'B' },
+      ],
+    });
+  });
+});
+
+describe('idea links', () => {
+  function capture() {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    return requests;
+  }
+
+  it('posts the address, title and description to the links of the idea', async () => {
+    const requests = capture();
+    await api.addIdeaLink('i1', { url: 'https://exemplo.com', title: 'Docs', description: 'Guia' });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.method).toBe('post');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/links$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({
+      url: 'https://exemplo.com',
+      title: 'Docs',
+      description: 'Guia',
+    });
+  });
+
+  it('deletes the link by its id under the idea', async () => {
+    const requests = capture();
+    await api.removeIdeaLink('i1', 'l9');
+    expect(requests[0]?.method).toBe('delete');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/links\/l9$/);
   });
 });

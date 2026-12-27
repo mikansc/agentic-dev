@@ -20,18 +20,23 @@ from app.models import (
     CardHandoff,
     CloneRequest,
     DiscoverIdea,
+    DiscoverIdeaFile,
+    DiscoverIdeaLink,
     DiscoverMessage,
     DiscoverRestart,
     DiscoverTurn,
     Epic,
+    EpicRepository,
     EpicArchiveEvent,
     EpicDeletion,
     GitHubAuthorization,
+    IdeaStatus,
     KanbanBoard,
     ModelCatalogEntry,
     PersonalAccessToken,
     PipelineStep,
     Project,
+    ProjectRepository,
     ProviderProfile,
     TaskCard,
     TechDecision,
@@ -486,7 +491,18 @@ def test_running_twice_is_a_no_op(fresh_database: str) -> None:
 def test_existing_data_without_the_marker_is_refused(fresh_database: str) -> None:
     async def add_project() -> None:
         async with db.session() as session:
-            session.add(Project(name="Outro projeto", repo_url="https://github.com/acme/outro"))
+            project = Project(name="Outro projeto")
+            session.add(project)
+            await session.flush()
+            session.add(
+                ProjectRepository(
+                    project_id=project.id,
+                    repo_url="https://github.com/acme/outro",
+                    repo_slug="acme/outro",
+                    default_branch="main",
+                    position=0,
+                )
+            )
             await session.commit()
 
     asyncio.run(add_project())
@@ -500,7 +516,18 @@ def test_reset_discards_and_reseeds(fresh_database: str) -> None:
 
     async def add_project() -> None:
         async with db.session() as session:
-            session.add(Project(name="Projeto extra", repo_url="https://github.com/acme/extra"))
+            project = Project(name="Projeto extra")
+            session.add(project)
+            await session.flush()
+            session.add(
+                ProjectRepository(
+                    project_id=project.id,
+                    repo_url="https://github.com/acme/extra",
+                    repo_slug="acme/extra",
+                    default_branch="main",
+                    position=0,
+                )
+            )
             await session.commit()
 
     asyncio.run(add_project())
@@ -549,7 +576,7 @@ def test_seed_creates_projects_boards_and_agents(fresh_database: str) -> None:
     assert result.counts["tech_rounds"] == 3
     assert result.counts["tech_decisions"] == 4
     assert result.counts["tech_decision_versions"] == 5
-    assert result.counts["discover_ideas"] == 5
+    assert result.counts["discover_ideas"] == 6
     assert result.counts["discover_turns"] == 4
     assert result.counts["discover_messages"] == 11
     assert result.counts["discover_restarts"] == 1
@@ -581,7 +608,8 @@ def test_seed_creates_epics_with_decisions_and_discover(fresh_database: str) -> 
     epic = scalar(select(Epic).where(Epic.title == "Kanban com handoffs"))
     assert epic.status.value == "executing"
     assert epic.target_board_id is not None
-    assert epic.feature_pr_state.value == "open"
+    prs = scalar(select(EpicRepository.feature_pr_state).where(EpicRepository.epic_id == epic.id))
+    assert prs is not None and prs.value == "open"
     assert count(TechDecision) == 4
     assert count(TechDecisionVersion) == 5
 
@@ -599,6 +627,20 @@ def test_seed_creates_epics_with_decisions_and_discover(fresh_database: str) -> 
     )
     assert technical.epic_id == epic.id
     assert technical.kind.value == "technical"
+
+
+def test_seed_registers_one_idea_awaiting_its_refinement(fresh_database: str) -> None:
+    run_seed(fresh_database)
+    awaiting = scalar(select(DiscoverIdea).where(DiscoverIdea.status == IdeaStatus.AWAITING))
+    assert awaiting.title == "Atalhos de teclado no quadro"
+    # Two files and two links attached to its context, each one a revision of the idea (epic a3d8de89, D2).
+    assert (awaiting.started_at, awaiting.active_turn_id, awaiting.context_revision) == (None, None, 4)
+    messages = scalar(select(func.count()).select_from(DiscoverMessage).where(DiscoverMessage.idea_id == awaiting.id))
+    assert messages == 0
+    files = scalar(select(func.count()).select_from(DiscoverIdeaFile).where(DiscoverIdeaFile.idea_id == awaiting.id))
+    assert files == 2
+    links = scalar(select(func.count()).select_from(DiscoverIdeaLink).where(DiscoverIdeaLink.idea_id == awaiting.id))
+    assert links == 2
 
 
 def test_seed_records_a_discover_restart(fresh_database: str) -> None:

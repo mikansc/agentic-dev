@@ -60,8 +60,45 @@ class RunnerRemovedProject(BaseModel):
     removal_reason: str | None = None
 
 
+class RunnerCloneProject(BaseModel):
+    """A project and repository link served by a physical clone on the machine (D15)."""
+
+    id: uuid.UUID
+    name: str
+    repository_id: uuid.UUID
+    label: str
+    unlinked: bool = False
+    off_default_branch: bool = False
+
+
+class RunnerClone(BaseModel):
+    """A physical repository clone on the machine, grouping all projects/links that share it (D15)."""
+
+    repo_name: str
+    path: str | None = None
+    size_bytes: int | None = None
+    worktrees_size_bytes: int | None = None
+    measured_at: datetime | None = None
+    last_activity_at: datetime | None = None
+    dirty: bool | None = None
+    branch: str | None = None
+    off_default_branch: bool = False
+    can_delete: bool = False
+    projects: list[RunnerCloneProject] = Field(default_factory=list)
+
+
+class RunnerRemovedClone(BaseModel):
+    """A physical clone that disappeared or became unusable outside the platform (D15)."""
+
+    repo_name: str
+    path: str | None = None
+    removed_externally_at: datetime
+    removal_reason: str | None = None
+    projects: list[RunnerCloneProject] = Field(default_factory=list)
+
+
 class RunnerRead(BaseModel):
-    """One machine of the current user, as the /runner page shows it (D12)."""
+    """One machine of the current user, as the /runner page shows it (D12, D15)."""
 
     id: uuid.UUID
     name: str
@@ -71,16 +108,18 @@ class RunnerRead(BaseModel):
     # Last message from the machine: live while connected, the moment it went offline otherwise.
     last_seen_at: datetime | None
     projects: list[RunnerProject]
+    clones: list[RunnerClone] = Field(default_factory=list)
     max_parallel: int
     # Card and epic jobs running there now, the ones `max_parallel` limits.
     active_jobs: int
     harnesses: list[str] = Field(default_factory=list)
-    # Space the clones of this machine occupy: the sum of `size_bytes` (already the clone total, D5).
+    # Space the clones of this machine occupy without double-counting shared physical clones (D15).
     total_size_bytes: int = 0
     # Protocol of the live session; None while the machine is offline (only a connection knows it).
     protocol_version: int | None = None
     # Clones that went away outside the platform: shown apart from the cloned projects (D6, D7).
     removed_projects: list[RunnerRemovedProject] = Field(default_factory=list)
+    removed_clones: list[RunnerRemovedClone] = Field(default_factory=list)
 
 
 class RunnersMe(BaseModel):

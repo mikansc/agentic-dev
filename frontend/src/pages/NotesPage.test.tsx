@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
+import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { makeNote, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser } from '../test/utils';
-import { NOTE_TEXT_MAX } from '../types/api';
+import { NOTE_TEXT_MAX, type NoteListParams } from '../types/api';
 import { NotesPage } from './NotesPage';
 
 let user: ReturnType<typeof setupUser>;
@@ -296,5 +297,60 @@ describe('NotesPage', () => {
     const text = await screen.findByText(/Linha um/);
 
     expect(text).toHaveStyle({ whiteSpace: 'pre-wrap', overflowWrap: 'break-word' });
+  });
+
+  it('returns to offset 0 without restoring page 2 from cache when switching status filter back', async () => {
+    let activeFirstPageCalls = 0;
+    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params?: NoteListParams) => {
+      if (params?.status === 'archived') return Promise.resolve({ items: [], next_offset: null });
+      if (params?.offset === 1) {
+        return Promise.resolve({ items: [makeNote({ id: 'n2', text: 'Nota da página 2' })], next_offset: null });
+      }
+      activeFirstPageCalls += 1;
+      // O refetch ao voltar fica pendente para observar o que o cache entrega.
+      if (activeFirstPageCalls > 1) return new Promise(() => {});
+      return Promise.resolve({ items: [makeNote({ id: 'n1', text: 'Nota da página 1' })], next_offset: 1 });
+    });
+
+    const { client } = renderWithProviders(<NotesPage />, { route: '/notes' });
+    await screen.findByText('Nota da página 1');
+    await user.click(screen.getByRole('button', { name: 'Carregar mais' }));
+    await screen.findByText('Nota da página 2');
+
+    await user.click(screen.getByRole('radio', { name: 'Arquivadas' }));
+    await screen.findByText('Nenhuma nota arquivada');
+    await user.click(screen.getByRole('radio', { name: 'Ativas' }));
+
+    expect(listSpy).toHaveBeenLastCalledWith({ status: 'active', offset: 0 });
+    const cached = client.getQueryData<{ pages: unknown[] }>(queryKeys.notesList({ status: 'active' }));
+    expect(cached?.pages.length ?? 0).toBeLessThanOrEqual(1);
+    expect(screen.queryByText('Nota da página 2')).not.toBeInTheDocument();
+  });
+
+  it('returns to offset 0 without restoring page 2 from cache when switching project filter back', async () => {
+    let allFirstPageCalls = 0;
+    const listSpy = vi.spyOn(api, 'listNotes').mockImplementation((params?: NoteListParams) => {
+      if (params?.project_id === 'p1') return Promise.resolve({ items: [], next_offset: null });
+      if (params?.offset === 1) {
+        return Promise.resolve({ items: [makeNote({ id: 'n2', text: 'Nota da página 2' })], next_offset: null });
+      }
+      allFirstPageCalls += 1;
+      if (allFirstPageCalls > 1) return new Promise(() => {});
+      return Promise.resolve({ items: [makeNote({ id: 'n1', text: 'Nota da página 1' })], next_offset: 1 });
+    });
+
+    const { client } = renderWithProviders(<NotesPage />, { route: '/notes' });
+    await screen.findByText('Nota da página 1');
+    await user.click(screen.getByRole('button', { name: 'Carregar mais' }));
+    await screen.findByText('Nota da página 2');
+
+    await user.selectOptions(screen.getByLabelText('Filtrar notas por projeto'), 'p1');
+    await screen.findByText('Nenhuma nota encontrada');
+    await user.selectOptions(screen.getByLabelText('Filtrar notas por projeto'), 'all');
+
+    expect(listSpy).toHaveBeenLastCalledWith({ status: 'active', offset: 0 });
+    const cached = client.getQueryData<{ pages: unknown[] }>(queryKeys.notesList({ status: 'active' }));
+    expect(cached?.pages.length ?? 0).toBeLessThanOrEqual(1);
+    expect(screen.queryByText('Nota da página 2')).not.toBeInTheDocument();
   });
 });

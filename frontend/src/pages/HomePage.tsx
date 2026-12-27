@@ -27,6 +27,7 @@ import { useRecentProjects } from '../hooks/useRecentProjects';
 import { queryKeys } from '../hooks/useWebSocket';
 import { projectPath, TEMPLATES_CREATE_LABEL, TEMPLATES_PATH } from '../routes/paths';
 import { api, errorMessage } from '../services/api';
+import { repositorySummaryLabel } from '../services/projectRepositories';
 import { down } from '../styles/theme';
 import type { Project, ProjectOperations } from '../types/api';
 
@@ -131,6 +132,7 @@ export function HomePage() {
           <PlainList $bordered $divided>
             {ordered.map((project) => {
               const status = statusByProject.get(project.id);
+              const repoSummary = repositorySummaryLabel(project);
               return (
                 <li key={project.id}>
                   <RegistryRow to={projectPath(project.id)}>
@@ -140,7 +142,11 @@ export function HomePage() {
                       </Text>
                       {recentIds.has(project.id) && <Badge $tone="neutral">Recente</Badge>}
                     </Row>
-                    <Muted $mono>{project.repo_url}</Muted>
+                    {repoSummary && (
+                      <Muted $mono title={project.repositories.map((r) => r.label).join(', ')}>
+                        {repoSummary}
+                      </Muted>
+                    )}
                     <Row $wrap={false} $minWidth={0} $justify="flex-end">
                       <ProjectStatusChip
                         running={status?.running ?? 0}

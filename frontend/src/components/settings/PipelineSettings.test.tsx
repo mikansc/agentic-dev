@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { PipelinesPage } from '../../pages/PipelinesPage';
-import { emptyPipeline, makeAgent } from '../../test/factories';
+import { emptyPipeline, makeAgent, makeAppSettings } from '../../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../../test/utils';
 import type { Pipeline } from '../../types/api';
 import { PipelineSettings } from './PipelineSettings';
@@ -30,6 +30,7 @@ async function pushPipeline(client: QueryClient, pipeline: Pipeline) {
 function mockApi(pipeline: Pipeline = emptyPipeline(), agents = [dev, reviewer]) {
   vi.spyOn(api, 'getPipeline').mockResolvedValue(pipeline);
   vi.spyOn(api, 'listAgents').mockResolvedValue(agents);
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
   return vi.spyOn(api, 'updatePipeline').mockImplementation(async () => pipeline);
 }
 

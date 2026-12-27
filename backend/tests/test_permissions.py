@@ -77,7 +77,7 @@ def test_require_refuses_without_the_permission(client: TestClient, login_as: Lo
 
 def test_members_cannot_use_admin_routes(client: TestClient, login_as: Login) -> None:
     member, _ = login_as(role="member")
-    project = client.post("/api/v1/projects", json={"name": "P", "repo_url": "https://github.com/acme/p"}).json()
+    project = client.post("/api/v1/projects", json={"name": "P", "repositories": [{"repo_url": "https://github.com/acme/p"}]}).json()
     delivery = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
     deleted = member.request(
         "DELETE", f"/api/v1/projects/{project['id']}/epics/{delivery['id']}", json={"confirm_title": "D"}

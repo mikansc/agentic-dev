@@ -8,7 +8,7 @@ Uso, a partir de `backend/` (com as migrações aplicadas e o `.env` preenchido)
     uv run python -m app.seed --print-secrets  # imprime as credenciais mesmo com --force
 
 O seed recusa um banco que não seja `localhost`, `127.0.0.1`, `::1`, um Unix socket ou SQLite,
-a menos que `--force` seja passado: o `--reset` apaga todas as 36 tabelas da aplicação. Ao final
+a menos que `--force` seja passado: o `--reset` apaga todas as 37 tabelas da aplicação. Ao final
 ele imprime o cookie de sessão e os tokens do administrador, mas somente quando o banco é local e
 `--force` não foi usado, ou quando `--print-secrets` é passado explicitamente (em banco não local,
 junto com `--force`). Se o seed já foi aplicado, use `--reset --print-secrets` para recriá-lo e
@@ -60,6 +60,8 @@ from app.models import (
     DecisionReviewState,
     DiscoverAuthor,
     DiscoverIdea,
+    DiscoverIdeaFile,
+    DiscoverIdeaLink,
     DiscoverMessage,
     DiscoverMessageKind,
     DiscoverMessageState,
@@ -71,6 +73,7 @@ from app.models import (
     EpicArchiveAction,
     EpicArchiveEvent,
     EpicDeletion,
+    EpicRepository,
     EpicStatus,
     FeaturePrState,
     GitHubAuthorization,
@@ -86,7 +89,10 @@ from app.models import (
     PersonalAccessToken,
     PipelineScope,
     PipelineStep,
+    PrepareAction,
+    PrepareStatus,
     Project,
+    ProjectRepository,
     ProviderKind,
     ProviderProfile,
     RepoTemplate,
@@ -100,6 +106,7 @@ from app.models import (
     TokenScope,
     UsageRecord,
     UsageRecordModel,
+    UsageRecordPromptParts,
     UsageRecordStep,
     UsageSource,
     UsageState,
@@ -129,6 +136,7 @@ _SEED_TOKEN_TTL = timedelta(days=30)
 # Ordem de exclusão no `--reset`: dependentes antes das tabelas que eles referenciam.
 # Coberta por teste contra `Base.metadata.tables` (ver `tests/test_seed.py`).
 RESET_ORDER: tuple[str, ...] = (
+    "usage_record_prompt_parts",
     "usage_record_steps",
     "usage_record_models",
     "usage_triages",
@@ -141,11 +149,14 @@ RESET_ORDER: tuple[str, ...] = (
     "tech_decisions",
     "tech_rounds",
     "epic_archive_events",
+    "epic_repositories",
     "epics",
     "epic_deletions",
     "discover_restarts",
     "discover_messages",
     "discover_turns",
+    "discover_idea_files",
+    "discover_idea_links",
     "discover_ideas",
     "notes",
     "pipeline_steps",
@@ -160,6 +171,7 @@ RESET_ORDER: tuple[str, ...] = (
     "board_columns",
     "kanban_boards",
     "agents",
+    "project_repositories",
     "projects",
     "app_settings",
     "repo_templates",
@@ -180,6 +192,7 @@ _RESET_NULLS: tuple[str, ...] = (
 # primeiro start) e o log de auditoria não contam como "dados".
 _DATA_TABLES: tuple[str, ...] = (
     "projects",
+    "project_repositories",
     "agents",
     "kanban_boards",
     "epics",
@@ -854,21 +867,35 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
     now = utcnow()
     project_a = Project(
         name="Agentic Dev Exemplo",
-        repo_url="https://github.com/acme/agentic-dev",
         description="Projeto de exemplo para exercitar o fluxo completo de épicos e cards.",
-        default_branch="main",
-        worktree_setup_command="uv sync --locked",
-        adr_dir="docs/adr",
     )
     project_b = Project(
         name="Loja Virtual Exemplo",
-        repo_url="https://github.com/acme/loja-virtual",
         description="Segundo projeto, com outro quadro e um épico já concluído.",
-        default_branch="main",
-        adr_dir="docs/adr",
     )
     session.add_all([project_a, project_b])
     await session.flush()
+    session.add_all(
+        [
+            ProjectRepository(
+                project_id=project_a.id,
+                repo_url="https://github.com/acme/agentic-dev",
+                repo_slug="acme/agentic-dev",
+                default_branch="main",
+                worktree_setup_command="uv sync --locked",
+                adr_dir="docs/adr",
+                position=0,
+            ),
+            ProjectRepository(
+                project_id=project_b.id,
+                repo_url="https://github.com/acme/loja-virtual",
+                repo_slug="acme/loja-virtual",
+                default_branch="main",
+                adr_dir="docs/adr",
+                position=0,
+            ),
+        ]
+    )
     context.projects = {"p1": project_a, "p2": project_b}
 
     boards = {
@@ -1101,8 +1128,6 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             approved_revision=2,
             target_board_id=boards["p1-main"].id,
             feature_branch="epic/kanban-handoffs",
-            feature_pr_url="https://github.com/acme/agentic-dev/pull/42",
-            feature_pr_state=FeaturePrState.OPEN,
             cards_generated_revision=2,
         ),
         "e2": Epic(
@@ -1138,8 +1163,6 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             approved_revision=1,
             target_board_id=boards["p2-main"].id,
             feature_branch="epic/checkout-expresso",
-            feature_pr_url="https://github.com/acme/loja-virtual/pull/17",
-            feature_pr_state=FeaturePrState.MERGED,
             completed_at=now - timedelta(days=30),
         ),
         "e4": Epic(
@@ -1158,7 +1181,6 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             approved_revision=1,
             target_board_id=boards["p1-main"].id,
             feature_branch="epic/relatorio-uso",
-            feature_pr_state=FeaturePrState.MERGED,
             completed_at=now - timedelta(days=40),
             archived_at=now - timedelta(days=35),
             archived_by=context.root.github_login,
@@ -1170,6 +1192,29 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
     session.add_all(epics.values())
     await session.flush()
     context.epics = epics
+    # Each prepared epic has its branch and feature PR in the project's repository (epic 1e9a218d, D11).
+    links = {link.project_id: link for link in (await session.scalars(select(ProjectRepository))).all()}
+    feature_prs: dict[str, tuple[PrepareStatus, PrepareAction, str | None, FeaturePrState | None]] = {
+        "e1": (PrepareStatus.DONE, PrepareAction.PREPARE, "https://github.com/acme/agentic-dev/pull/42", FeaturePrState.OPEN),
+        "e2": (PrepareStatus.PENDING, PrepareAction.UPDATE_ADRS, None, None),
+        "e3": (PrepareStatus.DONE, PrepareAction.PREPARE, "https://github.com/acme/loja-virtual/pull/17", FeaturePrState.MERGED),
+        "e4": (PrepareStatus.DONE, PrepareAction.PREPARE, None, FeaturePrState.MERGED),
+    }
+    for key, (status, action, pr_url, pr_state) in feature_prs.items():
+        epic = epics[key]
+        session.add(
+            EpicRepository(
+                epic_id=epic.id,
+                repository_id=links[epic.project_id].id,
+                position=links[epic.project_id].position,
+                prepare_status=status,
+                prepare_action=action,
+                prepared_revision=epic.approved_revision,
+                feature_pr_url=pr_url,
+                feature_pr_state=pr_state,
+                attempts=1 if status == PrepareStatus.DONE else 0,
+            )
+        )
 
     rounds = {
         "r1": TechRound(
@@ -1523,6 +1568,49 @@ async def _seed_discover(session: AsyncSession, context: _Context, now: datetime
         discarded_at=now - timedelta(days=12),
     )
     session.add(discarded)
+
+    awaiting = DiscoverIdea(
+        project_id=context.projects["p1"].id,
+        kind=IdeaKind.PRODUCT,
+        title="Atalhos de teclado no quadro",
+        initial_text="Quero mover cards entre colunas e abrir o detalhe sem tirar a mão do teclado.",
+        status=IdeaStatus.AWAITING,
+        created_by_id=bruno.id,
+        context_revision=4,
+    )
+    session.add(awaiting)
+    await session.flush()
+    for name, content, author in (
+        ("atalhos-atuais.md", "# Atalhos atuais\n\n- `?` abre a ajuda\n- `/` foca a busca\n", bruno),
+        ("Referencias.markdown", "# Referências\n\nTeclas de outros quadros Kanban para comparar.\n", ana),
+    ):
+        session.add(
+            DiscoverIdeaFile(
+                idea_id=awaiting.id,
+                name=name,
+                name_key=name.casefold(),
+                content=content,
+                char_count=len(content),
+                byte_size=len(content.encode("utf-8")),
+                created_by_id=author.id,
+                created_at=now - timedelta(hours=3),
+            )
+        )
+    for url, title, description, author in (
+        ("https://github.com/mikansc/agentic-dev/issues/12", "Pedido original dos atalhos", None, ana),
+        ("http://wiki.interno/produto/atalhos", None, "Página do wiki da equipe sobre teclado.", bruno),
+    ):
+        session.add(
+            DiscoverIdeaLink(
+                idea_id=awaiting.id,
+                url=url,
+                url_key=url,
+                title=title,
+                description=description,
+                created_by_id=author.id,
+                created_at=now - timedelta(hours=2),
+            )
+        )
 
     restarted = DiscoverIdea(
         project_id=context.projects["p1"].id,
@@ -1917,6 +2005,11 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             archived_at=epic_checkout.completed_at,
         ),
     }
+    # Every card but an epic's controller targets its project's repository (D7, D8).
+    repositories = {repo.project_id: repo.id for repo in (await session.scalars(select(ProjectRepository))).all()}
+    for card in cards.values():
+        if card.type != CardType.EPIC:
+            card.repository_id = repositories[card.project_id]
     session.add_all(cards.values())
     await session.flush()
     context.cards = cards
@@ -2250,6 +2343,16 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 text_chars=1_800,
                 tools=[{"name": "Bash", "count": 2}],
             ),
+            UsageRecordPromptParts(
+                usage_record_id=usage_run.id,
+                scheme=1,
+                agent_chars=420,
+                card_chars=1_300,
+                epic_chars=360,
+                instructions_chars=2_100,
+                handoff_chars=900,
+                chained_chars=0,
+            ),
             UsageTriage(
                 project_id=context.projects["p1"].id,
                 stage_kind="column",
@@ -2339,11 +2442,19 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
     session.add_all([runner_one, runner_two])
     await session.flush()
 
+    p1_repo_id = await session.scalar(
+        select(ProjectRepository.id).where(ProjectRepository.project_id == context.projects["p1"].id).limit(1)
+    )
+    p2_repo_id = await session.scalar(
+        select(ProjectRepository.id).where(ProjectRepository.project_id == context.projects["p2"].id).limit(1)
+    )
+    assert p1_repo_id is not None and p2_repo_id is not None
+
     session.add_all(
         [
             RunnerRepoStat(
                 runner_id=runner_one.id,
-                project_id=context.projects["p1"].id,
+                repository_id=p1_repo_id,
                 size_bytes=125_000_000,
                 worktrees_size_bytes=35_000_000,
                 measured_at=now,
@@ -2353,7 +2464,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             RunnerRepoStat(
                 runner_id=runner_one.id,
-                project_id=context.projects["p2"].id,
+                repository_id=p2_repo_id,
                 size_bytes=80_000_000,
                 worktrees_size_bytes=12_000_000,
                 measured_at=now - timedelta(hours=1),
@@ -2363,7 +2474,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             RunnerRepoStat(
                 runner_id=runner_two.id,
-                project_id=context.projects["p1"].id,
+                repository_id=p1_repo_id,
                 size_bytes=121_500_000,
                 worktrees_size_bytes=0,
                 measured_at=now - timedelta(hours=2),
@@ -2373,6 +2484,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             CloneRequest(
                 project_id=context.projects["p1"].id,
+                repository_id=p1_repo_id,
                 runner_id=runner_one.id,
                 requested_by_id=context.root.id,
                 status=CloneStatus.SUCCEEDED,
@@ -2384,6 +2496,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             CloneRequest(
                 project_id=context.projects["p2"].id,
+                repository_id=p2_repo_id,
                 runner_id=runner_one.id,
                 requested_by_id=context.root.id,
                 status=CloneStatus.CLONING,
@@ -2394,6 +2507,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
             ),
             CloneRequest(
                 project_id=context.projects["p1"].id,
+                repository_id=p1_repo_id,
                 runner_id=runner_two.id,
                 requested_by_id=ana.id,
                 status=CloneStatus.FAILED,

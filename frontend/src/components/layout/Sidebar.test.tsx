@@ -38,9 +38,26 @@ describe('ProjectSidebar', () => {
     renderAt('/projects/p1/epics/archive');
     const links = screen.getAllByRole('link');
     // Pipelines moved into the project properties (feature 026); Runner is app-level now (feature 037).
-    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Propriedades']);
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Finalizados', 'Propriedades']);
     expect(screen.getByRole('link', { name: 'Épicos' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('link', { name: 'Runner' })).not.toBeInTheDocument();
+  });
+
+  it('marks Finalizados between Épicos and Propriedades, with icon, tooltip and aria-label when collapsed', async () => {
+    renderAt('/projects/p1/finished');
+    const links = screen.getAllByRole('link');
+    expect(links.map((l) => l.textContent)).toEqual(['Kanban', 'Discover', 'Épicos', 'Finalizados', 'Propriedades']);
+    const finished = screen.getByRole('link', { name: 'Finalizados' });
+    expect(finished).toHaveAttribute('href', '/projects/p1/finished');
+    expect(finished).toHaveAttribute('aria-current', 'page');
+    expect(finished.querySelector('svg')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Recolher menu' }));
+    const collapsed = screen.getByRole('link', { name: 'Finalizados' });
+    expect(collapsed).toHaveAttribute('title', 'Finalizados');
+    expect(collapsed).toHaveAttribute('aria-label', 'Finalizados');
+    expect(collapsed).toHaveTextContent('');
+    expect(collapsed.querySelector('svg')).toBeInTheDocument();
   });
 
   it('ends with the project properties page, marked when open and named by its tooltip when collapsed', async () => {

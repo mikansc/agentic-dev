@@ -33,6 +33,8 @@ export interface Board {
   name: string;
   description: string | null;
   is_default: boolean;
+  /** Default repository link for new cards on this board; null leaves resolution to the project (D7). */
+  default_repository_id?: string | null;
   /** Non-archived cards on the board. */
   active_cards: number;
   created_at: string;
@@ -46,7 +48,7 @@ export interface BoardColumn {
   auto_advance: boolean;
   /** Handoff between columns (feature 027): the last agent leaves a summary for the next consuming column. */
   handoff_produces: boolean;
-  /** The first agent receives the handoff of the last other column that produced one. */
+  /** Every agent of the column receives the handoff of the last other column that produced one. */
   handoff_consumes: boolean;
   active_cards: number;
 }
@@ -140,7 +142,7 @@ export interface CatalogModel extends ModelRef {
   output_price_per_mtok: string | null;
   usage_count: number;
   used_in_settings?: boolean;
-  /** Agents whose effort was cleared by the edit that returned this entry (D4). */
+  /** Agents whose effort or fallback effort was cleared by the edit that returned this entry (D4). */
   adjusted_agents?: number;
   created_at: string;
   updated_at: string;
@@ -187,12 +189,16 @@ export interface ProviderProfileModelRef {
   identifier: string;
 }
 
-/** One agent linked to a catalog model. */
+/** How an agent uses a catalog model: as its main model or as its fallback (epic f80aaa16, D6). */
+export type CatalogModelUsageRole = 'primary' | 'fallback';
+
+/** One link of an agent to a model; an agent with the model in both roles comes as two entries. */
 export interface CatalogModelUsage {
   project_id: string | null;
   project_name: string | null;
   agent_id: string;
   agent_name: string;
+  role: CatalogModelUsageRole;
 }
 
 export interface AgentInput {
@@ -201,11 +207,55 @@ export interface AgentInput {
   model_id: string | null;
   prompt: string;
   skills: string[];
+  /** MCP operations the agent selected (catalog names); empty by default (epic 1cc2aba3, D4). */
+  actions: string[];
   command: string | null;
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
   effort: EffortLevel | null;
+  /** Optional single fallback model (any CLI harness) used on eligible failures (epic f80aaa16, D1). */
+  fallback_model_id: string | null;
+  /** One of the fallback model's `available_efforts`; `null` runs with the CLI default (epic f80aaa16, D1). */
+  fallback_effort: EffortLevel | null;
   is_global?: boolean;
+}
+
+/** A selectable group of MCP operations in the agent form (GET /agent-actions, epic 1cc2aba3, D4). */
+export interface AgentActionGroup {
+  id: string;
+  label: string;
+  actions: string[];
+}
+
+/** An MCP operation no agent can select, with the id of its reason (`AgentActionReason`). */
+export interface BlockedAgentAction {
+  name: string;
+  reason: string;
+}
+
+export interface AgentActionReason {
+  id: string;
+  label: string;
+}
+
+/** Catalog of MCP operations: selectable ones by group and the always-blocked ones. */
+export interface AgentActionsCatalog {
+  groups: AgentActionGroup[];
+  blocked: BlockedAgentAction[];
+  reasons: AgentActionReason[];
+}
+
+/** Outcome of the rollout that filled the agent's actions and skills (migration 0063, epic 1cc2aba3, D4/D9). */
+export interface RolloutSummary {
+  rollout: string;
+  /** The version the rollout gave the agent: the note shows while the agent is still on it. */
+  version: number;
+  window: { days: number; from: string; to: string };
+  previous_skills: string[];
+  previous_actions: string[];
+  filled: { actions: string[]; skills: string[] };
+  removed_forbidden: string[];
+  no_history: boolean;
 }
 
 export interface Agent extends AgentInput {
@@ -213,6 +263,9 @@ export interface Agent extends AgentInput {
   project_id: string | null;
   is_global: boolean;
   model: ModelRef | null;
+  fallback_model: ModelRef | null;
+  /** Read only: written by the rollout, never by the API. */
+  rollout_summary?: RolloutSummary | null;
   version: number;
   usage_count: number;
   created_at: string;
@@ -235,12 +288,15 @@ export interface AgentUsage {
 
 export interface AgentDetail extends Agent {
   usages: AgentUsage[];
+  /** Skills the latest run of the current version warned as not found; absent in older responses. */
+  skills_not_found?: string[];
 }
 
 export interface AgentSummary {
   name: string;
   model: ModelRef | null;
   skills: string[];
+  actions?: string[];
   can_write: boolean;
   is_global?: boolean;
 }
@@ -251,27 +307,65 @@ export interface PipelineStep {
   agent?: AgentSummary;
 }
 
+export interface ProjectRepository {
+  id: string;
+  project_id: string;
+  repo_url: string;
+  repo_slug: string;
+  alias: string | null;
+  /** Display name of the link: alias or owner/repo. */
+  label: string;
+  default_branch: string;
+  /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
+  worktree_setup_command: string | null;
+  /** Where the approved epics' ADRs go in the repository (feature 029). */
+  adr_dir: string;
+  position: number;
+  unlinked_at: string | null;
+  unlinked_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Repository link sent when creating a project or adding one to it. */
+export interface ProjectRepositoryInput {
+  repo_url: string;
+  alias?: string | null;
+  default_branch?: string;
+  worktree_setup_command?: string | null;
+  adr_dir?: string;
+}
+
+/** Fields editable on one repository link (PATCH /projects/{id}/repositories/{repository_id}). */
+export interface ProjectRepositoryUpdate {
+  alias?: string | null;
+  default_branch?: string;
+  /** Empty text or null removes the command. */
+  worktree_setup_command?: string | null;
+  adr_dir?: string;
+}
+
+/** Body of POST /projects: a name, at least one repository link and an optional description. */
+export interface ProjectCreate {
+  name: string;
+  repositories: ProjectRepositoryInput[];
+  description?: string | null;
+}
+
 export interface Project {
   id: string;
   name: string;
   description: string | null;
-  repo_url: string;
-  default_branch: string;
+  /** Active repository links in display order; the first one is the legacy primary repository. */
+  repositories: ProjectRepository[];
   created_at: string;
   updated_at: string;
-  /** Shell command run inside each new worktree before the agents (feature 028); null = none. */
-  worktree_setup_command: string | null;
-  /** Where the approved epics' ADRs go in the repository (feature 029). */
-  adr_dir?: string;
 }
 
 /** Fields editable after creation (PATCH /projects/{id}). */
 export interface ProjectUpdate {
   name?: string;
   description?: string | null;
-  /** Empty text or null removes the command. */
-  worktree_setup_command?: string | null;
-  adr_dir?: string;
 }
 
 /** One item waiting for a free runner slot (feature 028); `position` starts at 1 and is project-wide. */
@@ -319,6 +413,20 @@ export const CARD_TYPE_LABELS: Record<CardType, string> = {
   study: 'Estudo',
 };
 
+export interface CardRepositoryRef {
+  id: string;
+  label: string;
+  slug: string;
+  unlinked: boolean;
+}
+
+export interface CardIssueRefData {
+  number: number;
+  repository_id: string;
+  repository_slug: string;
+  url: string;
+}
+
 export interface TaskCard {
   id: string;
   project_id: string;
@@ -347,6 +455,9 @@ export interface TaskCard {
   resume_step_index: number | null;
   /** Who triggered the card's last dispatch, whose runner runs it (D13); null when never dispatched. */
   requested_by?: RequestedBy | null;
+  /** The repository the card targets (D7); null only on the epic's controller card (D8). */
+  repository_id?: string | null;
+  repository?: CardRepositoryRef | null;
   /** Traceability to the epic: PRD requirements and technical decisions the card serves (feature 029). */
   requirement_refs?: string[];
   decision_keys?: string[];
@@ -357,10 +468,45 @@ export interface TaskCard {
   merge_conflict_at?: string | null;
   /** Optional linked GitHub issue number; null when unlinked. */
   github_issue_number: number | null;
+  /** Issue reference mounted against the card's repository link (D7); null without issue or on controllers. */
+  issue?: CardIssueRefData | null;
   is_archived: boolean;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** One page of the project's finalized cards, newest archive first (UC041). */
+export interface ArchivedCardPage {
+  items: TaskCard[];
+  total: number;
+  next_offset: number | null;
+}
+
+/** An epic that has finalized cards in the project, offered by the filters endpoint (UC041, D4). */
+export interface ArchivedEpicOption {
+  id: string;
+  title: string;
+  archived: boolean;
+}
+
+/** Options of the finalized-cards filters, computed over every archived card of the project (D4). */
+export interface ArchivedCardFilters {
+  epics: ArchivedEpicOption[];
+  requesters: RequestedBy[];
+  has_unrequested: boolean;
+}
+
+/** Query string of GET /projects/{project_id}/cards/archived (UC041, D2-D5). */
+export interface ArchivedCardQuery {
+  q?: string;
+  from?: string;
+  to?: string;
+  tz?: string;
+  epic_id?: string;
+  requested_by_id?: string;
+  limit?: number;
+  offset?: number;
 }
 
 /** Body of the card form: creating a card, or the fields of an edit (feature 014). */
@@ -373,8 +519,10 @@ export interface CardInput {
   epic_id: string | null;
   /** Board of a new card (feature 026); omitted = the default board. */
   board_id?: string;
-  /** Optional GitHub issue number; null clears the link on update or omits on create. */
-  github_issue_number?: number | null;
+  /** Optional GitHub issue number or URL (so the backend validates owner/repo); null clears the link on update or omits on create. */
+  github_issue_number?: number | string | null;
+  /** Target repository link for the card (D7); omitted uses the board default or unique active link. */
+  repository_id?: string;
 }
 
 // ---------- epics (feature 029) ----------
@@ -384,6 +532,43 @@ export type FeaturePrState = 'open' | 'closed' | 'merged';
 /** The epic job pending or in flight on a runner (feature 029, US4). */
 export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards';
 export type EpicJobState = 'queued' | 'waiting_clone' | 'running';
+/** Where an affected repository's preparation is (epic 1e9a218d, D11). */
+export type RepositoryPrepareStatus = 'pending' | 'running' | 'done' | 'failed';
+/** `prepare` creates the feature branch; `update_adrs` updates the ADRs of a branch that already exists. */
+export type RepositoryPrepareAction = 'prepare' | 'update_adrs';
+
+/** The epic's feature PR in one affected repository (D11, D13). */
+export interface FeaturePr {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  url: string | null;
+  state: FeaturePrState | null;
+}
+
+/**
+ * An affected repository of the epic (D11): while planning, the approval's preview (`status` null); afterwards,
+ * its preparation state, error, feature PR and cards.
+ */
+export interface EpicRepository {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  default_branch: string;
+  adr_dir: string;
+  position: number;
+  status: RepositoryPrepareStatus | null;
+  action: RepositoryPrepareAction;
+  error: string | null;
+  /** The epic's feature branch exists in this repository: its cards start from it. */
+  has_branch: boolean;
+  feature_pr_url: string | null;
+  feature_pr_state: FeaturePrState | null;
+  attempts: number;
+  failures: number;
+  cards_total: number;
+  cards_done: number;
+}
 
 export interface EpicSummary {
   id: string;
@@ -392,8 +577,8 @@ export interface EpicSummary {
   objective: string;
   status: EpicStatus;
   approved_at?: string | null;
-  feature_pr_url?: string | null;
-  feature_pr_state?: FeaturePrState | null;
+  /** One per affected repository with a feature PR; absent in report snapshots taken before D11. */
+  feature_prs?: FeaturePr[];
   /** Cards of the epic, and how many are done (archived after Production). */
   cards_total: number;
   cards_done: number;
@@ -410,12 +595,19 @@ export interface EpicSummary {
   updated_at: string;
 }
 
+export interface DecisionRepository {
+  id: string;
+  label: string;
+  unlinked: boolean;
+}
+
 export interface TechDecisionVersion {
   version: number;
   round_id: string;
   title: string;
   description: string;
   requirement_refs: string[];
+  repositories: DecisionRepository[];
   cross_cutting: boolean;
   tradeoffs: string;
   impacts: string;
@@ -464,6 +656,10 @@ export interface Epic extends EpicSummary {
   /** The epic job waiting for a runner or slot (`queued`) or running; null when none. */
   job_action: EpicJobAction | null;
   job_state: EpicJobState | null;
+  /** The repository the queued or running prepare/update_adrs job works on (D12). */
+  job_repository_id: string | null;
+  /** Affected repositories: the approval's preview while planning, then their preparation (D11). */
+  repositories: EpicRepository[];
   /** Idea whose Discover conversation produced this epic (feature 019). */
   source_idea_id: string | null;
   technical_conversation_id: string | null;
@@ -485,6 +681,8 @@ export interface EpicProgress {
   total: number;
   done: number;
   by_column: { board_id: string; board_name: string; column: ColumnKey; column_name: string; count: number }[];
+  /** Cards per repository (D11). */
+  by_repository: { repository_id: string; label: string; total: number; done: number }[];
 }
 
 export interface AgentRunLog {
@@ -499,8 +697,10 @@ export interface AgentRunLog {
 export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped';
 
 export interface RunWarning {
-  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | string;
+  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | 'skill_not_found' | 'tool_flags_missing' | string;
   detail: string;
+  /** Why the warning was raised, when the runner or the platform says so (e.g. `format`, `existence`). */
+  reason?: string;
 }
 
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
@@ -613,6 +813,26 @@ export interface ProjectFromTemplateResult {
   warnings: ProvisioningWarning[];
 }
 
+/** Body of POST /projects/{projectId}/repositories/from-template: one template linked to an existing project. */
+export interface ProjectRepositoryFromTemplateCreate {
+  template_id?: string;
+  template_name?: string;
+  /** Omitted = the personal account; otherwise the organization login. */
+  owner?: string;
+  repo_name: string;
+  alias?: string;
+  description?: string;
+  gitignore_template?: string;
+  license_template?: string;
+  parameters?: Record<string, string | boolean>;
+}
+
+export interface ProjectRepositoryFromTemplateResult {
+  repository: ProjectRepository;
+  github: GitHubRepository;
+  warnings: ProvisioningWarning[];
+}
+
 export type TemplateParameterType = 'string' | 'boolean' | 'select';
 
 /** One parameter declared by a repository template (D1). */
@@ -666,6 +886,23 @@ export interface RepoTemplateUpdate {
 
 export type RepositoryAccess = 'granted' | 'denied' | 'unknown';
 
+export interface RepositoryAccessItem {
+  repo_url: string;
+  label: string;
+  access: RepositoryAccess;
+}
+
+export interface RepositoryAccessResult {
+  access: RepositoryAccess;
+  repositories: RepositoryAccessItem[];
+}
+
+/** Structured blockers returned by 409 `repository_unlink_blocked`. */
+export interface RepositoryUnlinkBlockers {
+  cards: { card_id: string; key: string }[];
+  epics: { epic_id: string; title: string }[];
+}
+
 export interface GitHubIssue {
   number: number;
   title: string;
@@ -674,6 +911,7 @@ export interface GitHubIssue {
   created_at: string;
   comments: number;
   body: string | null;
+  repository: string;
 }
 
 export interface GitHubIssuePage {
@@ -741,7 +979,8 @@ export type AuditEventType =
   | 'role_changed'
   | 'user_disabled'
   | 'user_reactivated'
-  | 'root_created';
+  | 'root_created'
+  | 'dispatch_access_denied';
 
 export interface AuditEvent {
   id: string;
@@ -848,6 +1087,32 @@ export interface RunSummaryItem {
   duration_seconds: number;
 }
 
+export interface ReportCardRepositoryRef {
+  id: string;
+  label: string;
+  repo_url: string;
+}
+
+export interface ReportUsage {
+  cost_usd: number | null;
+  tokens: TokenTotals;
+  runs: number;
+  no_data_runs: number;
+}
+
+export interface RepositoryReport {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  unlinked: boolean;
+  feature_pr_url: string | null;
+  feature_pr_state: string | null;
+  prepare_status: string | null;
+  cards_total: number;
+  cards_done: number;
+  usage: ReportUsage;
+}
+
 export interface CardReport {
   id: string;
   title: string;
@@ -862,6 +1127,8 @@ export interface CardReport {
   decision_keys?: string[];
   archived_at: string | null;
   latest_runs: RunResult[];
+  /** Present in snapshots v3+ (D18). */
+  repository?: ReportCardRepositoryRef | null;
 }
 
 export interface EpicReport {
@@ -874,6 +1141,49 @@ export interface EpicReport {
   archive_history: ArchiveEvent[];
   run_summary: RunSummaryItem[];
   cards: CardReport[];
+  /** Present in snapshots v3+ (D18); omitted in v1/v2. */
+  repositories?: RepositoryReport[];
+  project_level_usage?: ReportUsage | null;
+}
+
+export type FallbackStatus =
+  | 'success'
+  | 'failed'
+  | 'cancelled'
+  | 'unavailable_harness'
+  | 'profile_unavailable'
+  | 'outdated_runner';
+
+export type FallbackReasonCode =
+  | 'quota_or_rate_limit'
+  | 'provider_or_model_unavailable'
+  | 'model_unavailable_or_no_access'
+  | 'auth_invalid_or_expired';
+
+/** Fallback metadata persisted on an agent run when the primary attempt triggered fallback (epic f80aaa16, D5/D10). */
+export interface AgentRunFallback {
+  status: FallbackStatus;
+  reason_code?: FallbackReasonCode | null;
+  reason_summary?: string | null;
+  model?: string | null;
+  title?: string | null;
+  harness?: string | null;
+  effort?: string | null;
+  error?: string | null;
+  primary_model?: string | null;
+  primary_harness?: string | null;
+  primary_effort?: string | null;
+  primary_error?: string | null;
+  primary_usage_record_id?: string | null;
+  primary_logs_available?: boolean;
+  primary_logs_truncated?: boolean;
+  primary_usage?: RunUsage | null;
+}
+
+/** On-demand redacted tail logs of the failed primary attempt (epic f80aaa16, D5). */
+export interface FallbackLogs {
+  logs: string;
+  truncated: boolean;
 }
 
 export interface AgentRun {
@@ -914,8 +1224,10 @@ export interface AgentRun {
   usage?: RunUsage | null;
   /** The call recorded for this run (registro de chamadas, D7); null or absent when the run has no usage loaded. */
   usage_record_id?: string | null;
-  /** The handoff version the run's first agent received (feature 027). */
+  /** The handoff version the run's agent received (feature 027). */
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
+  /** Fallback triggered for this step (epic f80aaa16, D5); never carries the primary's logs. */
+  fallback?: AgentRunFallback | null;
 }
 
 // ---------- column handoff (feature 027) ----------
@@ -929,6 +1241,38 @@ export interface HandoffContent {
 
 export type HandoffOrigin = 'agent' | 'human';
 
+/** References a handoff leaves (epic 3d19367b): pointers only, never file content, diffs or logs. */
+export type HandoffFileChange = 'created' | 'modified' | 'deleted' | 'renamed';
+export type HandoffCheckResult = 'passed' | 'failed' | 'not_run';
+
+export interface HandoffFileRef {
+  path: string;
+  access: 'read' | 'changed';
+  change: HandoffFileChange | null;
+  previous_path: string | null;
+  note: string | null;
+}
+
+export interface HandoffCommitRef {
+  sha: string;
+  note: string | null;
+  /** Link to the commit in the card's repository; only in reads, null when it cannot be derived. */
+  url?: string | null;
+}
+
+export interface HandoffCheckRef {
+  name: string;
+  result: HandoffCheckResult;
+  note: string | null;
+}
+
+export interface HandoffRefs {
+  files: HandoffFileRef[];
+  commits: HandoffCommitRef[];
+  pr_url: string | null;
+  checks: HandoffCheckRef[];
+}
+
 export interface CardHandoff {
   id: string;
   column_key: ColumnKey;
@@ -939,6 +1283,8 @@ export interface CardHandoff {
   edited_by: { id: string; name: string | null; github_login: string | null } | null;
   created_at: string;
   content: HandoffContent;
+  /** null when the version has no references, and for versions saved before they existed. */
+  refs: HandoffRefs | null;
 }
 
 export interface CardHandoffColumn {
@@ -1037,6 +1383,40 @@ export interface RunnerRemovedProject {
   removal_reason: CloneRemovalReason;
 }
 
+/** A project and repository link served by a physical clone on the machine (D15). */
+export interface RunnerCloneProject {
+  id: string;
+  name: string;
+  repository_id: string;
+  label: string;
+  unlinked: boolean;
+  off_default_branch: boolean;
+}
+
+/** A physical clone on the runner machine, consolidating all project links sharing its repo_slug (D15). */
+export interface RunnerClone {
+  repo_name: string | null;
+  path: string | null;
+  size_bytes: number | null;
+  worktrees_size_bytes: number | null;
+  measured_at: string | null;
+  last_activity_at: string | null;
+  dirty: boolean | null;
+  branch: string | null;
+  off_default_branch: boolean;
+  can_delete: boolean;
+  projects: RunnerCloneProject[];
+}
+
+/** A physical clone removed or invalidated outside the platform (D15). */
+export interface RunnerRemovedClone {
+  repo_name: string | null;
+  path: string | null;
+  removed_externally_at: string;
+  removal_reason: CloneRemovalReason;
+  projects: RunnerCloneProject[];
+}
+
 /** One of the current user's runner machines (GET /runners/me, D12). */
 export interface RunnerMachine {
   id: string;
@@ -1049,10 +1429,14 @@ export interface RunnerMachine {
   /** Last message from the machine; the moment it went offline when it is offline. */
   last_seen_at: string | null;
   projects: RunnerProject[];
+  /** Consolidated physical clones served by the machine (D15). */
+  clones?: RunnerClone[];
   /** Clone plus worktrees of every project served by the machine. */
   total_size_bytes: number;
   /** Projects whose folder disappeared outside the platform, still warned about (D6, D7). */
   removed_projects: RunnerRemovedProject[];
+  /** Consolidated physical clones removed externally (D15). */
+  removed_clones?: RunnerRemovedClone[];
   /** Card and epic jobs the machine runs at once, 1 to 8. */
   max_parallel: number;
   active_jobs: number;
@@ -1109,6 +1493,8 @@ export interface CloneRequestInfo {
 export interface MachineClone {
   runner_id: string;
   runner_name: string;
+  /** Repository link this row describes (v16, D3); absent on legacy single-repository rows. */
+  repository_id?: string | null;
   online: boolean;
   /** `<root>/<repo>` on the machine; null when it never reported its root folder. */
   path: string | null;
@@ -1152,14 +1538,26 @@ export interface CloneGitIssue {
   stash_count: number;
 }
 
+/** Clones of one project repository across the user's machines (D5, RF-21). */
+export interface RepositoryClones {
+  repository_id: string;
+  label: string;
+  repo_url: string;
+  repo_name: string | null;
+  default_branch: string;
+  machines: MachineClone[];
+}
+
 export interface ProjectClones {
   machines: MachineClone[];
+  repositories?: RepositoryClones[];
 }
 
 /** The project's clone changed on one of the user's machines; sent to all of the user's sockets. */
 export interface CloneStateEvent {
   type: 'CLONE_STATE';
   project_id: string;
+  repository_id?: string | null;
   runner_id: string;
   machine: MachineClone;
 }
@@ -1172,15 +1570,27 @@ export interface CloneMachineOption {
   path: string | null;
   slot_jobs: number;
   max_parallel: number;
+  /** Number of missing repositories from the batch on this machine (D14). */
+  missing?: number;
+}
+
+/** One missing repository in a batch clone confirmation (D14). */
+export interface CloneConfirmationRepo {
+  repository_id: string;
+  label: string;
+  repo: string | null;
+  path: string | null;
 }
 
 /** A clone a card asked for, waiting for the current user's confirmation (RF-06, RF-07, D12). */
 export interface CloneConfirmation {
   request_id: string;
+  batch_id?: string | null;
   project_id: string;
   project_name: string;
   /** `owner/repo`. */
   repo: string;
+  repositories?: CloneConfirmationRepo[];
   machines: CloneMachineOption[];
   /** The least busy machine, pre-selected; null without machines online. */
   runner_id: string | null;
@@ -1193,6 +1603,7 @@ export interface CloneRequestStateEvent {
   type: 'CLONE_REQUEST_STATE';
   project_id: string;
   request_id: string;
+  batch_id?: string | null;
   status: CloneStatus;
   confirmation: CloneConfirmation | null;
 }
@@ -1214,6 +1625,7 @@ export type ServerEvent =
   | CloneRequestStateEvent
   | DiscoverUpdatedEvent
   | DiscoverLogEvent
+  | { type: 'PROJECT_UPDATED'; project_id: string }
   | { type: 'PONG' };
 
 /** Default columns that have a next column, so auto-advance applies (every one but production). */
@@ -1255,7 +1667,8 @@ export interface StructuredOutputTestResult {
 
 // --- Discover (feature 019): ideas refined in a chat with the project's discover agent. ---
 
-export type IdeaStatus = 'refining' | 'closed' | 'discarded';
+/** `awaiting`: registered, not started (no message, turn or agent yet). */
+export type IdeaStatus = 'awaiting' | 'refining' | 'closed' | 'discarded';
 
 export interface IdeaSummary {
   id: string;
@@ -1272,6 +1685,16 @@ export interface IdeaSummary {
 export interface IdeaPage {
   items: IdeaSummary[];
   next_offset: number | null;
+  /** Ideas matching the filters. */
+  total: number;
+  /** All ideas of the project, ignoring the filters. */
+  project_total: number;
+}
+
+/** Filters of the ideas list: `status` is repeated on the wire, `q` matches the title. */
+export interface IdeaQuery {
+  status?: IdeaStatus[];
+  q?: string;
 }
 
 export interface DiscoverOption {
@@ -1295,7 +1718,7 @@ export interface DiscoverAnswer {
 }
 
 export type IdeaMessageAuthor = 'user' | 'agent' | 'system';
-export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope';
+export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope' | 'context';
 export type IdeaMessageState = 'normal' | 'interrupted' | 'failed';
 export type PrdStatus = 'generating' | 'ready' | 'failed';
 
@@ -1311,6 +1734,12 @@ export interface AnswersPayload {
 
 export interface PrdStatusPayload {
   status: PrdStatus;
+}
+
+/** What was read of the idea's context (D9): names and addresses only, never the content of the files. */
+export interface ContextReadPayload {
+  files: { id: string; name: string; char_count: number }[];
+  links: { id: string; url: string; title: string | null }[];
 }
 
 /** A review round's opening system message (feature 029). */
@@ -1330,7 +1759,7 @@ export interface IdeaMessage {
   author: IdeaMessageAuthor;
   kind: IdeaMessageKind;
   body: string | null;
-  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | ReviewScopePayload | null;
+  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | ReviewScopePayload | ContextReadPayload | null;
   state: IdeaMessageState;
   turn_id: string | null;
   created_at: string;
@@ -1357,6 +1786,70 @@ export interface IdeaDraft {
   drafted_at: string;
 }
 
+/** A Markdown file of an idea's context: its metadata only, the content never comes with the idea (D3). */
+export interface IdeaFile {
+  id: string;
+  name: string;
+  /** Code points of the stored text (BOM removed). */
+  char_count: number;
+  /** UTF-8 bytes of the stored text. */
+  byte_size: number;
+  created_by: UserRef | null;
+  created_at: string;
+}
+
+/** A reference link of an idea's context: the address and what people wrote about it; the page is never read. */
+export interface IdeaLink {
+  id: string;
+  url: string;
+  title: string | null;
+  description: string | null;
+  created_by: UserRef | null;
+  created_at: string;
+}
+
+/** The fields of POST /ideas/{id}/links; the backend strips them, and a blank title or description becomes null. */
+export interface IdeaLinkInput {
+  url: string;
+  title?: string;
+  description?: string;
+}
+
+/** GET /ideas/{id}/files/{file_id}: the file with its content, the only place the content comes from (D3). */
+export interface IdeaFileContent extends IdeaFile {
+  content: string;
+}
+
+export interface ContextLimit {
+  used: number;
+  max: number;
+}
+
+/** What the idea carries as context and how much of each limit it uses (D3, D5). */
+export interface IdeaContext {
+  files: IdeaFile[];
+  links: IdeaLink[];
+  limits: { files: ContextLimit; chars: ContextLimit; links: ContextLimit };
+}
+
+export interface IdeaFileInput {
+  name: string;
+  content: string;
+}
+
+/** A file the context did not take: `message` is worded by the backend, `code` is for the program. */
+export interface IdeaFileRejection {
+  name: string;
+  code: string;
+  message: string;
+}
+
+/** POST /ideas/{id}/files: the idea (with the files taken) and the files refused, even when none was taken. */
+export interface IdeaFilesAdded {
+  idea: Idea;
+  rejected: IdeaFileRejection[];
+}
+
 export interface Idea extends IdeaSummary {
   initial_text: string;
   /** Ordered by seq. */
@@ -1366,6 +1859,11 @@ export interface Idea extends IdeaSummary {
   draft: IdeaDraft | null;
   closed_at: string | null;
   discarded_at: string | null;
+  /** Null until the refinement starts (awaiting ideas, and the ones that predate the two-step flow). */
+  started_at: string | null;
+  context_revision: number;
+  /** Files and links attached as context (the empty context on ideas that predate it) and the limits in use. */
+  context: IdeaContext;
   /** The latest turn when it is a failed chat turn: what "Tentar novamente" runs again. */
   retry_turn_id: string | null;
 }
@@ -1436,12 +1934,25 @@ export interface UsageTotals {
 }
 
 /** GET /projects/{id}/epics/{id}/usage: everything the epic consumed, over its whole history. */
+export interface UsageRepositoryRow {
+  repository_id: string | null;
+  label: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  unlinked?: boolean;
+  cost_usd: number | null;
+  tokens: TokenTotals;
+  runs: number;
+  no_data_runs: number;
+}
+
 export interface EpicUsage {
   cost_usd: number;
   tokens: TokenTotals;
   runs: number;
   /** Records without a cost: their tokens are in `tokens`, their US$ is not in `cost_usd` (partial estimate). */
   no_data_runs: number;
+  by_repository?: UsageRepositoryRow[];
 }
 
 export interface UsageBucket {
@@ -1454,6 +1965,19 @@ export interface UsageAgentVersion {
   version: number | null;
   runs: number;
   avg_cost_per_run: number | null;
+}
+
+/**
+ * Tokens of a group of calls told apart by who made them (epic f8e061c6, D5). `main` and `subagent` are null when the
+ * group has no call whose every step has an origin; `unidentified` sums the totals of the other calls, not their steps.
+ * `partial_calls` counts the calls cut at the runner's step cap.
+ */
+export interface OriginTotals {
+  main: TokenTotals | null;
+  subagent: TokenTotals | null;
+  unidentified: TokenTotals;
+  unidentified_calls: number;
+  partial_calls: number;
 }
 
 export interface UsageAgentRow {
@@ -1472,6 +1996,8 @@ export interface UsageAgentRow {
   avg_num_turns: number | null;
   no_data_runs: number;
   versions: UsageAgentVersion[];
+  /** Null when the row has only platform calls or calls without usage data; absent on older servers. */
+  origin_split?: OriginTotals | null;
 }
 
 export type UsageCostSource = 'cli' | 'calculated' | 'mixed';
@@ -1491,6 +2017,9 @@ export interface UsageSummary {
   series: { series_keys: string[]; buckets: UsageBucket[] };
   agents: UsageAgentRow[];
   models: UsageModelRow[];
+  by_repository?: UsageRepositoryRow[];
+  /** Earliest call with the split by origin, whatever the period; null when there is none. Absent on older servers. */
+  origin_since?: string | null;
 }
 
 export interface UsageAgentOption {
@@ -1512,6 +2041,8 @@ export interface UsageQuery {
   status?: UsageRunStatus[];
   /** An epic id or `none` (usage without an epic). */
   epic_id?: string;
+  /** A repository link id or `none` (project-level planning usage). */
+  repository_id?: string;
 }
 
 export interface RunModelUsage {
@@ -1592,11 +2123,37 @@ export interface AgentCallStep {
   tokens: TokenTotals;
   text_chars: number | null;
   tools: AgentCallStepTool[];
+  /** Who made the step; null when unknown (older calls, older runners, other harnesses). */
+  origin: CallStepOrigin | null;
+  /** False when the provider sent no counter at all (the four are zero); computed on read. */
+  tokens_reported: boolean;
+}
+
+export type CallStepOrigin = 'main' | 'subagent';
+
+/** The steps one origin made in a call and their tokens. */
+export interface OriginBucket {
+  steps: number;
+  tokens: TokenTotals;
+}
+
+/**
+ * Who made the steps of a call. With `reported`, `main` and `subagent` are set (zero is real data) and
+ * `unidentified` is null; otherwise `unidentified` holds every step. `partial`: the call hit the step cap.
+ */
+export interface OriginSplit {
+  reported: boolean;
+  partial: boolean;
+  main: OriginBucket | null;
+  subagent: OriginBucket | null;
+  unidentified: OriginBucket | null;
 }
 
 export interface AgentCallDetail extends AgentCall {
   models: RunModelUsage[];
   steps: AgentCallStep[];
+  /** Null when the call has no per-step detail. */
+  origin_split: OriginSplit | null;
 }
 
 export interface AgentCallQuery {
@@ -1612,6 +2169,8 @@ export interface AgentCallQuery {
   order?: SortOrder;
   limit?: number;
   offset?: number;
+  /** A repository link id or `none` (project-level planning usage). */
+  repository_id?: string;
 }
 
 /** A stage a call happened in (from the call groups), to fill the stage filter. */
@@ -1681,10 +2240,14 @@ export interface AgentCallGroup extends AgentCallStageOption {
   triage: AgentCallTriage | null;
   /** The agent's version in the group's latest call differs from the one the decision was made on. */
   agent_changed: boolean;
+  /** Null when the group has only platform calls or calls without usage data; absent on older servers. */
+  origin_split?: OriginTotals | null;
 }
 
 export interface AgentCallGroupList {
   items: AgentCallGroup[];
+  /** Earliest call with the split by origin, whatever the period; null when there is none. */
+  origin_since?: string | null;
 }
 
 /** Shell operating picture (feature 037): job counts, tokens today and a short recent-activity feed. */

@@ -11,12 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Epic, EpicStatus, Project, RunnerRepoStat
 from app.services.connection_manager import manager
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from tests.conftest import (
     finish_discover_turn,
     issue_token,
     machine_online,
     make_idea,
     make_project,
+    register_runner,
     run_db,
     runner_online,
     sync_runner,
@@ -150,7 +152,14 @@ def test_the_owner_rescans_the_machine_and_it_verifies_the_served_projects(clien
         assert sync_runner(ws) == [
             {
                 "type": "RUNNER_RESCAN",
-                "projects": [{"project_id": project["id"], "repo_url": project["repo_url"]}],
+                "projects": [],
+                "repositories": [
+                    {
+                        "project_id": project["id"],
+                        "repository_id": project["repositories"][0]["id"],
+                        "repo_url": project["repo_url"],
+                    }
+                ],
             }
         ]
 
@@ -196,7 +205,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
         ws.send_json(
             {
                 "type": "REPO_STATS",
-                "project_id": project["id"],
+                "repository_id": project["repositories"][0]["id"],
                 "size_bytes": 5000,
                 "worktrees_size_bytes": 2000,
                 "measured_at": "2026-11-17T12:00:00Z",
@@ -207,7 +216,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
         )
         sync_runner(ws)
         [runner] = _mine(client)
-        assert runner["protocol_version"] == 15
+        assert runner["protocol_version"] == RUNNER_PROTOCOL_VERSION
         assert runner["total_size_bytes"] == 5000
         assert runner["removed_projects"] == []
         [entry] = runner["projects"]
@@ -229,7 +238,7 @@ def test_a_machine_shows_disk_git_and_protocol_for_each_clone(client: TestClient
 
 
 def test_can_delete_requires_protocol_eleven(client: TestClient) -> None:
-    """A machine recorded below v11 cannot be asked to delete its clone (min is 14 now)."""
+    """A machine recorded below v11 cannot be asked to delete its clone (min is 19 now)."""
     project = make_project(client)
     token = issue_token(client)["token"]
     with client.websocket_connect("/ws/runners") as ws:
@@ -240,7 +249,7 @@ def test_can_delete_requires_protocol_eleven(client: TestClient) -> None:
                 "runner_name": "v10",
                 "repos": ["acme/demo"],
                 "harnesses": ["claude"],
-                "protocol_version": 14,
+                "protocol_version": MIN_RUNNER_PROTOCOL_VERSION,
             }
         )
         reply = ws.receive_json()
@@ -262,9 +271,10 @@ def test_a_clone_removed_externally_is_listed_apart(client: TestClient) -> None:
         when = datetime(2026, 12, 1, 10, 30, tzinfo=UTC)
 
         async def work(session: AsyncSession) -> None:
-            stat = await session.get(RunnerRepoStat, (uuid.UUID(runner["id"]), uuid.UUID(project["id"])))
+            repo_id = uuid.UUID(project["repositories"][0]["id"])
+            stat = await session.get(RunnerRepoStat, (uuid.UUID(runner["id"]), repo_id))
             if stat is None:
-                stat = RunnerRepoStat(runner_id=uuid.UUID(runner["id"]), project_id=uuid.UUID(project["id"]))
+                stat = RunnerRepoStat(runner_id=uuid.UUID(runner["id"]), repository_id=repo_id)
                 session.add(stat)
             stat.removed_externally_at = when
             stat.removal_reason = "missing"
@@ -342,3 +352,40 @@ def test_finishing_an_epic_job_records_the_last_activity(client: TestClient) -> 
         sync_runner(runner)
         activity = _mine(client)[0]["projects"][0]["last_activity_at"]
         assert not activity.startswith("2020-01-01")
+
+
+def test_consolidated_clones_do_not_double_count_shared_repo(client: TestClient) -> None:
+    p1 = make_project(client, name="Alpha", repo_url="https://github.com/acme/shared.git")
+    p2 = make_project(client, name="Beta", repo_url="https://github.com/acme/shared.git")
+    with client.websocket_connect("/ws/runners") as ws:
+        register_runner(ws, p1["runner_token"], "desktop", sync=False)
+        ws.send_json({"type": "RUNNER_REPOS", "repos": ["acme/shared"]})
+        ws.send_json(
+            {
+                "type": "REPO_STATS",
+                "repository_id": p1["repositories"][0]["id"],
+                "size_bytes": 4000,
+                "worktrees_size_bytes": 500,
+                "measured_at": "2026-11-17T12:00:00Z",
+                "path": "/home/dev/code/shared",
+            }
+        )
+        ws.send_json(
+            {
+                "type": "REPO_STATS",
+                "repository_id": p2["repositories"][0]["id"],
+                "size_bytes": 4000,
+                "worktrees_size_bytes": 500,
+                "measured_at": "2026-11-17T12:00:00Z",
+                "path": "/home/dev/code/shared",
+            }
+        )
+        sync_runner(ws)
+        [runner] = _mine(client)
+        assert runner["total_size_bytes"] == 4000
+        assert len(runner["clones"]) == 1
+        [clone] = runner["clones"]
+        assert clone["repo_name"] == "acme/shared"
+        assert clone["size_bytes"] == 4000
+        assert {p["id"] for p in clone["projects"]} == {p1["id"], p2["id"]}
+        assert runner["removed_clones"] == []

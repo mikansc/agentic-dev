@@ -65,8 +65,9 @@ def test_the_requests_lifecycle_is_logged(client: TestClient, caplog: pytest.Log
         sync_runner(runner)
         _cloned(runner, project, request["request_id"])
     logs = caplog.text
-    # Creation, confirmation, refusal and result, each with the request, the project and the machine (RNF-07).
-    assert f"Clone request {refused['request_id']} awaiting confirmation: project {project['id']}" in logs
-    assert f"Clone request {refused['request_id']} refused: project {project['id']}" in logs
-    assert f"Clone request {request['request_id']} confirmed: project {project['id']} on runner laptop" in logs
-    assert f"Clone {request['request_id']} of project {project['id']} on runner laptop: success" in logs
+    repo_id = project["repositories"][0]["id"]
+    # Creation, confirmation, refusal and result, each with the request, the repository and the machine (RNF-07).
+    assert f"Clone request {refused['request_id']} awaiting confirmation: repository {repo_id}" in logs
+    assert f"Clone request/batch {refused['request_id']} refused: project {project['id']}" in logs
+    assert f"Clone request/batch {request['request_id']} confirmed: project {project['id']} on runner laptop" in logs
+    assert f"Clone {request['request_id']} of repository {repo_id} on runner laptop: success" in logs

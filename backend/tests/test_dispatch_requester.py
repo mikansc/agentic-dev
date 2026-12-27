@@ -24,6 +24,7 @@ from tests.conftest import (
     machine_online,
     machine_token,
     make_agent,
+    make_idea,
     make_project,
     repo_slug,
     run_db,
@@ -52,8 +53,8 @@ def _project(client: TestClient, *, auto_advance: bool = False) -> dict[str, Any
     return project
 
 
-def _card(client: TestClient, project_id: str, title: str = "Fix login") -> dict[str, Any]:
-    response = client.post(f"/api/v1/projects/{project_id}/cards", json={"title": title})
+def _card(client: TestClient, project_id: str, title: str = "Fix login", **body: Any) -> dict[str, Any]:
+    response = client.post(f"/api/v1/projects/{project_id}/cards", json={"title": title, **body})
     assert response.status_code == 201, response.text
     result: dict[str, Any] = response.json()
     return result
@@ -122,9 +123,7 @@ def test_auto_advance_keeps_the_previous_requester(client: TestClient) -> None:
 def test_discover_turns_record_who_sent_the_message(client: TestClient) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:
-        response = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"})
-        assert response.status_code == 201, response.text
-        idea = response.json()
+        idea = make_idea(client, project["id"], "Quero exportar PDF")
         first = idea["active_turn"]["id"]
         sync_runner(runner)
         finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
@@ -163,7 +162,8 @@ def test_denied_access_refuses_the_dispatch_in_portuguese(client: TestClient, mo
 
     assert moved.status_code == 403, moved.text
     assert moved.json()["code"] == "repo_access_denied"
-    assert moved.json()["detail"] == repo_access.DISPATCH_DENIED
+    assert "acme/demo" in moved.json()["detail"]
+    assert moved.json()["repositories"] == [{"repo_url": "https://github.com/acme/demo", "label": "acme/demo"}]
     assert retried.status_code == 403 and ran.status_code == 403 and idea.status_code == 403
     assert asked and set(asked) == {project["repo_url"]}
     assert _dispatches(sent) == [] and _dispatches(sent, "DISCOVER_DISPATCH") == []
@@ -265,8 +265,29 @@ def test_denied_by_github_refuses_the_dispatch(client: TestClient, monkeypatch: 
         sent = sync_runner(runner)
 
     assert (moved.status_code, moved.json()["code"]) == (403, "repo_access_denied")
-    assert moved.json()["detail"] == repo_access.DISPATCH_DENIED
+    assert "acme/demo" in moved.json()["detail"]
+    assert moved.json()["repositories"] == [{"repo_url": "https://github.com/acme/demo", "label": "acme/demo"}]
     assert _any_dispatch(sent) == []
+
+
+def test_denied_by_github_refuses_discover_restart_and_retry_turn(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(client)
+    authorize()
+    with runner_online(client, project) as runner:
+        idea = make_idea(client, project["id"], "Quero exportar PDF")
+        sync_runner(runner)
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        agent_message_id = next(m["id"] for m in client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"] if m["author"] == "agent")
+        turn_id = idea["active_turn"]["id"]
+
+        _real_gate(monkeypatch, "denied")
+        restarted = client.post(f"/api/v1/ideas/{idea['id']}/messages/{agent_message_id}/restart")
+        retried = client.post(f"/api/v1/ideas/{idea['id']}/turns/{turn_id}/retry")
+
+    assert (restarted.status_code, restarted.json()["code"]) == (403, "repo_access_denied")
+    assert (retried.status_code, retried.json()["code"]) == (403, "repo_access_denied")
 
 
 def test_without_github_authorization_every_dispatch_is_refused(
@@ -277,7 +298,7 @@ def test_without_github_authorization_every_dispatch_is_refused(
     _real_gate(monkeypatch)
     authorize()
     with runner_online(client, project) as runner:
-        idea = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"}).json()
+        idea = make_idea(client, project["id"], "Quero exportar PDF")
         sync_runner(runner)
         finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
         epic, _ = refined_epic(client, project, runner)
@@ -554,8 +575,7 @@ def test_discover_runs_on_the_requesters_machine_outside_the_slot_limit(client: 
         card = _card(client, project["id"], "Blocker")
         _move(client, card)
         [job] = _dispatches(sync_runner(runner))
-        response = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Quero exportar PDF"})
-        assert response.status_code == 201, response.text
+        make_idea(client, project["id"], "Quero exportar PDF")
         sent = sync_runner(runner)
 
     assert job["task_id"] == card["id"]

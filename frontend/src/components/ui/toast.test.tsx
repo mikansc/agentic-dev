@@ -11,7 +11,7 @@ beforeEach(() => {
 
 const content: ToastContent = {
   message: 'Card DEV-3 movido para o quadro Spec.',
-  action: { label: 'Abrir card no destino', to: '/projects/p1/board?board=SPEC&card=c1' },
+  action: { label: 'Abrir card no destino', to: '/projects/p1/board?board=SPEC&card=DEV-3' },
 };
 
 function Trigger({ toast = content }: { toast?: ToastContent }) {
@@ -40,7 +40,7 @@ describe('Toast', () => {
     expect(toast).toHaveTextContent('Card DEV-3 movido para o quadro Spec.');
     expect(within(toast).getByRole('link', { name: 'Abrir card no destino' })).toHaveAttribute(
       'href',
-      '/projects/p1/board?board=SPEC&card=c1',
+      '/projects/p1/board?board=SPEC&card=DEV-3',
     );
     expect(within(toast).getByRole('button', { name: 'Fechar toast' })).toBeInTheDocument();
   });

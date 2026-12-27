@@ -387,6 +387,7 @@ def test_promote_local_agent_to_global_and_reject_demotion(client: TestClient) -
         card = TaskCard(
             project_id=uuid.UUID(proj_a["id"]),
             board_id=uuid.UUID(board_row["id"]),
+            repository_id=uuid.UUID(proj_a["repositories"][0]["id"]),
             number=1,
             column="doing",
             position=0,
@@ -730,3 +731,543 @@ def test_global_agent_used_only_in_other_project_cannot_be_deleted_and_unused_ca
 
     run_db(unlink_in_b)
     assert client.delete(f"/api/v1/projects/{proj_a['id']}/agents/{agent['id']}").status_code == 204
+
+
+# ---------- fallback model (epic f80aaa16, D1) ----------
+
+
+def test_create_and_update_agent_with_fallback_model_and_effort(client: TestClient) -> None:
+    project = make_project(client)
+    primary = make_model(client, "Sonnet", "claude-sonnet-4", harness="claude", available_efforts=["low", "high"])
+    fallback_agy = make_model(client, "Gemini CLI", "gemini-2.5-pro", harness="agy", available_efforts=["medium", "high"])
+    url = f"/api/v1/projects/{project['id']}/agents"
+
+    created = client.post(
+        url,
+        json={
+            "name": "CrossHarness",
+            "prompt": "p",
+            "model_id": primary["id"],
+            "effort": "high",
+            "fallback_model_id": fallback_agy["id"],
+            "fallback_effort": "medium",
+        },
+    )
+    assert created.status_code == 201, created.text
+    agent = created.json()
+    assert agent["fallback_model_id"] == fallback_agy["id"]
+    assert agent["fallback_model"]["identifier"] == "gemini-2.5-pro"
+    assert agent["fallback_model"]["harness"] == "agy"
+    assert agent["fallback_effort"] == "medium"
+    assert agent["version"] == 1
+
+    # Also works when primary model_id is None (tool default).
+    default_primary = client.post(
+        url,
+        json={
+            "name": "DefaultPrimary",
+            "prompt": "p",
+            "fallback_model_id": fallback_agy["id"],
+            "fallback_effort": "high",
+        },
+    )
+    assert default_primary.status_code == 201, default_primary.text
+    assert default_primary.json()["model_id"] is None
+    assert default_primary.json()["fallback_model_id"] == fallback_agy["id"]
+    assert default_primary.json()["fallback_effort"] == "high"
+
+    # Both GET detail and GET list expose the fallback fields.
+    detail = client.get(f"{url}/{agent['id']}").json()
+    assert detail["fallback_model_id"] == fallback_agy["id"]
+    assert detail["fallback_effort"] == "medium"
+    listed = next(a for a in client.get(url).json() if a["id"] == agent["id"])
+    assert listed["fallback_model_id"] == fallback_agy["id"]
+    assert listed["fallback_effort"] == "medium"
+
+    # Editing fallback_effort directly bumps version; sending the same value does not.
+    updated_effort = client.patch(f"{url}/{agent['id']}", json={"fallback_effort": "high"}).json()
+    assert (updated_effort["fallback_effort"], updated_effort["version"]) == ("high", 2)
+    assert client.patch(f"{url}/{agent['id']}", json={"fallback_effort": "high"}).json()["version"] == 2
+
+    # Clearing fallback_effort and fallback_model_id bumps version and clears relation.
+    cleared_effort = client.patch(f"{url}/{agent['id']}", json={"fallback_effort": None}).json()
+    assert (cleared_effort["fallback_effort"], cleared_effort["version"]) == (None, 3)
+    cleared_model = client.patch(f"{url}/{agent['id']}", json={"fallback_model_id": None}).json()
+    assert (cleared_model["fallback_model_id"], cleared_model["fallback_model"], cleared_model["version"]) == (
+        None,
+        None,
+        4,
+    )
+
+
+def test_fallback_model_rejects_unknown_and_non_cli_harness(client: TestClient) -> None:
+    project = make_project(client)
+    profile = client.post(
+        "/api/v1/provider-profiles",
+        json={"name": "Gemini Cloud FB", "provider": "gemini", "token": "sk-gemini"},
+    ).json()
+    litellm_model = client.post(
+        "/api/v1/models",
+        json={
+            "title": "Gemini Flash FB",
+            "identifier": "gemini-2.5-flash-fb",
+            "harness": "litellm",
+            "provider_profile_id": profile["id"],
+        },
+    ).json()
+    url = f"/api/v1/projects/{project['id']}/agents"
+    missing = "00000000-0000-0000-0000-000000000001"
+
+    bad_unknown = client.post(url, json={"name": "A", "prompt": "p", "fallback_model_id": missing})
+    assert bad_unknown.status_code == 422
+    assert bad_unknown.json()["errors"][0]["loc"] == ["body", "fallback_model_id"]
+
+    bad_cli = client.post(url, json={"name": "B", "prompt": "p", "fallback_model_id": litellm_model["id"]})
+    assert bad_cli.status_code == 422
+    assert bad_cli.json()["errors"] == [
+        {"loc": ["body", "fallback_model_id"], "msg": "model harness is not compatible with CLI agents"}
+    ]
+
+    agent = make_agent(client, project["id"])
+    bad_update = client.patch(f"{url}/{agent['id']}", json={"fallback_model_id": litellm_model["id"]})
+    assert bad_update.status_code == 422
+    assert bad_update.json()["errors"] == [
+        {"loc": ["body", "fallback_model_id"], "msg": "model harness is not compatible with CLI agents"}
+    ]
+
+
+def test_fallback_effort_validation_and_auto_clear_on_model_switch(client: TestClient) -> None:
+    project = make_project(client)
+    fb_full = make_model(client, "FB Full", "fb-full", available_efforts=["low", "medium", "high"])
+    fb_partial = make_model(client, "FB Partial", "fb-partial", available_efforts=["low", "medium"])
+    fb_limited = make_model(client, "FB Limited", "fb-limited", available_efforts=["low"])
+    url = f"/api/v1/projects/{project['id']}/agents"
+
+    no_model = client.post(url, json={"name": "NoFB", "prompt": "p", "fallback_effort": "low"})
+    assert no_model.status_code == 422
+    assert no_model.json()["errors"] == [
+        {"loc": ["body", "fallback_effort"], "msg": "effort requires a model"}
+    ]
+
+    unsupported = client.post(
+        url, json={"name": "BadEffort", "prompt": "p", "fallback_model_id": fb_partial["id"], "fallback_effort": "max"}
+    )
+    assert unsupported.status_code == 422
+    assert unsupported.json()["errors"][0]["loc"] == ["body", "fallback_effort"]
+
+    agent = client.post(
+        url,
+        json={"name": "SwitchFB", "prompt": "p", "fallback_model_id": fb_full["id"], "fallback_effort": "medium"},
+    ).json()
+    agent_url = f"{url}/{agent['id']}"
+
+    # Compatible effort is preserved when switching fallback_model_id.
+    kept = client.patch(agent_url, json={"fallback_model_id": fb_partial["id"]}).json()
+    assert (kept["fallback_model_id"], kept["fallback_effort"], kept["version"]) == (fb_partial["id"], "medium", 2)
+
+    # Incompatible effort is automatically cleared when switching fallback_model_id.
+    dropped = client.patch(agent_url, json={"fallback_model_id": fb_limited["id"]}).json()
+    assert (dropped["fallback_model_id"], dropped["fallback_effort"], dropped["version"]) == (fb_limited["id"], None, 3)
+
+    # Clearing fallback_model_id also clears fallback_effort.
+    client.patch(agent_url, json={"fallback_effort": "low"})
+    cleared = client.patch(agent_url, json={"fallback_model_id": None}).json()
+    assert (cleared["fallback_model_id"], cleared["fallback_effort"]) == (None, None)
+
+
+def test_fallback_and_custom_command_rules(client: TestClient) -> None:
+    project = make_project(client)
+    fb = make_model(client, "FB", "fb-cmd", available_efforts=["low"])
+    url = f"/api/v1/projects/{project['id']}/agents"
+
+    bad_create_model = client.post(
+        url, json={"name": "CmdFB", "prompt": "p", "command": "echo hi", "fallback_model_id": fb["id"]}
+    )
+    assert bad_create_model.status_code == 422
+    assert bad_create_model.json()["errors"][0]["loc"] == ["body", "fallback_model_id"]
+
+    bad_create_effort = client.post(
+        url, json={"name": "CmdEffort", "prompt": "p", "command": "echo hi", "fallback_effort": "low"}
+    )
+    assert bad_create_effort.status_code == 422
+    assert bad_create_effort.json()["errors"][0]["loc"] == ["body", "fallback_effort"]
+
+    # Blank command is normalized to None, so fallback is allowed.
+    blank_cmd = client.post(
+        url, json={"name": "BlankCmd", "prompt": "p", "command": "   ", "fallback_model_id": fb["id"], "fallback_effort": "low"}
+    )
+    assert blank_cmd.status_code == 201, blank_cmd.text
+    agent = blank_cmd.json()
+    assert (agent["command"], agent["fallback_model_id"], agent["fallback_effort"]) == (None, fb["id"], "low")
+
+    # Activating command on update clears existing fallback and effort and bumps version.
+    agent_url = f"{url}/{agent['id']}"
+    activated = client.patch(agent_url, json={"command": "my-cli --run"}).json()
+    assert activated["command"] == "my-cli --run"
+    assert activated["fallback_model_id"] is None
+    assert activated["fallback_model"] is None
+    assert activated["fallback_effort"] is None
+    assert activated["version"] == 2
+
+    # Trying to set fallback while command is active fails with 422.
+    rejected = client.patch(agent_url, json={"fallback_model_id": fb["id"]})
+    assert rejected.status_code == 422
+    assert rejected.json()["errors"][0]["loc"] == ["body", "fallback_model_id"]
+
+
+def test_fallback_same_as_explicit_primary_model_rejected(client: TestClient) -> None:
+    project = make_project(client)
+    model_a = make_model(client, "Model A", "model-a")
+    model_b = make_model(client, "Model B", "model-b")
+    url = f"/api/v1/projects/{project['id']}/agents"
+
+    same_create = client.post(
+        url, json={"name": "Same", "prompt": "p", "model_id": model_a["id"], "fallback_model_id": model_a["id"]}
+    )
+    assert same_create.status_code == 422
+    assert same_create.json()["errors"][0]["loc"] == ["body", "fallback_model_id"]
+
+    agent = client.post(
+        url, json={"name": "Distinct", "prompt": "p", "model_id": model_a["id"], "fallback_model_id": model_b["id"]}
+    ).json()
+    agent_url = f"{url}/{agent['id']}"
+
+    same_via_fb = client.patch(agent_url, json={"fallback_model_id": model_a["id"]})
+    assert same_via_fb.status_code == 422
+    assert same_via_fb.json()["errors"][0]["loc"] == ["body", "fallback_model_id"]
+
+    same_via_primary = client.patch(agent_url, json={"model_id": model_b["id"]})
+    assert same_via_primary.status_code == 422
+    assert same_via_primary.json()["errors"][0]["loc"] == ["body", "fallback_model_id"]
+
+    # Nothing was silently cleared and version did not change.
+    unchanged = client.get(agent_url).json()
+    assert (unchanged["model_id"], unchanged["fallback_model_id"], unchanged["version"]) == (
+        model_a["id"],
+        model_b["id"],
+        1,
+    )
+
+
+def test_agent_snapshot_includes_fallback_fields(client: TestClient) -> None:
+    project = make_project(client)
+    primary = make_model(client, "Primary Title", "claude-sonnet-4")
+    fallback = make_model(client, "Fallback Title", "gemini-2.5-pro", harness="agy", available_efforts=["medium"])
+    secret_token = "sk-ant-fallback-secret-token"
+    profile_resp = client.post(
+        "/api/v1/provider-profiles",
+        json={
+            "name": "Anthropic FB Profile",
+            "provider": "anthropic",
+            "base_url": "https://proxy.example.com",
+            "token": secret_token,
+        },
+    )
+    assert profile_resp.status_code == 201, profile_resp.text
+    profile = profile_resp.json()
+    fallback_with_profile = make_model(
+        client,
+        "Fallback CLI With Profile",
+        "claude-opus-4",
+        harness="claude",
+        provider_profile_id=profile["id"],
+        available_efforts=["high"],
+    )
+
+    without_fb = make_agent(client, project["id"], name="NoFallback", model_id=primary["id"])
+    with_fb = client.post(
+        f"/api/v1/projects/{project['id']}/agents",
+        json={
+            "name": "WithFallback",
+            "prompt": "p",
+            "model_id": primary["id"],
+            "fallback_model_id": fallback["id"],
+            "fallback_effort": "medium",
+        },
+    ).json()
+    with_fb_profile = client.post(
+        f"/api/v1/projects/{project['id']}/agents",
+        json={
+            "name": "WithFallbackProfile",
+            "prompt": "p",
+            "model_id": primary["id"],
+            "fallback_model_id": fallback_with_profile["id"],
+            "fallback_effort": "high",
+        },
+    ).json()
+
+    async def load_snapshots(
+        session: AsyncSession,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        a1 = await session.get(Agent, uuid.UUID(without_fb["id"]))
+        a2 = await session.get(Agent, uuid.UUID(with_fb["id"]))
+        a3 = await session.get(Agent, uuid.UUID(with_fb_profile["id"]))
+        assert a1 is not None and a2 is not None and a3 is not None
+        return a1.snapshot(), a2.snapshot(), a3.snapshot()
+
+    snap_without, snap_with, snap_with_profile = run_db(load_snapshots)
+    assert snap_without["model_title"] == "Primary Title"
+    assert snap_without["fallback_model"] is None
+    assert snap_without["fallback_model_title"] is None
+    assert snap_without["fallback_harness"] is None
+    assert snap_without["fallback_effort"] is None
+    assert snap_without["fallback_provider_profile_id"] is None
+
+    assert snap_with["model_title"] == "Primary Title"
+    assert snap_with["fallback_model"] == "gemini-2.5-pro"
+    assert snap_with["fallback_model_title"] == "Fallback Title"
+    assert snap_with["fallback_harness"] == "agy"
+    assert snap_with["fallback_effort"] == "medium"
+    assert snap_with["fallback_provider_profile_id"] is None
+
+    assert snap_with_profile["model_title"] == "Primary Title"
+    assert snap_with_profile["fallback_model"] == "claude-opus-4"
+    assert snap_with_profile["fallback_model_title"] == "Fallback CLI With Profile"
+    assert snap_with_profile["fallback_harness"] == "claude"
+    assert snap_with_profile["fallback_effort"] == "high"
+    assert snap_with_profile["fallback_provider_profile_id"] == profile["id"]
+    assert secret_token not in repr(snap_with_profile)
+    assert all("token" not in key.lower() for key in snap_with_profile)
+
+
+def test_duplicate_and_promote_preserve_fallback(client: TestClient) -> None:
+    project = make_project(client)
+    primary = make_model(client, "Primary", "claude-sonnet-4")
+    fallback = make_model(client, "Fallback", "gemini-2.5-pro", harness="agy", available_efforts=["high"])
+    url = f"/api/v1/projects/{project['id']}/agents"
+
+    original = client.post(
+        url,
+        json={
+            "name": "Original",
+            "prompt": "Do work",
+            "model_id": primary["id"],
+            "fallback_model_id": fallback["id"],
+            "fallback_effort": "high",
+        },
+    ).json()
+
+    # Duplicate via existing REST contract (GET + POST).
+    fetched = client.get(f"{url}/{original['id']}").json()
+    duplicated = client.post(
+        url,
+        json={
+            "name": f"{fetched['name']} (copy)",
+            "description": fetched["description"],
+            "model_id": fetched["model_id"],
+            "prompt": fetched["prompt"],
+            "skills": fetched["skills"],
+            "command": fetched["command"],
+            "can_write": fetched["can_write"],
+            "effort": fetched["effort"],
+            "fallback_model_id": fetched["fallback_model_id"],
+            "fallback_effort": fetched["fallback_effort"],
+        },
+    ).json()
+    assert duplicated["fallback_model_id"] == fallback["id"]
+    assert duplicated["fallback_model"]["identifier"] == "gemini-2.5-pro"
+    assert duplicated["fallback_effort"] == "high"
+
+    # Promote to global preserves fallback model and effort.
+    promoted = client.patch(f"{url}/{original['id']}", json={"is_global": True}).json()
+    assert promoted["is_global"] is True
+    assert promoted["project_id"] is None
+    assert promoted["fallback_model_id"] == fallback["id"]
+    assert promoted["fallback_model"]["identifier"] == "gemini-2.5-pro"
+    assert promoted["fallback_effort"] == "high"
+
+
+
+# ---------- seleção de ações (epic 1cc2aba3, D4/D9/D10/D12/D13) ----------
+
+
+def _actions_url(project: dict[str, Any]) -> str:
+    return f"/api/v1/projects/{project['id']}/agents"
+
+
+def test_new_agent_starts_with_no_actions_and_no_skills(client: TestClient) -> None:
+    project = make_project(client)
+    created = client.post(_actions_url(project), json={"name": "Blank", "prompt": "Go"}).json()
+    assert (created["actions"], created["skills"], created["rollout_summary"]) == ([], [], None)
+    assert all("actions" in a for a in client.get(_actions_url(project)).json())
+
+
+def test_actions_are_stored_sorted_without_repeats(client: TestClient) -> None:
+    project = make_project(client)
+    created = client.post(
+        _actions_url(project),
+        json={"name": "Sel", "prompt": "Go", "actions": ["list_projects", "get_card", "get_card"]},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["actions"] == ["get_card", "list_projects"]
+
+
+def test_unknown_or_blocked_action_is_rejected_with_loc_in_actions(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    created = client.post(url, json={"name": "Bad", "prompt": "Go", "actions": ["get_card", "nope", "delete_card"]})
+    assert created.status_code == 422
+    errors = created.json()["errors"]
+    # Sorted before validation: delete_card < get_card < nope.
+    assert sorted((tuple(e["loc"]), e["msg"]) for e in errors) == [
+        (("body", "actions", 0), "blocked action: delete_card"),
+        (("body", "actions", 2), "unknown action: nope"),
+    ]
+    agent = make_agent(client, project["id"], name="Ok")
+    patched = client.patch(f"{url}/{agent['id']}", json={"actions": ["delete_agent"]})
+    assert patched.status_code == 422
+    assert patched.json()["errors"][0]["loc"] == ["body", "actions", 0]
+    assert client.get(f"{url}/{agent['id']}").json()["actions"] == []
+
+
+def test_changing_actions_or_skills_creates_a_new_version(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    agent = make_agent(client, project["id"], name="Versioned")
+    base = f"{url}/{agent['id']}"
+    first = client.patch(base, json={"actions": ["get_card"]}).json()
+    assert (first["actions"], first["version"]) == (["get_card"], agent["version"] + 1)
+    same = client.patch(base, json={"actions": ["get_card"]}).json()
+    assert same["version"] == first["version"]
+    skills = client.patch(base, json={"skills": ["review"]}).json()
+    assert skills["version"] == first["version"] + 1
+    cleared = client.patch(base, json={"actions": []}).json()
+    assert (cleared["actions"], cleared["version"]) == ([], skills["version"] + 1)
+
+
+def test_snapshot_carries_the_actions(client: TestClient) -> None:
+    project = make_project(client)
+    agent = client.post(_actions_url(project), json={"name": "Snap", "prompt": "Go", "actions": ["get_card"]}).json()
+
+    async def snap(session: AsyncSession) -> dict[str, Any]:
+        row = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert row is not None
+        return row.snapshot()
+
+    snapshot = run_db(snap)
+    assert snapshot["actions"] == ["get_card"]
+    assert "rollout_summary" not in snapshot
+
+
+def test_rollout_summary_is_read_only(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    created = client.post(url, json={"name": "RO", "prompt": "Go", "rollout_summary": {"total": 1}})
+    assert created.status_code == 422
+    assert created.json()["detail"][0]["type"] == "extra_forbidden"
+    assert created.json()["detail"][0]["loc"] == ["body", "rollout_summary"]
+    agent = make_agent(client, project["id"], name="RO")
+    patched = client.patch(f"{url}/{agent['id']}", json={"rollout_summary": {"total": 1}})
+    assert patched.status_code == 422
+    assert patched.json()["detail"][0]["type"] == "extra_forbidden"
+    assert patched.json()["detail"][0]["loc"] == ["body", "rollout_summary"]
+
+
+def test_global_selection_is_editable_from_another_project_and_promotion_keeps_it(client: TestClient) -> None:
+    proj_a = make_project(client, name="Proj A")
+    proj_b = make_project(client, name="Proj B")
+    local = client.post(
+        _actions_url(proj_a), json={"name": "Promo", "prompt": "Go", "skills": ["s"], "actions": ["get_card"]}
+    ).json()
+    promoted = client.patch(f"{_actions_url(proj_a)}/{local['id']}", json={"is_global": True}).json()
+    assert (promoted["is_global"], promoted["actions"], promoted["skills"]) == (True, ["get_card"], ["s"])
+    edited = client.patch(f"{_actions_url(proj_b)}/{local['id']}", json={"actions": ["list_projects"]})
+    assert edited.status_code == 200, edited.text
+    seen = {a["name"]: a for a in client.get(_actions_url(proj_a)).json()}
+    assert seen["Promo"]["actions"] == ["list_projects"]
+
+
+def test_duplicating_a_global_agent_with_the_read_contract_keeps_actions_skills_and_scope(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    original = client.post(
+        url, json={"name": "Glob", "prompt": "Go", "skills": ["s"], "actions": ["get_card"], "is_global": True}
+    ).json()
+    fetched = client.get(f"{url}/{original['id']}").json()
+    duplicate = client.post(
+        url,
+        json={
+            "name": "Glob (copy)",
+            "prompt": fetched["prompt"],
+            "skills": fetched["skills"],
+            "actions": fetched["actions"],
+            "is_global": fetched["is_global"],
+        },
+    ).json()
+    assert (duplicate["is_global"], duplicate["actions"], duplicate["skills"]) == (True, ["get_card"], ["s"])
+
+
+# ---------- skills_not_found (epic 1cc2aba3, D11) ----------
+
+
+def _run_with_warnings(
+    card: dict[str, Any], agent_id: str, version: int, names: list[str], minute: int
+) -> None:
+    """A finished run of the agent at `version`, minute `minute` of an hour, warning of each name."""
+    from datetime import UTC, datetime
+
+    from app.models import AgentRun, AgentRunStatus, PipelineScope
+
+    async def work(session: AsyncSession) -> None:
+        session.add(
+            AgentRun(
+                project_id=uuid.UUID(card["project_id"]),
+                job_id=uuid.uuid4(),
+                card_id=uuid.UUID(card["id"]),
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                step_index=0,
+                agent_id=uuid.UUID(agent_id),
+                agent_snapshot={"name": "agent", "version": version},
+                warnings=[{"code": "skill_not_found", "detail": n} for n in names],
+                status=AgentRunStatus.SUCCESS,
+                created_at=datetime(2026, 1, 1, 10, minute, tzinfo=UTC),
+            )
+        )
+
+    run_db(work)
+
+
+def test_agent_detail_reports_the_skills_not_found_of_the_current_version(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev", skills=["ghost", "review"])
+    card = chain_card(client, project["id"])
+    url = f"/api/v1/projects/{project['id']}/agents/{agent['id']}"
+    assert client.get(url).json()["skills_not_found"] == []
+
+    _run_with_warnings(card, agent["id"], 1, ["ghost"], minute=1)
+    assert client.get(url).json()["skills_not_found"] == ["ghost"]
+
+    # A newer run of the same version without the warning clears it.
+    _run_with_warnings(card, agent["id"], 1, [], minute=2)
+    assert client.get(url).json()["skills_not_found"] == []
+
+
+def test_skills_not_found_only_holds_for_the_current_version(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Dev", skills=["ghost"])
+    card = chain_card(client, project["id"])
+    _run_with_warnings(card, agent["id"], 1, ["ghost"], minute=1)
+    url = f"/api/v1/projects/{project['id']}/agents/{agent['id']}"
+
+    response = client.patch(url, json={"skills": ["review"]})
+    assert response.json()["version"] == 2
+    assert response.json()["skills_not_found"] == []
+    assert client.get(url).json()["skills_not_found"] == []
+
+
+def test_skills_not_found_ignores_runs_of_other_projects(client: TestClient) -> None:
+    from tests.conftest import chain_card
+
+    project = make_project(client)
+    other = make_project(client, name="Other")
+    agent = make_agent(client, project["id"], name="Shared", skills=["ghost"], is_global=True)
+    other_card = chain_card(client, other["id"])
+    _run_with_warnings(other_card, agent["id"], 1, ["ghost"], minute=1)
+
+    assert client.get(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").json()["skills_not_found"] == []
+    assert client.get(f"/api/v1/projects/{other['id']}/agents/{agent['id']}").json()["skills_not_found"] == ["ghost"]

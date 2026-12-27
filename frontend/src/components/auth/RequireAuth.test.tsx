@@ -34,7 +34,7 @@ describe('RequireAuth', () => {
 
   it('sends anonymous visitors to /login, remembering the page', async () => {
     vi.spyOn(api, 'getMe').mockRejectedValue(unauthorized());
-    renderGuarded('/projects/p1/board?card=c1');
+    renderGuarded('/projects/p1/board?card=DE-1');
     expect(await screen.findByText('login')).toBeInTheDocument();
     expect(screen.getByTestId('location')).toHaveTextContent('/login');
   });

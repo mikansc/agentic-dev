@@ -137,6 +137,7 @@ TECH_DECISIONS_FORMAT = """```json
       "title": "Título curto da decisão",
       "description": "O que foi decidido e por quê",
       "requirement_refs": ["RF-03", "US-02"],
+      "repositories": ["api"],
       "cross_cutting": false,
       "tradeoffs": "Alternativas consideradas e o que se perde",
       "impacts": "Onde o código muda e o que isso afeta",
@@ -151,7 +152,8 @@ TECH_CLOSE_INSTRUCTION = (
     "O usuário encerrou esta rodada do refinamento técnico. Consolide a conversa no resumo arquitetural e "
     "na lista completa de decisões técnicas. Cada decisão cita em `requirement_refs` os requisitos do PRD "
     "que atende (`RF-NN`, `RNF-NN`, `US-NN` ou um trecho curto do PRD) ou tem `cross_cutting: true` quando "
-    "é transversal. Responda apenas com o envelope:\n\n" + TECH_DECISIONS_FORMAT
+    "é transversal; cite em `repositories` os repositórios que a decisão altera; deixe vazio só em decisão "
+    "conceitual. Responda apenas com o envelope:\n\n" + TECH_DECISIONS_FORMAT
 )
 
 

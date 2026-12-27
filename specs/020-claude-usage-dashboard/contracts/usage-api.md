@@ -93,6 +93,44 @@ Cada `AgentRunRead` ganha:
 
 `usage: null` quando a run não tem registro (pendente, pulada ou anterior à feature). O mesmo objeto vai no evento de WebSocket que já difunde as runs (`_broadcast_runs`).
 
+## Origem dos passos (agente principal × subagente)
+
+Campos aditivos, todos derivados do registro por passo (`usage_record_steps.origin`, ver `runner-protocol.md`); schemas em `backend/app/schemas/usage.py`, cálculo em `backend/app/services/usage.py` e `backend/app/services/candidates.py`. Sem preenchimento retroativo: só chamadas gravadas com origem entram na divisão.
+
+### `GET /usage/summary`
+
+| Campo | Onde | Significado |
+|---|---|---|
+| `agents[].origin_split` | cada agente | `OriginTotals` (abaixo) somando os **totais** das chamadas do agente no recorte; `null` sem nenhuma chamada divisível (só chamadas da Plataforma ou sem dados de uso) |
+| `origin_since` | raiz | Menor `occurred_at` entre as chamadas com origem reportada (`origin_reported = true`); `null` se não há. Como `data_since`, **ignora período e filtros de agente, origem e status**; só `project_id` restringe |
+
+`OriginTotals`:
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `main` | `TokenTotals` \| `null` | Tokens do agente principal nas chamadas com todos os passos com origem; `null` quando o grupo não tem nenhuma (zero só é dado real havendo chamada) |
+| `subagent` | `TokenTotals` \| `null` | Idem, para subagentes |
+| `unidentified` | `TokenTotals` | Soma dos **totais** das demais chamadas (origem desconhecida), não dos passos; pode diferir da soma dos passos |
+| `unidentified_calls` | int | Chamadas nesse balde |
+| `partial_calls` | int | Chamadas cortadas no teto de 500 passos |
+
+Chamadas da Plataforma (`source = backend`) e sem dados de uso não entram em nenhum balde.
+
+### `GET /projects/{project_id}/agent-call-groups`
+
+- Cada item ganha `origin_split` (`OriginTotals`, mesma regra: soma de totais por grupo; `null` sem chamada divisível).
+- A lista ganha `origin_since` na raiz (`datetime | null`), restrito ao projeto e sem efeito de filtros.
+
+### `GET /projects/{project_id}/agent-calls/{call_id}`
+
+| Campo | Onde | Significado |
+|---|---|---|
+| `steps[].origin` | cada passo | `"main"`, `"subagent"` ou `null`; `null` em todos os passos quando a chamada não tem origem reportada |
+| `steps[].tokens_reported` | cada passo | `false` quando o provedor não enviou nenhum contador (os quatro tipos valem zero); calculado na leitura |
+| `origin_split` | raiz | `OriginSplit`; `null` sem detalhe por passo ou sem passos |
+
+`OriginSplit`: `reported` (todo passo tem origem), `partial` (a chamada atingiu o teto de passos, então a divisão cobre só os passos guardados), `main` e `subagent` (`{steps, tokens}`, preenchidos só se `reported`) e `unidentified` (`{steps, tokens}`, soma dos passos, preenchido só se `!reported`).
+
 ## Testes (pytest)
 
 - Agregação: totais, média só sobre `complete`, `partial` soma tokens sem custo, `none` só em `no_data_runs`.
@@ -102,3 +140,4 @@ Cada `AgentRunRead` ganha:
 - Filtros `project_id`, `agent`, `source`, `status` combinados; validações 422.
 - `data_since` ignora filtros; `null` sem dados.
 - `GET /cards/{id}/runs` traz `usage`; excluir projeto remove os registros.
+- Origem: `origin_split` por agente, grupo e chamada; `origin_since` ignora período e filtros; `tokens_reported` falso com os quatro contadores zerados.

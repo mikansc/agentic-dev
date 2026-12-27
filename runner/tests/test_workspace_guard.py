@@ -1,8 +1,15 @@
+import shutil
 from pathlib import Path
 
 import pytest
 
-from agentic_runner.tools.workspace_guard import NotAGitRepository, restore, snapshot
+from agentic_runner.tools.workspace_guard import (
+    NotAGitRepository,
+    restore,
+    restore_workspace,
+    snapshot,
+    snapshot_workspace,
+)
 from tests.conftest import git
 
 
@@ -97,3 +104,63 @@ async def test_nothing_to_revert(project: Path) -> None:
 async def test_requires_a_git_repository(tmp_path: Path) -> None:
     with pytest.raises(NotAGitRepository):
         await snapshot(tmp_path)
+
+
+# ---------- workspace mode (epic 1e9a218d, D4) ----------
+
+
+@pytest.fixture
+def common(project: Path, tmp_path: Path) -> Path:
+    """A planning workspace: a plain folder with two worktrees of `project`, at `api/` and `web/`."""
+    root = tmp_path / "workspace"
+    root.mkdir()
+    for folder in ("api", "web"):
+        git(project, "worktree", "add", "-q", "--detach", str(root / folder), "HEAD")
+    return root
+
+
+async def test_workspace_writes_in_every_child_are_reverted(common: Path) -> None:
+    snap = await snapshot_workspace(common, ["api", "web"])
+    (common / "api" / "src" / "app.py").write_text("hacked")
+    (common / "web" / "NOTES.md").write_text("notes")
+    git(common / "web", "commit", "-q", "--allow-empty", "-m", "agent")
+
+    reverted = await restore_workspace(common, snap)
+
+    assert reverted == ["api/src/app.py", "web/HEAD", "web/NOTES.md"]
+    for folder in ("api", "web"):
+        assert git(common / folder, "status", "--porcelain") == ""
+    assert (common / "api" / "src" / "app.py").read_text() == "print('v1')\n"
+
+
+async def test_files_created_in_the_common_folder_are_removed(common: Path) -> None:
+    snap = await snapshot_workspace(common, ["api", "web"])
+    (common / "PLAN.md").write_text("plan")
+    (common / "notes" / "deep").mkdir(parents=True)
+    (common / "notes" / "deep" / "x.md").write_text("x")
+
+    assert await restore_workspace(common, snap) == ["PLAN.md", "notes/"]
+    assert sorted(p.name for p in common.iterdir()) == ["api", "web"]
+
+
+async def test_a_worktree_mounted_meanwhile_is_kept(common: Path, project: Path) -> None:
+    snap = await snapshot_workspace(common, ["api"])
+    git(project, "worktree", "add", "-q", "--detach", str(common / "mobile"), "HEAD")
+    (common / "stray.txt").write_text("x")
+
+    assert await restore_workspace(common, snap, keep={"api", "web", "mobile"}) == ["stray.txt"]
+    assert (common / "mobile" / "src" / "app.py").exists()
+
+
+async def test_a_removed_child_is_reported_and_the_rest_restored(common: Path) -> None:
+    snap = await snapshot_workspace(common, ["api", "web"])
+    shutil.rmtree(common / "api")
+    (common / "web" / "run.sh").unlink()
+
+    assert await restore_workspace(common, snap) == ["api/", "web/run.sh"]
+    assert (common / "web" / "run.sh").exists()
+
+
+async def test_nothing_to_revert_in_the_workspace(common: Path) -> None:
+    snap = await snapshot_workspace(common, ["api", "web"])
+    assert await restore_workspace(common, snap) == []

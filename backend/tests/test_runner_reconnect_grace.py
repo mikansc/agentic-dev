@@ -12,12 +12,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.config import get_settings
-from app.models import CardStatus, TaskCard
+from app.models import AgentRun, CardStatus, TaskCard
 from app.models.enums import JobKind
-from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from app.services.connection_manager import ActiveJob, RunnerConnection, manager
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
@@ -32,6 +33,8 @@ from tests.conftest import (
     run_db,
     run_in_app,
     set_card,
+    set_column_pipelines,
+    sync_runner,
 )
 
 
@@ -483,7 +486,7 @@ def test_a_new_v15_session_replaces_the_live_one_and_keeps_the_job(client: TestC
             assert orchestrator._lost_jobs == {}
 
 
-def test_a_v14_registration_over_the_websocket_ignores_active_jobs(
+def test_a_runner_below_the_minimum_cannot_claim_jobs_over_the_websocket(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(get_settings(), "runner_auto_resume_max_attempts", 0)
@@ -492,12 +495,22 @@ def test_a_v14_registration_over_the_websocket_ignores_active_jobs(
     job_id = _connect_and_dispatch(client, project, card)
 
     with client.websocket_connect("/ws/runners") as old:
-        reply = _register_ws(old, token, protocol_version=14, session_id="v14", active_jobs=[job_id])
-        conn = manager.get_runner(uuid.UUID(reply["runner_id"]))
-        assert conn is not None
-        assert conn.claimed_jobs == []
-        assert job_id not in conn.active_jobs
-        assert _status(card) == CardStatus.RUNNER_DISCONNECTED
+        old.send_json(
+            {
+                "type": "RUNNER_REGISTER",
+                "token": token,
+                "runner_name": "dev-laptop",
+                "protocol_version": MIN_RUNNER_PROTOCOL_VERSION - 1,
+                "session_id": "old",
+                "active_jobs": [str(job_id)],
+            }
+        )
+        assert old.receive_json()["type"] == "ERROR"
+        with pytest.raises(WebSocketDisconnect) as closed:
+            old.receive_json()
+        assert closed.value.code == 4426
+    # The refused registration claimed nothing: the job stays in the grace window, neither resumed nor failed.
+    assert _status(card) == CardStatus.RUNNING
 
 
 def test_a_job_cancelled_during_the_grace_is_cancelled_after_registration(client: TestClient) -> None:
@@ -534,3 +547,49 @@ def test_a_job_cancelled_during_the_grace_is_cancelled_after_registration(client
         assert [(message["task_id"], message["job_id"]) for message in cancels] == [
             (card["id"], str(job_id))
         ]
+
+
+def test_a_fallback_running_through_a_short_disconnect_finishes_in_the_same_job(client: TestClient) -> None:
+    """Epic f80aaa16, D4: the runner keeps running the fallback while the socket is down; the reclaimed job
+    reports it and the card goes on as after any successful step."""
+    project = make_project(client)
+    model = client.post(
+        "/api/v1/models", json={"title": "Gemini 4 Neon", "identifier": "gemini-4-neon", "harness": "agy"}
+    ).json()
+    dev = make_agent(client, project["id"], name="Dev", fallback_model_id=model["id"])
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": dev["id"]}], False)})
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "D"}).json()
+    card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
+    token = project["runner_token"]
+    job_id = _connect_and_dispatch(client, project, card)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        _register_ws(runner, token, session_id="session-2", active_jobs=[job_id])
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": str(job_id),
+                "step_index": 0,
+                "status": "success",
+                "output": "done by the fallback",
+                "fallback": {"status": "success", "model": "gemini-4-neon", "title": "Gemini 4 Neon", "harness": "agy"},
+                "primary_attempt": {
+                    "model": None,
+                    "harness": "claude",
+                    "error": "Agent 'Dev' exited with code 1",
+                    "reason_code": "quota_or_rate_limit",
+                },
+            }
+        )
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": str(job_id), "status": "success"})
+        sync_runner(runner)
+
+    [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert (run["status"], run["output"], run["error"]) == ("success", "done by the fallback", None)
+
+    async def info(session: Any) -> Any:
+        found = await session.scalars(select(AgentRun).where(AgentRun.job_id == job_id))
+        return [(r.fallback_info or {}).get("status") for r in found]
+
+    assert run_db(info) == ["success"]
+    assert _status(card) == CardStatus.READY_FOR_REVIEW

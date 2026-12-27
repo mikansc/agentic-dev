@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { api } from '../../services/api';
-import { makeAgentCallDetail, makeAgentCallStep } from '../../test/usage';
+import { makeAgentCallDetail, makeAgentCallStep, makeOriginBucket, makeOriginSplit } from '../../test/usage';
 import { renderWithProviders } from '../../test/utils';
 import { UsageCallDetail } from './UsageCallDetail';
 
@@ -34,6 +34,78 @@ describe('UsageCallDetail', () => {
     expect(steps[1]).toHaveTextContent('text_chars: 77');
     expect(steps[1]).toHaveTextContent('Read src/app.ts');
     expect(api.getAgentCall).toHaveBeenCalledWith('p1', 'c1');
+  });
+
+  it('labels each step with who made it, and an unknown origin as unidentified', async () => {
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+      makeAgentCallDetail({
+        steps: [
+          makeAgentCallStep({ position: 0, origin: 'main' }),
+          makeAgentCallStep({ position: 1, origin: 'subagent' }),
+          makeAgentCallStep({ position: 2, origin: null }),
+        ],
+      }),
+    );
+    render();
+    const steps = await screen.findAllByTestId('call-step');
+    expect(within(steps[0]!).getByText('agente principal')).toBeInTheDocument();
+    expect(within(steps[1]!).getByText('subagente')).toBeInTheDocument();
+    expect(within(steps[2]!).getByText('origem não identificada')).toBeInTheDocument();
+    expect(steps[2]).not.toHaveTextContent('agente principal');
+  });
+
+  it('shows an old call as unidentified and its zeroed step as "não informado pelo provedor", whatever the provider', async () => {
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+      makeAgentCallDetail({
+        steps: [
+          makeAgentCallStep({ position: 0, origin: null, model: 'gpt-5.1', tokens: zero, tokens_reported: false }),
+          makeAgentCallStep({ position: 1, origin: null, model: 'gpt-5.1' }),
+        ],
+        // What the backend returns for an old call with steps: one unidentified bucket.
+        origin_split: makeOriginSplit({
+          reported: false,
+          main: null,
+          subagent: null,
+          unidentified: makeOriginBucket(2, 1000),
+        }),
+      }),
+    );
+    render();
+    const steps = await screen.findAllByTestId('call-step');
+    steps.forEach((step) => expect(step).toHaveTextContent('origem não identificada'));
+    expect(steps[0]).toHaveTextContent('gpt-5.1');
+    expect(steps[0]).toHaveTextContent('não informado pelo provedor');
+    expect(steps[0]).not.toHaveTextContent('0 tokens');
+    expect(steps[1]).toHaveTextContent('1 mil tokens');
+    expect(steps[1]).not.toHaveTextContent('não informado pelo provedor');
+    const summary = screen.getByLabelText('Passos por origem');
+    expect(within(summary).getAllByTestId('origin-line').map((line) => line.textContent)).toEqual([
+      '2 passos de origem não identificada · 1 mil tokens',
+    ]);
+    expect(within(summary).getByText('1 passo sem tokens informados pelo provedor')).toBeInTheDocument();
+  });
+
+  it('marks only the steps with no counters as "não informado pelo provedor" and keeps the call total and cost', async () => {
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+      makeAgentCallDetail({
+        steps: [
+          makeAgentCallStep({ position: 0 }),
+          makeAgentCallStep({ position: 1, tokens: zero, tokens_reported: false }),
+        ],
+      }),
+    );
+    render();
+    const steps = await screen.findAllByTestId('call-step');
+    expect(steps[0]).toHaveTextContent('1 mil tokens');
+    expect(steps[0]).not.toHaveTextContent('não informado pelo provedor');
+    expect(steps[1]).toHaveTextContent('não informado pelo provedor');
+    expect(steps[1]).not.toHaveTextContent('0 tokens');
+    expect(screen.getByTestId('call-cost')).toHaveTextContent('US$ 0,42');
+    expect(screen.getByTestId('call-tokens')).toHaveTextContent(
+      '4 mil (in 1 mil · out 1 mil · cache r 1 mil · cache w 1 mil)',
+    );
   });
 
   it('shows only the summarized target of a command, never its arguments (CA-04)', async () => {
@@ -90,5 +162,96 @@ describe('UsageCallDetail', () => {
     render();
     expect(await screen.findByRole('alert')).toHaveTextContent('Chamada não encontrada');
     expect(screen.getByRole('link', { name: /Voltar para Consumo/ })).toHaveAttribute('href', '/projects/p1/settings/usage');
+  });
+
+  describe('summary by origin', () => {
+    const lines = () => screen.getAllByTestId('origin-line').map((line) => line.textContent);
+
+    it('shows the steps and tokens of each origin', async () => {
+      vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+        makeAgentCallDetail({
+          origin_split: makeOriginSplit({ main: makeOriginBucket(7, 12000), subagent: makeOriginBucket(3, 4000) }),
+        }),
+      );
+      render();
+      await screen.findByLabelText('Passos por origem');
+      expect(lines()).toEqual(['7 passos do agente principal · 12 mil tokens', '3 passos de subagentes · 4 mil tokens']);
+    });
+
+    it('shows "0 passos de subagentes" as real data for an updated runner without subagents', async () => {
+      vi.spyOn(api, 'getAgentCall').mockResolvedValue(makeAgentCallDetail());
+      render();
+      await screen.findByLabelText('Passos por origem');
+      expect(lines()[1]).toContain('0 passos de subagentes');
+      expect(screen.queryByText(/origem não identificada/)).not.toBeInTheDocument();
+    });
+
+    it('shows one unidentified bucket, and no main or subagent line, when the origin is not known', async () => {
+      vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+        makeAgentCallDetail({
+          origin_split: makeOriginSplit({
+            reported: false,
+            main: null,
+            subagent: null,
+            unidentified: makeOriginBucket(2, 8000),
+          }),
+        }),
+      );
+      render();
+      await screen.findByLabelText('Passos por origem');
+      expect(lines()).toEqual(['2 passos de origem não identificada · 8 mil tokens']);
+      expect(screen.getByText(/podem não fechar com o total da chamada/)).toBeInTheDocument();
+    });
+
+    it('flags a split of a call that hit the step cap as partial, and only then', async () => {
+      const spy = vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+        makeAgentCallDetail({ origin_split: makeOriginSplit({ partial: true }) }),
+      );
+      const view = render();
+      expect(await screen.findByText(/Divisão parcial/)).toHaveAttribute('role', 'status');
+      view.unmount();
+      spy.mockResolvedValue(makeAgentCallDetail());
+      render();
+      await screen.findByLabelText('Passos por origem');
+      expect(screen.queryByText(/Divisão parcial/)).not.toBeInTheDocument();
+    });
+
+    it('shows "não informado pelo provedor" for an origin whose steps have no counters', async () => {
+      vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+        makeAgentCallDetail({ origin_split: makeOriginSplit({ main: makeOriginBucket(2, 0) }) }),
+      );
+      render();
+      await screen.findByLabelText('Passos por origem');
+      expect(lines()[0]).toBe('2 passos do agente principal · não informado pelo provedor');
+    });
+
+    it('counts the steps without tokens, and says nothing when there is none', async () => {
+      const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
+      const spy = vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+        makeAgentCallDetail({
+          steps: [
+            makeAgentCallStep({ position: 0, tokens: zero, tokens_reported: false }),
+            makeAgentCallStep({ position: 1, tokens: zero, tokens_reported: false }),
+            makeAgentCallStep({ position: 2 }),
+          ],
+        }),
+      );
+      const view = render();
+      expect(await screen.findByText('2 passos sem tokens informados pelo provedor')).toBeInTheDocument();
+      view.unmount();
+      spy.mockResolvedValue(makeAgentCallDetail());
+      render();
+      await screen.findByLabelText('Passos por origem');
+      expect(screen.queryByText(/sem tokens informados/)).not.toBeInTheDocument();
+    });
+
+    it('has no summary for a call without per-step detail', async () => {
+      vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+        makeAgentCallDetail({ steps_reported: false, steps: [], origin_split: null }),
+      );
+      render();
+      await screen.findByText('sem detalhe por passo');
+      expect(screen.queryByLabelText('Passos por origem')).not.toBeInTheDocument();
+    });
   });
 });

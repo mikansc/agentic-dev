@@ -18,7 +18,17 @@ if TYPE_CHECKING:
     from app.models.usage import UsageRecord
 
 # Fields whose change alters what the runner executes; editing any of them bumps `Agent.version`.
-EXECUTION_FIELDS = ("model_id", "prompt", "skills", "command", "can_write", "effort")
+EXECUTION_FIELDS = (
+    "model_id",
+    "prompt",
+    "skills",
+    "actions",
+    "command",
+    "can_write",
+    "effort",
+    "fallback_model_id",
+    "fallback_effort",
+)
 
 
 class Agent(UUIDPrimaryKey, Timestamps, Base):
@@ -54,16 +64,26 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     )
     prompt: Mapped[str] = mapped_column(Text)
     skills: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    # MCP operations the agent selected, by name from the catalog (epic 1cc2aba3, D4); empty by default.
+    actions: Mapped[list[str]] = mapped_column(JSONType, default=list, server_default=text("'[]'"))
+    # Outcome of the rollout that filled the selection; read only, not an execution field (D12/D13).
+    rollout_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     # Optional explicit shell command for the runner instead of invoking the default agent CLI.
     command: Mapped[str | None] = mapped_column(Text, default=None)
     # Off by default: the runner reverts any change a read-only agent leaves in the repository.
     can_write: Mapped[bool] = mapped_column(Boolean, default=False)
     # Optional reasoning effort the agent picked among its model's `available_efforts` (D2).
     effort: Mapped[str | None] = mapped_column(String(20), default=None)
+    # Optional single fallback model (any CLI harness) and its reasoning effort (epic f80aaa16, D1).
+    fallback_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("model_catalog.id", ondelete="RESTRICT"), index=True, default=None
+    )
+    fallback_effort: Mapped[str | None] = mapped_column(String(20), default=None)
     version: Mapped[int] = mapped_column(Integer, default=1)
 
     project: Mapped["Project | None"] = relationship(back_populates="agents")
-    model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined")
+    model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined", foreign_keys=[model_id])
+    fallback_model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined", foreign_keys=[fallback_model_id])
 
     @property
     def is_global(self) -> bool:
@@ -73,6 +93,7 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
         return {
             "name": self.name,
             "model": self.model.identifier if self.model is not None else None,
+            "model_title": self.model.title if self.model is not None else None,
             "harness": self.model.harness if self.model is not None else ModelHarness.CLAUDE.value,
             # Only the profile's id (never its token): Discover compares it between turns to decide on --resume (D9).
             "provider_profile_id": (
@@ -82,9 +103,19 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
             ),
             "prompt": self.prompt,
             "skills": list(self.skills),
+            "actions": list(self.actions),
             "command": self.command,
             "can_write": self.can_write,
             "effort": self.effort,
+            "fallback_model": self.fallback_model.identifier if self.fallback_model is not None else None,
+            "fallback_model_title": self.fallback_model.title if self.fallback_model is not None else None,
+            "fallback_harness": self.fallback_model.harness if self.fallback_model is not None else None,
+            "fallback_effort": self.fallback_effort,
+            "fallback_provider_profile_id": (
+                str(self.fallback_model.provider_profile_id)
+                if self.fallback_model is not None and self.fallback_model.provider_profile_id is not None
+                else None
+            ),
             "version": self.version,
         }
 
@@ -169,10 +200,12 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     outcome: Mapped[AgentRunOutcome | None] = mapped_column(str_enum(AgentRunOutcome), default=None)
     outcome_reason: Mapped[str | None] = mapped_column(Text, default=None)
     # Feature 027: the validated handoff the last step of a producing column returned (it becomes a
-    # CardHandoff version only if the job succeeds), and the version step 0 received. The latter is a
+    # CardHandoff version only if the job succeeds), and the version each run of a consuming job received. The latter is a
     # plain reference: card_handoffs already points here, and both only go away with the card.
     produced_handoff: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     consumed_handoff_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    # Size in characters of the handoff section the run received, as delivered after the cut (epic 3d19367b); NULL for older runs.
+    consumed_handoff_chars: Mapped[int | None] = mapped_column(Integer, default=None)
     # The run this one re-executes, set explicitly on card re-runs (registro de chamadas, D6).
     retry_of_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_runs.id", ondelete="SET NULL"), default=None
@@ -182,18 +215,22 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     # Whether this run's dispatch asked for the handoff block (feature 027/016): persisted at dispatch so
     # the job's end follows the snapshot even if the chain or column flags change while it runs.
     produce_handoff: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # Fallback execution metadata and deferred primary attempt logs (epic f80aaa16, D5).
+    fallback_info: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
+    fallback_primary_logs: Mapped[str | None] = mapped_column(Text, deferred=True, default=None)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     # Board of the run (feature 026); joined so the history shows the board it happened in, even
     # after the card moves to another board. None once the board is deleted (SET NULL).
     board: Mapped["KanbanBoard | None"] = relationship(lazy="joined")
-    # Claude usage reported when the run finished (feature 020); None before it, or for older runs.
+    # Usage reported when the run finished (feature 020), one call per attempt (epic f80aaa16, D5): the
+    # primary is attempt 1 and a fallback that ran is attempt 2. Empty before it, or for older runs.
     # Never loaded implicitly: readers that show it ask for it (selectinload / refresh).
-    usage: Mapped["UsageRecord | None"] = relationship(
-        viewonly=True, lazy="raise", foreign_keys="UsageRecord.agent_run_id"
+    usages: Mapped[list["UsageRecord"]] = relationship(
+        viewonly=True, lazy="raise", foreign_keys="UsageRecord.agent_run_id", order_by="UsageRecord.attempt_index"
     )
-    # The handoff version step 0 received (feature 027); loaded only by readers that show it.
+    # The handoff version the run received (feature 027); loaded only by readers that show it.
     consumed_handoff: Mapped["CardHandoff | None"] = relationship(
         viewonly=True, lazy="raise", primaryjoin="foreign(AgentRun.consumed_handoff_id) == CardHandoff.id"
     )

@@ -3,13 +3,17 @@ import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { CloneConfirmation, CloneMachineOption } from '../../types/api';
-import { Button, ChoiceCard, ErrorText, Fieldset, InlineCode, Modal, Muted, Row, Text } from '../ui';
+import { Button, ChoiceCard, ErrorText, Fieldset, InlineCode, Modal, Muted, PlainList, Row, Text } from '../ui';
 
 export const CLONE_MODAL_TITLE = 'Clonar o repositório?';
+export const CLONE_BATCH_MODAL_TITLE = 'Clonar os repositórios?';
 
-/** "1 de 2 vagas ocupadas": the occupation the pre-selection is based on (RF-06). */
+/** "1 de 2 vagas ocupadas" (with optional missing count in multi-repo batches, D14). */
 export function occupationText(machine: CloneMachineOption): string {
-  return `${machine.slot_jobs} de ${machine.max_parallel} vagas ocupadas`;
+  const slots = `${machine.slot_jobs} de ${machine.max_parallel} vagas ocupadas`;
+  if (machine.missing === undefined) return slots;
+  const missingText = machine.missing === 1 ? '1 repositório faltante' : `${machine.missing} repositórios faltantes`;
+  return `${missingText} · ${slots}`;
 }
 
 function pathOf(machine: CloneMachineOption | undefined): string {
@@ -27,24 +31,44 @@ function CloneConfirmationDialog({ projectId, confirmation, onClose }: DialogPro
   const [selected, setSelected] = useState(confirmation.runner_id);
   // The request is answered: the modal closes here; CLONE_REQUEST_STATE closes it in the other tabs (D9).
   const answered = () => queryClient.setQueryData(queryKeys.pendingClone(projectId), null);
+  const actionId = confirmation.batch_id ?? confirmation.request_id;
   const confirm = useMutation({
-    mutationFn: () => api.confirmClone(projectId, confirmation.request_id, selected),
+    mutationFn: () => api.confirmClone(projectId, actionId, selected),
     onSuccess: answered,
   });
   const refuse = useMutation({
-    mutationFn: () => api.refuseClone(projectId, confirmation.request_id),
+    mutationFn: () => api.refuseClone(projectId, actionId),
     onSuccess: answered,
   });
   const pending = confirm.isPending || refuse.isPending;
   const error = confirm.error ?? refuse.error;
   const machines = confirmation.machines;
+  const repos = confirmation.repositories ?? [];
+  const isBatch = repos.length > 1;
   const [only] = machines;
   return (
-    <Modal title={CLONE_MODAL_TITLE} onClose={onClose}>
-      <Text $size="md" $tone="muted">
-        Os cards deste projeto aguardam o clone de <strong>{confirmation.repo}</strong>, que não está em nenhuma das suas
-        máquinas online. Eles começam sozinhos quando o clone terminar.
-      </Text>
+    <Modal title={isBatch ? CLONE_BATCH_MODAL_TITLE : CLONE_MODAL_TITLE} onClose={onClose}>
+      {isBatch ? (
+        <>
+          <Text $size="md" $tone="muted">
+            O planejamento deste projeto aguarda o clone de {repos.length} repositórios faltantes. Ele começa sozinho
+            quando todos terminarem.
+          </Text>
+          <PlainList $bullets aria-label="Repositórios faltantes">
+            {repos.map((repo) => (
+              <li key={repo.repository_id}>
+                <strong>{repo.label}</strong>
+                {repo.repo ? ` (${repo.repo})` : ''}
+              </li>
+            ))}
+          </PlainList>
+        </>
+      ) : (
+        <Text $size="md" $tone="muted">
+          Os cards deste projeto aguardam o clone de <strong>{confirmation.repo}</strong>, que não está em nenhuma das suas
+          máquinas online. Eles começam sozinhos quando o clone terminar.
+        </Text>
+      )}
       {machines.length > 1 && (
         // More than one machine online: the user picks, the least busy pre-selected (RF-06).
         <Fieldset>
@@ -58,7 +82,7 @@ function CloneConfirmationDialog({ projectId, confirmation, onClose }: DialogPro
               onClick={() => setSelected(machine.runner_id)}
             >
               <strong>{machine.runner_name}</strong>
-              <InlineCode $breakAll>{pathOf(machine)}</InlineCode>
+              {!isBatch && <InlineCode $breakAll>{pathOf(machine)}</InlineCode>}
               <Muted>{occupationText(machine)}</Muted>
             </ChoiceCard>
           ))}
@@ -67,7 +91,16 @@ function CloneConfirmationDialog({ projectId, confirmation, onClose }: DialogPro
       {machines.length === 1 && only && (
         // A single machine: only the confirmation (RF-07).
         <Text $size="md" $tone="muted" data-testid="clone-single-machine">
-          O clone vai para <strong>{only.runner_name}</strong>, em <InlineCode $breakAll>{pathOf(only)}</InlineCode>.
+          {isBatch ? (
+            <>
+              Os clones faltantes vão para <strong>{only.runner_name}</strong>
+              {only.missing !== undefined ? ` (${only.missing} faltantes)` : ''}.
+            </>
+          ) : (
+            <>
+              O clone vai para <strong>{only.runner_name}</strong>, em <InlineCode $breakAll>{pathOf(only)}</InlineCode>.
+            </>
+          )}
         </Text>
       )}
       {machines.length === 0 && (

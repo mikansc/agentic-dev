@@ -1,12 +1,14 @@
 import { QueryClient } from '@tanstack/react-query';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logStore, taskLogKey } from '../../hooks/logStore';
-import { queryKeys } from '../../hooks/useWebSocket';
+import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { ProjectContext } from '../layout/ProjectContext';
-import { makeBoard, makeBoardColumns, makeCard, makeProject, makeRun } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeProject, makeProjectRepository, makeRun } from '../../test/factories';
+import { apiError } from '../../test/errors';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { LogViewer, RETRYABLE } from './LogViewer';
@@ -14,6 +16,7 @@ import { LogViewer, RETRYABLE } from './LogViewer';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
 });
 
@@ -168,7 +171,8 @@ describe('LogViewer', () => {
       makeRun({ status: 'success', output: 'LGTM', skills_called: ['review'] }),
     ]);
     renderWithProviders(<LogViewer card={makeCard({ column: 'review' })} onClose={() => {}} />);
-    expect(await screen.findByTestId('run-output')).toHaveTextContent('LGTM');
+    await user.click(await screen.findByRole('button', { name: 'Resposta' }));
+    expect(screen.getByTestId('run-output')).toHaveTextContent('LGTM');
     expect(screen.getByText('Skills chamadas: review')).toBeInTheDocument();
   });
 
@@ -206,6 +210,99 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     renderWithProviders(<LogViewer card={makeCard({ is_archived: true })} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['running', 'doing'],
+    ['waiting_clone', 'backlog'],
+    ['failed', 'doing'],
+    ['idle', 'backlog'],
+    ['success', 'production'],
+  ] as const)('offers no card action for an archived card that is %s (in %s)', async (status, column) => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const chain = vi.spyOn(api, 'getCardChain').mockResolvedValue({
+      card_id: 'card-1',
+      column,
+      column_name: column,
+      card_status: status,
+      current_job_id: null,
+      resume_step_index: null,
+      isolated_step_index: null,
+      steps: [
+        {
+          step_index: 0,
+          agent_id: 'agent-1',
+          agent: { name: 'Coder', model: null, skills: [], can_write: true },
+          agent_version: 1,
+          chain_previous: false,
+          latest_run: null,
+          status: 'failed',
+          can_restart: true,
+          can_stop: false,
+          can_run: false,
+          restart_blocked_reason: null,
+          run_blocked_reason: null,
+        },
+        {
+          step_index: 1,
+          agent_id: 'agent-2',
+          agent: { name: 'Runner', model: null, skills: [], can_write: false },
+          agent_version: 1,
+          chain_previous: false,
+          latest_run: null,
+          status: 'not_run',
+          can_restart: false,
+          can_stop: false,
+          can_run: true,
+          restart_blocked_reason: null,
+          run_blocked_reason: null,
+        },
+        {
+          step_index: 2,
+          agent_id: 'agent-3',
+          agent: { name: 'Stopper', model: null, skills: [], can_write: false },
+          agent_version: 1,
+          chain_previous: false,
+          latest_run: null,
+          status: 'running',
+          can_restart: false,
+          can_stop: true,
+          can_run: false,
+          restart_blocked_reason: null,
+          run_blocked_reason: null,
+        },
+      ],
+    });
+    withColumnAgents();
+    renderWithProviders(
+      <LogViewer
+        card={makeCard({ is_archived: true, status, column, agentic_execution: true, epic_id: 'e1' })}
+        onClose={() => {}}
+      />,
+      pipelineClient({ doing: columnAgents }),
+    );
+
+    expect(await screen.findByRole('list', { name: 'Agentes da coluna' })).toBeInTheDocument();
+    expect(chain).toHaveBeenCalledWith('card-1');
+    expect(screen.getByText('Arquivado')).toBeInTheDocument();
+    for (const action of [
+      /editar/i,
+      /excluir/i,
+      /mover para outro quadro/i,
+      /executar agentes/i,
+      /interromper/i,
+      /cancelar espera/i,
+      /tentar novamente/i,
+      /confirmar deploy e arquivar/i,
+      /executar agente/i,
+      /reiniciar agente/i,
+      /parar agente/i,
+    ]) {
+      expect(screen.queryByRole('button', { name: action })).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole('combobox', { name: 'Tipo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Execução Agêntica' })).not.toBeInTheDocument();
   });
 
   it('shows the agentic execution checkbox for a non-archived card in any column (RF-19, D12)', () => {
@@ -548,7 +645,7 @@ describe('LogViewer', () => {
 
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <LogViewer card={makeCard({ github_issue_number: 204 })} onClose={() => {}} />
       </ProjectContext.Provider>,
@@ -566,7 +663,7 @@ describe('LogViewer', () => {
 
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://gitlab.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://gitlab.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <LogViewer card={makeCard({ github_issue_number: 99 })} onClose={() => {}} />
       </ProjectContext.Provider>,
@@ -582,12 +679,405 @@ describe('LogViewer', () => {
 
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <LogViewer card={makeCard({ github_issue_number: null })} onClose={() => {}} />
       </ProjectContext.Provider>,
     );
 
     expect(screen.queryByText(/Closes #/)).not.toBeInTheDocument();
+  });
+
+  it('calls onKeyChange only when the card key changes in the board cache (D12)', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    const onKeyChange = vi.fn();
+    const card = makeCard({ id: 'c1', project_id: 'p1', board_id: 'b1', key: 'AD-1', updated_at: '2026-12-01T00:00:00Z' });
+    const client = pipelineClient({});
+    client.setQueryData(queryKeys.board('p1', 'b1'), [card]);
+
+    renderWithProviders(<LogViewer card={card} onClose={() => {}} onKeyChange={onKeyChange} />, client);
+    expect(onKeyChange).not.toHaveBeenCalled();
+
+    // Updating another field without changing `key` does not fire `onKeyChange`.
+    act(() => {
+      client.setQueryData(queryKeys.board('p1', 'b1'), [{ ...card, updated_at: '2026-12-01T00:01:00Z' }]);
+    });
+    expect(onKeyChange).not.toHaveBeenCalled();
+
+    // Moving the card to another board changes `key` and notifies the layout.
+    const moved = { ...card, board_id: 'b2', key: 'SPEC-4', updated_at: '2026-12-01T00:02:00Z' };
+    act(() => {
+      client.setQueryData(queryKeys.board('p1', 'b1'), [moved]);
+    });
+    await waitFor(() => expect(onKeyChange).toHaveBeenCalledWith('SPEC-4', moved));
+  });
+
+  describe('column select', () => {
+    const card = makeCard({ id: 'c1', project_id: 'p1', board_id: 'b1', key: 'AD-1', column: 'doing', updated_at: '2026-12-01T00:00:00Z' });
+
+    beforeEach(() => {
+      vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+      vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    });
+
+    const columnSelect = () => screen.findByRole('combobox', { name: 'Coluna' });
+    const dispatchErrorText = 'Você não tem acesso no GitHub a um ou mais repositórios do projeto.';
+
+    /** A move that stays in flight until the test settles it. */
+    function deferredMove() {
+      let resolve!: (value: TaskCard) => void;
+      let reject!: (reason: unknown) => void;
+      const promise = new Promise<TaskCard>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      const spy = vi.spyOn(api, 'moveCard').mockReturnValue(promise);
+      return { spy, resolve, reject };
+    }
+
+    it('lists every active column, with the current one selected and named "Coluna"', async () => {
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'Backlog',
+        'To Do',
+        'Doing',
+        'Review',
+        'Staging',
+        'Production',
+      ]);
+      expect(select).toHaveValue('doing');
+      expect(screen.queryByText('Coluna: Doing')).not.toBeInTheDocument();
+    });
+
+    it('keeps the column as text for an archived card, even once the columns loaded', async () => {
+      renderWithProviders(
+        <LogViewer card={makeCard({ column: 'production', is_archived: true, board_id: 'b1' })} onClose={() => {}} />,
+        pipelineClient({}),
+      );
+
+      await waitFor(() => expect(api.getBoardColumns).toHaveBeenCalled());
+      expect(await screen.findByText('Coluna: Production')).toBeInTheDocument();
+      expect(screen.queryByRole('combobox', { name: 'Coluna' })).not.toBeInTheDocument();
+    });
+
+    it('shows the column as text while the columns load, then the select', async () => {
+      let resolveColumns!: (value: ReturnType<typeof makeBoardColumns>) => void;
+      vi.spyOn(api, 'getBoardColumns').mockReturnValue(new Promise((res) => (resolveColumns = res)));
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      expect(screen.getByText('Coluna: Doing')).toBeInTheDocument();
+      expect(screen.queryByRole('combobox', { name: 'Coluna' })).not.toBeInTheDocument();
+
+      await act(async () => resolveColumns(makeBoardColumns()));
+      expect(await columnSelect()).toHaveValue('doing');
+      expect(screen.queryByText('Coluna: Doing')).not.toBeInTheDocument();
+    });
+
+    it('does nothing when the current column is chosen again', async () => {
+      const move = vi.spyOn(api, 'moveCard');
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      await user.selectOptions(await columnSelect(), 'Doing');
+
+      expect(move).not.toHaveBeenCalled();
+    });
+
+    it('moves the card at once, disables the select meanwhile, then toasts and closes the modal', async () => {
+      const { spy, resolve } = deferredMove();
+      const onClose = vi.fn();
+      renderWithProviders(<LogViewer card={card} onClose={onClose} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      await user.selectOptions(select, 'Review');
+
+      expect(spy).toHaveBeenCalledExactlyOnceWith('c1', 'review', { force: false });
+      await waitFor(() => expect(select).toBeDisabled());
+      expect(select).toHaveValue('review');
+      expect(onClose).not.toHaveBeenCalled();
+
+      await act(async () => resolve(makeCard({ ...card, column: 'review', status: 'idle' })));
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('toast')).toHaveTextContent('AD-1 movido para Review.');
+    });
+
+    it('says the column agents were started when the moved card is running', async () => {
+      vi.spyOn(api, 'moveCard').mockResolvedValue(makeCard({ ...card, column: 'review', status: 'running' }));
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      await user.selectOptions(await columnSelect(), 'Review');
+
+      expect(await screen.findByTestId('toast')).toHaveTextContent('Agentes da coluna acionados.');
+    });
+
+    it('names the column by its current name in the toast', async () => {
+      vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns([{}, {}, {}, { name: 'Homologação' }]));
+      vi.spyOn(api, 'moveCard').mockResolvedValue(makeCard({ ...card, column: 'review', status: 'idle' }));
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      await user.selectOptions(await columnSelect(), 'Homologação');
+
+      expect(await screen.findByTestId('toast')).toHaveTextContent('AD-1 movido para Homologação.');
+    });
+
+    it('announces an archived card and links to Finalizados', async () => {
+      vi.spyOn(api, 'moveCard').mockResolvedValue(
+        makeCard({ ...card, column: 'production', status: 'success', is_archived: true }),
+      );
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, { client: pipelineClient({}), route: '/projects/p1/board' });
+
+      await user.selectOptions(await columnSelect(), 'Production');
+
+      const toast = await screen.findByTestId('toast');
+      expect(toast).toHaveTextContent('AD-1 movido para Production e arquivado.');
+      expect(within(toast).getByRole('link', { name: 'Ver Finalizados' })).toHaveAttribute('href', '/projects/p1/finished');
+    });
+
+    it('keeps the modal open, shows the reason and returns the select to the current column when refused', async () => {
+      vi.spyOn(api, 'moveCard').mockRejectedValue(apiError(403, 'repo_access_denied'));
+      const onClose = vi.fn();
+      const client = pipelineClient({});
+      renderWithProviders(<LogViewer card={card} onClose={onClose} />, client);
+
+      const select = await columnSelect();
+      await user.selectOptions(select, 'Review');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(dispatchErrorText);
+      expect(select).toHaveValue('doing');
+      expect(select).toBeEnabled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
+    });
+
+    it('clears the previous reason when another move is tried', async () => {
+      const move = vi.spyOn(api, 'moveCard').mockRejectedValueOnce(apiError(403, 'repo_access_denied'));
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      await user.selectOptions(select, 'Review');
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+
+      move.mockReturnValue(new Promise(() => {}));
+      await user.selectOptions(select, 'Staging');
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('asks to interrupt a running agent, disabling the select, and moves with force once confirmed', async () => {
+      const move = vi
+        .spyOn(api, 'moveCard')
+        .mockRejectedValueOnce(apiError(409, 'job_running'))
+        .mockResolvedValueOnce(makeCard({ ...card, column: 'review', status: 'idle' }));
+      const onClose = vi.fn();
+      renderWithProviders(<LogViewer card={card} onClose={onClose} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      await user.selectOptions(select, 'Review');
+
+      const dialog = await screen.findByRole('dialog', { name: 'Interromper execução' });
+      expect(select).toBeDisabled();
+      expect(select).toHaveValue('review');
+      expect(onClose).not.toHaveBeenCalled();
+
+      await user.click(within(dialog).getByRole('button', { name: 'Interromper e mover' }));
+
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(move).toHaveBeenNthCalledWith(2, 'c1', 'review', { force: true });
+      expect(screen.getByTestId('toast')).toHaveTextContent('AD-1 movido para Review.');
+    });
+
+    it('keeps the card and the modal as they were when the interruption is cancelled', async () => {
+      const move = vi.spyOn(api, 'moveCard').mockRejectedValue(apiError(409, 'job_running'));
+      const onClose = vi.fn();
+      renderWithProviders(<LogViewer card={card} onClose={onClose} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      await user.selectOptions(select, 'Review');
+      const dialog = await screen.findByRole('dialog', { name: 'Interromper execução' });
+      await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+
+      expect(screen.queryByRole('dialog', { name: 'Interromper execução' })).not.toBeInTheDocument();
+      expect(select).toHaveValue('doing');
+      expect(select).toBeEnabled();
+      expect(move).toHaveBeenCalledTimes(1);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    // Firefox and Chrome/Edge on Windows/Linux change a closed select's value on each arrow key and fire `change`;
+    // jsdom does not, so the browser's sequence (keydown, then change) is dispatched by hand. Awaited because a move
+    // would reach the API only on a later tick.
+    async function browseWithArrow(select: HTMLElement, value: string) {
+      await act(async () => {
+        fireEvent.keyDown(select, { key: 'ArrowDown' });
+        fireEvent.change(select, { target: { value } });
+      });
+    }
+
+    it('does not move while the options are browsed with the arrow keys, and moves with Enter (WCAG 3.2.2)', async () => {
+      const move = vi.spyOn(api, 'moveCard').mockReturnValue(new Promise(() => {}));
+      const onClose = vi.fn();
+      renderWithProviders(<LogViewer card={card} onClose={onClose} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      select.focus();
+      await browseWithArrow(select, 'review');
+      await browseWithArrow(select, 'staging');
+
+      expect(move).not.toHaveBeenCalled();
+      expect(select).toHaveValue('staging');
+      expect(select).toHaveAccessibleDescription('Pressione Enter para mover');
+
+      // The mutation calls the API on a later tick.
+      await act(async () => fireEvent.keyDown(select, { key: 'Enter' }));
+
+      expect(move).toHaveBeenCalledExactlyOnceWith('c1', 'staging', { force: false });
+    });
+
+    it('drops the column browsed with the arrow keys when the select loses focus', async () => {
+      const move = vi.spyOn(api, 'moveCard');
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      select.focus();
+      await browseWithArrow(select, 'review');
+      fireEvent.blur(select);
+
+      expect(select).toHaveValue('doing');
+      expect(screen.queryByText('Pressione Enter para mover')).not.toBeInTheDocument();
+      expect(move).not.toHaveBeenCalled();
+    });
+
+    it('moves at once when an option is picked from the list opened with the keyboard and confirmed with Enter', async () => {
+      const move = vi.spyOn(api, 'moveCard').mockReturnValue(new Promise(() => {}));
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, pipelineClient({}));
+
+      const select = await columnSelect();
+      select.focus();
+      fireEvent.keyDown(select, { key: 'ArrowDown', altKey: true });
+      fireEvent.keyDown(select, { key: 'Enter' });
+      await act(async () => fireEvent.change(select, { target: { value: 'review' } }));
+
+      expect(move).toHaveBeenCalledExactlyOnceWith('c1', 'review', { force: false });
+    });
+
+    it('still toasts but does not close again when the modal was closed before the move ended', async () => {
+      const { resolve } = deferredMove();
+      const onClose = vi.fn();
+      function Host() {
+        const [open, setOpen] = useState(true);
+        return open ? (
+          <LogViewer
+            card={card}
+            onClose={() => {
+              onClose();
+              setOpen(false);
+            }}
+          />
+        ) : null;
+      }
+      renderWithProviders(<Host />, pipelineClient({}));
+
+      await user.selectOptions(await columnSelect(), 'Review');
+      await user.click(screen.getByRole('button', { name: 'Fechar' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      await act(async () => resolve(makeCard({ ...card, column: 'review', status: 'idle' })));
+
+      expect(screen.getByTestId('toast')).toHaveTextContent('AD-1 movido para Review.');
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('reflects a column change pushed by card_updated while the modal is open', async () => {
+      const client = pipelineClient({});
+      client.setQueryData(queryKeys.board('p1', 'b1'), [card]);
+      renderWithProviders(<LogViewer card={card} onClose={() => {}} />, client);
+      const select = await columnSelect();
+      expect(select).toHaveValue('doing');
+
+      act(() =>
+        applyServerEvent(client, 'p1', {
+          type: 'CARD_UPDATED',
+          card: { ...card, column: 'review', updated_at: '2026-12-01T00:05:00Z' },
+        }),
+      );
+
+      await waitFor(() => expect(select).toHaveValue('review'));
+    });
+  });
+
+  describe('follows the cardByKey cache (RF-19)', () => {
+    const base = makeCard({ id: 'c1', project_id: 'p1', board_id: 'b1', key: 'AD-1', column: 'doing', updated_at: '2026-12-01T00:00:00Z' });
+
+    beforeEach(() => {
+      vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+      vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    });
+
+    const columnSelect = () => screen.findByRole('combobox', { name: 'Coluna' });
+
+    it('shows the column of a card no board lists when its cardByKey entry gets a newer version', async () => {
+      const client = pipelineClient({});
+      client.setQueryData(queryKeys.cardByKey('p1', 'AD-1'), base);
+      renderWithProviders(<LogViewer card={base} onClose={() => {}} />, client);
+      const select = await columnSelect();
+      expect(select).toHaveValue('doing');
+
+      act(() =>
+        applyServerEvent(client, 'p1', {
+          type: 'CARD_UPDATED',
+          card: { ...base, column: 'review', updated_at: '2026-12-01T00:05:00Z' },
+        }),
+      );
+
+      await waitFor(() => expect(select).toHaveValue('review'));
+    });
+
+    it('ignores a cardByKey entry that is older than the card shown', async () => {
+      const client = pipelineClient({});
+      const shown = { ...base, updated_at: '2026-12-01T00:10:00Z' };
+      renderWithProviders(<LogViewer card={shown} onClose={() => {}} />, client);
+      const select = await columnSelect();
+
+      act(() =>
+        client.setQueryData(queryKeys.cardByKey('p1', 'AD-1'), { ...base, column: 'review', updated_at: '2026-12-01T00:05:00Z' }),
+      );
+
+      expect(select).toHaveValue('doing');
+    });
+
+    it('keeps the newest version when the board list and cardByKey disagree', async () => {
+      const client = pipelineClient({});
+      renderWithProviders(<LogViewer card={base} onClose={() => {}} />, client);
+      const select = await columnSelect();
+
+      act(() => {
+        client.setQueryData(queryKeys.board('p1', 'b1'), [{ ...base, column: 'staging', updated_at: '2026-12-01T00:03:00Z' }]);
+        client.setQueryData(queryKeys.cardByKey('p1', 'AD-1'), { ...base, column: 'review', updated_at: '2026-12-01T00:07:00Z' });
+      });
+
+      await waitFor(() => expect(select).toHaveValue('review'));
+    });
+
+    it('does not follow the cardByKey entry of another card', async () => {
+      const client = pipelineClient({});
+      renderWithProviders(<LogViewer card={base} onClose={() => {}} />, client);
+      const select = await columnSelect();
+
+      act(() =>
+        client.setQueryData(queryKeys.cardByKey('p1', 'AD-2'), {
+          ...base,
+          id: 'c2',
+          key: 'AD-2',
+          column: 'review',
+          updated_at: '2026-12-01T00:07:00Z',
+        }),
+      );
+
+      expect(select).toHaveValue('doing');
+    });
   });
 });

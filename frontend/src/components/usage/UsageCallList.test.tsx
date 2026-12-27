@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
+import { makeProjectRepository } from '../../test/factories';
 import { makeAgentCall, makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
@@ -7,6 +8,7 @@ import { ProjectUsagePanel } from './ProjectUsagePanel';
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
   user = setupUser();
 });
 
@@ -19,6 +21,8 @@ const lastQuery = () => vi.mocked(api.getAgentCalls).mock.lastCall?.[1];
 describe('UsageCallList', () => {
   beforeEach(() => {
     vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
       items: [
@@ -63,6 +67,19 @@ describe('UsageCallList', () => {
     expect(row).toHaveTextContent('1 min 1 s');
     expect(row).toHaveTextContent('Bash×3');
     expect(within(row).getByRole('link')).toHaveAttribute('href', '/projects/p1/settings/usage/calls/c1');
+  });
+
+  it('keeps a call with zero tokens as "0": "não informado pelo provedor" belongs to the steps of the detail', async () => {
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
+    vi.mocked(api.getAgentCalls).mockResolvedValue(
+      makeAgentCallPage({ items: [makeAgentCall({ id: 'c3', tokens: zero, cost_usd: 0.42 })] }),
+    );
+    render();
+    const row = (await screen.findAllByTestId('call-row'))[0]!;
+    expect(row).toHaveTextContent('in 0 · out 0 · cache r 0 · cache w 0');
+    expect(row).toHaveTextContent('US$ 0,42');
+    expect(row).not.toHaveTextContent('não informado pelo provedor');
+    expect(row).not.toHaveTextContent('origem não identificada');
   });
 
   it('marks a call without steps and shows the date since which steps are recorded (CA-06)', async () => {

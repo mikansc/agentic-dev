@@ -16,8 +16,14 @@ from agentic_runner.verdict import (
     extract_verdict,
     redact_secret_like,
 )
+from tests.conftest import (
+    FAKE_GITHUB_TOKEN,
+    credential_url,
+)
 
-CASES: list[dict[str, Any]] = json.loads((Path(__file__).parent / "fixtures" / "verdict_cases.json").read_text())
+# The fixture names credential-shaped values by placeholder (#474); they are filled in at load time.
+_CASES_TEXT = (Path(__file__).parent / "fixtures" / "verdict_cases.json").read_text()
+CASES: list[dict[str, Any]] = json.loads(_CASES_TEXT.replace("<FAKE_GITHUB_TOKEN>", FAKE_GITHUB_TOKEN))
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
@@ -71,10 +77,10 @@ def test_long_reason_is_truncated_and_secret_redacted() -> None:
     assert "***" in verdict.reason
 
 
-def test_redact_secret_like_covers_common_tokens() -> None:
-    text = "ghp_0123456789abcdefghijklmnopqrstuvwx and AKIAABCDEFGHIJKLMNOP and agd_pat_abcdef123"
-    redacted = redact_secret_like(text)
-    assert "ghp_0123456789abcdefghijklmnopqrstuvwx" not in redacted
-    assert "AKIAABCDEFGHIJKLMNOP" not in redacted
-    assert "agd_pat_abcdef123" not in redacted
-    assert redacted.count("***") == 3
+def test_url_cred_regex_matches_bounded_scheme_and_avoids_quadratic_backtracking() -> None:
+    """R2: keep `_URL_CRED_RE` aligned with backend's bounded scheme regex."""
+    from agentic_runner.verdict import _URL_CRED_RE
+
+    assert _URL_CRED_RE.pattern == r"\b([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)([^/\s:@]+:[^/\s@]+)@"
+    schemeless = "a" * 5000 + credential_url("pass", "example.com", scheme="")
+    assert redact_secret_like(schemeless) == schemeless

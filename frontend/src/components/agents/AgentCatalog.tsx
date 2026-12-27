@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, LayoutGrid, Pencil, PenLine, Plus, Trash2 } from 'lucide-react';
+import { Copy, LayoutGrid, Pencil, PenLine, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { useCurrentUsername } from '../../hooks/useCurrentUsername';
@@ -20,10 +20,13 @@ import {
   SectionHeader,
   SegmentedControl,
   Stack,
+  Tooltip,
 } from '../ui';
 import { AgentForm } from './AgentForm';
+import { agentNoticeMessages } from './AgentNotices';
 import { filterAgents, type AgentScopeFilter } from './agentSearch';
 import { GlobalBadge } from './GlobalBadge';
+import { RolloutNote } from './RolloutNote';
 
 type ViewMode = AgentCatalogView;
 
@@ -63,6 +66,12 @@ export function HarnessBadge({ children, ...rest }: { children: ReactNode } & Re
   );
 }
 
+/**
+ * Texto do tooltip do ícone de alerta: lista os avisos que a listagem conhece (comando e modelo fora do Claude).
+ * As skills não encontradas só vêm no detalhe do agente, então ficam na seção "Avisos" do modal de edição.
+ */
+const NOTICES_TOOLTIP_SUFFIX = ' Abra a edição para ver todos os avisos, inclusive de skills não encontradas.';
+
 const AgentInfoStack = styled(Stack)`
   flex: 1;
   min-width: 0;
@@ -88,6 +97,13 @@ function AgentItem({
   blockedBy: AgentUsage[] | undefined;
   view: ViewMode;
 }) {
+  const notices = agentNoticeMessages({
+    agentName: agent.name,
+    model: agent.model,
+    fallbackModel: agent.fallback_model,
+    command: agent.command,
+  });
+  const hasNotices = notices.length > 0;
   return (
     <InsetCard
       as="li"
@@ -107,6 +123,11 @@ function AgentItem({
           {agent.model?.harness && <HarnessBadge>{agent.model.harness}</HarnessBadge>}
           {agent.effort !== null && <HarnessBadge>{agent.effort}</HarnessBadge>}
           <Muted>· v{agent.version}</Muted>
+          {hasNotices && (
+            <Tooltip content={`${notices.join(' ')}${NOTICES_TOOLTIP_SUFFIX}`}>
+              <TriangleAlert size={14} role="img" aria-label={`${agent.name} possui avisos`} />
+            </Tooltip>
+          )}
         </Row>
         {agent.description && <span>{agent.description}</span>}
         <Muted>
@@ -115,6 +136,7 @@ function AgentItem({
             ? 'não usado em pipelines'
             : `usado em ${agent.usage_count} passo${agent.usage_count > 1 ? 's' : ''}`}
         </Muted>
+        <RolloutNote agent={agent} />
         {blockedBy && (
           <ErrorText role="alert">
             Não é possível excluir: usado em {blockedBy.map((usage) => usageLabel(usage, projectId)).join(', ')}. Remova-o desses pipelines primeiro.
@@ -160,7 +182,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
   });
 
   if (agents.isLoading) return <Muted>Carregando agentes…</Muted>;
-  if (agents.error) return <ErrorText>{errorMessage(agents.error)}</ErrorText>;
+  if (agents.error) return <ErrorText role="alert">{errorMessage(agents.error)}</ErrorText>;
   const list = agents.data ?? [];
 
   return (

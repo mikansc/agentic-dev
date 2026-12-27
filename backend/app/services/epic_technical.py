@@ -27,6 +27,7 @@ from app.models import (
     IdeaStatus,
     PipelineScope,
     PipelineStep,
+    ProjectRepository,
     TechDecision,
     TechDecisionVersion,
     TechRound,
@@ -34,9 +35,10 @@ from app.models import (
 )
 from app.models.discover import IDEA_TITLE_MAX
 from app.models.mixins import utcnow
-from app.schemas.tech_decision import ReviewItem, TechDecisionVersionRead
+from app.schemas.tech_decision import DecisionRepositoryRead, ReviewItem, TechDecisionVersionRead
 from app.services import default_agents
 from app.services import discover as discover_service
+from app.services import project_repositories
 from app.services import projects as project_service
 from app.services.discover_defaults import tech_start_message
 from app.services.discover_envelope import DecisionsEnvelope, EnvelopeDecision
@@ -133,20 +135,105 @@ async def ensure_technical_step(session: AsyncSession, project_id: uuid.UUID) ->
     return steps[0]
 
 
+async def repositories_by_id(session: AsyncSession, project_id: uuid.UUID) -> dict[uuid.UUID, DecisionRepositoryRead]:
+    """Every repository link of the project (active or unlinked) mapped by ID for version hydration."""
+    links = await project_repositories.all_repositories(session, project_id)
+    return {
+        link.id: DecisionRepositoryRead(id=link.id, label=link.label, unlinked=link.unlinked_at is not None)
+        for link in links
+    }
+
+
+def version_read(
+    version: TechDecisionVersion, repo_map: dict[uuid.UUID, DecisionRepositoryRead]
+) -> TechDecisionVersionRead:
+    """Hydrates a TechDecisionVersionRead with the resolved repository badges for the version's repository_ids."""
+    repos: list[DecisionRepositoryRead] = []
+    for raw_id in version.repository_ids or []:
+        try:
+            repo_uuid = uuid.UUID(str(raw_id))
+        except ValueError:
+            continue
+        info = repo_map.get(repo_uuid)
+        if info is not None:
+            repos.append(info)
+    return TechDecisionVersionRead.model_validate(version).model_copy(update={"repositories": repos})
+
+
+def _resolve_decision_repositories(
+    refs: list[str] | None,
+    active: list[ProjectRepository],
+    folders: dict[uuid.UUID, str],
+) -> tuple[list[str], str | None]:
+    """Resolves `decisions[].repositories` against active links (D11, D12).
+
+    Omitted (`None`) in a single-repo project selects the sole active link; in a multi-repo project, omitted or
+    empty `[]` means a project-level conceptual decision. Precedence: alias -> repo_slug -> folder (case-insensitive).
+    """
+    if refs is None:
+        return ([str(active[0].id)], None) if len(active) == 1 else ([], None)
+    if not refs:
+        return [], None
+    resolved: list[str] = []
+    seen: set[uuid.UUID] = set()
+    for raw in refs:
+        token = raw.strip()
+        if not token:
+            continue
+        link = project_repositories.resolve_repository_ref(token, active, folders)
+        if link is None:
+            return [], f"Resposta de fechamento cita repositório desconhecido: {token}"
+        if link.id not in seen:
+            seen.add(link.id)
+            resolved.append(str(link.id))
+    return resolved, None
+
+
+async def _resolve_all_repositories(
+    session: AsyncSession, project_id: uuid.UUID, decisions: list[EnvelopeDecision]
+) -> tuple[list[list[str]], str | None]:
+    active = await project_repositories.active_repositories(session, project_id)
+    folders = project_repositories.workspace_folders(active)
+    resolved_all: list[list[str]] = []
+    for data in decisions:
+        repo_ids, error = _resolve_decision_repositories(data.repositories, active, folders)
+        if error is not None:
+            return [], error
+        resolved_all.append(repo_ids)
+    return resolved_all, None
+
+
 async def turn_context(session: AsyncSession, idea: DiscoverIdea) -> dict[str, object]:
-    """DISCOVER_DISPATCH.context of a technical turn: the epic's PRD, summary, current decisions and
+    """DISCOVER_DISPATCH.context of a technical turn: the epic's PRD, summary, repositories, current decisions and
     the open round's review scope (contracts/runner-protocol.md)."""
     epic = await _epic_of(session, idea)
+    active = await project_repositories.active_repositories(session, epic.project_id)
+    folders = project_repositories.workspace_folders(active)
+    repo_map = await repositories_by_id(session, epic.project_id)
     decisions = [
         {
             "key": d.key,
-            **TechDecisionVersionRead.model_validate(_current_version(d)).model_dump(
+            **version_read(_current_version(d), repo_map).model_dump(
                 mode="json", exclude={"round_id", "created_at"}
             ),
         }
         for d in await _current_decisions(session, epic.id)
     ]
-    context: dict[str, object] = {"prd": epic.prd, "technical_summary": epic.technical_summary, "decisions": decisions}
+    repositories = [
+        {
+            "label": link.label,
+            "slug": link.repo_slug,
+            "folder": folders[link.id],
+            "base_branch": link.default_branch,
+        }
+        for link in active
+    ]
+    context: dict[str, object] = {
+        "prd": epic.prd,
+        "technical_summary": epic.technical_summary,
+        "repositories": repositories,
+        "decisions": decisions,
+    }
     round_ = await open_round(session, epic.id)
     if round_ is not None and round_.scope:
         context["review_scope"] = list(round_.scope)
@@ -629,12 +716,15 @@ async def _apply_initial(
     )
     if existing:
         return "O épico já tem decisões técnicas"
+    resolved_repos, repo_error = await _resolve_all_repositories(session, epic.project_id, envelope.decisions)
+    if repo_error is not None:
+        return repo_error
     keys = _assign_keys([d.key for d in envelope.decisions], set())
-    for position, (key, data) in enumerate(zip(keys, envelope.decisions, strict=True)):
+    for position, (key, data, repo_ids) in enumerate(zip(keys, envelope.decisions, resolved_repos, strict=True)):
         decision = TechDecision(id=uuid.uuid4(), epic_id=epic.id, key=key, position=position, current_version=1)
         session.add(decision)
         await session.flush()
-        session.add(_version(decision.id, 1, round_.id, data))
+        session.add(_version(decision.id, 1, round_.id, data, repo_ids))
     epic.technical_summary = envelope.summary
     return None
 
@@ -667,12 +757,15 @@ async def _apply_review(
         return "Resposta de fechamento repete decisões"
     if set(changed_keys) & set(removed):
         return "Resposta de fechamento altera e remove a mesma decisão"
+    resolved_repos, repo_error = await _resolve_all_repositories(session, epic.project_id, envelope.decisions)
+    if repo_error is not None:
+        return repo_error
 
     new = [d for d in envelope.decisions if d.key not in current]
     new_keys = _assign_keys([None] * len(new), {d.key for d in every})
     position = max((d.position for d in every), default=-1)
     outside: list[str] = []
-    for data in envelope.decisions:
+    for data, repo_ids in zip(envelope.decisions, resolved_repos, strict=True):
         decision = current.get(data.key or "")
         if decision is None:
             position += 1
@@ -681,10 +774,10 @@ async def _apply_review(
             )
             session.add(decision)
             await session.flush()
-            session.add(_version(decision.id, 1, round_.id, data))
+            session.add(_version(decision.id, 1, round_.id, data, repo_ids))
             continue
         decision.current_version += 1
-        session.add(_version(decision.id, decision.current_version, round_.id, data))
+        session.add(_version(decision.id, decision.current_version, round_.id, data, repo_ids))
         if decision.key not in scope:
             decision.changed_in_round_seq = round_.seq
             outside.append(decision.key)
@@ -697,7 +790,9 @@ async def _apply_review(
     return None
 
 
-def _version(decision_id: uuid.UUID, version: int, round_id: uuid.UUID, data: EnvelopeDecision) -> TechDecisionVersion:
+def _version(
+    decision_id: uuid.UUID, version: int, round_id: uuid.UUID, data: EnvelopeDecision, repository_ids: list[str]
+) -> TechDecisionVersion:
     return TechDecisionVersion(
         decision_id=decision_id,
         version=version,
@@ -705,6 +800,7 @@ def _version(decision_id: uuid.UUID, version: int, round_id: uuid.UUID, data: En
         title=data.title.strip(),
         description=data.description,
         requirement_refs=list(data.requirement_refs),
+        repository_ids=list(repository_ids),
         cross_cutting=data.cross_cutting,
         tradeoffs=data.tradeoffs,
         impacts=data.impacts,

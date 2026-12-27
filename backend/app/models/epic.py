@@ -6,12 +6,13 @@ from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, St
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import EpicStatus, FeaturePrState
+from app.models.enums import EpicStatus
 from app.models.mixins import Timestamps, UUIDPrimaryKey
 from app.models.types import JSONType, str_enum
 
 if TYPE_CHECKING:
     from app.models.epic_archive import EpicArchiveEvent
+    from app.models.epic_repository import EpicRepository
     from app.models.project import Project
     from app.models.task_card import TaskCard
     from app.models.tech_decision import TechDecision, TechRound
@@ -60,9 +61,9 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
     target_board_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("kanban_boards.id", ondelete="SET NULL"), default=None
     )
+    # The feature branch's name, the same in every affected repository (epic 1e9a218d, D13); each repository's
+    # preparation state and feature PR live in `epic_repositories` (D11).
     feature_branch: Mapped[str | None] = mapped_column(String(200), default=None)
-    feature_pr_url: Mapped[str | None] = mapped_column(Text, default=None)
-    feature_pr_state: Mapped[FeaturePrState | None] = mapped_column(str_enum(FeaturePrState), default=None)
     # technical_revision the cards were last generated from.
     cards_generated_revision: Mapped[int | None] = mapped_column(Integer, default=None)
     prepare_error: Mapped[str | None] = mapped_column(Text, default=None)
@@ -71,6 +72,10 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
     job_action: Mapped[str | None] = mapped_column(String(20), default=None)
     job_scope: Mapped[str | None] = mapped_column(String(10), default=None)
     job_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    # The repository the queued or running prepare/update_adrs job works on (D12); null for card generation.
+    job_repository_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("project_repositories.id", ondelete="SET NULL"), default=None
+    )
     job_queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # Set while the queued job waits for the project's clone: it stays out of the slot queue without losing
     # its place in the FIFO, which `job_queued_at` keeps (epic 3a00a718, D2, D15).
@@ -94,6 +99,9 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
     )
     decisions: Mapped[list["TechDecision"]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True, order_by="TechDecision.position", lazy="raise"
+    )
+    repositories: Mapped[list["EpicRepository"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="EpicRepository.position", lazy="raise"
     )
     rounds: Mapped[list["TechRound"]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True, order_by="TechRound.seq", lazy="raise"

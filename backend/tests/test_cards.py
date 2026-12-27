@@ -799,10 +799,10 @@ def test_create_card_without_github_issue_persists_null(client: TestClient) -> N
         "123",
         "#123",
         "  #123  ",
-        "https://github.com/org/repo/issues/123",
-        "https://github.com/org/repo/issues/123/",
-        "https://github.com/org/repo/issues/123?utm_source=test",
-        "https://github.com/org/repo/issues/123#issuecomment-456",
+        "https://github.com/acme/demo/issues/123",
+        "https://github.com/acme/demo/issues/123/",
+        "https://github.com/acme/demo/issues/123?utm_source=test",
+        "https://github.com/acme/demo/issues/123#issuecomment-456",
     ],
 )
 def test_github_issue_number_normalizes_valid_inputs(client: TestClient, raw_issue: int | str) -> None:

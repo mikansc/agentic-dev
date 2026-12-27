@@ -47,7 +47,7 @@ TAGS: list[dict[str, str]] = [
     {"name": "tokens", "description": "Personal access tokens; session only."},
     {"name": "github-pat", "description": "The user's personal GitHub token; session only, write-only."},
     {"name": "settings", "description": "Global settings of the instance."},
-    {"name": "projects", "description": "Projects, one GitHub repository each."},
+    {"name": "projects", "description": "Projects and their GitHub repository links."},
     {"name": "repo-templates", "description": "Global repository templates catalog."},
     {"name": "boards", "description": "Kanban boards, their columns, pipelines and handoffs."},
     {"name": "cards", "description": "Cards, their agent chain and logs."},
@@ -55,6 +55,7 @@ TAGS: list[dict[str, str]] = [
     {"name": "discover", "description": "Ideas refined with the discover agent into a PRD."},
     {"name": "notes", "description": "Personal notes of the signed-in user, optionally linked to a project."},
     {"name": "agents", "description": "Agents of a project."},
+    {"name": "agent-actions", "description": "Catalog of the MCP operations an agent can be allowed to call."},
     {"name": "harnesses", "description": "Pre-registered CLI and platform execution harnesses."},
     {"name": "models", "description": "Catalog of models the agents run."},
     {"name": "provider-profiles", "description": "Provider credentials of the model catalog."},
@@ -96,6 +97,12 @@ UNAUTHENTICATED = "Missing, invalid or expired credential (`unauthenticated`)."
 FORBIDDEN = "Not allowed: permission, token scope or request origin (`forbidden`, `token_read_only`, …)."
 NOT_FOUND = "Not found (`not_found` or a more specific code)."
 CONFLICT = "Conflicts with the current state (`conflict` or a more specific code)."
+
+REFS_READ_ONLY = "References sent in the body (`handoff_refs_read_only`): the new version keeps the previous ones."
+# Errors one operation answers beyond common_errors: (path, method) → status → description.
+OPERATION_ERRORS: dict[tuple[str, str], dict[str, str]] = {
+    ("/api/v1/cards/{card_id}/handoffs", "post"): {"422": REFS_READ_ONLY},
+}
 
 
 def operation_security(path: str) -> list[dict[str, list[str]]] | None:
@@ -144,6 +151,9 @@ def document_errors(schema: dict[str, Any]) -> None:
                 responses.setdefault(
                     status, {"description": description, "content": {"application/json": {"schema": ERROR_REF}}}
                 )
+            # FastAPI already documents 422 (its own validation body); only the description is ours.
+            for status, description in OPERATION_ERRORS.get((path, method), {}).items():
+                responses.setdefault(status, {})["description"] = description
 
 
 def install_openapi(app: FastAPI) -> None:

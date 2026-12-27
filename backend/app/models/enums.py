@@ -52,6 +52,22 @@ class FeaturePrState(StrEnum):
     MERGED = "merged"
 
 
+class PrepareStatus(StrEnum):
+    """Where an affected repository's preparation is (epic 1e9a218d, D11, D12)."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class PrepareAction(StrEnum):
+    """What an affected repository's preparation does: create the feature branch, or update its ADRs (D11)."""
+
+    PREPARE = "prepare"
+    UPDATE_ADRS = "update_adrs"
+
+
 class TechRoundKind(StrEnum):
     INITIAL = "initial"
     REVIEW = "review"
@@ -259,6 +275,7 @@ class AuditEventType(StrEnum):
     USER_DISABLED = "user_disabled"
     USER_REACTIVATED = "user_reactivated"
     ROOT_CREATED = "root_created"
+    DISPATCH_ACCESS_DENIED = "dispatch_access_denied"
 
 
 # ---------- discover (feature 019) ----------
@@ -272,6 +289,7 @@ class IdeaKind(StrEnum):
 
 
 class IdeaStatus(StrEnum):
+    AWAITING = "awaiting"  # registered, not started: no message, turn or agent yet (D1)
     REFINING = "refining"
     CLOSED = "closed"  # became an Epic; read-only
     DISCARDED = "discarded"  # read-only
@@ -290,6 +308,7 @@ class DiscoverMessageKind(StrEnum):
     ERROR = "error"
     PRD_STATUS = "prd_status"
     REVIEW_SCOPE = "review_scope"  # system message opening a review round (feature 029)
+    CONTEXT = "context"  # system message: what was read of the idea's context, right after the 1st message (D9)
 
 
 class DiscoverMessageState(StrEnum):

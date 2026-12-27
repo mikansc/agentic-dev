@@ -32,7 +32,7 @@ def _stats(runner: Any, project: dict[str, Any]) -> None:
     runner.send_json(
         {
             "type": "REPO_STATS",
-            "project_id": project["id"],
+            "repository_id": project["repositories"][0]["id"],
             "size_bytes": 5000,
             "worktrees_size_bytes": 700,
             "measured_at": "2026-11-17T12:00:00Z",
@@ -80,11 +80,12 @@ def test_clone_missing_refines_the_reason_runner_repos_could_not_carry(client: T
         sync_runner(runner)
         assert _machine(client, project)["removal_reason"] == "missing"
 
-        runner.send_json({"type": "CLONE_MISSING", "project_id": project["id"], "reason": "invalid_git"})
+        repo_id = project["repositories"][0]["id"]
+        runner.send_json({"type": "CLONE_MISSING", "repository_id": repo_id, "reason": "invalid_git"})
         sync_runner(runner)
         assert _machine(client, project)["removal_reason"] == "invalid_git"
 
-        runner.send_json({"type": "CLONE_MISSING", "project_id": project["id"], "reason": "origin_mismatch"})
+        runner.send_json({"type": "CLONE_MISSING", "repository_id": repo_id, "reason": "origin_mismatch"})
         sync_runner(runner)
         assert _machine(client, project)["removal_reason"] == "origin_mismatch"
         assert _machine(client, project)["cloned"] is False
@@ -135,7 +136,7 @@ def test_a_manual_deletion_is_not_an_external_removal(client: TestClient) -> Non
     runner_id: str
     with client.websocket_connect("/ws/runners") as runner:
         runner_id = register_runner(runner, project["runner_token"], "desktop")["runner_id"]
-        deletion = (uuid.UUID(runner_id), uuid.UUID(project["id"]))
+        deletion = (uuid.UUID(runner_id), uuid.UUID(project["repositories"][0]["id"]))
         from app.services.connection_manager import manager
 
         assert manager.begin_clone_deletion(*deletion) is True

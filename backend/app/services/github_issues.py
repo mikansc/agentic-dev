@@ -59,8 +59,9 @@ async def list_issues(
     client = get_github_client()
     query = build_query(owner, repo, term, labels)
     found = await github_auth.call_as(session, user.id, lambda token: client.search_issues(token, query, page, order))
+    repo_full_name = f"{owner}/{repo}"
     return GitHubIssueList(
-        items=[GitHubIssueRead(**asdict(issue)) for issue in found.items],
+        items=[GitHubIssueRead(**asdict(issue), repository=repo_full_name) for issue in found.items],
         next_page=next_page(page, len(found.items), found.total_count),
         truncated=found.total_count > SEARCH_LIMIT or found.incomplete_results,
     )

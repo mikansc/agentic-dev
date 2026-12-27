@@ -1,19 +1,23 @@
 import { QueryClient } from '@tanstack/react-query';
 import { fireEvent, screen } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
+import { ThemeProvider, ServerStyleSheet } from 'styled-components';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { theme } from '../../styles/theme';
 import { ProjectContext } from '../layout/ProjectContext';
-import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject , makeProjectRepository} from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CardType } from '../../types/api';
-import { Card, CardContent } from './Card';
+import { Card, CardBox, CardContent } from './Card';
+import { shouldActivateTouchDrag } from './dragSensors';
 
 let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -21,6 +25,28 @@ afterEach(() => vi.restoreAllMocks());
 function client(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
 }
+
+describe('CardBox', () => {
+  /** Styles emitted for a card box; jsdom drops the `-webkit-*` declarations from computed styles. */
+  function cssOfCardBox(): string {
+    const sheet = new ServerStyleSheet();
+    try {
+      renderToString(sheet.collectStyles(<ThemeProvider theme={theme}><CardBox>cartão</CardBox></ThemeProvider>));
+      return sheet.getStyleTags();
+    } finally {
+      sheet.seal();
+    }
+  }
+
+  it('blocks text selection, magnifier and the system callout so a long press can lift the card (D3)', () => {
+    const css = cssOfCardBox();
+
+    // The unprefixed declaration, not the tail of `-webkit-user-select`.
+    expect(css).toMatch(/[{;]user-select:none/);
+    expect(css).toContain('-webkit-user-select:none');
+    expect(css).toContain('-webkit-touch-callout:none');
+  });
+});
 
 describe('CardContent', () => {
   it('shows the epic icon with an accessible tooltip instead of the native title', async () => {
@@ -162,7 +188,7 @@ describe('CardContent', () => {
   it('shows Closes #XXX as an external GitHub issue link when the project uses GitHub (D6)', () => {
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <CardContent card={makeCard({ epic_id: null, github_issue_number: 123 })} />
       </ProjectContext.Provider>,
@@ -178,7 +204,7 @@ describe('CardContent', () => {
   it('shows Closes #XXX as plain text without a link when the project repo is not GitHub (D6)', () => {
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://gitlab.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://gitlab.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <CardContent card={makeCard({ epic_id: null, github_issue_number: 45 })} />
       </ProjectContext.Provider>,
@@ -192,7 +218,7 @@ describe('CardContent', () => {
   it('shows no Closes reference when github_issue_number is null', () => {
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <CardContent card={makeCard({ epic_id: null, github_issue_number: null })} />
       </ProjectContext.Provider>,
@@ -256,7 +282,7 @@ describe('Card action', () => {
     const pointerDownSpy = vi.fn();
     renderWithProviders(
       <ProjectContext.Provider
-        value={{ project: makeProject({ repo_url: 'https://github.com/acme/demo.git' }), connected: true, openCard: () => {} }}
+        value={{ project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }), connected: true, openCard: () => {} }}
       >
         <div onPointerDown={pointerDownSpy}>
           <Card
@@ -282,5 +308,90 @@ describe('Card action', () => {
     await user.keyboard(' ');
     expect(onOpen).not.toHaveBeenCalled();
     expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  describe('touch drag (long press)', () => {
+    /** A one-finger touchstart on `target`, as the touch sensor's activator reads it. */
+    const oneFinger = (target: Element) => ({ touches: { length: 1 } as TouchList, target });
+
+    it('lets a press on the card body start the drag', () => {
+      renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={vi.fn()} />);
+
+      expect(shouldActivateTouchDrag(oneFinger(screen.getByRole('heading', { name: 'Setup auth' })))).toBe(true);
+    });
+
+    it('keeps "Mover para outro quadro" from starting the drag', () => {
+      renderWithProviders(<Card card={makeCard({ epic_id: null })} onOpen={vi.fn()} />);
+      const move = screen.getByRole('button', { name: 'Mover para outro quadro' });
+
+      expect(shouldActivateTouchDrag(oneFinger(move))).toBe(false);
+      expect(shouldActivateTouchDrag(oneFinger(move.querySelector('svg') as Element))).toBe(false);
+    });
+
+    it('keeps the selection checkbox from starting the drag', () => {
+      renderWithProviders(
+        <Card card={makeCard({ epic_id: null })} onOpen={vi.fn()} selection={{ selected: false, onToggle: vi.fn() }} />,
+      );
+
+      expect(shouldActivateTouchDrag(oneFinger(screen.getByRole('checkbox', { name: 'Selecionar Setup auth' })))).toBe(
+        false,
+      );
+    });
+
+    it('keeps the Closes #XXX link from starting the drag', () => {
+      renderWithProviders(
+        <ProjectContext.Provider
+          value={{
+            project: makeProject({ repositories: [makeProjectRepository({ repo_url: 'https://github.com/acme/demo.git' })] }),
+            connected: true,
+            openCard: () => {},
+          }}
+        >
+          <Card card={makeCard({ epic_id: null, github_issue_number: 77 })} onOpen={vi.fn()} />
+        </ProjectContext.Provider>,
+      );
+
+      expect(shouldActivateTouchDrag(oneFinger(screen.getByRole('link', { name: 'Closes #77' })))).toBe(false);
+    });
+  });
+
+  it('does not render any fallback badge on the kanban card (D8)', () => {
+    renderWithProviders(<CardContent card={makeCard({ status: 'failed', epic_id: null })} />, client());
+    expect(screen.queryByTestId('fallback-notice')).not.toBeInTheDocument();
+    expect(screen.queryByText(/fallback/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/tentativa principal/i)).not.toBeInTheDocument();
+  });
+
+  it('shows the repository label on regular cards and hides it on epic controllers', () => {
+    const { unmount } = renderWithProviders(
+      <CardContent
+        card={makeCard({
+          type: 'task',
+          repository_id: 'r-web',
+          repository: { id: 'r-web', label: 'Web', slug: 'acme/web', unlinked: false },
+          github_issue_number: 12,
+          issue: { number: 12, repository_id: 'r-web', repository_slug: 'acme/web', url: 'https://github.com/acme/web/issues/12' },
+        })}
+      />,
+      client(),
+    );
+    expect(screen.getByText('Web')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Closes #12' })).toHaveAttribute('href', 'https://github.com/acme/web/issues/12');
+    unmount();
+
+    renderWithProviders(
+      <CardContent
+        card={makeCard({
+          type: 'epic',
+          repository_id: null,
+          repository: null,
+          github_issue_number: null,
+          issue: null,
+        })}
+      />,
+      client(),
+    );
+    expect(screen.queryByText('Web')).not.toBeInTheDocument();
+    expect(screen.getByText('Épico')).toBeInTheDocument();
   });
 });

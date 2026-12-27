@@ -12,7 +12,8 @@
 - **Pré-condições de Permissão:** Exige acesso ao repositório, agente compatível e runner online do solicitante (checados antes de qualquer mutação); token `write` via API.
 
 ## 3. Pré-condições
-- A mensagem alvo pertence à conversa, tem autor `agent`, tipo `text` ou `questions` e ainda está ativa (`archived_at IS NULL`).
+- A ideia já foi iniciada (UC014): uma ideia `awaiting` não tem resposta do agente e responde `409 idea_not_started`.
+- A mensagem alvo pertence à conversa, tem autor `agent`, tipo `text` ou `questions` e ainda está ativa (`archived_at IS NULL`); a mensagem de sistema `context` (contexto lido) nunca é alvo.
 - Não há turno em andamento na conversa (`active_turn_id IS NULL`).
 - Para **ideia de produto já fechada/confirmada em um épico**: o épico deve estar ativo (não arquivado), em `status = "planning"`, sem `product_in_review` e sem turno ativo no refinamento técnico.
 - Para **conversa técnica**: o épico deve estar ativo, em `status = "planning"` e com `product_in_review = false`.
@@ -25,6 +26,7 @@
   - Se houver `draft_*` gerado após o ponto de corte, o rascunho de PRD é descartado.
   - Em ideia de produto fechada: ideia volta para `status = "refining"`, épico recebe `product_review_at` (`product_in_review = true`), mantendo o PRD aprovado atual visível até confirmação do novo PRD.
   - Em conversa técnica: rodadas fechadas desde o início da rodada da resposta e suas alterações em decisões/versões são revertidas/arquivadas, a rodada da resposta volta a ficar aberta e eventual aprovação técnica anterior é retirada.
+  - A linha de contexto lido (`system`/`context`) e a primeira mensagem do usuário ficam: o corte começa na resposta do agente, e o novo turno leva o `idea_context` da ideia no despacho, já que a sessão do agente foi zerada.
   - Novo turno `chat` é disparado respondendo ao gatilho original da mensagem descartada; eventos `DISCOVER_UPDATED` e `EPIC_UPDATED` (quando houver épico) são transmitidos.
 - **Em caso de falha:**
   - Nenhuma mensagem é arquivada e nenhum estado é alterado (todas as validações executam sob lock antes de qualquer gravação).
@@ -50,15 +52,19 @@
 | `409 turn_in_progress` | Turno em andamento na ideia ou no refinamento técnico do épico | Recusa recomeço até conclusão/cancelamento do turno. |
 | `409 epic_state` / `epic_archived` / `product_in_review` | Épico arquivado, fora de `planning` ou já com produto em revisão | Bloqueia reabertura/recomeço preservando estado. |
 | `409 runner_offline` | Sem runner online do usuário para gerar a nova resposta | Recusa recomeço antes de arquivar mensagens. |
-| `422 message_not_restartable` | Mensagem do usuário/erro, já arquivada ou não pertencente à ideia | Rejeita solicitação de recomeço. |
+| `409 runner_outdated` | A ideia tem contexto e nenhum Runner do usuário fala o protocolo 18 (ou o projeto tem mais de um repositório e nenhum fala o 16) | Recusa recomeço antes de arquivar mensagens (`check_discover_ready`). |
+| `409 discover_agent_missing` | Projeto sem agente de Discover | Recusa recomeço antes de arquivar mensagens. |
+| `409 idea_not_started` / `idea_not_refining` | Ideia ainda `awaiting`, ou descartada | Recusa o preview e o recomeço; nada é arquivado. |
+| `422 message_not_restartable` | Mensagem do usuário, de erro ou de sistema (inclusive a de contexto), já arquivada ou não pertencente à ideia | Rejeita solicitação de recomeço. |
 
 ## 8. Regras de Negócio
 - **RN01:** Mensagens e rodadas revertidas são sempre arquivadas logicamente (`archived_at`), nunca apagadas fisicamente, preservando turnos e registros de consumo (`usage_records`).
 - **RN02:** Enquanto `product_in_review = true` em um épico, o PRD anteriormente aprovado continua visível na aba Produto, mas ações técnicas (iniciar, enviar mensagem, fechar, revisar, aprovar) e o arquivamento do épico permanecem bloqueados até a confirmação do novo PRD.
+- **RN04:** O recomeço passa pela mesma prontidão de qualquer turno (agente, Runner online e protocolo) e é recusado inteiro, sem arquivar nada, quando ela falha; o `idea_context` volta ao agente no turno novo (`backend/tests/test_discover_orchestration.py::test_restart_from_the_first_reply_keeps_the_context_message`).
 - **RN03:** Ao confirmar o novo PRD de um produto reaberto (`UC017`), o épico técnico anterior é arquivado logicamente (preservando unicidade parcial de rodadas e decisões ativas) para iniciar novo refinamento técnico.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/ideas/{idea_id}/messages/{message_id}/restart-preview`, `POST /api/v1/ideas/{idea_id}/messages/{message_id}/restart`, WS `DISCOVER_UPDATED`, `EPIC_UPDATED`, `DISCOVER_DISPATCH`.
 - **Modelos / Tabelas Principais:** `discover_restarts`, `discover_messages`, `discover_ideas`, `epics`, `tech_rounds`, `tech_decisions`.
-- **Arquivos de Referência no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/epic_technical.py`, `backend/app/models/discover_restart.py`, `frontend/src/components/discover/RestartDialog.tsx`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/epic/TechnicalTab.tsx`.
-- **Specs e ADRs Relacionados:** `docs/adr/a9894e58-D1-arquivamento-logico-por-archived-at-rest.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`, `docs/adr/a9894e58-D6-produto-em-revisao-como-coluna-epic-prod.md`, `docs/adr/a9894e58-D8-arquivar-o-tecnico-preservando-a-unicida.md`.
+- **Arquivos de Referência no Código:** `backend/app/api/v1/discover.py`, `backend/app/services/discover.py`, `backend/app/services/epic_technical.py`, `backend/app/models/discover_restart.py`, `frontend/src/components/discover/RestartDialog.tsx`, `frontend/src/pages/IdeaChatPage.tsx`, `frontend/src/components/epic/TechnicalTab.tsx`, `backend/tests/test_discover_orchestration.py`.
+- **Specs e ADRs Relacionados:** `docs/adr/a9894e58-D1-arquivamento-logico-por-archived-at-rest.md`, `docs/adr/a9894e58-D3-historico-enviado-ao-runner-tambem-em-se.md`, `docs/adr/a9894e58-D6-produto-em-revisao-como-coluna-epic-prod.md`, `docs/adr/a9894e58-D8-arquivar-o-tecnico-preservando-a-unicida.md`, `docs/adr/a3d8de89-D8-contexto-entregue-ao-agente-pelo-campo-i.md`, `docs/adr/a3d8de89-D9-mensagem-discreta-de-contexto-lido-como.md`.

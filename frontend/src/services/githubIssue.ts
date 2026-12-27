@@ -27,6 +27,12 @@ export function parseGitHubIssueInput(raw: string): ParsedGitHubIssue {
   return { value: issueNumber, error: null };
 }
 
+/** Returns the trimmed GitHub issue URL when `raw` is a valid issue URL so the backend can check owner/repo. */
+export function githubIssueUrlInput(raw: string): string | null {
+  const text = raw.trim();
+  return GITHUB_ISSUE_URL_RE.test(text) ? text : null;
+}
+
 /** Builds the browser URL for a GitHub issue from HTTPS or SSH `repoUrl`, returning null for non-GitHub repos. */
 export function githubIssueUrl(repoUrl: string, issueNumber: number): string | null {
   if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) return null;

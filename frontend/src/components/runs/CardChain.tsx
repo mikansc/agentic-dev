@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link2, Play, RotateCcw, Square } from 'lucide-react';
-import { queryKeys } from '../../hooks/useWebSocket';
+import { queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import type { CardStatus, ChainStep, ChainStepStatus } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 import { Button, ErrorText, InsetCard, Muted, PlainList, Row } from '../ui';
@@ -16,7 +17,7 @@ type StepAction = { kind: 'run' | 'restart' | 'stop'; step: ChainStep };
  * restart the chain from a succeeded/failed agent (feature 016, epic 76be5000). Which action each agent allows
  * comes from the server; restart is only shown for success/failed steps even when the API accepts cancelled ones
  * (D12). Play and restart never appear together. */
-export function CardChain({ cardId }: { cardId: string }) {
+export function CardChain({ cardId, readOnly = false }: { cardId: string; readOnly?: boolean }) {
   const queryClient = useQueryClient();
   const chain = useQuery({ queryKey: queryKeys.cardChain(cardId), queryFn: () => api.getCardChain(cardId) });
   const action = useMutation({
@@ -26,11 +27,11 @@ export function CardChain({ cardId }: { cardId: string }) {
         ? api.restartCardStep(cardId, step.step_index, step.agent_id)
         : api.stopCardStep(cardId, step.step_index, step.agent_id);
     },
-    onSuccess: (card) => void queryClient.invalidateQueries({ queryKey: ['board', card.project_id] }),
+    onSuccess: (card) => void queryClient.invalidateQueries({ queryKey: queryKeyPrefixes.board(card.project_id) }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.cardChain(cardId) }),
   });
 
-  if (chain.error) return <ErrorText>{errorMessage(chain.error)}</ErrorText>;
+  if (chain.error) return <ErrorText role="alert">{errorMessage(chain.error)}</ErrorText>;
   const data = chain.data;
   if (!data?.steps.length) return null;
   const resumeAt = data.card_status === 'queued' && data.resume_step_index !== null ? data.steps[data.resume_step_index] : undefined;
@@ -71,40 +72,41 @@ export function CardChain({ cardId }: { cardId: string }) {
                     {CHAIN_STATUS_LABELS[step.status]}
                   </Status>
                 </Row>
-                {step.can_stop ? (
-                  <Button
-                    $variant="danger"
-                    $size="sm"
-                    aria-label="Parar agente"
-                    title="Parar agente"
-                    disabled={action.isPending}
-                    onClick={() => action.mutate({ kind: 'stop', step })}
-                  >
-                    <Square size={13} />
-                  </Button>
-                ) : step.can_run ? (
-                  <Button
-                    $variant="ghost"
-                    $size="sm"
-                    aria-label="Executar agente"
-                    title="Executar agente"
-                    disabled={action.isPending}
-                    onClick={() => action.mutate({ kind: 'run', step })}
-                  >
-                    <Play size={13} />
-                  </Button>
-                ) : (step.status === 'success' || step.status === 'failed') && step.can_restart ? (
-                  <Button
-                    $variant="ghost"
-                    $size="sm"
-                    aria-label="Reiniciar agente"
-                    title="Reiniciar agente"
-                    disabled={action.isPending}
-                    onClick={() => action.mutate({ kind: 'restart', step })}
-                  >
-                    <RotateCcw size={13} />
-                  </Button>
-                ) : null}
+                {!readOnly &&
+                  (step.can_stop ? (
+                    <Button
+                      $variant="danger"
+                      $size="sm"
+                      aria-label="Parar agente"
+                      title="Parar agente"
+                      disabled={action.isPending}
+                      onClick={() => action.mutate({ kind: 'stop', step })}
+                    >
+                      <Square size={13} />
+                    </Button>
+                  ) : step.can_run ? (
+                    <Button
+                      $variant="ghost"
+                      $size="sm"
+                      aria-label="Executar agente"
+                      title="Executar agente"
+                      disabled={action.isPending}
+                      onClick={() => action.mutate({ kind: 'run', step })}
+                    >
+                      <Play size={13} />
+                    </Button>
+                  ) : (step.status === 'success' || step.status === 'failed') && step.can_restart ? (
+                    <Button
+                      $variant="ghost"
+                      $size="sm"
+                      aria-label="Reiniciar agente"
+                      title="Reiniciar agente"
+                      disabled={action.isPending}
+                      onClick={() => action.mutate({ kind: 'restart', step })}
+                    >
+                      <RotateCcw size={13} />
+                    </Button>
+                  ) : null)}
               </Row>
             </InsetCard>
           );
@@ -114,7 +116,7 @@ export function CardChain({ cardId }: { cardId: string }) {
       {isolatedStepIndex !== null && (
         <Muted>O agente {isolatedStepIndex + 1} executa quando o runner conectar</Muted>
       )}
-      {action.error && <ErrorText role="alert">{errorMessage(action.error)}</ErrorText>}
+      {action.error && <ErrorText role="alert">{dispatchErrorMessage(action.error)}</ErrorText>}
     </section>
   );
 }

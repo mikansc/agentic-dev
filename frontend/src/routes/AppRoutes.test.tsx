@@ -10,7 +10,7 @@ import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { readRecent, touchRecent } from '../services/preferences';
 import { theme } from '../styles/theme';
-import { emptyPipeline, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeGitHubOwnerList, makeMe, makeOperationsSummary, makeProject, makeRepoOptions, makeRepoTemplate } from '../test/factories';
+import { emptyPipeline, makeAppSettings, makeBoard, makeBoardColumns, makeCard, makeGitHubOwnerList, makeMe, makeOperationsSummary, makeProject, makeProjectRepository, makeRepoOptions, makeRepoTemplate } from '../test/factories';
 import { LocationProbe } from '../test/location';
 import { setupUser } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
@@ -23,6 +23,8 @@ let user: ReturnType<typeof setupUser>;
 let projects: Project[];
 
 beforeEach(() => {
+  vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
+  vi.spyOn(api, 'getProjectClonesGrouped').mockResolvedValue({ machines: [], repositories: [] });
   user = setupUser();
   projects = [makeProject({ id: 'p1', name: 'Alpha' }), makeProject({ id: 'p2', name: 'Beta' })];
 });
@@ -40,10 +42,18 @@ vi.mock('@dnd-kit/core', () => {
     DndContext: ({ children }: { children?: ReactNode }) => <>{children}</>,
     DragOverlay: () => null,
     KeyboardSensor: class {},
-    PointerSensor: class {},
+    // The drag sensors subclass these and wrap their static `activators` when the Board module loads.
+    PointerSensor: class {
+      static activators = [];
+    },
+    TouchSensor: class {
+      static activators = [];
+    },
     useSensor: () => ({}),
     useSensors: () => [],
     closestCenter: () => [],
+    pointerWithin: () => [],
+    rectIntersection: () => [],
     useDraggable: () => ({ attributes: {}, listeners: {}, setNodeRef: () => {}, transform: null, isDragging: false }),
     useDroppable: () => ({ setNodeRef: () => {}, isOver: false }),
   };
@@ -150,7 +160,7 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Agentic Dev' }));
     // The project layout and the board fire these on every render; left live they would hit the network
     // from jsdom and make the test depend on how fast that I/O settles.
-    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue('granted');
+    vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
     vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
     vi.spyOn(api, 'listProjects').mockResolvedValue(projects);
     vi.spyOn(api, 'getProject').mockImplementation(async (id) => {
@@ -169,6 +179,25 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate()]);
     vi.spyOn(api, 'listGitHubOwners').mockResolvedValue(makeGitHubOwnerList());
     vi.spyOn(api, 'getGitHubRepoOptions').mockResolvedValue(makeRepoOptions());
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'getProjectClones').mockResolvedValue([]);
+    vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    vi.spyOn(api, 'listHarnesses').mockResolvedValue([]);
+    vi.spyOn(api, 'getGitHubPat').mockResolvedValue({
+      configured: false,
+      token_type: null,
+      github_login: null,
+      scopes: [],
+      updated_at: null,
+    });
+    vi.spyOn(api, 'listArchivedCards').mockResolvedValue({ items: [], total: 0, next_offset: null });
+    vi.spyOn(api, 'getArchivedCardFilters').mockResolvedValue({
+      epics: [],
+      requesters: [],
+      has_unrequested: false,
+    });
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -218,14 +247,31 @@ describe('AppRoutes', () => {
     await waitFor(() => expect(location()).toBe('/projects/p1/board'));
   });
 
+  it('opens the Finalizados section at /projects/:projectId/finished', async () => {
+    vi.spyOn(api, 'listArchivedCards').mockResolvedValue({
+      items: [makeCard({ id: 'f1', key: 'DE-9', title: 'Card arquivado', is_archived: true, archived_at: '2026-12-01T12:00:00Z' })],
+      total: 1,
+      next_offset: null,
+    });
+    await renderApp('/projects/p1/finished');
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Finalizados' })).toBeInTheDocument();
+    expect(location()).toBe('/projects/p1/finished');
+    expect(await screen.findByRole('button', { name: /DE-9/ })).toBeInTheDocument();
+    const sidebar = screen.getByRole('navigation', { name: 'Seções do projeto' });
+    expect(within(sidebar).getByRole('link', { name: 'Finalizados' })).toHaveAttribute('aria-current', 'page');
+    expect(api.listArchivedCards).toHaveBeenCalledWith('p1', { limit: 30, offset: 0 });
+    await waitFor(() => expect(document.title).toBe('Finalizados · Alpha · Agentic Dev'));
+  });
+
   it('opens the destination board with the card in the drawer from ?board=&card= (D5)', async () => {
+    const card = makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null });
     vi.spyOn(api, 'listBoards').mockResolvedValue([
       makeBoard(),
       makeBoard({ id: 'b2', prefix: 'SPEC', name: 'Speckit', is_default: false }),
     ]);
-    vi.spyOn(api, 'getBoard').mockResolvedValue([
-      makeCard({ id: 's1', board_id: 'b2', key: 'SPEC-1', title: 'Escrever spec', epic_id: null }),
-    ]);
+    vi.spyOn(api, 'getBoard').mockResolvedValue([card]);
+    vi.spyOn(api, 'getCardByKey').mockResolvedValue(card);
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
@@ -240,7 +286,7 @@ describe('AppRoutes', () => {
       steps: [],
     });
 
-    await renderApp('/projects/p1/board?board=SPEC&card=s1');
+    await renderApp('/projects/p1/board?board=SPEC&card=SPEC-1');
 
     expect(await screen.findByRole('dialog', { name: 'SPEC-1 · Escrever spec' })).toBeInTheDocument();
     expect(location()).toBe('/projects/p1/board');
@@ -542,6 +588,51 @@ describe('AppRoutes', () => {
     expect(await screen.findByRole('option', { name: /em branco/i })).toBeInTheDocument();
     expect(location()).toBe('/templates');
     await waitFor(() => expect(document.title).toBe('Templates · Agentic Dev'));
+  });
+
+  // Regression (#473): the app tree has no ToastProvider outside project routes, and the manage tab
+  // calls useToast. renderApp mounts the real tree without the helper's provider.
+  it('opens the manage templates tab on the global templates page', async () => {
+    await renderApp('/templates');
+    await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
+    expect(await screen.findByRole('tab', { name: 'Gerenciar templates', selected: true })).toBeInTheDocument();
+    expect(await screen.findByRole('list', { name: 'Templates cadastrados' })).toBeInTheDocument();
+  });
+
+  it('shows the deleted-template toast on the global templates page', async () => {
+    const custom = makeRepoTemplate({ id: 't-service', name: 'serviço HTTP', is_builtin: false });
+    vi.spyOn(api, 'listRepoTemplates').mockResolvedValue([makeRepoTemplate(), custom]);
+    vi.spyOn(api, 'deleteRepoTemplate').mockResolvedValue(undefined);
+    await renderApp('/templates');
+    await user.click(await screen.findByRole('tab', { name: 'Gerenciar templates' }));
+    await user.click(await screen.findByRole('button', { name: 'Excluir serviço HTTP' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Excluir template' });
+    await user.click(within(dialog).getByRole('button', { name: 'Excluir' }));
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Template excluído.');
+  });
+
+  // Review R1: the app-level provider must not carry a project's toast into another project.
+  it('clears the toast of a project when switching to another project', async () => {
+    vi.spyOn(api, 'getCardByKey').mockRejectedValue(notFound());
+    await renderApp('/projects/p1/board?card=DEV-404');
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Card não encontrado');
+    await user.click(await screen.findByRole('button', { name: 'Projeto atual: Alpha' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Visualizar todos' }));
+    const modal = await screen.findByRole('dialog', { name: 'Todos os projetos' });
+    await user.click(await within(modal).findByRole('button', { name: 'Beta' }));
+    await waitFor(() => expect(location()).toBe('/projects/p2/board'));
+    expect(await screen.findByRole('button', { name: 'Projeto atual: Beta' })).toBeInTheDocument();
+    expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
+  });
+
+  it('keeps the toast while navigating inside the same project', async () => {
+    vi.spyOn(api, 'getCardByKey').mockRejectedValue(notFound());
+    await renderApp('/projects/p1/board?card=DEV-404');
+    expect(await screen.findByTestId('toast')).toHaveTextContent('Card não encontrado');
+    const sections = await screen.findByRole('navigation', { name: 'Seções do projeto' });
+    await user.click(within(sections).getByRole('link', { name: 'Épicos' }));
+    await waitFor(() => expect(location()).toBe('/projects/p1/epics'));
+    expect(screen.getByTestId('toast')).toHaveTextContent('Card não encontrado');
   });
 
   it('reaches the templates page from the shell navigation', async () => {

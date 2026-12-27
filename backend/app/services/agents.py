@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.agent_actions import get_catalog
 from app.core.harnesses import get_harness
 from app.models import (
     PROJECT_SCOPE_TARGETS,
@@ -137,10 +138,37 @@ async def usages_for(
     return [usage(s) for s in sorted(steps, key=order)]
 
 
+# Runs scanned, newest first, to find the latest one of the agent's current version.
+SKILLS_NOT_FOUND_SCAN = 20
+
+
+async def skills_not_found_for(session: AsyncSession, agent: Agent, project_id: uuid.UUID) -> list[str]:
+    """Skills the latest run of `agent` (current version, in `project_id`) warned as `skill_not_found`.
+
+    The version is compared in Python, as a JSON filter on `agent_snapshot` is not portable between SQLite and
+    PostgreSQL. A newer run without the warning clears it; a run of an older version never counts (D11).
+    """
+    runs = await session.scalars(
+        select(AgentRun)
+        .where(AgentRun.agent_id == agent.id, AgentRun.project_id == project_id)
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+        .limit(SKILLS_NOT_FOUND_SCAN)
+    )
+    for run in runs:
+        if (run.agent_snapshot or {}).get("version") != agent.version:
+            continue
+        names = [w.get("detail", "") for w in run.warnings or [] if w.get("code") == "skill_not_found"]
+        return list(dict.fromkeys(n for n in names if n))
+    return []
+
+
 async def to_detail(session: AsyncSession, agent: Agent, project_id: uuid.UUID) -> AgentDetail:
     usages = await usages_for(session, agent.id, current_project_id=project_id)
     usage_count = sum(1 for u in usages if u.project_id == project_id)
-    return AgentDetail.model_validate(agent).model_copy(update={"usages": usages, "usage_count": usage_count})
+    missing = await skills_not_found_for(session, agent, project_id)
+    return AgentDetail.model_validate(agent).model_copy(
+        update={"usages": usages, "usage_count": usage_count, "skills_not_found": missing}
+    )
 
 
 async def _ensure_name_free(
@@ -162,44 +190,97 @@ async def _commit_or_conflict(session: AsyncSession) -> None:
         raise ConflictError("Agent name already in use") from exc
 
 
-async def _find_model(session: AsyncSession, model_id: uuid.UUID | None) -> ModelCatalogEntry | None:
+def _normalize_command(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return value if value.strip() else None
+
+
+async def _find_model(
+    session: AsyncSession, model_id: uuid.UUID | None, *, field: str = "model_id"
+) -> ModelCatalogEntry | None:
     """The catalog entry an agent write references; `None` (the default model) needs no lookup."""
     if model_id is None:
         return None
     entry = await session.get(ModelCatalogEntry, model_id)
     if entry is None:
-        raise ValidationFailed("Unknown model", errors=[{"loc": ["body", "model_id"], "msg": "model not found"}])
+        raise ValidationFailed("Unknown model", errors=[{"loc": ["body", field], "msg": "model not found"}])
     if get_harness(entry.harness).kind != "cli":
         raise ValidationFailed(
             "Incompatible model harness",
-            errors=[{"loc": ["body", "model_id"], "msg": "model harness is not compatible with CLI agents"}],
+            errors=[{"loc": ["body", field], "msg": "model harness is not compatible with CLI agents"}],
         )
     return entry
 
 
-def _validate_effort(entry: ModelCatalogEntry | None, effort: str | None) -> None:
+def _validate_effort(entry: ModelCatalogEntry | None, effort: str | None, *, field: str = "effort") -> None:
     """The effort is valid only among the model's levels: an agent without a model has no effort (D10/D13)."""
     if effort is None:
         return
     if entry is None:
         raise ValidationFailed(
             "Effort requires a model",
-            errors=[{"loc": ["body", "effort"], "msg": "effort requires a model"}],
+            errors=[{"loc": ["body", field], "msg": "effort requires a model"}],
         )
     if effort not in (entry.available_efforts or []):
         raise ValidationFailed(
             "Unsupported effort level",
-            errors=[{"loc": ["body", "effort"], "msg": f"unsupported effort level: {effort}"}],
+            errors=[{"loc": ["body", field], "msg": f"unsupported effort level: {effort}"}],
         )
+
+
+def _validate_fallback_against_primary(
+    model_id: uuid.UUID | None, fallback_model_id: uuid.UUID | None
+) -> None:
+    if model_id is not None and fallback_model_id is not None and model_id == fallback_model_id:
+        raise ValidationFailed(
+            "Fallback model must differ from primary model",
+            errors=[{"loc": ["body", "fallback_model_id"], "msg": "fallback model must differ from primary model"}],
+        )
+
+
+def _validate_actions(actions: list[str]) -> None:
+    """Each name must be a selectable action of the catalog: one error per name, located at its index (D10)."""
+    catalog = get_catalog()
+    selectable, blocked = catalog.selectable, catalog.blocked_names
+    errors = []
+    for index, name in enumerate(actions):
+        if name in selectable:
+            continue
+        kind = "blocked" if name in blocked else "unknown"
+        errors.append({"loc": ["body", "actions", index], "msg": f"{kind} action: {name}"})
+    if errors:
+        raise ValidationFailed("Invalid actions", errors=errors)
 
 
 async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: AgentCreate) -> Agent:
     target_project_id = None if data.is_global else project_id
     await _ensure_name_free(session, target_project_id, data.name)
+    command = _normalize_command(data.command)
+    _validate_actions(data.actions)
     entry = await _find_model(session, data.model_id)
     _validate_effort(entry, data.effort)
+    if command is not None:
+        if data.fallback_model_id is not None:
+            raise ValidationFailed(
+                "Fallback model cannot be used with a custom command",
+                errors=[
+                    {"loc": ["body", "fallback_model_id"], "msg": "fallback model cannot be used with a custom command"}
+                ],
+            )
+        if data.fallback_effort is not None:
+            raise ValidationFailed(
+                "Fallback effort cannot be used with a custom command",
+                errors=[
+                    {"loc": ["body", "fallback_effort"], "msg": "fallback effort cannot be used with a custom command"}
+                ],
+            )
+    fallback_entry = await _find_model(session, data.fallback_model_id, field="fallback_model_id")
+    _validate_effort(fallback_entry, data.fallback_effort, field="fallback_effort")
+    _validate_fallback_against_primary(data.model_id, data.fallback_model_id)
     payload = data.model_dump(exclude={"is_global"})
-    agent = Agent(project_id=target_project_id, version=1, model=entry, **payload)
+    payload["command"] = command
+    agent = Agent(project_id=target_project_id, version=1, model=entry, fallback_model=fallback_entry, **payload)
     session.add(agent)
     await _commit_or_conflict(session)
     return agent
@@ -215,25 +296,75 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
         )
     promoting = is_global is True and not agent.is_global
     # `None` is meaningful only for the nullable fields; ignore it for the required ones.
-    changes = {k: v for k, v in changes.items() if v is not None or k in ("model_id", "command", "effort")}
+    nullable = ("model_id", "command", "effort", "fallback_model_id", "fallback_effort")
+    changes = {k: v for k, v in changes.items() if v is not None or k in nullable}
+    if "command" in changes:
+        changes["command"] = _normalize_command(changes["command"])
+    if "actions" in changes:
+        _validate_actions(changes["actions"])
     target_project_id = None if promoting else agent.project_id
     final_name = changes.get("name", agent.name)
     if promoting or ("name" in changes and changes["name"] != agent.name):
         await _ensure_name_free(session, target_project_id, final_name, exclude=agent.id)
+
+    effective_command = changes["command"] if "command" in changes else _normalize_command(agent.command)
+    if effective_command is not None:
+        if changes.get("fallback_model_id") is not None:
+            raise ValidationFailed(
+                "Fallback model cannot be used with a custom command",
+                errors=[
+                    {"loc": ["body", "fallback_model_id"], "msg": "fallback model cannot be used with a custom command"}
+                ],
+            )
+        if changes.get("fallback_effort") is not None:
+            raise ValidationFailed(
+                "Fallback effort cannot be used with a custom command",
+                errors=[
+                    {"loc": ["body", "fallback_effort"], "msg": "fallback effort cannot be used with a custom command"}
+                ],
+            )
+        if agent.fallback_model_id is not None:
+            changes["fallback_model_id"] = None
+        if agent.fallback_effort is not None:
+            changes["fallback_effort"] = None
+
     model_changed = "model_id" in changes and changes["model_id"] != agent.model_id
-    if "model_id" in changes:
-        # Assigning the relation too: the session does not expire on commit, so `agent.model` would stay stale.
-        agent.model = await _find_model(session, changes["model_id"])
+    new_model = await _find_model(session, changes["model_id"]) if "model_id" in changes else agent.model
     if "effort" in changes:
         # An explicit effort must be valid for the (possibly new) model; an invalid one is rejected (D12).
-        _validate_effort(agent.model, changes["effort"])
+        _validate_effort(new_model, changes["effort"])
     elif model_changed and agent.effort is not None and (
-        agent.model is None or agent.effort not in (agent.model.available_efforts or [])
+        new_model is None or agent.effort not in (new_model.available_efforts or [])
     ):
         # Switching models drops an effort the new list no longer offers (a derived-field change, D12).
         changes["effort"] = None
+
+    fallback_model_changed = "fallback_model_id" in changes and changes["fallback_model_id"] != agent.fallback_model_id
+    new_fallback_model = (
+        await _find_model(session, changes["fallback_model_id"], field="fallback_model_id")
+        if "fallback_model_id" in changes
+        else agent.fallback_model
+    )
+    if "fallback_effort" in changes:
+        _validate_effort(new_fallback_model, changes["fallback_effort"], field="fallback_effort")
+    elif fallback_model_changed and agent.fallback_effort is not None and (
+        new_fallback_model is None or agent.fallback_effort not in (new_fallback_model.available_efforts or [])
+    ):
+        changes["fallback_effort"] = None
+
+    effective_model_id = changes["model_id"] if "model_id" in changes else agent.model_id
+    effective_fallback_model_id = (
+        changes["fallback_model_id"] if "fallback_model_id" in changes else agent.fallback_model_id
+    )
+    _validate_fallback_against_primary(effective_model_id, effective_fallback_model_id)
+
     if any(k in EXECUTION_FIELDS and getattr(agent, k) != v for k, v in changes.items()):
         agent.version += 1
+    # Assigning the relations too: the session does not expire on commit, so they would otherwise stay stale.
+    if "model_id" in changes:
+        agent.model = new_model
+    if "fallback_model_id" in changes:
+        agent.fallback_model = new_fallback_model
     for key, value in changes.items():
         setattr(agent, key, value)
     if promoting:
@@ -256,7 +387,7 @@ async def list_runs(session: AsyncSession, *conditions: ColumnElement[bool]) -> 
     query = (
         select(AgentRun)
         .where(*conditions)
-        .options(selectinload(AgentRun.usage), selectinload(AgentRun.consumed_handoff))
+        .options(selectinload(AgentRun.usages), selectinload(AgentRun.consumed_handoff))
     )
     runs = (await session.scalars(query)).all()
     job_started: dict[uuid.UUID, datetime] = {}

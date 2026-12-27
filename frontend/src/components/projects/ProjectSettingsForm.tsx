@@ -1,16 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AxiosError } from 'axios';
-import { ExternalLink, Save } from 'lucide-react';
+import { Save } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
-import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { api, errorMessage, type ApiErrorBody } from '../../services/api';
-import { repoWebUrl } from '../../services/repoUrl';
+import { api, errorMessage } from '../../services/api';
 import {
   Button,
-  DividedSection,
   ErrorText,
-  IconLink,
   Input,
   Label,
   Muted,
@@ -22,15 +17,9 @@ import {
 } from '../ui';
 import type { Project, ProjectUpdate } from '../../types/api';
 import { ProjectMachines } from './ProjectMachines';
+import { ProjectRepositories } from './ProjectRepositories';
 
 const NAME_MAX = 200;
-
-const RepoUrlInput = styled(Input)`
-  flex: 1;
-  min-width: 0;
-`;
-const SETUP_MAX = 2000;
-const SETUP_PLACEHOLDER = 'npm ci && cp "$AGENTIC_ORIGIN_REPO/.env" .';
 
 function normalizeDescription(value: string): string | null {
   return value.trim() ? value : null;
@@ -42,38 +31,15 @@ function nameError(name: string): string | null {
   return null;
 }
 
-function normalizeSetup(value: string): string | null {
-  return value.trim() ? value : null;
-}
-
-type ServerField = 'worktree_setup_command' | 'adr_dir';
-
-/** Messages of a 422 keyed by the runner fields in their `loc`; null when the error is not one of those. */
-function fieldErrorsOf(error: unknown): Partial<Record<ServerField, string>> | null {
-  if (!(error instanceof AxiosError) || error.response?.status !== 422) return null;
-  const detail = (error.response.data as ApiErrorBody | undefined)?.detail;
-  if (!Array.isArray(detail)) return null;
-  const errors: Partial<Record<ServerField, string>> = {};
-  for (const item of detail as { loc?: unknown[]; msg: string }[]) {
-    const field = item.loc?.[1];
-    if (field === 'worktree_setup_command' || field === 'adr_dir') errors[field] ??= item.msg;
-  }
-  return Object.keys(errors).length ? errors : null;
-}
-
 interface Saved {
   name: string;
   description: string;
-  setupCommand: string;
-  adrDir: string;
 }
 
 function savedOf(project: Project): Saved {
   return {
     name: project.name,
     description: project.description ?? '',
-    setupCommand: project.worktree_setup_command ?? '',
-    adrDir: project.adr_dir ?? 'docs/adr',
   };
 }
 
@@ -82,44 +48,28 @@ interface Props {
 }
 
 /**
- * Edits the project name, description and runner execution settings (feature 028).
+ * Project properties: general name/description, repository links and runner machine clones.
  * Initialised once: runner status updates must not overwrite typing.
  */
 export function ProjectSettingsForm({ project }: Props) {
   const queryClient = useQueryClient();
   const errorId = useId();
-  const repoId = useId();
-  const setupHelpId = useId();
-  const setupErrorId = useId();
-  const adrHelpId = useId();
-  const adrErrorId = useId();
   const [saved, setSavedValues] = useState<Saved>(() => savedOf(project));
   const [name, setName] = useState(saved.name);
   const [description, setDescription] = useState(saved.description);
-  const [setupCommand, setSetupCommand] = useState(saved.setupCommand);
-  const [adrDir, setAdrDir] = useState(saved.adrDir);
   const [touched, setTouched] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
 
   const normalizedName = name.trim();
   const normalizedDescription = normalizeDescription(description);
-  const normalizedSetup = normalizeSetup(setupCommand);
   const error = nameError(normalizedName);
-  const setupChanged = normalizedSetup !== normalizeSetup(saved.setupCommand);
-  const adrChanged = adrDir.trim() !== saved.adrDir;
   const dirty =
-    normalizedName !== saved.name ||
-    normalizedDescription !== normalizeDescription(saved.description) ||
-    setupChanged ||
-    adrChanged;
-  const invalid = Boolean(error || setupCommand.length > SETUP_MAX || !adrDir.trim());
+    normalizedName !== saved.name || normalizedDescription !== normalizeDescription(saved.description);
+  const invalid = Boolean(error);
 
   const save = useMutation({
     mutationFn: () => {
-      // Name and description always; the runner settings only when they change (feature 028).
       const body: ProjectUpdate = { name: normalizedName, description: normalizedDescription };
-      if (setupChanged) body.worktree_setup_command = normalizedSetup;
-      if (adrChanged) body.adr_dir = adrDir.trim();
       return api.updateProject(project.id, body);
     },
     onSuccess: (updated) => {
@@ -132,8 +82,6 @@ export function ProjectSettingsForm({ project }: Props) {
       setSavedValues(values);
       setName(values.name);
       setDescription(values.description);
-      setSetupCommand(values.setupCommand);
-      setAdrDir(values.adrDir);
       setTouched(false);
       setJustSaved(true);
     },
@@ -153,19 +101,12 @@ export function ProjectSettingsForm({ project }: Props) {
   const discard = () => {
     setName(saved.name);
     setDescription(saved.description);
-    setSetupCommand(saved.setupCommand);
-    setAdrDir(saved.adrDir);
     setTouched(false);
     edited();
   };
 
   const showError = touched && error;
-  const serverErrors = fieldErrorsOf(save.error) ?? {};
-  const setupMessage =
-    (setupCommand.length > SETUP_MAX ? `Use no máximo ${SETUP_MAX} caracteres.` : null) ?? serverErrors.worktree_setup_command;
-  const adrMessage = (adrDir.trim() ? null : 'Informe o diretório.') ?? serverErrors.adr_dir;
-  // A 422 on a runner field is shown next to it; anything else as a general alert.
-  const generalError = save.error && !fieldErrorsOf(save.error) ? errorMessage(save.error) : null;
+  const generalError = save.error ? errorMessage(save.error) : null;
 
   return (
     <Panel>
@@ -200,70 +141,6 @@ export function ProjectSettingsForm({ project }: Props) {
             }}
           />
         </Label>
-        <Stack $gap={1}>
-          <Label htmlFor={repoId}>Repositório</Label>
-          <Row $gap={2} $wrap={false}>
-            {/* readOnly, not disabled: the URL stays focusable and copyable. */}
-            <RepoUrlInput id={repoId} readOnly $mono value={project.repo_url} />
-            <IconLink
-              href={repoWebUrl(project.repo_url)}
-              aria-label="Abrir repositório em nova aba"
-              title="Abrir repositório em nova aba"
-              $tone="muted"
-              $size="md"
-            >
-              <ExternalLink size={16} aria-hidden />
-            </IconLink>
-          </Row>
-        </Stack>
-        <DividedSection aria-label="Execução no runner">
-          <SectionHeader title="Execução no runner" level={3} />
-          <Stack $gap={1}>
-            <Label>
-              Comando de setup da cópia de trabalho
-              <TextArea
-                rows={3}
-                maxLength={SETUP_MAX}
-                spellCheck={false}
-                placeholder={SETUP_PLACEHOLDER}
-                value={setupCommand}
-                aria-invalid={setupMessage ? true : undefined}
-                aria-describedby={setupMessage ? `${setupErrorId} ${setupHelpId}` : setupHelpId}
-                onChange={(e) => {
-                  setSetupCommand(e.target.value);
-                  edited();
-                }}
-              />
-            </Label>
-            {setupMessage && <ErrorText id={setupErrorId}>{setupMessage}</ErrorText>}
-            <Muted id={setupHelpId}>
-              Executado dentro de cada cópia nova, antes dos agentes. Se falhar, o job falha e o setup roda de novo na
-              próxima tentativa. Limite de 30 minutos.
-            </Muted>
-          </Stack>
-        </DividedSection>
-        <Stack $gap={1}>
-          <Label>
-            Diretório de ADRs
-            <Input
-              value={adrDir}
-              $mono
-              maxLength={200}
-              spellCheck={false}
-              aria-invalid={adrMessage ? true : undefined}
-              aria-describedby={adrMessage ? `${adrErrorId} ${adrHelpId}` : adrHelpId}
-              onChange={(e) => {
-                setAdrDir(e.target.value);
-                edited();
-              }}
-            />
-          </Label>
-          {adrMessage && <ErrorText id={adrErrorId}>{adrMessage}</ErrorText>}
-          <Muted id={adrHelpId}>
-            Onde as ADRs das decisões técnicas são gravadas na feature branch ao aprovar um épico. Caminho relativo ao
-            repositório.
-          </Muted>
-        </Stack>
         <Row>
           <Button type="submit" $variant="primary" disabled={!dirty || invalid || save.isPending}>
             <Save size={14} /> Salvar
@@ -275,6 +152,7 @@ export function ProjectSettingsForm({ project }: Props) {
         </Row>
         {generalError && <ErrorText role="alert">{generalError}</ErrorText>}
       </Stack>
+      <ProjectRepositories project={project} />
       <ProjectMachines project={project} />
     </Panel>
   );

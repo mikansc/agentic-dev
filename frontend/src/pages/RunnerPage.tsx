@@ -28,7 +28,8 @@ import {
   Stack,
   Text,
 } from '../components/ui';
-import type { RunnerMachine, RunnerProject } from '../types/api';
+import type { DeleteCloneTarget } from '../components/projects/DeleteCloneModal';
+import type { RunnerClone, RunnerMachine, RunnerProject } from '../types/api';
 import { removalReasonText } from '../utils/clone';
 import { formatBytes } from '../utils/formatBytes';
 
@@ -39,8 +40,8 @@ function lastContact(value: string | null): string {
   return value ? new Date(value).toLocaleString('pt-BR') : 'nunca';
 }
 
-/** Size of the project's clone and worktrees as last measured (D5). */
-export function projectSizeText(project: RunnerProject): string {
+/** Size of the clone and worktrees as last measured (D5). */
+export function projectSizeText(project: Pick<RunnerProject, 'size_bytes' | 'worktrees_size_bytes'>): string {
   if (project.size_bytes === null) return 'tamanho desconhecido';
   const worktrees = project.worktrees_size_bytes;
   if (!worktrees) return `${formatBytes(project.size_bytes)} em disco`;
@@ -48,7 +49,7 @@ export function projectSizeText(project: RunnerProject): string {
 }
 
 /** Git state of the clone at the last measurement (RF-29, D7). */
-export function gitStateText(project: RunnerProject): string {
+export function gitStateText(project: Pick<RunnerProject, 'dirty' | 'branch' | 'off_default_branch'>): string {
   if (project.dirty === null && project.branch === null) return 'estado git desconhecido';
   const parts = [project.branch ? `branch ${project.branch}` : 'HEAD desanexado'];
   if (project.dirty) parts.push('mudanças locais');
@@ -70,7 +71,7 @@ function useRescanOnOpen(runners: RunnerMachine[] | undefined): void {
 
 function RunnerCard({ runner }: { runner: RunnerMachine }) {
   const queryClient = useQueryClient();
-  const [deleting, setDeleting] = useState<RunnerProject | null>(null);
+  const [deleting, setDeleting] = useState<DeleteCloneTarget | null>(null);
   const update = useMutation({
     mutationFn: (maxParallel: number) => api.updateRunner(runner.id, { max_parallel: maxParallel }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners }),
@@ -81,7 +82,16 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
   });
   const limitId = `runner-limit-${runner.id}`;
   const harnesses = runner.harnesses ?? [];
-  const outdated = runner.online && runner.projects.some((project) => !project.can_delete);
+  const clones: RunnerClone[] | undefined =
+    runner.clones !== undefined && (runner.clones.length > 0 || runner.projects.length === 0)
+      ? runner.clones
+      : undefined;
+  const removedClones = runner.removed_clones;
+  const outdated =
+    runner.online &&
+    (clones
+      ? clones.some((clone) => !clone.can_delete)
+      : runner.projects.some((project) => !project.can_delete));
   return (
     <Panel $gap={3} aria-label={runner.name}>
       <SectionHeader
@@ -126,9 +136,60 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
             <Muted>Nenhum CLI detectado no PATH desta máquina.</Muted>
           )}
         </dd>
-        <dt>Projetos atendidos</dt>
+        <dt>{clones ? 'Clones e projetos atendidos' : 'Projetos atendidos'}</dt>
         <dd>
-          {runner.projects.length ? (
+          {clones ? (
+            clones.length ? (
+              <PlainList $divided aria-label={`Clones e projetos atendidos por ${runner.name}`}>
+                {clones.map((clone) => {
+                  const primaryLink = clone.projects[0];
+                  return (
+                    <Stack as="li" $gap={1} key={`${clone.repo_name ?? ''}:${clone.path ?? ''}`}>
+                      <Text as="strong" $weight={600} $size="base">
+                        {clone.repo_name ?? clone.path ?? 'repositório'}
+                      </Text>
+                      <InlineCode>{clone.path ?? 'pasta raiz desconhecida'}</InlineCode>
+                      <Muted>{projectSizeText(clone)}</Muted>
+                      <Muted>Última atividade: {lastContact(clone.last_activity_at)}</Muted>
+                      <Muted>Git: {gitStateText(clone)}</Muted>
+                      {clone.projects.length > 0 && (
+                        <PlainList $bullets aria-label={`Vínculos em ${clone.repo_name ?? runner.name}`}>
+                          {clone.projects.map((link) => (
+                            <li key={`${link.id}:${link.repository_id}`}>
+                              {link.name} · {link.label}
+                              {link.unlinked ? ' (desvinculado)' : ''}
+                            </li>
+                          ))}
+                        </PlainList>
+                      )}
+                      {clone.can_delete && primaryLink && (
+                        <Row>
+                          <Button
+                            type="button"
+                            $variant="danger"
+                            onClick={() =>
+                              setDeleting({
+                                projectId: primaryLink.id,
+                                repositoryId: primaryLink.repository_id,
+                                runnerId: runner.id,
+                                runnerName: runner.name,
+                                repoName: clone.repo_name,
+                                path: clone.path,
+                              })
+                            }
+                          >
+                            <Trash2 size={14} aria-hidden /> Excluir clone
+                          </Button>
+                        </Row>
+                      )}
+                    </Stack>
+                  );
+                })}
+              </PlainList>
+            ) : (
+              <Muted>Nenhum clone de repositório encontrado na pasta raiz.</Muted>
+            )
+          ) : runner.projects.length ? (
             <PlainList $divided aria-label={`Projetos atendidos por ${runner.name}`}>
               {runner.projects.map((project) => (
                 <Stack as="li" $gap={1} key={project.id}>
@@ -141,7 +202,19 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
                   <Muted>Git: {gitStateText(project)}</Muted>
                   {project.can_delete && (
                     <Row>
-                      <Button type="button" $variant="danger" onClick={() => setDeleting(project)}>
+                      <Button
+                        type="button"
+                        $variant="danger"
+                        onClick={() =>
+                          setDeleting({
+                            projectId: project.id,
+                            runnerId: runner.id,
+                            runnerName: runner.name,
+                            repoName: project.repo_name,
+                            path: project.path,
+                          })
+                        }
+                      >
                         <Trash2 size={14} aria-hidden /> Excluir clone
                       </Button>
                     </Row>
@@ -155,20 +228,40 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
         </dd>
       </DescriptionList>
       {outdated && <Muted>Atualize o runner desta máquina para excluir clones.</Muted>}
-      {runner.removed_projects.length > 0 && (
-        <Notice $tone="warning" role="status" aria-label={`Projetos removidos de ${runner.name}`}>
+      {removedClones && removedClones.length > 0 ? (
+        <Notice $tone="warning" role="status" aria-label={`Clones removidos de ${runner.name}`}>
           <strong>Pastas removidas ou invalidadas fora da plataforma</strong>
           <PlainList $bullets>
-            {runner.removed_projects.map((project) => (
-              <li key={project.id}>
-                <strong>{project.name}</strong>
-                {project.path ? ` (${project.path})` : ''}: {removalReasonText(project.removal_reason)} em{' '}
-                {new Date(project.removed_externally_at).toLocaleString('pt-BR')}.
+            {removedClones.map((clone) => (
+              <li key={`${clone.repo_name ?? ''}:${clone.path ?? ''}`}>
+                <strong>{clone.repo_name ?? clone.path ?? 'repositório'}</strong>
+                {clone.path ? ` (${clone.path})` : ''}: {removalReasonText(clone.removal_reason)} em{' '}
+                {new Date(clone.removed_externally_at).toLocaleString('pt-BR')}
+                {clone.projects.length > 0
+                  ? ` · projetos: ${clone.projects.map((p) => `${p.name} (${p.label})`).join(', ')}`
+                  : ''}
+                .
               </li>
             ))}
           </PlainList>
           <Muted>A próxima ação que precise do código pedirá confirmação de clone.</Muted>
         </Notice>
+      ) : (
+        runner.removed_projects.length > 0 && (
+          <Notice $tone="warning" role="status" aria-label={`Projetos removidos de ${runner.name}`}>
+            <strong>Pastas removidas ou invalidadas fora da plataforma</strong>
+            <PlainList $bullets>
+              {runner.removed_projects.map((project) => (
+                <li key={project.id}>
+                  <strong>{project.name}</strong>
+                  {project.path ? ` (${project.path})` : ''}: {removalReasonText(project.removal_reason)} em{' '}
+                  {new Date(project.removed_externally_at).toLocaleString('pt-BR')}.
+                </li>
+              ))}
+            </PlainList>
+            <Muted>A próxima ação que precise do código pedirá confirmação de clone.</Muted>
+          </Notice>
+        )
       )}
       <Label htmlFor={limitId}>
         Limite de jobs em paralelo nesta máquina
@@ -190,13 +283,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
       {rescan.error && <ErrorText role="alert">{errorMessage(rescan.error)}</ErrorText>}
       {deleting && (
         <DeleteCloneModal
-          target={{
-            projectId: deleting.id,
-            runnerId: runner.id,
-            runnerName: runner.name,
-            repoName: deleting.repo_name,
-            path: deleting.path,
-          }}
+          target={deleting}
           onClose={() => setDeleting(null)}
         />
       )}

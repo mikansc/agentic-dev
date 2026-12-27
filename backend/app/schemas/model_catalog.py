@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
@@ -132,17 +132,20 @@ class ModelRead(ModelRef):
     # Decimals travel as strings in the JSON.
     input_price_per_mtok: Decimal | None = None
     output_price_per_mtok: Decimal | None = None
-    # Agents (of any project) linked to the model.
+    # Distinct agents (of any project) linked to the model, as primary or fallback.
     usage_count: int = 0
     used_in_settings: bool = False
-    # Agents whose effort was cleared by this edit; only a PATCH reports a count (D4).
+    # Agents whose effort or fallback effort was cleared by this edit; only a PATCH reports a count (D4).
     adjusted_agents: int = 0
     created_at: datetime
     updated_at: datetime
 
 
 class ModelUsage(BaseModel):
+    """One link of an agent to a model: as its main model (`primary`) or as its fallback (epic f80aaa16, D6)."""
+
     project_id: uuid.UUID | None
     project_name: str | None
     agent_id: uuid.UUID
     agent_name: str
+    role: Literal["primary", "fallback"] = "primary"

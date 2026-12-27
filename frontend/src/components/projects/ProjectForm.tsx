@@ -4,24 +4,24 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { TEMPLATES_CREATE_LABEL, TEMPLATES_PATH } from '../../routes/paths';
-import { api, errorCode, errorMessage } from '../../services/api';
+import { api } from '../../services/api';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
-import { Button, ErrorText, Input, Label, Modal, Muted, Row, Stack, TextArea } from '../ui';
+import { Button, ErrorText, InsetCard, Input, Label, Modal, Muted, Row, Stack, Text, TextArea } from '../ui';
 import type { GitHubRepository, Project } from '../../types/api';
 import { RepoPicker } from './RepoPicker';
-
-const CREATE_ERRORS: Record<string, string> = {
-  repo_access_denied: 'Você não tem acesso a este repositório no GitHub.',
-  github_unavailable: 'Não foi possível falar com o GitHub agora. Tente de novo em instantes.',
-  github_authorization_required: 'Reautorize o GitHub para criar o projeto.',
-};
+import { repositoryErrorMessage } from './repositoryErrors';
 
 const DRAFT_SCOPE = 'project-form';
 
+interface DraftRepository {
+  repo: GitHubRepository;
+  alias: string;
+  branch: string;
+}
+
 interface ProjectDraft {
   name: string;
-  repo: GitHubRepository | null;
-  branch: string;
+  repositories: DraftRepository[];
   description: string;
 }
 
@@ -30,20 +30,24 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
   const navigate = useNavigate();
   const draft = readDraft<ProjectDraft>(DRAFT_SCOPE);
   const [name, setName] = useState(draft?.name ?? '');
-  const [repo, setRepo] = useState<GitHubRepository | null>(draft?.repo ?? null);
-  const [branch, setBranch] = useState(draft?.branch ?? 'main');
+  const [repositories, setRepositories] = useState<DraftRepository[]>(() =>
+    Array.isArray(draft?.repositories) ? draft.repositories : [],
+  );
   const [description, setDescription] = useState(draft?.description ?? '');
   // Keep the in-progress input across navigation and restore it on return (FR-021).
   useEffect(() => {
-    writeDraft(DRAFT_SCOPE, { name, repo, branch, description });
-  }, [name, repo, branch, description]);
+    writeDraft(DRAFT_SCOPE, { name, repositories, description });
+  }, [name, repositories, description]);
   const create = useMutation({
     mutationFn: () =>
       api.createProject({
         name,
-        repo_url: repo?.html_url ?? '',
-        default_branch: branch,
         description: description || undefined,
+        repositories: repositories.map((item) => ({
+          repo_url: item.repo.html_url,
+          alias: item.alias.trim() || undefined,
+          default_branch: item.branch.trim(),
+        })),
       }),
     onSuccess: (project) => {
       clearDraft(DRAFT_SCOPE);
@@ -64,6 +68,23 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
     void navigate(TEMPLATES_PATH);
   };
 
+  const pickRepositories = (picked: GitHubRepository[]) => {
+    setRepositories((current) =>
+      picked.map((repo) => {
+        const previous = current.find((item) => item.repo.full_name === repo.full_name);
+        return previous ? { ...previous, repo } : { repo, alias: '', branch: repo.default_branch };
+      }),
+    );
+  };
+
+  const updateRepository = (fullName: string, patch: Partial<Pick<DraftRepository, 'alias' | 'branch'>>) => {
+    setRepositories((current) =>
+      current.map((item) => (item.repo.full_name === fullName ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const invalid = repositories.length === 0 || repositories.some((item) => !item.branch.trim());
+
   return (
     <Modal title="Novo projeto" onClose={onClose}>
       <Stack as="form" $gap={3} onSubmit={submit}>
@@ -72,15 +93,36 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
           <Input value={name} onChange={(e) => setName(e.target.value)} required />
         </Label>
         <Label as="div">
-          Repositório GitHub {repo && <strong>{repo.full_name}</strong>}
-          <RepoPicker
-            value={repo}
-            onChange={(picked) => {
-              setRepo(picked);
-              setBranch(picked.default_branch);
-            }}
-          />
+          Repositórios GitHub
+          <RepoPicker value={repositories.map((item) => item.repo)} onChange={pickRepositories} />
         </Label>
+        {repositories.map((item) => (
+          <InsetCard key={item.repo.full_name} $gap={2}>
+            <Text $size="base" $weight={600}>
+              {item.repo.full_name}
+            </Text>
+            <Row $gap={2} $wrap={false}>
+              <Label>
+                Rótulo de {item.repo.full_name}
+                <Input
+                  value={item.alias}
+                  maxLength={200}
+                  placeholder={item.repo.full_name}
+                  onChange={(e) => updateRepository(item.repo.full_name, { alias: e.target.value })}
+                />
+              </Label>
+              <Label>
+                Branch base de {item.repo.full_name}
+                <Input
+                  value={item.branch}
+                  $mono
+                  required
+                  onChange={(e) => updateRepository(item.repo.full_name, { branch: e.target.value })}
+                />
+              </Label>
+            </Row>
+          </InsetCard>
+        ))}
         <Row $justify="space-between">
           <Muted>Precisa de um repositório novo?</Muted>
           <Button type="button" $variant="ghost" $size="sm" onClick={openTemplates} disabled={create.isPending}>
@@ -88,21 +130,15 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
           </Button>
         </Row>
         <Label>
-          Branch base
-          <Input value={branch} $mono onChange={(e) => setBranch(e.target.value)} required />
-        </Label>
-        <Label>
           Descrição
           <TextArea rows={3} $mono={false} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Label>
-        {create.error && (
-          <ErrorText role="alert">{CREATE_ERRORS[errorCode(create.error) ?? ''] ?? errorMessage(create.error)}</ErrorText>
-        )}
+        {create.error && <ErrorText role="alert">{repositoryErrorMessage(create.error)}</ErrorText>}
         <Row $justify="flex-end">
           <Button type="button" $variant="ghost" onClick={onClose}>
             Cancelar
           </Button>
-          <Button type="submit" $variant="primary" disabled={create.isPending || !repo}>
+          <Button type="submit" $variant="primary" disabled={create.isPending || invalid}>
             Criar projeto
           </Button>
         </Row>

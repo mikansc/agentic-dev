@@ -64,11 +64,13 @@ export interface RowProps {
   $flex?: number | string;
   /** Faz a linha ocupar 100% da largura disponível. */
   $fullWidth?: boolean;
+  /** Usa `inline-flex` para compor chips e grupos inline dentro de blocos ou `<li>`. */
+  $inline?: boolean;
 }
 
 /** Linha flexível com gap, alinhamento e quebra de linha configuráveis. */
 export const Row = styled.div<RowProps>`
-  display: flex;
+  display: ${({ $inline }) => ($inline ? 'inline-flex' : 'flex')};
   align-items: ${({ $align = 'center' }) => $align};
   gap: ${({ $gap = 2, theme }) => theme.space($gap)};
   justify-content: ${({ $justify = 'flex-start' }) => $justify};
@@ -173,6 +175,8 @@ export interface InsetCardProps {
   $radius?: 'sm' | 'md';
   /** Token de fundo: `surface` ou `surfaceRaised`. Padrão: `surfaceRaised`. */
   $surface?: 'surface' | 'surfaceRaised';
+  /** Card levantado (ex.: arrastado por toque): sombra `theme.shadow` e borda `primary`. */
+  $lifted?: boolean;
 }
 
 /**
@@ -185,7 +189,8 @@ export interface InsetCardProps {
  * normalizam alinhamento, largura e altura mínima (números em px). `$row`
  * troca o eixo principal para linha, enquanto `$gap` (padrão `1`), `$padding`
  * (padrão `3`), `$radius` (padrão `md`) e `$surface` (padrão `surfaceRaised`)
- * restringem as variações aos tokens do tema.
+ * restringem as variações aos tokens do tema. `$lifted` destaca o card
+ * levantado com a sombra `theme.shadow` e a borda `primary`.
  */
 export const InsetCard = styled.div<InsetCardProps>`
   display: flex;
@@ -196,6 +201,7 @@ export const InsetCard = styled.div<InsetCardProps>`
   border-radius: ${({ $radius = 'md', theme }) => theme.radii[$radius]};
   background: ${({ $surface = 'surfaceRaised', theme }) => theme.colors[$surface]};
   color: inherit;
+  text-align: inherit;
   text-decoration: none;
   ${({ $align }) =>
     $align !== undefined &&
@@ -215,6 +221,7 @@ export const InsetCard = styled.div<InsetCardProps>`
   ${({ $interactive, theme }) =>
     $interactive &&
     css`
+      cursor: pointer;
       &:hover {
         border-color: ${theme.colors.primary};
       }
@@ -222,6 +229,12 @@ export const InsetCard = styled.div<InsetCardProps>`
         outline: 2px solid ${theme.colors.primary};
         outline-offset: -2px;
       }
+    `}
+  ${({ $lifted, theme }) =>
+    $lifted &&
+    css`
+      border-color: ${theme.colors.primary};
+      box-shadow: ${theme.shadow};
     `}
 `;
 
@@ -302,6 +315,16 @@ const BackLink = styled.div`
   font-size: ${({ theme }) => theme.fontSize.sm};
 `;
 
+/** Conteúdo só para leitores de tela: sai do fluxo visual, mas continua na árvore de acessibilidade. */
+export const VisuallyHidden = styled.span`
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+`;
+
 export interface PageHeaderProps {
   /** Título principal da página, renderizado em `h1` (20px / 700). */
   title: ReactNode;
@@ -311,6 +334,11 @@ export interface PageHeaderProps {
   actions?: ReactNode;
   /** Link de retorno opcional, exibido acima do título. */
   backLink?: ReactNode;
+  /**
+   * Editor opcional no lugar do título visível. O `h1` com o título atual continua na página, oculto
+   * visualmente, para que a estrutura de títulos e a navegação por leitor de tela não mudem durante a edição.
+   */
+  editor?: ReactNode;
   /** Adiciona borda inferior e respiro de 16px ao cabeçalho. */
   $bordered?: boolean;
   /** Alinhamento no eixo transversal repassado à `Row` interna. Padrão: `flex-start`. */
@@ -323,6 +351,7 @@ export function PageHeader({
   description,
   actions,
   backLink,
+  editor,
   $bordered = false,
   $align = 'flex-start',
 }: PageHeaderProps) {
@@ -331,7 +360,14 @@ export function PageHeader({
       {backLink && <BackLink>{backLink}</BackLink>}
       <Row $justify="space-between" $align={$align}>
         <TitleBlock>
-          <PageTitle>{title}</PageTitle>
+          {editor ? (
+            <>
+              <VisuallyHidden as="h1">{title}</VisuallyHidden>
+              {editor}
+            </>
+          ) : (
+            <PageTitle>{title}</PageTitle>
+          )}
           {description && <Description>{description}</Description>}
         </TitleBlock>
         {actions && <Actions>{actions}</Actions>}

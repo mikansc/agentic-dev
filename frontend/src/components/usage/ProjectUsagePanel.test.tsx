@@ -1,8 +1,8 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
-import { makeEpicSummary } from '../../test/factories';
+import { makeEpicSummary, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { makeUsageSummary } from '../../test/usage';
+import { makeAgentCallPage, makeOriginTotals, makeUsageAgent, makeUsageSummary } from '../../test/usage';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 
 let user: ReturnType<typeof setupUser>;
@@ -26,10 +26,13 @@ describe('ProjectUsagePanel', () => {
       { key: 'deleted:p1:Old', name: 'Old', project_id: 'p1', project_name: 'Alpha', deleted: true },
     ]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+    vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
     vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: EPIC_A, title: 'Autenticação' })]);
     vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([
       makeEpicSummary({ id: EPIC_B, title: 'Legado', archived_at: '2026-10-01T10:00:00Z' }),
     ]);
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -169,5 +172,151 @@ describe('ProjectUsagePanel', () => {
     expect(await screen.findByTestId('usage-chart')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Consumo por agente' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Consumo por modelo' })).toBeInTheDocument();
+  });
+
+  it('keeps active and unlinked repositories in the filter even when summary.by_repository is filtered', async () => {
+    const REPO_ACTIVE = '44444444-4444-4444-8444-444444444444';
+    const REPO_UNLINKED = '55555555-5555-4555-8555-555555555555';
+    const REPO_RETIRED = '66666666-6666-4666-8666-666666666666';
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([
+      makeProjectRepository({ id: REPO_ACTIVE, label: 'api' }),
+      makeProjectRepository({ id: REPO_UNLINKED, label: 'legacy', unlinked_at: '2026-10-01T10:00:00Z' }),
+      makeProjectRepository({ id: REPO_RETIRED, label: 'retired', unlinked_at: '2026-09-15T10:00:00Z' }),
+    ]);
+    // Backend filters UsageRecord.repository_id before aggregating by_repository.
+    vi.mocked(api.getUsageSummary).mockResolvedValue(
+      makeUsageSummary({
+        by_repository: [
+          {
+            repository_id: REPO_ACTIVE,
+            label: 'api',
+            project_id: 'p1',
+            project_name: 'Alpha',
+            unlinked: false,
+            cost_usd: 1,
+            tokens: { input: 10, output: 10, cache_read: 0, cache_write: 0, total: 20 },
+            runs: 1,
+            no_data_runs: 0,
+          },
+        ],
+      }),
+    );
+    render(`/projects/p1/settings/usage?repository=${REPO_ACTIVE}`);
+    const select = await screen.findByRole('combobox', { name: 'Repositório' });
+    await waitFor(() =>
+      expect(within(select).getByRole('option', { name: 'legacy (desvinculado)' })).toBeInTheDocument(),
+    );
+    expect(api.listProjectRepositories).toHaveBeenCalledWith('p1', { includeUnlinked: true });
+    expect(select).toHaveValue(REPO_ACTIVE);
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Todos os repositórios',
+      'Nível do projeto (planejamento)',
+      'api',
+      'legacy (desvinculado)',
+      'retired (desvinculado)',
+    ]);
+  });
+
+  it('keeps an unlinked repository selected without "not found" when the current window has no runs', async () => {
+    const REPO_ACTIVE = '44444444-4444-4444-8444-444444444444';
+    const REPO_UNLINKED = '55555555-5555-4555-8555-555555555555';
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([
+      makeProjectRepository({ id: REPO_ACTIVE, label: 'api' }),
+      makeProjectRepository({ id: REPO_UNLINKED, label: 'legacy', unlinked_at: '2026-10-01T10:00:00Z' }),
+    ]);
+    const empty = makeUsageSummary();
+    vi.mocked(api.getUsageSummary).mockResolvedValue({
+      ...empty,
+      totals: { ...empty.totals, cost_usd: null, runs: 0, runs_with_cost: 0, avg_cost_per_run: null },
+      agents: [],
+      models: [],
+      by_repository: [],
+    });
+    render(`/projects/p1/settings/usage?repository=${REPO_UNLINKED}`);
+    const select = await screen.findByRole('combobox', { name: 'Repositório' });
+    await waitFor(() =>
+      expect(within(select).getByRole('option', { name: 'legacy (desvinculado)' })).toBeInTheDocument(),
+    );
+    expect(api.listProjectRepositories).toHaveBeenCalledWith('p1', { includeUnlinked: true });
+    expect(select).toHaveValue(REPO_UNLINKED);
+    expect(within(select).queryByRole('option', { name: 'Repositório não encontrado' })).not.toBeInTheDocument();
+  });
+
+  it('shows "Repositório não encontrado" for an unknown repository id in the URL', async () => {
+    const REPO_ACTIVE = '44444444-4444-4444-8444-444444444444';
+    const REPO_UNKNOWN = '77777777-7777-4777-8777-777777777777';
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([
+      makeProjectRepository({ id: REPO_ACTIVE, label: 'api' }),
+    ]);
+    vi.mocked(api.getUsageSummary).mockResolvedValue(makeUsageSummary({ by_repository: [] }));
+    render(`/projects/p1/settings/usage?repository=${REPO_UNKNOWN}`);
+    const select = await screen.findByRole('combobox', { name: 'Repositório' });
+    await waitFor(() => expect(within(select).getByRole('option', { name: 'api' })).toBeInTheDocument());
+    expect(select).toHaveValue(REPO_UNKNOWN);
+    expect(within(select).getByRole('option', { name: 'Repositório não encontrado' })).toBeInTheDocument();
+  });
+
+  describe('split by origin', () => {
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
+    const withSplit = (origin_split: ReturnType<typeof makeOriginTotals> | null, origin_since: string | null = '2026-10-05T12:00:00Z') =>
+      makeUsageSummary({ agents: [makeUsageAgent({ origin_split })], origin_since });
+    const unidentified = makeOriginTotals({ unidentified: { ...zero, input: 10, total: 10 }, unidentified_calls: 3 });
+
+    it('says since when the split exists when the period has unidentified calls', async () => {
+      vi.spyOn(api, 'getUsageSummary').mockResolvedValue(withSplit(unidentified));
+      render();
+      expect(await screen.findByText('Divisão por origem disponível desde 05/10/2026.')).toBeInTheDocument();
+    });
+
+    it('says "ainda sem dados" when no call of the project has an origin yet', async () => {
+      vi.spyOn(api, 'getUsageSummary').mockResolvedValue(
+        withSplit(makeOriginTotals({ main: null, subagent: null, unidentified: { ...zero, input: 10, total: 10 }, unidentified_calls: 3 }), null),
+      );
+      render();
+      expect(await screen.findByText('Divisão por origem: ainda sem dados.')).toBeInTheDocument();
+      expect(screen.queryByText(/disponível desde/)).not.toBeInTheDocument();
+    });
+
+    it('says nothing about since when every call is identified or none can be split (platform, no usage data)', async () => {
+      const summary = vi.spyOn(api, 'getUsageSummary').mockResolvedValue(withSplit(makeOriginTotals()));
+      const { unmount } = render();
+      await screen.findByRole('region', { name: 'Consumo por agente' });
+      expect(screen.queryByText(/Divisão por origem/)).not.toBeInTheDocument();
+      unmount();
+      summary.mockResolvedValue(withSplit(null, null));
+      render();
+      await screen.findByRole('region', { name: 'Consumo por agente' });
+      expect(screen.queryByText(/Divisão por origem/)).not.toBeInTheDocument();
+    });
+
+    it('explains that the unidentified line uses the totals of the call, only when there is a split to read', async () => {
+      const summary = vi.spyOn(api, 'getUsageSummary').mockResolvedValue(withSplit(unidentified));
+      const { unmount } = render();
+      expect(await screen.findByText(/soma os totais das chamadas sem divisão por origem/)).toBeInTheDocument();
+      unmount();
+      summary.mockResolvedValue(withSplit(null, null));
+      render();
+      await screen.findByRole('region', { name: 'Consumo por agente' });
+      expect(screen.queryByText(/soma os totais das chamadas/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the cards, the model table and the call cost the same with and without the split (RF-18)', async () => {
+      const read = async () => {
+        const { unmount } = render();
+        await screen.findByRole('region', { name: 'Consumo por modelo' });
+        const names = ['Custo estimado', 'Tokens', 'Runs', 'Custo médio por run', 'Consumo por modelo'];
+        const text = names.map((name) => screen.getByRole('region', { name }).textContent);
+        const cost = within(screen.getByRole('region', { name: 'Consumo por agente' })).getByRole('row', { name: /Implementer/ });
+        unmount();
+        return { text, cost: /US\$ 7,10/.test(cost.textContent ?? '') };
+      };
+      const summary = vi.spyOn(api, 'getUsageSummary').mockResolvedValue(withSplit(null, null));
+      const before = await read();
+      summary.mockResolvedValue(withSplit(unidentified));
+      const after = await read();
+      expect(before.text.join('|')).toContain('US$ 12,84');
+      expect(after).toEqual(before);
+      expect(after.cost).toBe(true);
+    });
   });
 });

@@ -21,6 +21,7 @@ import {
 } from '../ui';
 import type { TechDecision, TechDecisionVersion, TechRound } from '../../types/api';
 import { DecisionDiff } from './DecisionDiff';
+import { RepositoryChips } from './RepositoryChips';
 
 const DecisionCard = styled(InsetCard)`
   scroll-margin-top: 80px;
@@ -33,7 +34,7 @@ const DecisionControl = styled(SegmentedControl)`
 /** The requirements a version serves, or "Transversal". */
 export function RequirementChips({ version }: { version: TechDecisionVersion }) {
   return (
-    <Row as="span" $gap={1} aria-label="Requisitos">
+    <Row as="span" $gap={1} role="group" aria-label="Requisitos">
       {version.cross_cutting ? (
         <Badge $variant="outline">Transversal</Badge>
       ) : (
@@ -52,7 +53,7 @@ function VersionHistory({ projectId, epicId, decision }: { projectId: string; ep
     queryKey: queryKeys.decisionVersions(projectId, epicId, decision.key),
     queryFn: () => api.getDecisionVersions(projectId, epicId, decision.key),
   });
-  if (versions.error) return <ErrorText>{errorMessage(versions.error)}</ErrorText>;
+  if (versions.error) return <ErrorText role="alert">{errorMessage(versions.error)}</ErrorText>;
   if (!versions.data) return <Muted>Carregando…</Muted>;
   return (
     <PlainList as="ol" aria-label={`Versões de ${decision.key}`} $gap={2}>
@@ -61,6 +62,7 @@ function VersionHistory({ projectId, epicId, decision }: { projectId: string; ep
           <strong>
             v{v.version} · {v.title}
           </strong>{' '}
+          <RepositoryChips repositories={v.repositories} />{' '}
           <Muted>{new Date(v.created_at).toLocaleString('pt-BR')}</Muted>
           <Markdown>{v.description}</Markdown>
         </li>
@@ -106,6 +108,7 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
         </Text>
         <strong>{current.title}</strong>
         <RequirementChips version={current} />
+        <RepositoryChips repositories={current.repositories} />
         {changedOutside && <Badge $tone="warning" $variant="outline">alterada nesta rodada</Badge>}
         {!changedOutside && changedInLast && <Badge $tone="primary" $variant="outline">revisada nesta rodada</Badge>}
         {decision.review_state === 'review' && <Badge $tone="warning" $variant="outline">em revisão</Badge>}

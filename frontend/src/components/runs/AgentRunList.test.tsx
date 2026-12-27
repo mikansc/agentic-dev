@@ -4,7 +4,7 @@ import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeRun } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import type { RunUsage } from '../../types/api';
+import type { AgentRunFallback, FallbackStatus, RunUsage } from '../../types/api';
 import { AgentRunList, CardRuns } from './AgentRunList';
 
 let user: ReturnType<typeof setupUser>;
@@ -35,7 +35,11 @@ describe('AgentRunList', () => {
     expect(latest).toHaveAccessibleName('Execução mais recente');
     const steps = within(latest!).getAllByRole('listitem');
     expect(steps.map((s) => s.querySelector('strong')?.textContent)).toEqual(['1. Reviewer', '2. Docs']);
+    expect(within(steps[0]!).queryByTestId('run-output')).not.toBeInTheDocument();
+    await user.click(within(steps[0]!).getByRole('button', { name: 'Resposta' }));
     expect(within(steps[0]!).getByTestId('run-output')).toHaveTextContent('Found 2 issues');
+    await user.click(within(steps[0]!).getByRole('button', { name: 'Resposta' }));
+    expect(within(steps[0]!).queryByTestId('run-output')).not.toBeInTheDocument();
     expect(within(steps[0]!).getByText('Skills chamadas: review, git')).toBeInTheDocument();
     expect(within(steps[0]!).getByRole('status')).toHaveTextContent(/alterações foram desfeitas.*Reverted: notes\.md/);
     expect(within(steps[1]!).getByText('Não executado')).toBeInTheDocument();
@@ -77,7 +81,7 @@ describe('AgentRunList', () => {
     expect(previous).toHaveTextContent('Quadro: AD · Kanban - agentic-dev');
   });
 
-  it('shows no board label when the board was removed (D14)', () => {
+  it('shows no board label when the board was removed (D14)', async () => {
     renderWithProviders(
       <AgentRunList
         runs={[makeRun({ id: 'o1', board_id: null, board_prefix: null, board_name: null, status: 'success', output: 'ok' })]}
@@ -85,6 +89,7 @@ describe('AgentRunList', () => {
     );
     const [only] = screen.getAllByRole('region');
     expect(only).not.toHaveTextContent('Quadro:');
+    await user.click(within(only!).getByRole('button', { name: 'Resposta' }));
     expect(within(only!).getByTestId('run-output')).toHaveTextContent('ok');
   });
 
@@ -144,6 +149,19 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('explains skill and tool flags warnings in Portuguese instead of the raw code', () => {
+    const warnings = [
+      { code: 'skill_not_found', detail: 'ghost' },
+      { code: 'tool_flags_missing', detail: '' },
+    ];
+    renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', warnings })]} />);
+    const [skill, flags] = screen.getAllByRole('status');
+    expect(skill).toHaveTextContent(/skill do cadastro do agente não foi encontrada.*\(ghost\)/);
+    expect(skill).not.toHaveTextContent('skill_not_found');
+    expect(flags).toHaveTextContent(/comando personalizado do agente não tem \{tool_flags\}/);
+    expect(flags).not.toHaveTextContent('tool_flags_missing');
+  });
+
   it('shows the consumed handoff and its truncation warning', () => {
     const run = makeRun({
       consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 },
@@ -152,6 +170,20 @@ describe('AgentRunList', () => {
     renderWithProviders(<AgentRunList runs={[run]} />);
     expect(screen.getByTestId('consumed-handoff')).toHaveTextContent('Recebeu handoff de Doing (v2)');
     expect(screen.getByText(/O handoff recebido era longo demais/)).toBeInTheDocument();
+  });
+
+  it('shows the handoff version each run received, and nothing for a run without one', () => {
+    const runs = [
+      makeRun({ id: 'r1', consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 } }),
+      makeRun({ id: 'r2', consumed_handoff: { id: 'h2', column_key: 'doing', version: 3 } }),
+      makeRun({ id: 'r3', consumed_handoff: null }),
+    ];
+    renderWithProviders(<AgentRunList runs={runs} />);
+    const received = screen.getAllByTestId('consumed-handoff');
+    expect(received.map((el) => el.textContent?.trim())).toEqual([
+      'Recebeu handoff de Doing (v2)',
+      'Recebeu handoff de Doing (v3)',
+    ]);
   });
 
   it('displays clear Portuguese labels for structured output recovery warnings', () => {
@@ -181,6 +213,38 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('explains in Portuguese that the system references were not collected', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_system_refs_failed', detail: 'git merge-base falhou' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Não foi possível levantar arquivos, commits e PR do card.*git merge-base falhou/,
+    );
+  });
+
+  it('explains in Portuguese that the agent references were discarded, with the item and the reason', () => {
+    const detail = "Referências do agente descartadas (arquivo inexistente ou não versionado; o problema persistiu após a nova tentativa): files[0]: 'x.py' não é um arquivo versionado deste repositório";
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_refs_discarded', detail, reason: 'existence' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /As referências informadas pelo agente foram descartadas.*files\[0\]: 'x\.py' não é um arquivo versionado/,
+    );
+  });
+
+  it('explains in Portuguese that long reference notes were cut', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_note_truncated', detail: 'Notas das referências acima de 200 caracteres foram cortadas em 200.' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/Notas das referências do agente acima de 200 caracteres foram cortadas\./);
+  });
+
   it('shows the chained input on demand', async () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
     expect(screen.queryByText(/from A/)).not.toBeInTheDocument();
@@ -196,7 +260,9 @@ describe('AgentRunList', () => {
     act(() =>
       applyServerEvent(client, 'p1', { type: 'AGENT_RUN_UPDATED', run: makeRun({ status: 'success', output: 'Done!' }) }),
     );
-    expect(await screen.findByTestId('run-output')).toHaveTextContent('Done!');
+    expect(await screen.findByText('Concluído')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Resposta' }));
+    expect(screen.getByTestId('run-output')).toHaveTextContent('Done!');
     expect(screen.getByText('Concluído')).toBeInTheDocument();
   });
 
@@ -270,5 +336,254 @@ describe('AgentRunList', () => {
       expect(screen.queryByTestId('run-usage')).not.toBeInTheDocument();
       expect(screen.queryByTestId('card-usage-total')).not.toBeInTheDocument();
     });
+  });
+
+  describe('fallback (epic f80aaa16, D8/D10/D11/D12/D13)', () => {
+    const sampleUsage = (costUsd: number, inputTokens: number): RunUsage => ({
+      state: 'complete',
+      input_tokens: inputTokens,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      cost_usd: costUsd,
+      duration_ms: 1000,
+      num_turns: 1,
+      models: [],
+    });
+
+    const baseFallback = (overrides: Partial<AgentRunFallback> = {}): AgentRunFallback => ({
+      status: 'success',
+      reason_code: 'quota_or_rate_limit',
+      reason_summary: 'Cota diária atingida.',
+      model: 'gpt-5',
+      title: 'GPT-5',
+      harness: 'codex',
+      primary_model: 'claude-sonnet-4',
+      primary_harness: 'claude',
+      primary_error: 'rate limit exceeded',
+      primary_logs_available: true,
+      primary_logs_truncated: false,
+      ...overrides,
+    });
+
+    it.each<{ status: FallbackStatus; role: 'status' | 'alert'; color: string; text: RegExp }>([
+      {
+        status: 'success',
+        role: 'status',
+        color: '#e3a940',
+        text: /claude-sonnet-4.*Cota diária atingida.*Executado com fallback para GPT-5/,
+      },
+      {
+        status: 'failed',
+        role: 'alert',
+        color: '#ef5f5f',
+        text: /claude-sonnet-4.*Cota diária atingida.*fallback para GPT-5 também falhou/,
+      },
+      {
+        status: 'cancelled',
+        role: 'alert',
+        color: '#ef5f5f',
+        text: /claude-sonnet-4.*Cota diária atingida.*fallback para GPT-5 foi cancelada/,
+      },
+      {
+        status: 'unavailable_harness',
+        role: 'alert',
+        color: '#ef5f5f',
+        text: /claude-sonnet-4.*Cota diária atingida.*ferramenta não instalada/,
+      },
+      {
+        status: 'profile_unavailable',
+        role: 'alert',
+        color: '#ef5f5f',
+        text: /claude-sonnet-4.*Cota diária atingida.*perfil do provedor inacessível/,
+      },
+      {
+        status: 'outdated_runner',
+        role: 'alert',
+        color: '#ef5f5f',
+        text: /claude-sonnet-4.*Cota diária atingida.*runner está desatualizado/,
+      },
+    ])('renders the PT-BR notice with correct tone and role for status $status', ({ status, role, color, text }) => {
+      renderWithProviders(
+        <AgentRunList
+          runs={[makeRun({ status: status === 'success' ? 'success' : 'failed', fallback: baseFallback({ status }) })]}
+        />,
+      );
+      const notice = screen.getByTestId('fallback-notice');
+      expect(notice).toHaveAttribute('data-fallback-status', status);
+      expect(screen.getByRole(role)).toBe(notice);
+      expect(notice).toHaveStyle({ color });
+      expect(notice).toHaveTextContent(text);
+      expect(notice).not.toHaveTextContent('.).');
+    });
+
+    it('strips trailing periods from backend reason_summary labels without duplicating punctuation', () => {
+      renderWithProviders(
+        <AgentRunList
+          runs={[
+            makeRun({
+              status: 'success',
+              fallback: baseFallback({
+                reason_summary: 'Limite de uso ou cota esgotada no provedor.',
+              }),
+            }),
+          ]}
+        />,
+      );
+      expect(screen.getByTestId('fallback-notice')).toHaveTextContent(
+        'Modelo principal (claude-sonnet-4) falhou (Limite de uso ou cota esgotada no provedor). Executado com fallback para GPT-5.',
+      );
+    });
+
+    it('falls back to "modelo padrão da ferramenta" when primary_model is null', () => {
+      renderWithProviders(
+        <AgentRunList
+          runs={[
+            makeRun({
+              status: 'success',
+              fallback: baseFallback({ primary_model: null, reason_summary: null }),
+            }),
+          ]}
+        />,
+      );
+      const notice = screen.getByTestId('fallback-notice');
+      expect(notice).toHaveTextContent('modelo padrão da ferramenta');
+      expect(notice).toHaveTextContent('Limite de uso ou cota esgotada no provedor');
+    });
+
+    it('loads primary logs lazily only when "Tentativa principal (falhou)" is expanded', async () => {
+      const spy = vi
+        .spyOn(api, 'getCardRunFallbackLogs')
+        .mockResolvedValue({ logs: 'STDERR: 429 Too Many Requests', truncated: true });
+
+      const run = makeRun({
+        id: 'run-fb',
+        card_id: 'card-fb',
+        status: 'success',
+        usage: sampleUsage(0.3, 1000),
+        usage_record_id: 'call-fb',
+        fallback: baseFallback({
+          primary_usage: sampleUsage(0.2, 2000),
+          primary_usage_record_id: 'call-primary',
+          primary_logs_available: true,
+        }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} showUsage projectId="p1" />, { route: '/projects/p1/board' });
+
+      expect(spy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('fallback-primary-details')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy).toHaveBeenCalledWith('card-fb', 'run-fb');
+      expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('STDERR: 429 Too Many Requests');
+      expect(screen.getByText('Logs truncados nos últimos 256 KB.')).toBeInTheDocument();
+
+      const details = screen.getByTestId('fallback-primary-details');
+      expect(within(details).getByTestId('run-usage')).toHaveTextContent('US$ 0,20 · 2 mil tokens');
+      expect(within(details).getByRole('link', { name: 'Ver chamada em Consumo' })).toHaveAttribute(
+        'href',
+        '/projects/p1/settings/usage/calls/call-primary',
+      );
+    });
+
+    it('does not fetch logs when primary_logs_available is false', async () => {
+      const spy = vi.spyOn(api, 'getCardRunFallbackLogs');
+      const run = makeRun({
+        id: 'run-no-logs',
+        card_id: 'card-1',
+        status: 'success',
+        fallback: baseFallback({ primary_logs_available: false }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} />);
+
+      await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
+      expect(spy).not.toHaveBeenCalled();
+      expect(screen.getByText('Logs da tentativa principal não estão disponíveis.')).toBeInTheDocument();
+    });
+
+    it('shows an accessible alert with retry when loading fallback logs fails', async () => {
+      let resolveRetry!: (value: { logs: string; truncated: boolean }) => void;
+      const retryPromise = new Promise<{ logs: string; truncated: boolean }>((resolve) => {
+        resolveRetry = resolve;
+      });
+      const spy = vi
+        .spyOn(api, 'getCardRunFallbackLogs')
+        .mockRejectedValueOnce(new Error('Falha ao ler logs'))
+        .mockReturnValueOnce(retryPromise);
+      const run = makeRun({
+        id: 'run-err',
+        card_id: 'card-1',
+        status: 'success',
+        fallback: baseFallback({ primary_logs_available: true }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} />);
+
+      await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Falha ao ler logs');
+
+      const retry = within(alert).getByRole('button', { name: 'Tentar novamente' });
+      await user.click(retry);
+      expect(await screen.findByText('Carregando logs da tentativa principal…')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(spy).toHaveBeenLastCalledWith('card-1', 'run-err');
+
+      act(() => resolveRetry({ logs: 'STDERR: recovered', truncated: false }));
+      expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('STDERR: recovered');
+    });
+
+    it('sums both attempts in CardUsageTotal when fallback ran its own distinct call', () => {
+      const run = makeRun({
+        id: 'run-both',
+        status: 'success',
+        usage: sampleUsage(0.3, 1000),
+        usage_record_id: 'call-2',
+        fallback: baseFallback({
+          status: 'success',
+          primary_usage: sampleUsage(0.2, 2000),
+          primary_usage_record_id: 'call-1',
+        }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} showUsage />);
+      expect(screen.getByTestId('card-usage-total')).toHaveTextContent('Total do card: US$ 0,50 · 3 mil tokens');
+    });
+
+    it('deduplicates primary_usage when usage_record_id matches primary_usage_record_id', () => {
+      const run = makeRun({
+        id: 'run-dup',
+        status: 'failed',
+        usage: sampleUsage(0.25, 1500),
+        usage_record_id: 'same-call',
+        fallback: baseFallback({
+          status: 'failed',
+          primary_usage: sampleUsage(0.25, 1500),
+          primary_usage_record_id: 'same-call',
+        }),
+      });
+      renderWithProviders(<AgentRunList runs={[run]} showUsage />);
+      expect(screen.getByTestId('card-usage-total')).toHaveTextContent('Total do card: US$ 0,25 · 1,5 mil tokens');
+    });
+
+    it.each<FallbackStatus>(['unavailable_harness', 'profile_unavailable', 'outdated_runner'])(
+      'deduplicates primary_usage when status is %s (no second attempt ran)',
+      (status) => {
+        const run = makeRun({
+          id: `run-${status}`,
+          status: 'failed',
+          usage: sampleUsage(0.25, 1500),
+          usage_record_id: 'call-1',
+          fallback: baseFallback({
+            status,
+            primary_usage: sampleUsage(0.25, 1500),
+            primary_usage_record_id: 'call-other',
+          }),
+        });
+        renderWithProviders(<AgentRunList runs={[run]} showUsage />);
+        expect(screen.getByTestId('card-usage-total')).toHaveTextContent('Total do card: US$ 0,25 · 1,5 mil tokens');
+      },
+    );
   });
 });

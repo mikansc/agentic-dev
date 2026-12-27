@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, computed_field
 from app.models.enums import AgentRunStatus, CardStatus, EpicArchiveAction, EpicStatus, PipelineScope
 from app.schemas.agents import RunWarning
 from app.schemas.epic import EpicSummary
+from app.schemas.usage import TokenTotals
 
 
 class RunResult(BaseModel):
@@ -47,6 +48,14 @@ class RunSummaryItem(BaseModel):
     duration_seconds: float
 
 
+class CardRepositoryRef(BaseModel):
+    """The card's repository as labelled when the report was built (D18); snapshots freeze the label."""
+
+    id: uuid.UUID
+    label: str
+    repo_url: str
+
+
 class CardReport(BaseModel):
     id: uuid.UUID
     title: str
@@ -61,6 +70,34 @@ class CardReport(BaseModel):
     decision_keys: list[str] = []
     archived_at: datetime | None
     latest_runs: list[RunResult]
+    # None in snapshots archived before schema version 3 (D18).
+    repository: CardRepositoryRef | None = None
+
+
+class ReportUsage(BaseModel):
+    """Tokens and US$ of a share of the epic; `no_data_runs` counts the runs without a cost."""
+
+    cost_usd: float | None
+    tokens: TokenTotals
+    runs: int
+    no_data_runs: int
+
+
+class RepositoryReport(BaseModel):
+    """One repository of the epic (D18): feature PR, preparation state, cards and usage, labelled as it was when
+    the report was built so an archived report survives a new alias or an unlink."""
+
+    repository_id: uuid.UUID
+    label: str
+    repo_url: str
+    unlinked: bool
+    feature_pr_url: str | None
+    feature_pr_state: str | None
+    # The preparation state of the epic in the repository (D11); None when it was not prepared there.
+    prepare_status: str | None
+    cards_total: int
+    cards_done: int
+    usage: ReportUsage
 
 
 class DecisionReport(BaseModel):
@@ -103,6 +140,10 @@ class EpicReport(BaseModel):
     archive_history: list[ArchiveEventRead]
     run_summary: list[RunSummaryItem]
     cards: list[CardReport]
+    # Schema version 3 (D18); empty/None in older snapshots, which the client shows without the section.
+    repositories: list[RepositoryReport] = []
+    # The usage without a repository: Discover, technical refinement, card generation (planning).
+    project_level_usage: ReportUsage | None = None
 
 
 def _from_delivery_report(report: dict[str, Any]) -> EpicReport:
@@ -155,4 +196,6 @@ def _from_v2_report(report: dict[str, Any]) -> EpicReport:
 SNAPSHOT_SCHEMAS: dict[int, Callable[[dict[str, Any]], EpicReport]] = {
     1: _from_delivery_report,
     2: _from_v2_report,
+    # Version 3 adds the card's repository and the `repositories` section (D18).
+    3: EpicReport.model_validate,
 }

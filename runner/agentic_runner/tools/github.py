@@ -55,6 +55,20 @@ async def ensure_pull_request(
     return out.splitlines()[-1] if out else ""
 
 
+async def pull_request_url(repo: Path, branch: str) -> str | None:
+    """URL of the branch's PR, read only (`gh pr view`); None when the branch has none or `gh` cannot tell."""
+    if shutil.which("gh") is None:
+        return None
+    code, out = await run_capture(["gh", "pr", "view", branch, "--json", "url"], repo)
+    if code != 0:
+        return None
+    try:
+        url = json.loads(out).get("url")
+    except (ValueError, AttributeError):
+        return None
+    return url if isinstance(url, str) and url.startswith(("http://", "https://")) else None
+
+
 async def edit_pull_request_body(repo: Path, branch: str, body: str) -> None:
     """Updates the body of the branch's PR via `gh pr edit`."""
     await _gh(repo, "pr", "edit", branch, "--body", body)

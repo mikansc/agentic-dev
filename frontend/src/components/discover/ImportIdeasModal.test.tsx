@@ -72,6 +72,7 @@ describe('Importar ideias in the composer', () => {
   });
 
   it('lists issues without a discover agent', async () => {
+    vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
     vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: [], truncated: false });
     const list = vi.spyOn(api, 'listGitHubIssues').mockResolvedValue({
       items: [
@@ -83,6 +84,7 @@ describe('Importar ideias in the composer', () => {
           created_at: '2026-10-28T12:00:00Z',
           comments: 0,
           body: null,
+          repository: 'acme/demo',
         },
       ],
       next_page: null,
@@ -95,7 +97,7 @@ describe('Importar ideias in the composer', () => {
     await user.click(button);
     await user.click(issuesCta());
     expect(await screen.findByText('Exportar PDF')).toBeInTheDocument();
-    expect(list).toHaveBeenCalledWith('p1', 1, { q: '', labels: [], order: 'desc' }, expect.any(AbortSignal));
+    expect(list).toHaveBeenCalledWith('p1', 1, { q: '', labels: [], order: 'desc' }, 'repo-1', expect.any(AbortSignal));
   });
 
   it('closes on the modal close button and keeps the text', async () => {

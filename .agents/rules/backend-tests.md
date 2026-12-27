@@ -40,15 +40,23 @@ outros testes do mesmo worker, de forma intermitente.
   medidas antes e depois na suíte completa, com CPU (user + sys) e memória (footprint: residente + comprimida, coluna
   MEM do `top`), não só tempo de parede; os números vão no PR.
 
+## Migrations
+- **(gate)** Não escreva teste de migration do Alembic (upgrade, downgrade, `alembic check`, conteúdo de uma revisão): o
+  Alembic já é testado por quem o mantém, e um teste por revisão só cresce o custo da suíte. Nenhum módulo em
+  `backend/tests/` importa `alembic` nem leva `migration` no nome do arquivo; um novo quebra
+  `test_no_test_module_tests_migrations` em `backend/tests/test_conventions.py`. Regras de dados que a aplicação
+  aplica testam-se pela API ou pelos modelos (`Base.metadata.create_all`), não pelo script da revisão.
+
 ## Regressão
 - **Verificação negativa:** todo teste adicionado ou alterado para travar uma correção de bug DEVE ser validado
   removendo-se localmente a correção e confirmando que o teste falha; registre a verificação no PR.
+- **(gate)** `record_usage`/`record_usage_safely` em `backend/app` DEVEM receber em `run_status` o status persistido do run ou do turno (`run.status.value`, `usage_service.turn_run_status(turn)`), nunca `msg.status` (nem um alias dele): o `finish_*` pode rebaixar o que o runner reportou. Uma chamada nova com `msg.status` quebra `test_usage_is_recorded_with_the_persisted_status` em `backend/tests/test_conventions.py`.
 
 ## Datas locais e fusos
 - Toda rota/parser com `from`/`to`/`tz` DEVE usar a conversão de dias locais de `backend/app/services/local_days.py` e ter teste de datas extremas devolvendo 422 (nunca 500).
 - **(gate)** Rotas com query `from`/`to` DEVEM constar em `COVERED_ROUTES` de `backend/tests/test_extreme_dates.py`; uma rota nova fora da lista quebra `test_routes_with_period_query_have_extreme_date_coverage` em `backend/tests/test_conventions.py`.
+- **(gate)** Linhas de comando com `--from`/`--to`/`--tz` (módulos de `backend/app` com `add_argument`) DEVEM constar em `COVERED_CLIS`/`CLI_MAINS` de `backend/tests/test_extreme_dates.py`, que exige saída 2, mensagem clara e nenhum traceback para datas extremas e fuso inválido; um módulo novo fora da lista quebra `test_command_lines_with_period_options_have_extreme_date_coverage` em `backend/tests/test_conventions.py`.
 
 ## Budget
 - Referência (Apple M2, 4 workers): suíte completa em ~70 s; por teste, setup ~12 ms e corpo ~110 ms em média.
-- Nenhum teste deve passar de ~1 s sem justificativa. Hoje passam disso só os de migração (alembic upgrade/downgrade)
-  e um de concorrência real (`test_concurrent_first_reads_create_the_row_once`, 8 criações de projeto em paralelo).
+- Nenhum teste deve passar de ~1 s sem justificativa. Hoje passa disso só um de concorrência real (`test_concurrent_first_reads_create_the_row_once`, 8 criações de projeto em paralelo).

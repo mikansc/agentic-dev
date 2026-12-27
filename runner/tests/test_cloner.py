@@ -422,7 +422,7 @@ async def test_marker_is_written_before_the_folder_and_removed_with_the_clone(
     await run(Cloner(root, sent, markers_dir=markers, retry_delay=0), request())
     assert sent.of("CLONE_RESULT")[0]["status"] == "success"
     data = json.loads(capture.read_text())
-    assert (data["request_id"], data["project_id"]) == ("req-1", PROJECT_ID)
+    assert (data["request_id"], data["repository_id"]) == ("req-1", PROJECT_ID)
     assert data["path"] == str(root / f"{TEMP_PREFIX}demo-req-1")
     # The folder reached the destination: the marker is gone.
     assert list(markers.iterdir()) == []

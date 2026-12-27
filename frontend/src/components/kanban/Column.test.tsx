@@ -1,6 +1,7 @@
 import { DndContext } from '@dnd-kit/core';
 import { screen } from '@testing-library/react';
-import { makeBoardColumns, makeCard } from '../../test/factories';
+import { api } from '../../services/api';
+import { makeBoardColumns, makeCard, makeMe } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { PipelineStep } from '../../types/api';
 import { Column } from './Column';
@@ -9,7 +10,9 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
 });
+afterEach(() => vi.restoreAllMocks());
 
 function step(name: string): PipelineStep {
   return { agent_id: name, chain_previous: false, agent: { name, model: null, skills: [], can_write: false } };

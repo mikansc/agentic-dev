@@ -276,7 +276,9 @@ describe('ModelFormDialog', () => {
       await save();
 
       expect(
-        await screen.findByText('2 agentes usavam níveis de esforço removidos e tiveram o esforço limpo.'),
+        await screen.findByText(
+          '2 agentes usavam níveis de esforço removidos (no modelo principal ou de fallback) e tiveram o esforço limpo.',
+        ),
       ).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Salvar' })).not.toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();

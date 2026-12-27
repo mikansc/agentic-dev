@@ -10,6 +10,7 @@ import { BoardsSettingsPage } from '../pages/BoardsSettingsPage';
 import { DiscoverPage } from '../pages/DiscoverPage';
 import { EpicPage } from '../pages/EpicPage';
 import { EpicsPage } from '../pages/EpicsPage';
+import { FinishedPage } from '../pages/FinishedPage';
 import { GlobalSettingsPage } from '../pages/GlobalSettingsPage';
 import { HomePage } from '../pages/HomePage';
 import { IdeaChatPage } from '../pages/IdeaChatPage';
@@ -61,6 +62,8 @@ export function AppRoutes() {
           <Route path="epics" element={<EpicsPage tab="active" />} />
           <Route path="epics/archive" element={<EpicsPage tab="archive" />} />
           <Route path="epics/:epicId/:tab?" element={<EpicPage />} />
+          {/* Finalized (archived) cards of the whole project (UC041), read-only. */}
+          <Route path="finished" element={<FinishedPage />} />
           {/* Project properties (feature 026): pages of their own sidebar. Old /pipelines and /agents URLs are not redirected. */}
           <Route path="settings" element={<SettingsPage page="general" />} />
           <Route path="settings/usage" element={<SettingsPage page="usage" />} />

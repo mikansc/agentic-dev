@@ -42,7 +42,7 @@ def test_clone_request_carries_no_credential() -> None:
     message = CloneRequestMsg(
         request_id=uuid.uuid4(), project_id=uuid.uuid4(), repo_url="https://github.com/acme/demo"
     ).model_dump(mode="json")
-    assert set(message) == {"type", "request_id", "project_id", "repo_url", "attempt"}
+    assert set(message) == {"type", "request_id", "project_id", "repository_id", "repo_url", "attempt"}
     assert message["type"] == "CLONE_REQUEST" and message["attempt"] == 1
 
 
@@ -79,9 +79,13 @@ def test_runner_messages_parse() -> None:
         )
 
 
-def _add_request(project_id: str, runner_id: str) -> uuid.UUID:
+def _add_request(project_id: str, runner_id: str, repository_id: str) -> uuid.UUID:
     async def work(session: AsyncSession) -> uuid.UUID:
-        request = CloneRequest(project_id=uuid.UUID(project_id), runner_id=uuid.UUID(runner_id))
+        request = CloneRequest(
+            project_id=uuid.UUID(project_id),
+            repository_id=uuid.UUID(repository_id),
+            runner_id=uuid.UUID(runner_id),
+        )
         session.add(request)
         await session.flush()
         return request.id
@@ -102,9 +106,10 @@ def test_progress_result_and_stats_are_stored(client: TestClient) -> None:
     with client.websocket_connect("/ws/runners") as ws:
         from tests.conftest import register_runner
 
+        repo_id = project["repositories"][0]["id"]
         runner_id = register_runner(ws, token, "laptop", sync=False)["runner_id"]
-        request_id = _add_request(project["id"], runner_id)
-        base = {"request_id": str(request_id), "project_id": project["id"]}
+        request_id = _add_request(project["id"], runner_id, repo_id)
+        base = {"request_id": str(request_id), "repository_id": repo_id}
         ws.send_json({"type": "CLONE_PROGRESS", **base, "phase": "Receiving objects", "percent": 30})
         sync_runner(ws)
         request = _get(CloneRequest, request_id)
@@ -118,7 +123,7 @@ def test_progress_result_and_stats_are_stored(client: TestClient) -> None:
         ws.send_json(
             {
                 "type": "REPO_STATS",
-                "project_id": project["id"],
+                "repository_id": repo_id,
                 "size_bytes": 2048,
                 "measured_at": "2026-11-17T12:00:00Z",
                 "dirty": True,
@@ -128,7 +133,7 @@ def test_progress_result_and_stats_are_stored(client: TestClient) -> None:
         sync_runner(ws)
     request = _get(CloneRequest, request_id)
     assert request is not None and (request.status, request.percent) == (CloneStatus.SUCCEEDED, 100)
-    stat = _get(RunnerRepoStat, (uuid.UUID(runner_id), uuid.UUID(project["id"])))
+    stat = _get(RunnerRepoStat, (uuid.UUID(runner_id), uuid.UUID(repo_id)))
     assert stat is not None and (stat.size_bytes, stat.dirty, stat.branch) == (2048, True, "main")
     assert stat.measured_at is not None and stat.measured_at.replace(tzinfo=UTC) == datetime(2026, 11, 17, 12, tzinfo=UTC)
 
@@ -138,12 +143,13 @@ def test_failure_keeps_category_and_message(client: TestClient) -> None:
     token = issue_token(client)["token"]
     with machine_online(client, token, "laptop", sync=False) as ws:
         runner_id = _runner_id(token)
-        request_id = _add_request(project["id"], runner_id)
+        repo_id = project["repositories"][0]["id"]
+        request_id = _add_request(project["id"], runner_id, repo_id)
         ws.send_json(
             {
                 "type": "CLONE_RESULT",
                 "request_id": str(request_id),
-                "project_id": project["id"],
+                "repository_id": repo_id,
                 "status": "failed",
                 "category": "destination_conflict",
                 "message": "A pasta /code/demo aponta para acme/other",

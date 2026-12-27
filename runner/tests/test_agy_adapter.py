@@ -7,9 +7,16 @@ from typing import Any
 
 import pytest
 
-from agentic_runner.harnesses.agy import AGY_DISCOVER_MCP_DENIED, AGY_MCP_DENIED, AgyAdapter, AgyOutputParser
+from agentic_runner.harnesses.agy import (
+    AGY_DISCOVER_MCP_DENIED,
+    AGY_LEGACY_MCP_DENIED,
+    AGY_MCP_DENIED,
+    AgyAdapter,
+    AgyOutputParser,
+)
 from agentic_runner.tools.agent_output import MAX_STEP_TOOLS, MAX_STEPS, MAX_TOOL_TARGET_CHARS
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
+from tests.conftest import GITHUB_TOKEN_PREFIX
 
 REPO = Path("/work/repo")
 
@@ -54,6 +61,16 @@ def test_build_command_rejects_unknown_or_dash_effort() -> None:
         adapter.build_command({"name": "A", "model": "m", "effort": "-high"}, "hi", DEFAULT_POLICY)
 
 
+def test_build_command_refuses_a_prompt_too_large_for_argv_before_the_exec() -> None:
+    """R1 (PR 500): `agy -p` has no stdin input, so a prompt above the argv limit fails with a clear message."""
+    adapter = AgyAdapter()
+    step = {"name": "Discover", "model": "m"}
+    fits = "a" * 100_000
+    assert shlex.split(adapter.build_command(step, fits, DEFAULT_POLICY, discover=True))[-1] == fits
+    with pytest.raises(ValueError, match=r"100001 bytes, acima do limite de 100000 bytes .* harness claude"):
+        adapter.build_command(step, fits + "a", DEFAULT_POLICY, discover=True)
+
+
 def test_build_command_read_only_and_discover_flags() -> None:
     adapter = AgyAdapter()
     policy = CommandPolicy(read_allow=(*READ_COMMANDS, "uv run pytest"), read_deny=DEFAULT_POLICY.read_deny)
@@ -77,7 +94,7 @@ def test_build_command_read_only_and_discover_flags() -> None:
     deny = set(settings["permissions"]["deny"])
     assert {"mcp(agentic-dev)", "read_file(*)", "command(uv run pytest *)", "command(uv run pytest)"} <= allow
     assert {"command(rtk uv run pytest *)", "command(rtk git status *)", "command(rtk ls *)"} <= allow
-    assert {"write_file(*)", *AGY_MCP_DENIED, "command(git push *)", "command(rtk git push *)"} <= deny
+    assert {"write_file(*)", *AGY_LEGACY_MCP_DENIED, "command(git push *)", "command(rtk git push *)"} <= deny
     assert "mcp(agentic-dev:*idea*)" not in deny
 
     # Discover forces read-only even if can_write=True and denies *idea* MCP tools.
@@ -114,7 +131,7 @@ def test_build_command_write_mode_and_force_read_only() -> None:
     assert settings["toolPermission"] == "always-proceed"
     assert settings["permissions"]["allow"] == ["command(*)", "write_file(*)", "read_file(*)", "mcp(agentic-dev)"]
     assert set(settings["permissions"]["deny"]) == {
-        *AGY_MCP_DENIED,
+        *AGY_LEGACY_MCP_DENIED,
         "command(git push --force *)",
         "command(git push --force)",
         "command(rtk git push --force *)",
@@ -310,11 +327,60 @@ def test_parser_partial_usage_and_synthetic_tool_step() -> None:
     assert usage["steps"][0]["tools"] == [{"name": "write_to_file", "target": "app.py"}]
 
 
+def _agy_tool(index: int, tool_name: str, **parameters: Any) -> dict[str, Any]:
+    return {
+        "event": "step_update",
+        "step_update": {
+            "step_index": index,
+            "state": "ACTIVE",
+            "step_type": "tool",
+            "tool_name": tool_name,
+            "tool_info": {"parameters": parameters},
+        },
+    }
+
+
+def test_run_command_steps_skip_prefixes_and_resolve_files_from_cwd() -> None:
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {"event": "step_update", "step_update": {"step_index": 0, "step_type": "agent_response", "text_delta": "x", "usage": {"input_tokens": 1}}},
+        _agy_tool(1, "run_command", CommandLine="cd runner && pytest -q"),
+        _agy_tool(2, "run_command", CommandLine="cat a.py", Cwd="/work/repo/docs"),
+        _agy_tool(3, "run_command", CommandLine="cat a.py"),
+        _agy_tool(4, "run_command", CommandLine="cat a.py", Cwd="/elsewhere"),
+        _agy_tool(5, "run_command", CommandLine="head -n 5 $F", Cwd="/work/repo"),
+    )
+    assert parser.usage is not None
+    targets = [t["target"] for t in parser.usage["steps"][0]["tools"]]
+    # No state between commands: the second command's Cwd does not leak into the third.
+    assert targets == ["pytest", "cat docs/a.py", "cat a.py", "cat (fora do repo)", "head"]
+
+
+def test_a_failing_summary_does_not_break_the_agy_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.harnesses.agy.describe_target", boom)
+    parser = AgyOutputParser(REPO)
+    shown = feed(
+        parser,
+        {"event": "step_update", "step_update": {"step_index": 0, "step_type": "agent_response", "text_delta": "x", "usage": {"input_tokens": 1}}},
+        _agy_tool(1, "run_command", CommandLine="cat a.py"),
+        {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
+    )
+    assert shown[1] == "⚙ run_command\n"
+    assert parser.output == "ok" and parser.is_error is False
+
+
 def test_parser_error_status_raw_mode_and_caps() -> None:
     err = AgyOutputParser(REPO)
     feed(err, {"event": "result", "result": {"status": "FAILED", "response": "boom"}})
     assert err.is_error is True
-    assert err.error_text == "boom"
+    assert err.output == "boom"
+    # Free-form `response` prose is never error metadata (R11).
+    assert err.error_text is None
+    assert err.error_details == []
 
     raw = AgyOutputParser(REPO)
     shown = feed(raw, "\n", "plain line\n", '{"event": "result"}\n')
@@ -374,3 +440,155 @@ def test_is_session_not_found_detects_stderr_and_mismatched_conversation_id() ->
     assert adapter.is_session_not_found('warning: conversation "old-uuid" not found\n', None, "old-uuid") is True
     # Exit 0 silent new conversation_id without stderr warning -> detected via mismatch.
     assert adapter.is_session_not_found("", parser, "old-uuid") is True
+
+
+def test_agy_error_metadata_capture_and_secret_redaction() -> None:
+    api_key = GITHUB_TOKEN_PREFIX + "1234567890abcdefghij1234567890"
+    custom_secret = "agy-secret-value-xyz"
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_type": "agent_response",
+                "error": {"code": "RESOURCE_EXHAUSTED", "message": f"Quota exceeded ({api_key})"},
+            },
+        },
+        {
+            "event": "result",
+            "result": {
+                "status": "ERROR",
+                "error_code": "RESOURCE_EXHAUSTED",
+                "error": {"message": f"429 quota exceeded for {api_key}"},
+            },
+        },
+    )
+    parser.feed_stderr(f"failed with {custom_secret} and {api_key}\n", secrets=[custom_secret])
+
+    assert parser.is_error is True
+    assert parser.error_subtype == "RESOURCE_EXHAUSTED"
+    assert parser.error_text is not None
+    assert api_key not in parser.error_text
+    assert "***" in parser.error_text
+    joined = "\n".join(parser.error_details)
+    assert "RESOURCE_EXHAUSTED" in joined
+    assert "quota exceeded" in joined
+    assert api_key not in joined
+    assert custom_secret not in parser.stderr_text
+    assert api_key not in parser.stderr_text
+
+
+def test_agy_error_event_and_success_clears_error_subtype() -> None:
+    err_parser = AgyOutputParser(REPO)
+    feed(
+        err_parser,
+        {
+            "event": "error",
+            "error": {"code": "UNAVAILABLE", "message": "Service unavailable (503)"},
+        },
+    )
+    assert err_parser.is_error is True
+    assert err_parser.error_subtype == "UNAVAILABLE"
+    assert err_parser.error_details == ["UNAVAILABLE | Service unavailable (503)"]
+
+    ok_parser = AgyOutputParser(REPO)
+    feed(
+        ok_parser,
+        {
+            "event": "step_update",
+            "step_update": {"error": {"code": "UNAVAILABLE", "message": "503 Service Unavailable"}},
+        },
+        {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
+    )
+    assert ok_parser.is_error is False
+    assert ok_parser.error_subtype is None
+    assert ok_parser.error_details == []
+
+
+def test_agy_nested_error_objects_are_flattened() -> None:
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {
+            "event": "error",
+            "error": {"status": "FAILED", "error": {"code": 503, "message": "Overloaded"}},
+        },
+        {
+            "event": "error",
+            "error": {"error": {"code": 429, "message": "Too many"}},
+        },
+    )
+    assert parser.error_details == [
+        "FAILED | code=503 | Overloaded",
+        "code=429 | Too many",
+    ]
+
+
+def test_agy_explicit_secrets_redacted_in_stream_json_error_metadata() -> None:
+    custom_secret = "my-custom-agy-auth-token-xyz"
+    parser = AgyOutputParser(REPO)
+    parser.set_secrets([custom_secret])
+    feed(
+        parser,
+        {
+            "event": "step_update",
+            "step_update": {"error": {"code": "UNAVAILABLE", "message": f"failed {custom_secret}"}},
+        },
+        {
+            "event": "result",
+            "result": {"status": "ERROR", "error": f"denied for {custom_secret}"},
+        },
+    )
+    assert parser.error_text is not None
+    assert custom_secret not in parser.error_text
+    assert "***" in parser.error_text
+    assert all(custom_secret not in item for item in parser.error_details)
+
+    feed_secret = "my-agy-feed-secret-999"
+    parser2 = AgyOutputParser(REPO)
+    parser2.feed(
+        json.dumps({"event": "error", "error": {"code": "UNAVAILABLE", "message": f"boom {feed_secret}"}}),
+        secrets=[feed_secret],
+    )
+    assert parser2.error_text is not None
+    assert feed_secret not in parser2.error_text
+    assert all(feed_secret not in item for item in parser2.error_details)
+
+
+def test_agy_numeric_error_code_sets_error_subtype() -> None:
+    err_parser = AgyOutputParser(REPO)
+    feed(err_parser, {"event": "error", "error": {"code": 429, "message": "Too many"}})
+    assert err_parser.error_subtype == "429"
+
+    res_parser = AgyOutputParser(REPO)
+    feed(res_parser, {"event": "result", "result": {"status": "ERROR", "error": {"code": 503, "message": "Down"}}})
+    assert res_parser.error_subtype == "503"
+
+    step_parser = AgyOutputParser(REPO)
+    feed(step_parser, {"event": "step_update", "step_update": {"error": {"code": 500, "message": "Boom"}}})
+    assert step_parser.error_subtype == "500"
+
+    bool_parser = AgyOutputParser(REPO)
+    feed(bool_parser, {"event": "error", "error": {"code": True, "message": "Ignored bool"}})
+    assert bool_parser.error_subtype is None
+
+
+def _deny_of(step: dict[str, object]) -> set[str]:
+    command = AgyAdapter().build_command(step, "Go", CommandPolicy(write_deny=("git push --force",)))
+    return set(_settings_from_args(shlex.split(command))["permissions"]["deny"])
+
+
+def test_card_job_denies_only_the_fixed_blocks_in_reading_and_writing() -> None:
+    for can_write in (False, True):
+        # Even a restricted step: agy has no per-agent selection, only the 21 fixed blocks (D5).
+        deny = _deny_of({"name": "Dev", "can_write": can_write, "card_job": True, "restricted": True, "actions": []})
+        assert set(AGY_MCP_DENIED) <= deny
+        assert {"mcp(agentic-dev:approve_epic)", "mcp(agentic-dev:create_agent)", "mcp(agentic-dev:delete_card)"} <= deny
+        assert not [d for d in deny if d.startswith("mcp(agentic-dev:") and d not in AGY_MCP_DENIED]
+
+
+def test_non_card_agy_steps_keep_the_three_legacy_denials() -> None:
+    deny = _deny_of({"name": "Dev", "can_write": True})
+    assert {d for d in deny if d.startswith("mcp(")} == set(AGY_LEGACY_MCP_DENIED)
+    assert "mcp(agentic-dev:approve_epic)" not in deny

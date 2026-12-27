@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Lock, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage, isGitHubAuthorizationRequired } from '../../services/api';
 import type { GitHubRepository } from '../../types/api';
 import { GitHubReauthorize } from '../auth/GitHubReauthorize';
@@ -19,18 +20,23 @@ import {
 } from '../ui';
 
 interface Props {
-  value: GitHubRepository | null;
-  onChange: (repo: GitHubRepository) => void;
+  /** Selected repositories, in the order they were picked. */
+  value: readonly GitHubRepository[];
+  onChange: (repos: GitHubRepository[]) => void;
+  /** Allows several repositories; `false` replaces the selection with the clicked one. */
+  multiple?: boolean;
 }
 
 /** Repositories the user can access through the GitHub App; there is no free-text URL (FR-027). */
-export function RepoPicker({ value, onChange }: Props) {
+export function RepoPicker({ value, onChange, multiple = true }: Props) {
   const [filter, setFilter] = useState('');
-  const repos = useQuery({ queryKey: ['githubRepositories'], queryFn: api.listGitHubRepositories, retry: false });
+  const repos = useQuery({ queryKey: queryKeys.githubRepositories, queryFn: api.listGitHubRepositories, retry: false });
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     return (repos.data?.repositories ?? []).filter((repo) => repo.full_name.toLowerCase().includes(needle));
   }, [repos.data, filter]);
+
+  const selectedNames = useMemo(() => new Set(value.map((repo) => repo.full_name)), [value]);
 
   if (repos.isPending) return <LoadingState label="Carregando repositórios do GitHub…" />;
   if (repos.error && isGitHubAuthorizationRequired(repos.error)) {
@@ -61,8 +67,38 @@ export function RepoPicker({ value, onChange }: Props) {
     ),
   }));
 
+  const pick = (fullName: string) => {
+    const repo = visible.find((candidate) => candidate.full_name === fullName);
+    if (!repo) return;
+    if (!multiple) {
+      onChange([repo]);
+      return;
+    }
+    onChange(selectedNames.has(fullName) ? value.filter((item) => item.full_name !== fullName) : [...value, repo]);
+  };
+
+  const remove = (fullName: string) => {
+    onChange(value.filter((repo) => repo.full_name !== fullName));
+  };
+
   return (
     <>
+      {value.length > 0 && (
+        <Row $gap={1.5} role="group" aria-label="Repositórios selecionados">
+          {value.map((repo) => (
+            <Badge
+              key={repo.full_name}
+              $tone="primary"
+              $variant="outline"
+              $mono
+              onRemove={() => remove(repo.full_name)}
+              removeLabel={`Remover ${repo.full_name}`}
+            >
+              {repo.full_name}
+            </Badge>
+          ))}
+        </Row>
+      )}
       <Row>
         <SearchInput
           aria-label="Buscar repositório"
@@ -82,11 +118,9 @@ export function RepoPicker({ value, onChange }: Props) {
           $bordered
           aria-label="Repositórios"
           options={options}
-          value={value?.full_name ?? null}
-          onChange={(fullName) => {
-            const repo = visible.find((candidate) => candidate.full_name === fullName);
-            if (repo) onChange(repo);
-          }}
+          value={multiple ? null : (value[0]?.full_name ?? null)}
+          selectedValues={multiple ? value.map((repo) => repo.full_name) : undefined}
+          onChange={pick}
         />
       )}
       {repos.data.truncated && <Muted>Mostrando os primeiros 1.000 repositórios. Use a busca.</Muted>}

@@ -18,6 +18,16 @@ export function formatTokens(value: number): string {
   return plain(compact.format(value));
 }
 
+/** Tokens of one origin: `—` when the group has no call that says it (never a zero it did not measure). */
+export function formatOriginTokens(tokens: { total: number } | null | undefined): string {
+  return tokens ? formatTokens(tokens.total) : '—';
+}
+
+/** The four counters of a token total, for the `title` of a cell. */
+export function tokenBreakdown(tokens: { input: number; output: number; cache_read: number; cache_write: number }): string {
+  return `input ${tokens.input} · output ${tokens.output} · cache read ${tokens.cache_read} · cache write ${tokens.cache_write}`;
+}
+
 /** `45 s`, `2 min 5 s`. */
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return '—';

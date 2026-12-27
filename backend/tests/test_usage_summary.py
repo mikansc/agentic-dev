@@ -31,12 +31,14 @@ def add_record(
     duration_ms: int | None = 1000,
     num_turns: int | None = 2,
     epic_id: str | None = None,
+    repository_id: str | None = None,
 ) -> None:
     async def work(session: AsyncSession) -> None:
         record = UsageRecord(
             agent_run_id=uuid.uuid4(),
             project_id=uuid.UUID(project_id),
             epic_id=uuid.UUID(epic_id) if epic_id else None,
+            repository_id=uuid.UUID(repository_id) if repository_id else None,
             source=source,
             agent_id=uuid.UUID(agent_id) if agent_id else None,
             agent_name=name,
@@ -403,3 +405,65 @@ def test_deleted_global_agent_keeps_per_project_deleted_key(client: TestClient, 
         (f"deleted:{a['id']}:Ephemeral Global", "Alpha", False, True),
         (f"deleted:{b['id']}:Ephemeral Global", "Beta", False, True),
     ])
+
+
+# ---------- per repository (epic 1e9a218d, D18) ----------
+
+
+def test_repository_breakdown_and_filter_keep_the_consolidated_totals(client: TestClient) -> None:
+    project = make_project(
+        client,
+        name="Multi",
+        repositories=[
+            {"repo_url": "https://github.com/acme/api", "alias": "api"},
+            {"repo_url": "https://github.com/acme/web"},
+        ],
+    )
+    api, web = (repo["id"] for repo in project["repositories"])
+    agent = make_agent(client, project["id"])
+    add_record(project["id"], agent["id"], at=NOON, cost="1.0", repository_id=web)
+    add_record(project["id"], agent["id"], at=NOON, cost="2.0", repository_id=api)
+    add_record(project["id"], agent["id"], at=NOON, cost="0.5", source="discover")
+    add_record(project["id"], agent["id"], at=NOON, state="none", cost=None, tokens=(0, 0, 0, 0), repository_id=api)
+
+    body = summary(client, project_id=project["id"])
+    assert body["totals"]["cost_usd"] == 3.5
+    assert [
+        (r["repository_id"], r["label"], r["project_name"], r["cost_usd"], r["runs"], r["no_data_runs"])
+        for r in body["by_repository"]
+    ] == [
+        (api, "api", "Multi", 2.0, 1, 1),
+        (web, "acme/web", "Multi", 1.0, 1, 0),
+        (None, None, None, 0.5, 1, 0),
+    ]
+
+    only_api = summary(client, project_id=project["id"], repository_id=api)
+    assert (only_api["totals"]["cost_usd"], only_api["totals"]["no_data_runs"]) == (2.0, 1)
+    assert [r["repository_id"] for r in only_api["by_repository"]] == [api]
+    planning = summary(client, project_id=project["id"], repository_id="none")
+    assert planning["totals"]["cost_usd"] == 0.5
+    assert [a["cost_usd"] for a in planning["agents"]] == [0.5]
+
+
+def test_repository_row_flags_an_unlinked_link_and_keeps_its_usage(client: TestClient) -> None:
+    project = make_project(
+        client,
+        repositories=[{"repo_url": "https://github.com/acme/api"}, {"repo_url": "https://github.com/acme/web"}],
+    )
+    web = project["repositories"][1]["id"]
+    agent = make_agent(client, project["id"])
+    add_record(project["id"], agent["id"], at=NOON, cost="1.0", repository_id=web)
+    response = client.delete(f"/api/v1/projects/{project['id']}/repositories/{web}")
+    assert response.status_code in (200, 204), response.text
+
+    [row] = summary(client, project_id=project["id"])["by_repository"]
+    assert (row["repository_id"], row["unlinked"], row["cost_usd"]) == (web, True, 1.0)
+
+
+def test_invalid_repository_filter_is_refused(client: TestClient) -> None:
+    response = client.get(
+        "/api/v1/usage/summary",
+        params={"from": "2026-10-01", "to": "2026-10-30", "tz": TZ, "repository_id": "api"},
+    )
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["loc"] == ["query", "repository_id"]

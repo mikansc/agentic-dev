@@ -1,6 +1,6 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Save } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { useHarnesses, useModels } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -27,7 +27,10 @@ import {
 } from '../ui';
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
-import { duplicateEffort, duplicateName } from './agentDuplicate';
+import { AgentActionsField } from './AgentActionsField';
+import { AgentNotices } from './AgentNotices';
+import { RolloutNote } from './RolloutNote';
+import { duplicateEffort, duplicateFallback, duplicateName, duplicateSelection } from './agentDuplicate';
 
 const CommandLabel = styled(Label)`
   margin-top: ${({ theme }) => theme.space(2)};
@@ -39,25 +42,35 @@ const empty: AgentInput = {
   model_id: null,
   prompt: '',
   skills: [],
+  actions: [],
   command: null,
   can_write: false,
   effort: null,
+  fallback_model_id: null,
+  fallback_effort: null,
   is_global: false,
 };
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   if (!agent) return empty;
-  const { name, description, model_id, prompt, skills, command, can_write, effort, is_global } = agent;
+  const { name, description, model_id, prompt, command, can_write, effort } = agent;
+  // A custom command replaces the LLM, so it never carries a fallback (backend `_normalize_command`).
+  const fallback = command?.trim()
+    ? { fallback_model_id: null, fallback_effort: null }
+    : duplicate
+      ? duplicateFallback(agent.fallback_model_id, agent.fallback_effort, agent.fallback_model?.available_efforts)
+      : { fallback_model_id: agent.fallback_model_id, fallback_effort: agent.fallback_effort };
   return {
     name: duplicate ? duplicateName(name) : name,
     description,
     model_id,
     prompt,
-    skills,
     command,
     can_write,
     effort: duplicate ? duplicateEffort(effort, agent.model?.available_efforts) : effort,
-    is_global: duplicate ? false : is_global,
+    ...fallback,
+    // Actions, skills and scope of a copy follow the original; a copy of a global agent is born global (D13).
+    ...duplicateSelection(agent),
   };
 }
 
@@ -93,6 +106,48 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
     });
   };
 
+  // A custom command replaces the LLM, so the fallback is hidden and saved empty (backend `_normalize_command`).
+  const hasCommand = Boolean(form.command?.trim());
+  // Same resilience as the main model: the saved fallback stays an option if the catalog fails or drops it (D7).
+  const currentFallback = agent?.fallback_model;
+  const fallbackModels =
+    currentFallback && !catalog.some((m) => m.id === currentFallback.id) ? [currentFallback, ...catalog] : catalog;
+  const selectedFallback = fallbackModels.find((m) => m.id === form.fallback_model_id);
+  const fallbackLevels = selectedFallback?.available_efforts ?? [];
+  const orphanFallbackEffort =
+    selectedFallback && form.fallback_effort !== null && !fallbackLevels.includes(form.fallback_effort)
+      ? form.fallback_effort
+      : null;
+  const showFallbackEffort =
+    !hasCommand && selectedFallback !== undefined && (fallbackLevels.length > 0 || orphanFallbackEffort !== null);
+  // Shown instead of silently clearing the fallback, so the user decides which of the two to change.
+  const sameAsPrimary = !hasCommand && form.model_id !== null && form.model_id === form.fallback_model_id;
+  const fallbackHelpId = useId();
+  const fallbackErrorId = useId();
+  const changeFallback = (modelId: string | null) => {
+    setForm((currentForm) => {
+      const nextModel = fallbackModels.find((m) => m.id === modelId);
+      const effort = currentForm.fallback_effort;
+      const keep = effort !== null && (nextModel?.available_efforts ?? []).includes(effort);
+      return { ...currentForm, fallback_model_id: modelId, fallback_effort: keep ? effort : null };
+    });
+  };
+  const changeCommand = (command: string | null) => {
+    setForm((currentForm) =>
+      command?.trim()
+        ? { ...currentForm, command, fallback_model_id: null, fallback_effort: null }
+        : { ...currentForm, command },
+    );
+  };
+
+  // Only the detail carries the skills not found; a copy is a new version, so the warning does not apply to it.
+  const editing = Boolean(agent && !duplicate);
+  const detail = useQuery({
+    queryKey: queryKeys.agent(projectId, agent?.id ?? ''),
+    queryFn: () => api.getAgent(projectId, agent?.id ?? ''),
+    enabled: editing,
+  });
+
   const isAlreadyGlobal = Boolean(agent && !duplicate && agent.is_global);
   const isPromoting = Boolean(agent && !duplicate && !agent.is_global && form.is_global);
 
@@ -106,13 +161,20 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
     },
   });
 
-  const invalid = !form.name.trim() || !form.prompt.trim();
+  const invalid = !form.name.trim() || !form.prompt.trim() || sameAsPrimary;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
     const skills = skillsText.split(',').map((s) => s.trim()).filter(Boolean);
     // Without a model the API rejects an effort, so the field also saves empty (D12).
-    const payload: Partial<AgentInput> = { ...form, skills, name: form.name.trim(), effort: selectedModel ? form.effort : null };
+    const payload: Partial<AgentInput> = {
+      ...form,
+      skills,
+      name: form.name.trim(),
+      effort: selectedModel ? form.effort : null,
+      fallback_model_id: hasCommand ? null : form.fallback_model_id,
+      fallback_effort: !hasCommand && selectedFallback ? form.fallback_effort : null,
+    };
     if (isAlreadyGlobal) {
       delete payload.is_global;
     }
@@ -159,7 +221,62 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               </Select>
             </Label>
           )}
+          {!hasCommand && (
+            <Stack $gap={1}>
+              <Label>
+                Modelo de fallback
+                <Select
+                  $fullWidth
+                  value={form.fallback_model_id ?? ''}
+                  onChange={(e) => changeFallback(e.target.value || null)}
+                  aria-describedby={sameAsPrimary ? `${fallbackHelpId} ${fallbackErrorId}` : fallbackHelpId}
+                  aria-invalid={sameAsPrimary || undefined}
+                >
+                  <option value="">Nenhum</option>
+                  {fallbackModels.map((model) => (
+                    <option key={model.id} value={model.id} disabled={model.id === form.model_id}>
+                      {model.harness ? `${model.title} · ${model.harness}` : model.title}
+                    </option>
+                  ))}
+                </Select>
+              </Label>
+              <Muted id={fallbackHelpId}>
+                Opcional. Em caso de falha elegível do modelo principal, o conteúdo da etapa será enviado ao modelo de
+                fallback configurado, que pode pertencer a outro provedor.
+              </Muted>
+              {sameAsPrimary && (
+                <ErrorText id={fallbackErrorId}>
+                  O modelo de fallback deve ser diferente do modelo principal. Escolha outro fallback ou outro modelo.
+                </ErrorText>
+              )}
+            </Stack>
+          )}
+          {showFallbackEffort && (
+            <Label>
+              Esforço do fallback
+              <Select
+                $fullWidth
+                value={form.fallback_effort ?? ''}
+                onChange={(e) => set('fallback_effort', (e.target.value || null) as AgentInput['fallback_effort'])}
+              >
+                <option value="">Nenhum (padrão da CLI)</option>
+                {orphanFallbackEffort !== null && <option value={orphanFallbackEffort}>{orphanFallbackEffort}</option>}
+                {fallbackLevels.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </Select>
+            </Label>
+          )}
           <ToolUseWarning />
+          <AgentNotices
+            agentName={form.name.trim() || 'sem nome'}
+            model={selectedModel}
+            fallbackModel={selectedFallback}
+            command={form.command}
+            skillsNotFound={editing ? detail.data?.skills_not_found : undefined}
+          />
           <Label>
             Descrição
             <Input
@@ -207,6 +324,8 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             Skills (separadas por vírgula)
             <Input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} placeholder="review, git, pytest" />
           </Label>
+          {agent && !duplicate && <RolloutNote agent={agent} />}
+          <AgentActionsField actions={form.actions} onChange={(actions) => set('actions', actions)} />
           <ChoiceCard
             as="label"
             $selected={form.can_write}
@@ -263,7 +382,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
                 Comando (opcional, substitui o agente LLM)
                 <Input
                   value={form.command ?? ''}
-                  onChange={(e) => set('command', e.target.value || null)}
+                  onChange={(e) => changeCommand(e.target.value || null)}
                   placeholder="make test"
                 />
               </CommandLabel>

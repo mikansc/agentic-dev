@@ -187,13 +187,13 @@ def test_stats_keep_the_last_measurement(client: TestClient) -> None:
     from app.models import RunnerRepoStat
 
     project, runner = make_project(client), make_runner()
-    project_id = uuid.UUID(project["id"])
+    repo_id = uuid.UUID(project["repositories"][0]["id"])
 
     async def record(size: int) -> RunnerRepoStat | None:
         from app.core.database import db
 
         async with db.session() as session:
-            return await clones.record_stats(session, runner.id, project_id, size, datetime(2026, 11, 17, tzinfo=UTC))
+            return await clones.record_stats(session, runner.id, repo_id, size, datetime(2026, 11, 17, tzinfo=UTC))
 
     assert asyncio.run(record(10)) is not None
     stat = asyncio.run(record(20))
@@ -212,7 +212,7 @@ def test_stats_keep_the_real_clone_path_when_the_runner_reports_it(client: TestC
     from app.models import RunnerRepoStat
 
     project, runner = make_project(client), make_runner()
-    project_id = uuid.UUID(project["id"])
+    repo_id = uuid.UUID(project["repositories"][0]["id"])
 
     async def record(size: int, path: str | None) -> RunnerRepoStat | None:
         from app.core.database import db
@@ -221,7 +221,7 @@ def test_stats_keep_the_real_clone_path_when_the_runner_reports_it(client: TestC
             return await clones.record_stats(
                 session,
                 runner.id,
-                project_id,
+                repo_id,
                 size,
                 datetime(2026, 11, 17, tzinfo=UTC),
                 clone_path=path,
@@ -258,7 +258,7 @@ def test_public_repo_url_drops_credentials() -> None:
     assert clones.public_repo_url(url) == "https://github.com/acme/demo.git"
 
 
-def test_runner_lost_fails_only_its_requests_in_flight(client: TestClient) -> None:
+def test_runner_lost_fails_only_its_requests_in_flight(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
     project, runner = make_project(client), make_runner()
     in_flight, _ = _create(project, runner)
     _progress(in_flight.id, runner.id, "Receiving objects", 10)
@@ -267,7 +267,8 @@ def test_runner_lost_fails_only_its_requests_in_flight(client: TestClient) -> No
     async def fail(session: AsyncSession) -> list[CloneRequest]:
         return await clones.fail_in_flight(session, runner.id)
 
-    [failed] = run_db(fail)
+    with caplog.at_level("WARNING", logger="app.services.clones"):
+        [failed] = run_db(fail)
     assert failed.id == in_flight.id
     assert (failed.status, failed.category, failed.message) == (
         CloneStatus.FAILED,
@@ -275,6 +276,10 @@ def test_runner_lost_fails_only_its_requests_in_flight(client: TestClient) -> No
         "runner desconectado durante o clone",
     )
     assert failed.finished_at is not None
+    events = [r for r in caplog.records if getattr(r, "event", None) == "clone_failed"]
+    assert len(events) == 1
+    assert getattr(events[0], "request_id") == str(in_flight.id)
+    assert getattr(events[0], "category") == "runner_disconnected"
     # The other machine's request is untouched, and a repeated call has nothing left to end.
     [still] = [request for request in _requests() if request.id == other_machine.id]
     assert still.status == CloneStatus.PENDING
@@ -315,3 +320,79 @@ def test_runner_lost_cancels_only_its_requests_awaiting_confirmation(client: Tes
     [other] = [request for request in _requests() if request.id == in_flight.id]
     assert other.status == CloneStatus.CLONING
     assert run_db(cancel) == []
+
+
+def test_batch_clone_picks_machine_with_fewest_missing_and_confirms(client: TestClient) -> None:
+    """D14: multi-repo batch pre-selects machine with fewest missing repos; confirm marks present as succeeded."""
+    from app.models import Project
+    from app.services.connection_manager import ConnectionManager, RunnerConnection
+
+    class _NullSocket:
+        def __init__(self) -> None:
+            self.sent: list[dict[str, object]] = []
+
+        async def send_json(self, data: dict[str, object]) -> None:
+            self.sent.append(data)
+
+        async def close(self, code: int = 1000, reason: str | None = None) -> None:
+            pass
+
+    project = make_project(
+        client,
+        repositories=[
+            {"repo_url": "https://github.com/acme/api"},
+            {"repo_url": "https://github.com/acme/web"},
+            {"repo_url": "https://github.com/acme/worker"},
+        ],
+    )
+    repo_ids = [uuid.UUID(r["id"]) for r in project["repositories"]]
+    runner_a = make_runner(name="machine-a")
+    runner_b = make_runner(name="machine-b")
+    connections = ConnectionManager()
+    conn_a = RunnerConnection(
+        socket=_NullSocket(),  # type: ignore[arg-type]
+        runner_id=runner_a.id,
+        owner_id=runner_a.owner_id,
+        token_id=runner_a.token_id,
+        name=runner_a.name,
+        repositories=frozenset(),
+        protocol_version=16,
+    )
+    conn_b = RunnerConnection(
+        socket=_NullSocket(),  # type: ignore[arg-type]
+        runner_id=runner_b.id,
+        owner_id=runner_b.owner_id,
+        token_id=runner_b.token_id,
+        name=runner_b.name,
+        repositories=frozenset({repo_ids[0], repo_ids[1]}),
+        protocol_version=16,
+    )
+    asyncio.run(connections.add_runner(conn_a))
+    asyncio.run(connections.add_runner(conn_b))
+
+    async def open_batch(session: AsyncSession) -> tuple[CloneRequest | None, bool]:
+        return await clones.open_for_dispatch(
+            session,
+            runner_a.owner_id,
+            uuid.UUID(project["id"]),
+            connections,
+            repository_ids=repo_ids,
+            min_protocol=16,
+        )
+
+    head, created = run_db(open_batch)
+    assert created is True and head is not None and head.batch_id is not None
+    # Machine B already has 2 of 3 clones, so it is pre-selected with only 1 missing!
+    assert head.runner_id == runner_b.id
+    batch = [r for r in _requests() if r.batch_id == head.batch_id]
+    assert [r.repository_id for r in batch] == [repo_ids[2]]
+
+    async def read_conf(session: AsyncSession) -> Any:
+        proj = await session.get(Project, uuid.UUID(project["id"]))
+        assert proj is not None
+        return await clones.confirmation(session, head, proj, connections)
+
+    conf = run_db(read_conf)
+    assert conf is not None and conf.batch_id == head.batch_id
+    missing_by_runner = {m.runner_id: m.missing for m in conf.machines}
+    assert missing_by_runner == {runner_a.id: 3, runner_b.id: 1}

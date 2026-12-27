@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider } from 'styled-components';
 import { describe, expect, it, vi } from 'vitest';
 import { theme } from '../../styles/theme';
-import { HELP_CONSUMES, HELP_PRODUCES, HINT_INITIAL, HINT_NO_AGENTS } from '../boards/handoff';
+import { HELP_PRODUCES, HINT_INITIAL, HINT_NO_AGENTS } from '../boards/handoff';
 import { COLUMN_NOUN } from './PhaseCardRow';
 import { PhaseFormModal } from './PhaseFormModal';
 import { setupUser } from '../../test/utils';
@@ -117,7 +117,9 @@ describe('PhaseFormModal', () => {
       expect(produces()).toBeEnabled();
       expect(consumes()).toBeEnabled();
       expect(produces()).toHaveAccessibleDescription(HELP_PRODUCES);
-      expect(consumes()).toHaveAccessibleDescription(HELP_CONSUMES);
+      expect(consumes()).toHaveAccessibleDescription(
+        'Todos os agentes da coluna recebem o handoff da última coluna que produziu, com as referências.',
+      );
     });
 
     it('turns on produces and saves it', async () => {

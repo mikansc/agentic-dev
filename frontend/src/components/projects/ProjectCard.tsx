@@ -2,6 +2,7 @@ import { FolderGit2 } from 'lucide-react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { projectPath } from '../../routes/paths';
+import { repositorySummaryLabel } from '../../services/projectRepositories';
 import type { Project, ProjectOperations } from '../../types/api';
 import { Badge, ChoiceCard, Muted, Row, Text } from '../ui';
 import { ProjectStatusChip } from './ProjectStatusChip';
@@ -20,6 +21,7 @@ const ProjectChoiceCard = styled(ChoiceCard)`
 `;
 
 export function ProjectCard({ project, recent = false, status }: Props) {
+  const repoSummary = repositorySummaryLabel(project);
   return (
     <ProjectChoiceCard as={Link} to={projectPath(project.id)}>
       <Row $justify="space-between" $wrap={false}>
@@ -32,7 +34,11 @@ export function ProjectCard({ project, recent = false, status }: Props) {
         {/* Neutral, not cobalt: "recency" is a category, not system state (Cobalt Focus Rule). */}
         {recent && <Badge $tone="neutral">Recente</Badge>}
       </Row>
-      <Muted $mono>{project.repo_url}</Muted>
+      {repoSummary && (
+        <Muted $mono title={project.repositories.map((r) => r.label).join(', ')}>
+          {repoSummary}
+        </Muted>
+      )}
       {project.description?.trim() && (
         <Muted as="p">
           {project.description}

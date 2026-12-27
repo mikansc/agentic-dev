@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.cookies import OAUTH_TTL_SECONDS
 from app.core.database import db
-from app.models import GitHubAuthorization, Project, User
+from app.models import GitHubAuthorization, Project, ProjectRepository, User
 from app.services.repo_access import parse_repo_url
 
 MOCK_MOUNT_PATH = "/_mock/github"
@@ -325,16 +325,23 @@ def _repo_dict(full_name: str, *, default_branch: str = "main", private: bool = 
 async def _collect_repositories() -> dict[str, dict[str, Any]]:
     repos: dict[str, dict[str, Any]] = {}
     async with db.session() as session:
-        projects = list(await session.scalars(select(Project).order_by(Project.created_at.asc())))
-    for project in projects:
+        links = list(
+            await session.scalars(
+                select(ProjectRepository)
+                .join(Project, Project.id == ProjectRepository.project_id)
+                .where(ProjectRepository.unlinked_at.is_(None))
+                .order_by(Project.created_at.asc(), ProjectRepository.position, ProjectRepository.created_at)
+            )
+        )
+    for link in links:
         try:
-            owner, repo = parse_repo_url(project.repo_url)
+            owner, repo = parse_repo_url(link.repo_url)
         except ValueError:
             continue
         full_name = f"{owner}/{repo}"
         key = full_name.lower()
         if key not in repos:
-            repos[key] = _repo_dict(full_name, default_branch=project.default_branch)
+            repos[key] = _repo_dict(full_name, default_branch=link.default_branch)
 
     fixture = load_mock_fixture()
     for entry in fixture.repositories:

@@ -26,7 +26,7 @@ class CloneRequest(UUIDPrimaryKey, Timestamps, Base):
     __table_args__ = (
         Index(
             "uq_clone_requests_active",
-            "project_id",
+            "repository_id",
             "runner_id",
             unique=True,
             sqlite_where=ACTIVE_CLONE,
@@ -35,6 +35,10 @@ class CloneRequest(UUIDPrimaryKey, Timestamps, Base):
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("project_repositories.id", ondelete="CASCADE"), index=True
+    )
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(default=None, index=True)
     runner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runners.id", ondelete="CASCADE"), index=True)
     requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), default=None
@@ -53,12 +57,14 @@ class CloneRequest(UUIDPrimaryKey, Timestamps, Base):
 
 
 class RunnerRepoStat(Base):
-    """Last size measured of a project's clone on a machine (REPO_STATS, D13). A failed measurement keeps it."""
+    """Last size measured of a repository's clone on a machine (REPO_STATS, D13). A failed measurement keeps it."""
 
     __tablename__ = "runner_repo_stats"
 
     runner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runners.id", ondelete="CASCADE"), primary_key=True)
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("project_repositories.id", ondelete="CASCADE"), primary_key=True
+    )
     size_bytes: Mapped[int | None] = mapped_column(BigInteger, default=None)
     # Share of the total taken by the project's worktrees (v11, epic 2866c246, D5); None from older runners
     # or when the runner could not read them.

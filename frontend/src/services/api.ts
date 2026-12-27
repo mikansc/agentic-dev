@@ -1,12 +1,16 @@
 import axios, { AxiosError } from 'axios';
 import type {
   Agent,
+  AgentActionsCatalog,
   AgentDetail,
   AgentInput,
   AgentRun,
   AgentRunLog,
   AppSettings,
   AppSettingsUpdate,
+  ArchivedCardFilters,
+  ArchivedCardPage,
+  ArchivedCardQuery,
   Board,
   BoardColumns,
   BoardPipeline,
@@ -31,6 +35,7 @@ import type {
   EpicUsage,
   EpicReport,
   EpicSummary,
+  FallbackLogs,
   GitHubIssueFilters,
   GitHubIssuePage,
   GitHubLabelList,
@@ -43,8 +48,12 @@ import type {
   Idea,
   IdeaConfirm,
   IdeaConfirmed,
+  IdeaFileContent,
+  IdeaFileInput,
+  IdeaFilesAdded,
+  IdeaLinkInput,
   IdeaPage,
-  IdeaStatus,
+  IdeaQuery,
   DiscoverAnswer,
   ColumnKey,
   AuditEventPage,
@@ -66,8 +75,14 @@ import type {
   MachineClone,
   Project,
   ProjectClones,
+  ProjectCreate,
+  ProjectRepository,
+  ProjectRepositoryInput,
+  ProjectRepositoryUpdate,
   ProjectFromTemplateCreate,
   ProjectFromTemplateResult,
+  ProjectRepositoryFromTemplateCreate,
+  ProjectRepositoryFromTemplateResult,
   RepoTemplate,
   RepoTemplateCreate,
   RepoTemplateUpdate,
@@ -76,7 +91,7 @@ import type {
   RunnerUpdate,
   PipelineStep,
   ProjectUpdate,
-  RepositoryAccess,
+  RepositoryAccessResult,
   RestartPreview,
   SlotQueue,
   StructuredOutputTestResult,
@@ -161,6 +176,7 @@ export interface BoardCreate {
   name: string;
   prefix: string;
   description: string | null;
+  default_repository_id?: string | null;
 }
 
 /** PATCH /boards/{id}: only what changes; `is_default` only accepts true. */
@@ -168,6 +184,7 @@ export interface BoardUpdate {
   name?: string;
   description?: string | null;
   is_default?: true;
+  default_repository_id?: string | null;
 }
 
 /** The user has no usable GitHub authorization: they must sign in with GitHub again (409). */
@@ -216,15 +233,29 @@ export const api = {
   /** Creates a repository from a template and registers its project in one request (RF-06, D5). */
   createProjectFromTemplate: (body: ProjectFromTemplateCreate) =>
     data<ProjectFromTemplateResult>(http.post('/projects/from-template', body)),
+  /** Creates a repository from a template and links it to an existing project (RF-03, D16). */
+  createProjectRepositoryFromTemplate: (projectId: string, body: ProjectRepositoryFromTemplateCreate) =>
+    data<ProjectRepositoryFromTemplateResult>(http.post(`/projects/${projectId}/repositories/from-template`, body)),
   getRepositoryAccess: (projectId: string) =>
-    data<{ access: RepositoryAccess }>(http.get(`/projects/${projectId}/repository-access`)).then((r) => r.access),
-  listGitHubLabels: (projectId: string, signal?: AbortSignal) =>
-    data<GitHubLabelList>(http.get(`/projects/${projectId}/github/labels`, { signal })),
+    data<RepositoryAccessResult>(http.get(`/projects/${projectId}/repository-access`)),
+  listGitHubLabels: (projectId: string, repositoryId?: string, signal?: AbortSignal) =>
+    data<GitHubLabelList>(
+      http.get(`/projects/${projectId}/github/labels`, {
+        params: repositoryId ? { repository_id: repositoryId } : undefined,
+        signal,
+      }),
+    ),
   // Repeated `labels` params, as FastAPI reads lists.
-  listGitHubIssues: (projectId: string, page: number, filters: GitHubIssueFilters, signal?: AbortSignal) =>
+  listGitHubIssues: (
+    projectId: string,
+    page: number,
+    filters: GitHubIssueFilters,
+    repositoryId?: string,
+    signal?: AbortSignal,
+  ) =>
     data<GitHubIssuePage>(
       http.get(`/projects/${projectId}/github/issues`, {
-        params: { page, ...filters },
+        params: { page, ...(repositoryId ? { repository_id: repositoryId } : {}), ...filters },
         paramsSerializer: { indexes: null },
         signal,
       }),
@@ -241,6 +272,7 @@ export const api = {
   resetSettings: () => data<AppSettings>(http.post('/settings/reset')),
   testStructuredOutput: (modelId: string) =>
     data<StructuredOutputTestResult>(http.post('/settings/structured-output/test', { model_id: modelId })),
+  getAgentActions: () => data<AgentActionsCatalog>(http.get('/agent-actions')),
   listHarnesses: () => data<HarnessInfo[]>(http.get('/harnesses')),
   listModels: () => data<CatalogModel[]>(http.get('/models')),
   createModel: (body: ModelInput) => data<CatalogModel>(http.post('/models', body)),
@@ -271,23 +303,55 @@ export const api = {
   rescanRunner: (id: string) => data<RunnerMachine>(http.post(`/runners/${id}/rescan`)),
   listProjects: () => data<Project[]>(http.get('/projects')),
   getProject: (id: string) => data<Project>(http.get(`/projects/${id}`)),
-  createProject: (body: { name: string; repo_url: string; description?: string; default_branch?: string }) =>
-    data<Project>(http.post('/projects', body)),
+  createProject: (body: ProjectCreate) => data<Project>(http.post('/projects', body)),
   updateProject: (id: string, body: ProjectUpdate) => data<Project>(http.patch(`/projects/${id}`, body)),
+  listProjectRepositories: (projectId: string, options?: { includeUnlinked?: boolean }) =>
+    data<ProjectRepository[]>(
+      http.get(`/projects/${projectId}/repositories`, {
+        params: options?.includeUnlinked ? { include_unlinked: true } : undefined,
+      }),
+    ),
+  addProjectRepository: (projectId: string, body: ProjectRepositoryInput) =>
+    data<ProjectRepository>(http.post(`/projects/${projectId}/repositories`, body)),
+  updateProjectRepository: (projectId: string, repositoryId: string, body: ProjectRepositoryUpdate) =>
+    data<ProjectRepository>(http.patch(`/projects/${projectId}/repositories/${repositoryId}`, body)),
+  unlinkProjectRepository: (projectId: string, repositoryId: string) =>
+    http.delete(`/projects/${projectId}/repositories/${repositoryId}`).then(() => undefined),
 
   getSlotQueue: (id: string) => data<SlotQueue>(http.get(`/projects/${id}/slot-queue`)),
   /** The project's clone on each of the current user's machines (epic 3a00a718, D12). */
   getProjectClones: (id: string) =>
     data<ProjectClones>(http.get(`/projects/${id}/clones`)).then((r) => r.machines),
+  /** Project clones grouped by repository link, with fallback `machines` (D5, D13). */
+  getProjectClonesGrouped: (id: string) => data<ProjectClones>(http.get(`/projects/${id}/clones`)),
   /** "Clonar": starts the clone on the machine right away; a second click returns the same request. */
   cloneProject: (id: string, runnerId: string) => data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}`)),
+  /** "Clonar" for a specific repository link (D13). */
+  cloneRepository: (projectId: string, repositoryId: string, runnerId: string) =>
+    data<MachineClone>(http.post(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}`)),
   /** "Verificar agora": the machine scans its root now, so a clone made by hand is recognized (RF-26). */
   rescanMachine: (id: string, runnerId: string) =>
     data<MachineClone>(http.post(`/projects/${id}/clones/${runnerId}/rescan`)),
+  /** "Verificar agora" for a specific repository link (D13). */
+  rescanRepositoryMachine: (projectId: string, repositoryId: string, runnerId: string) =>
+    data<MachineClone>(http.post(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}/rescan`)),
   /** Deletes the project's clone on the machine; `force` is confirmed with the repository name (D2, D3). */
   deleteClone: (projectId: string, runnerId: string, force = false, confirmName?: string) =>
     data<MachineClone>(
       http.delete(`/projects/${projectId}/clones/${runnerId}`, {
+        data: force ? { force: true, confirm_name: confirmName } : undefined,
+      }),
+    ),
+  /** Deletes a specific repository link's clone on the machine (D13). */
+  deleteRepositoryClone: (
+    projectId: string,
+    repositoryId: string,
+    runnerId: string,
+    force = false,
+    confirmName?: string,
+  ) =>
+    data<MachineClone>(
+      http.delete(`/projects/${projectId}/repositories/${repositoryId}/clones/${runnerId}`, {
         data: force ? { force: true, confirm_name: confirmName } : undefined,
       }),
     ),
@@ -377,6 +441,15 @@ export const api = {
       }),
     ),
   listEpicCards: (epicId: string) => data<TaskCard[]>(http.get(`/epics/${epicId}/cards`)),
+  /** Finalized cards of the project, across boards and epics, newest archive first (UC041). */
+  listArchivedCards: (projectId: string, params: ArchivedCardQuery = {}) =>
+    data<ArchivedCardPage>(http.get(`/projects/${projectId}/cards/archived`, { params })),
+  /** Epics and requesters that have finalized cards in the project, plus `has_unrequested` (D4). */
+  getArchivedCardFilters: (projectId: string) =>
+    data<ArchivedCardFilters>(http.get(`/projects/${projectId}/cards/archived/filters`)),
+  /** Resolves a card of the project by its readable key (e.g. `SPEC-7`), including archived cards (D10, D11). */
+  getCardByKey: (projectId: string, key: string) =>
+    data<TaskCard>(http.get(`/projects/${projectId}/cards/by-key/${encodeURIComponent(key)}`)),
   createProjectCard: (projectId: string, body: CardInput) =>
     data<TaskCard>(http.post(`/projects/${projectId}/cards`, body)),
   createEpicCard: (epicId: string, body: { title: string; description: string }) =>
@@ -400,6 +473,8 @@ export const api = {
   archiveCard: (cardId: string) => data<TaskCard>(http.post(`/cards/${cardId}/archive`)),
   getCardLogs: (cardId: string) => data<AgentRunLog[]>(http.get(`/cards/${cardId}/logs`)),
   getCardRuns: (cardId: string) => data<AgentRun[]>(http.get(`/cards/${cardId}/runs`)),
+  getCardRunFallbackLogs: (cardId: string, runId: string) =>
+    data<FallbackLogs>(http.get(`/cards/${cardId}/runs/${runId}/fallback-logs`)),
   getCardChain: (cardId: string) => data<CardChain>(http.get(`/cards/${cardId}/chain`)),
   getCardHandoffs: (cardId: string) => data<CardHandoffs>(http.get(`/cards/${cardId}/handoffs`)),
   getCardHandoffVersion: (cardId: string, columnKey: ColumnKey, version: number) =>
@@ -438,10 +513,37 @@ export const api = {
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/stop`, { agent_id: agentId })),
 
   // Discover (feature 019, contracts/discover-api.md).
-  listIdeas: (projectId: string, params: { status?: IdeaStatus; limit?: number; offset?: number } = {}) =>
-    data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params })),
+  /** `status` goes as a repeated parameter (`status=a&status=b`), as the API expects. */
+  listIdeas: (projectId: string, params: IdeaQuery & { limit?: number; offset?: number } = {}) =>
+    data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params, paramsSerializer: { indexes: null } })),
   getIdea: (ideaId: string) => data<Idea>(http.get(`/ideas/${ideaId}`)),
   createIdea: (projectId: string, text: string) => data<Idea>(http.post(`/projects/${projectId}/ideas`, { text })),
+  /** Edits the text of an `awaiting` idea; `expectedRevision` is the `context_revision` the editor read. */
+  updateIdeaText: (ideaId: string, text: string, expectedRevision: number) =>
+    data<Idea>(http.patch(`/ideas/${ideaId}`, { text, expected_revision: expectedRevision })),
+  /**
+   * Renames an idea that is `awaiting` or `refining`; `expectedTitle` is the title the editor read (409
+   * `idea_title_changed` with `current_title` when it moved, 409 `idea_not_refining` when the idea is over).
+   */
+  updateIdeaTitle: (ideaId: string, title: string, expectedTitle: string) =>
+    data<Idea>(http.put(`/ideas/${ideaId}/title`, { title, expected_title: expectedTitle })),
+  /**
+   * Starts the refinement of an `awaiting` idea (202): the only trigger of the agent. `expectedRevision` is the
+   * `context_revision` the confirmation summarized; 409 `idea_changed` when the text or context moved since.
+   */
+  startIdeaRefinement: (ideaId: string, expectedRevision: number) =>
+    data<Idea>(http.post(`/ideas/${ideaId}/start`, { expected_revision: expectedRevision })),
+  /** Attaches Markdown files to an `awaiting` idea in one request; the ones refused come back in `rejected`. */
+  addIdeaFiles: (ideaId: string, files: IdeaFileInput[]) =>
+    data<IdeaFilesAdded>(http.post(`/ideas/${ideaId}/files`, { files })),
+  /** Attaches a reference link to an `awaiting` idea (201); the address is only stored, never opened. */
+  addIdeaLink: (ideaId: string, link: IdeaLinkInput) => data<Idea>(http.post(`/ideas/${ideaId}/links`, link)),
+  /** Removes a link of an `awaiting` idea; answers with the idea. */
+  removeIdeaLink: (ideaId: string, linkId: string) => data<Idea>(http.delete(`/ideas/${ideaId}/links/${linkId}`)),
+  /** A file of the idea's context with its content, at any stage of the idea. */
+  getIdeaFile: (ideaId: string, fileId: string) => data<IdeaFileContent>(http.get(`/ideas/${ideaId}/files/${fileId}`)),
+  /** Takes a file out of the context of an `awaiting` idea: 404 when it is already gone, 409 once the idea started. */
+  deleteIdeaFile: (ideaId: string, fileId: string) => data<Idea>(http.delete(`/ideas/${ideaId}/files/${fileId}`)),
   sendIdeaMessage: (ideaId: string, text: string) => data<Idea>(http.post(`/ideas/${ideaId}/messages`, { text })),
   answerIdeaQuestions: (ideaId: string, questionMessageId: string, answers: DiscoverAnswer[]) =>
     data<Idea>(http.post(`/ideas/${ideaId}/answers`, { question_message_id: questionMessageId, answers })),

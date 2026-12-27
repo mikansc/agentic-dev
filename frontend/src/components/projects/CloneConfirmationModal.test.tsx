@@ -6,7 +6,12 @@ import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { CloneConfirmation, CloneMachineOption, CloneRequestInfo } from '../../types/api';
-import { CLONE_MODAL_TITLE, CloneConfirmationModal, occupationText } from './CloneConfirmationModal';
+import {
+  CLONE_BATCH_MODAL_TITLE,
+  CLONE_MODAL_TITLE,
+  CloneConfirmationModal,
+  occupationText,
+} from './CloneConfirmationModal';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -180,5 +185,44 @@ describe('CloneConfirmationModal (epic 3a00a718, D9, D12)', () => {
 
   it('describes the occupation of a machine', () => {
     expect(occupationText(machine({ slot_jobs: 1, max_parallel: 3 }))).toBe('1 de 3 vagas ocupadas');
+    expect(occupationText(machine({ slot_jobs: 0, max_parallel: 2, missing: 2 }))).toBe(
+      '2 repositórios faltantes · 0 de 2 vagas ocupadas',
+    );
+  });
+
+  it('lists missing repositories and confirms/refuses by batch_id (D14)', async () => {
+    const confirm = vi.spyOn(api, 'confirmClone').mockResolvedValue({
+      id: 'req-1',
+      status: 'pending',
+      phase: null,
+      percent: null,
+      category: null,
+      message: null,
+      attempt: 1,
+      created_at: '2026-12-01T12:00:00Z',
+      finished_at: null,
+    });
+    renderModal(
+      confirmation({
+        batch_id: 'batch-1',
+        repositories: [
+          { repository_id: 'repo-1', label: 'backend', repo: 'acme/backend', path: '/code/backend' },
+          { repository_id: 'repo-2', label: 'frontend', repo: 'acme/frontend', path: '/code/frontend' },
+        ],
+        machines: [
+          machine({ runner_id: 'r1', runner_name: 'laptop', missing: 1, slot_jobs: 0, max_parallel: 2 }),
+          machine({ runner_id: 'r2', runner_name: 'desktop', missing: 2, slot_jobs: 1, max_parallel: 4 }),
+        ],
+      }),
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: CLONE_BATCH_MODAL_TITLE });
+    expect(within(dialog).getByText('backend')).toBeInTheDocument();
+    expect(within(dialog).getByText('frontend')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 repositório faltante · 0 de 2 vagas ocupadas')).toBeInTheDocument();
+    expect(within(dialog).getByText('2 repositórios faltantes · 1 de 4 vagas ocupadas')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Clonar' }));
+    expect(confirm).toHaveBeenCalledWith('p1', 'batch-1', 'r1');
   });
 });

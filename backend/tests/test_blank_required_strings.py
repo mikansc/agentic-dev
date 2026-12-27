@@ -36,45 +36,63 @@ def test_update_epic_rejects_blank_title(client: TestClient, blank: str) -> None
     assert stored["cards"][0]["title"] == epic["title"]
 
 
+def _repo(**fields: str) -> dict[str, str]:
+    return {"repo_url": "https://github.com/acme/demo", **fields}
+
+
 @pytest.mark.parametrize("blank", BLANKS, ids=["spaces", "newline_tab"])
 def test_create_project_rejects_blank_default_branch(client: TestClient, blank: str) -> None:
-    response = client.post(
-        "/api/v1/projects",
-        json={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": blank},
-    )
+    response = client.post("/api/v1/projects", json={"name": "Demo", "repositories": [_repo(default_branch=blank)]})
     assert response.status_code == 422, response.text
     assert client.get("/api/v1/projects").json() == []
 
 
 @pytest.mark.parametrize("blank", BLANKS, ids=["spaces", "newline_tab"])
-def test_update_project_rejects_blank_default_branch(client: TestClient, blank: str) -> None:
+def test_update_repository_rejects_blank_default_branch(client: TestClient, blank: str) -> None:
     project = make_project(client)
-    response = client.patch(f"/api/v1/projects/{project['id']}", json={"default_branch": blank})
+    link = project["repositories"][0]
+    url = f"/api/v1/projects/{project['id']}/repositories/{link['id']}"
+    response = client.patch(url, json={"default_branch": blank})
     assert response.status_code == 422, response.text
-    stored = client.get(f"/api/v1/projects/{project['id']}").json()
-    assert stored["default_branch"] == project["default_branch"]
+    stored = client.get(f"/api/v1/projects/{project['id']}").json()["repositories"][0]
+    assert stored["default_branch"] == link["default_branch"]
+
+
+@pytest.mark.parametrize("blank", BLANKS, ids=["spaces", "newline_tab"])
+def test_add_repository_rejects_blank_default_branch(client: TestClient, blank: str) -> None:
+    project = make_project(client)
+    response = client.post(
+        f"/api/v1/projects/{project['id']}/repositories",
+        json={"repo_url": "https://github.com/acme/web", "default_branch": blank},
+    )
+    assert response.status_code == 422, response.text
+    assert len(client.get(f"/api/v1/projects/{project['id']}").json()["repositories"]) == 1
 
 
 @pytest.mark.parametrize("value", ["my branch", "a\tb", "a\x7fb"], ids=["space", "tab", "del"])
 def test_project_rejects_default_branch_with_whitespace_or_control(client: TestClient, value: str) -> None:
-    response = client.post(
-        "/api/v1/projects",
-        json={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": value},
-    )
+    response = client.post("/api/v1/projects", json={"name": "Demo", "repositories": [_repo(default_branch=value)]})
     assert response.status_code == 422, response.text
     project = make_project(client)
-    response = client.patch(f"/api/v1/projects/{project['id']}", json={"default_branch": value})
+    link = project["repositories"][0]
+    response = client.patch(
+        f"/api/v1/projects/{project['id']}/repositories/{link['id']}", json={"default_branch": value}
+    )
     assert response.status_code == 422, response.text
 
 
 def test_project_strips_default_branch(client: TestClient) -> None:
     response = client.post(
-        "/api/v1/projects",
-        json={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": " main "},
+        "/api/v1/projects", json={"name": "Demo", "repositories": [_repo(default_branch=" main ")]}
     )
     assert response.status_code == 201, response.text
-    assert response.json()["default_branch"] == "main"
-    patched = client.patch(f"/api/v1/projects/{response.json()['id']}", json={"default_branch": " dev "})
+    body = response.json()
+    assert body["repositories"][0]["default_branch"] == "main"
+    patched = client.patch(
+        f"/api/v1/projects/{body['id']}/repositories/{body['repositories'][0]['id']}",
+        json={"default_branch": " dev "},
+    )
+    assert patched.status_code == 200, patched.text
     assert patched.json()["default_branch"] == "dev"
 
 

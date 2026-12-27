@@ -18,6 +18,7 @@ export const AUDIT_LABELS: Record<AuditEventType, string> = {
   user_disabled: 'Desativou usuário',
   user_reactivated: 'Reativou usuário',
   root_created: 'Criou o administrador inicial',
+  dispatch_access_denied: 'Disparo bloqueado (acesso negado)',
 };
 
 const PAGE_SIZE = 50;
@@ -36,6 +37,17 @@ function detail(event: AuditEvent): string {
     return ROLE_LABELS[to] ?? String(event.details.to);
   }
   if (event.type === 'email_changed') return `${String(event.details.from)} → ${String(event.details.to)}`;
+  if (event.type === 'dispatch_access_denied') {
+    const project = event.details.project_name ? String(event.details.project_name) : '';
+    const repos = Array.isArray(event.details.repositories)
+      ? (event.details.repositories as { label?: string; repo_url?: string }[])
+          .map((r) => r.label ?? r.repo_url ?? '')
+          .filter(Boolean)
+          .join(', ')
+      : '';
+    const action = event.details.action ? String(event.details.action) : '';
+    return [project, action && `(${action})`, repos && `— ${repos}`].filter(Boolean).join(' ');
+  }
   return '';
 }
 

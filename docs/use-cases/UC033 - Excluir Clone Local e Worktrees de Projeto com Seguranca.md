@@ -3,8 +3,8 @@
 ## 1. Visão Geral
 - **ID:** UC033
 - **Domínio:** Local Runner, Clones e Execução Isolada
-- **Objetivo:** Permitir ao usuário remover remotamente pela interface web o clone local (`<raiz>/<repo>`) e todas as worktrees associadas (`<data_dir>/worktrees/<project_id>`) em uma máquina específica do Runner, aplicando barreiras estritas contra perda acidental de trabalho não enviado, jobs ativos ou escape de caminho.
-- **Superfícies de Acesso:** Interface Web (`/projects/:projectId/settings` → `ProjectMachines` e `/runner` → `DeleteCloneModal`), API REST (`DELETE /api/v1/projects/{project_id}/clones/{runner_id}`), WebSocket (`/ws/runners` v11+, `/ws/clients`).
+- **Objetivo:** Permitir ao usuário remover remotamente pela interface web o clone local (`<raiz>/<repo>`) e todas as worktrees associadas (`<data_dir>/worktrees/<repository_id>`) em uma máquina específica do Runner, aplicando barreiras estritas contra perda acidental de trabalho não enviado, jobs ativos em qualquer projeto ou escape de caminho.
+- **Superfícies de Acesso:** Interface Web (`/projects/:projectId/settings` → `ProjectMachines` e `/runner` → `DeleteCloneModal`), API REST (`DELETE /api/v1/projects/{project_id}/repositories/{repository_id}/clones/{runner_id}` e rota legada `DELETE /api/v1/projects/{project_id}/clones/{runner_id}`), WebSocket (`/ws/runners`, `/ws/clients`).
 
 ## 2. Atores e Permissões
 - **Ator Principal:** Usuário autenticado (dono da máquina alvo).
@@ -14,12 +14,12 @@
 ## 3. Pré-condições
 - Máquina conectada com protocolo **v11 ou superior** (`can_delete = true`).
 - Projeto atualmente clonado naquela máquina e sem outro clone ou exclusão manual em andamento para o mesmo `(project_id, runner_id)`.
-- Nenhum job ativo do projeto (card, ação de épico, turno de Discover ou clone em andamento) rodando na máquina, nem job, turno de Discover ou clone em andamento de outro projeto que use o mesmo `<raiz>/<repo>`.
+- Nenhum job ativo (card, ação de épico, turno de Discover ou clone em andamento) rodando na máquina para o repositório alvo nem para qualquer outro vínculo/projeto que compartilhe o mesmo `repo_slug` / `<raiz>/<repo>`.
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
-  - Pastas `<raiz>/<repo>` e `<data_dir>/worktrees/<project_id>` removidas do disco do runner (sem apagar nada no GitHub ou na nuvem).
-  - Medição de disco pendente cancelada e histórico de estatísticas limpo sem gerar falso alerta de remoção externa (`removed_externally_at`).
+  - Pastas `<raiz>/<repo>` e `<data_dir>/worktrees/<repository_id>` removidas do disco do runner (sem apagar nada no GitHub ou na nuvem).
+  - Medição de disco pendente cancelada e histórico de estatísticas limpo em todos os vínculos que compartilham o mesmo `repo_slug`, sem gerar falso alerta de remoção externa (`removed_externally_at`).
   - Runner atualiza sua lista de projetos servidos (`RUNNER_REPOS`) e responde `CLONE_DELETE_RESULT` (`status = "deleted"`).
   - Backend transmite `CLONE_STATE` e `RUNNER_STATUS` aos navegadores do usuário e retorna o estado atualizado da máquina (`cloned = false`).
 - **Em caso de falha / bloqueio:**
@@ -44,6 +44,7 @@
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|
 | `403 forbidden` | `runner_id` pertence a outro usuário | Recusa operação. |
+| `409 repository_unlinked` | Excluir clone por rota de vínculo já desvinculado | Recusa operação informando vínculo desvinculado. |
 | `409 runner_outdated` | Runner conectado com protocolo `< 11` | UI orienta atualizar o runner; botão **Excluir clone** fica oculto. |
 | `409 runner_offline` | Máquina desconectada | Recusa exclusão remota. |
 | `409 clone_not_found` | Projeto não está clonado na máquina | Informa ausência de clone. |

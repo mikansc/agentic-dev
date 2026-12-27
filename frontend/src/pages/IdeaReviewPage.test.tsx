@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../services/api';
-import { makeBoard, makeIdea, makeProject } from '../test/factories';
+import { makeAppSettings, makeBoard, makeIdea, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
 import type { Idea } from '../types/api';
 import { IdeaReviewPage } from './IdeaReviewPage';
@@ -29,6 +29,9 @@ function renderPage(idea: Idea) {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
+  // Without boards the creation sends no board_id; the tests that pick a board mock their own list.
+  vi.spyOn(api, 'listBoards').mockResolvedValue([]);
 });
 
 describe('IdeaReviewPage', () => {

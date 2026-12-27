@@ -24,6 +24,7 @@ const filters = (overrides: Partial<Filters> = {}): Filters => ({
   order: 'desc',
   page: 0,
   epic: null,
+  repository: null,
   ...overrides,
 });
 

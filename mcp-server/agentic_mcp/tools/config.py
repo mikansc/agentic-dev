@@ -6,7 +6,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, AgentId, BoardRef, ColumnParam, ProjectId, tool
+from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, AgentId, BoardRef, ColumnParam, ProjectId, RepositoryId, tool
 from agentic_mcp.tools.boards import resolve_board
 
 CONFIRM_DELETE = "confirme com confirm=true após verificar com o usuário"
@@ -31,6 +31,22 @@ class Step(BaseModel):
     )
 
 
+class ProjectRepositoryInput(BaseModel):
+    """One GitHub repository linked to the project."""
+
+    repo_url: str = Field(description="URL do repositório GitHub (https://github.com/<dono>/<repo>).")
+    alias: str | None = Field(
+        default=None, description="Rótulo curto único do vínculo (ex.: api); omitido, usa dono/repositório."
+    )
+    default_branch: str = Field(default="main", description="Branch base dos épicos e cards deste repositório.")
+    worktree_setup_command: str | None = Field(
+        default=None, description="Comando executado dentro de cada worktree nova, antes dos agentes."
+    )
+    adr_dir: str = Field(
+        default="docs/adr", description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas."
+    )
+
+
 class ColumnPipeline(BaseModel):
     steps: list[Step] = Field(description="Agentes da coluna, em ordem de execução; lista vazia remove todos.")
     auto_advance: bool | None = Field(
@@ -41,11 +57,46 @@ class ColumnPipeline(BaseModel):
 AgentName = Annotated[str, Field(description="Nome do agente, único no projeto ou globalmente se is_global=true.")]
 Prompt = Annotated[str, Field(description="Instruções (prompt) que o agente recebe a cada execução.")]
 Description = Annotated[str | None, Field(description="Descrição curta do que o agente faz.")]
+# Harnesses with kind="cli" in the backend registry (app/core/harnesses.py); litellm is API-only.
+CLI_HARNESSES = 'harness de CLI (harness="claude" ou harness="agy")'
 ModelId = Annotated[
     str | None,
-    Field(description='ID (UUID) de um modelo do catálogo com harness="claude" (list_models); omitido, o padrão do runner.'),
+    Field(description=f"ID (UUID) de um modelo do catálogo com {CLI_HARNESSES} (list_models); omitido, o padrão do runner."),
 ]
-Skills = Annotated[list[str] | None, Field(description="Skills disponíveis ao agente (nomes).")]
+FallbackModelId = Annotated[
+    str | None,
+    Field(
+        description=f"ID (UUID) do modelo de fallback, com {CLI_HARNESSES} e diferente do model_id (list_models); "
+        "usado uma única vez quando o modelo principal falha. Não combina com command."
+    ),
+]
+FallbackEffort = Annotated[
+    str | None,
+    Field(
+        description="Esforço de raciocínio do modelo de fallback, um dos available_efforts dele (list_models); "
+        "exige fallback_model_id. Não combina com command."
+    ),
+]
+Skills = Annotated[
+    list[str] | None,
+    Field(
+        description=(
+            "Skills do agente (nomes). A lista é regra: o agente usa só as skills listadas; lista vazia significa "
+            "nenhuma skill. Em update_agent, omitido mantém as atuais e [] limpa a lista."
+        )
+    ),
+]
+Actions = Annotated[
+    list[str] | None,
+    Field(
+        description=(
+            "Operações do MCP que o agente pode chamar, pelo nome (list_agent_actions mostra o catálogo). A lista é "
+            "regra: o agente chama só as listadas; lista vazia significa nenhuma operação. Nome desconhecido ou "
+            "bloqueado retorna erro de validação no campo actions. Em update_agent, omitido mantém a seleção atual e "
+            "[] a limpa."
+        )
+    ),
+]
 Command = Annotated[str | None, Field(description="Comando customizado que o runner executa no lugar do padrão.")]
 
 
@@ -56,55 +107,129 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Cria um projeto ligado a um repositório GitHub, com o quadro e as colunas padrão. O MCP não cria token de "
-            "runner: o campo runner_setup explica como gerar um na interface."
+            "Cria um projeto com um ou mais repositórios GitHub vinculados, o quadro e as colunas padrão. Cada item de "
+            "repositories aceita repo_url, alias, default_branch, worktree_setup_command e adr_dir; o acesso do usuário "
+            "a cada repositório é validado no GitHub. O MCP não cria token de runner: o campo runner_setup explica como "
+            "gerar um na interface."
         ),
     )
     async def create_project(
         name: Annotated[str, Field(description="Nome do projeto (1 a 200 caracteres).")],
-        repo_url: Annotated[str, Field(description="URL do repositório GitHub (https://github.com/<dono>/<repo>).")],
+        repositories: Annotated[
+            list[ProjectRepositoryInput],
+            Field(description="Vínculos de repositório GitHub do projeto (ao menos um, sem repositórios repetidos)."),
+        ],
         description: Annotated[str | None, Field(description="Descrição do projeto.")] = None,
-        default_branch: Annotated[str, Field(description="Branch base dos épicos e cards (padrão main).")] = "main",
     ) -> dict[str, Any]:
-        project: dict[str, Any] = await client.post(
-            "/projects",
-            json={"name": name, "repo_url": repo_url, "description": description, "default_branch": default_branch},
-        )
+        body: dict[str, Any] = {
+            "name": name,
+            "description": description,
+            "repositories": [repository.model_dump(exclude_none=True) for repository in repositories],
+        }
+        project: dict[str, Any] = await client.post("/projects", json=body)
         return {**project, "runner_setup": RUNNER_SETUP}
 
     @tool(
         mcp,
         annotations=WRITE,
         description=(
-            "Altera nome, descrição, repositório, branch padrão ou comando de preparo das worktrees de um projeto; só "
-            "os campos enviados mudam."
+            "Altera o nome ou a descrição de um projeto; só os campos enviados mudam. Para editar os repositórios "
+            "vinculados, use add_project_repository, update_project_repository e unlink_project_repository."
         ),
     )
     async def update_project(
         project_id: ProjectId,
         name: Annotated[str | None, Field(description="Novo nome.")] = None,
         description: Annotated[str | None, Field(description="Nova descrição (texto vazio remove).")] = None,
-        repo_url: Annotated[str | None, Field(description="Nova URL do repositório GitHub.")] = None,
-        default_branch: Annotated[str | None, Field(description="Nova branch padrão.")] = None,
+    ) -> dict[str, Any]:
+        body = {key: value for key, value in {"name": name, "description": description}.items() if value is not None}
+        result: dict[str, Any] = await client.patch(f"/projects/{project_id}", json=body)
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Adiciona um repositório GitHub ao projeto, validando o acesso do usuário no GitHub. Adicionar de novo um "
+            "repositório já desvinculado reativa o mesmo vínculo e preserva o histórico."
+        ),
+    )
+    async def add_project_repository(
+        project_id: ProjectId,
+        repo_url: Annotated[str, Field(description="URL do repositório GitHub (https://github.com/<dono>/<repo>).")],
+        alias: Annotated[
+            str | None, Field(description="Rótulo curto único do vínculo (ex.: api); omitido, usa dono/repositório.")
+        ] = None,
+        default_branch: Annotated[str, Field(description="Branch base dos épicos e cards deste repositório.")] = "main",
         worktree_setup_command: Annotated[
             str | None,
-            Field(description="Comando executado dentro de cada worktree nova, antes dos agentes (texto vazio remove)."),
+            Field(description="Comando executado dentro de cada worktree nova, antes dos agentes; texto vazio remove."),
+        ] = None,
+        adr_dir: Annotated[
+            str,
+            Field(description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas (relativo, sem '..')."),
+        ] = "docs/adr",
+    ) -> dict[str, Any]:
+        repository = ProjectRepositoryInput(
+            repo_url=repo_url,
+            alias=alias,
+            default_branch=default_branch,
+            worktree_setup_command=worktree_setup_command,
+            adr_dir=adr_dir,
+        )
+        result: dict[str, Any] = await client.post(
+            f"/projects/{project_id}/repositories", json=repository.model_dump(exclude_none=True)
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Altera o alias, a branch base, o comando de preparo das worktrees ou o diretório de ADRs de um vínculo de "
+            "repositório; só os campos enviados mudam e a URL do repositório é imutável. Texto vazio em alias ou "
+            "worktree_setup_command remove o valor."
+        ),
+    )
+    async def update_project_repository(
+        project_id: ProjectId,
+        repository_id: RepositoryId,
+        alias: Annotated[
+            str | None, Field(description="Novo rótulo curto único do vínculo; texto vazio remove o alias.")
+        ] = None,
+        default_branch: Annotated[str | None, Field(description="Nova branch base dos épicos e cards.")] = None,
+        worktree_setup_command: Annotated[
+            str | None,
+            Field(description="Novo comando executado dentro de cada worktree nova; texto vazio remove."),
         ] = None,
         adr_dir: Annotated[
             str | None,
-            Field(description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas (relativo, sem '..')."),
+            Field(description="Novo diretório de ADRs do repositório (relativo, sem '..')."),
         ] = None,
     ) -> dict[str, Any]:
-        body = {
-            "name": name,
-            "description": description,
-            "repo_url": repo_url,
+        fields = {
+            "alias": alias,
             "default_branch": default_branch,
             "worktree_setup_command": worktree_setup_command,
             "adr_dir": adr_dir,
         }
-        result: dict[str, Any] = await client.patch(f"/projects/{project_id}", json=body)
+        body = {key: value for key, value in fields.items() if value is not None}
+        result: dict[str, Any] = await client.patch(
+            f"/projects/{project_id}/repositories/{repository_id}", json=body
+        )
         return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Desvincula um repositório do projeto. O vínculo fica somente leitura e preserva histórico e uso; a "
+            "resposta lista blockers (cards e épicos abertos) que impedem a operação, assim como o último vínculo "
+            "ativo. Para reativar, adicione de novo o mesmo repositório com add_project_repository."
+        ),
+    )
+    async def unlink_project_repository(project_id: ProjectId, repository_id: RepositoryId) -> None:
+        await client.delete(f"/projects/{project_id}/repositories/{repository_id}")
 
     # ---------- agents ----------
 
@@ -114,7 +239,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Cadastra um agente no catálogo do projeto (ou global para todos os projetos com is_global=true; project_id continua obrigatório na chamada). "
             "Depois, coloque-o num pipeline do projeto ou numa coluna com set_pipeline. "
-            'can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com harness="claude".'
+            f"can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com {CLI_HARNESSES}. "
+            "fallback_model_id e fallback_effort definem o modelo de fallback e o esforço dele, validados pela API como na interface web. "
+            "skills e actions são regra: o agente usa só o que está listado, e um agente novo nasce sem nenhuma ação nem skill."
         ),
     )
     async def create_agent(
@@ -124,7 +251,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description: Description = None,
         model_id: ModelId = None,
         skills: Skills = None,
+        actions: Actions = None,
         command: Command = None,
+        fallback_model_id: FallbackModelId = None,
+        fallback_effort: FallbackEffort = None,
         can_write: Annotated[bool, Field(description="true para o agente poder escrever no repositório.")] = False,
         is_global: Annotated[
             bool,
@@ -137,7 +267,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "description": description,
             "model_id": model_id,
             "skills": skills,
+            "actions": actions,
             "command": command,
+            "fallback_model_id": fallback_model_id,
+            "fallback_effort": fallback_effort,
             "can_write": can_write,
             "is_global": is_global,
         }
@@ -150,7 +283,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Altera um agente do catálogo (local ou global, mantendo project_id na chamada); só os campos enviados mudam e as próximas execuções usam a nova versão. "
             "is_global=true promove um agente local a global de forma unilateral (tentar rebaixar com is_global=false retorna erro de validação 422). "
-            'Sem model_id, o modelo atual é mantido; model_id aceita apenas modelos com harness="claude"; clear_model=true volta ao padrão do runner.'
+            f"Sem model_id, o modelo atual é mantido; model_id aceita apenas modelos com {CLI_HARNESSES}; clear_model=true volta ao padrão do runner. "
+            "fallback_model_id/fallback_effort trocam o modelo de fallback e o esforço dele; clear_fallback_model=true e "
+            "clear_fallback_effort=true os removem. As regras do fallback são validadas pela API como na interface web. "
+            "skills e actions são regra e valem para todos os projetos em agente global; alterá-las cria nova versão do agente, e actions=[] limpa a seleção."
         ),
     )
     async def update_agent(
@@ -161,11 +297,20 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description: Description = None,
         model_id: Annotated[
             str | None,
-            Field(description='ID (UUID) de um modelo do catálogo com harness="claude" (list_models); omitido, mantém o atual.'),
+            Field(description=f"ID (UUID) de um modelo do catálogo com {CLI_HARNESSES} (list_models); omitido, mantém o atual."),
         ] = None,
         clear_model: Annotated[bool, Field(description="true para o agente voltar ao modelo padrão do runner.")] = False,
         skills: Skills = None,
+        actions: Actions = None,
         command: Command = None,
+        fallback_model_id: FallbackModelId = None,
+        clear_fallback_model: Annotated[
+            bool, Field(description="true para remover o modelo de fallback (não combina com fallback_model_id).")
+        ] = False,
+        fallback_effort: FallbackEffort = None,
+        clear_fallback_effort: Annotated[
+            bool, Field(description="true para remover o esforço do fallback (não combina com fallback_effort).")
+        ] = False,
         can_write: Annotated[bool | None, Field(description="Permite (true) ou impede (false) a escrita.")] = None,
         is_global: Annotated[
             bool | None,
@@ -178,18 +323,36 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "use model_id ou clear_model=true, não os dois",
                 detalhes={"campos": [{"campo": "clear_model", "regra": "não combina com model_id"}]},
             )
+        if clear_fallback_model and fallback_model_id is not None:
+            raise ToolError(
+                "validacao",
+                "use fallback_model_id ou clear_fallback_model=true, não os dois",
+                detalhes={"campos": [{"campo": "clear_fallback_model", "regra": "não combina com fallback_model_id"}]},
+            )
+        if clear_fallback_effort and fallback_effort is not None:
+            raise ToolError(
+                "validacao",
+                "use fallback_effort ou clear_fallback_effort=true, não os dois",
+                detalhes={"campos": [{"campo": "clear_fallback_effort", "regra": "não combina com fallback_effort"}]},
+            )
+        cleared = {"model_id": clear_model, "fallback_model_id": clear_fallback_model, "fallback_effort": clear_fallback_effort}
         body = {
             "name": name,
             "prompt": prompt,
             "description": description,
             "model_id": model_id,
             "skills": skills,
+            "actions": actions,
             "command": command,
+            "fallback_model_id": fallback_model_id,
+            "fallback_effort": fallback_effort,
             "can_write": can_write,
             "is_global": is_global,
         }
         result: dict[str, Any] = await client.patch(
-            f"/projects/{project_id}/agents/{agent_id}", json=body, keep_null=("model_id",) if clear_model else ()
+            f"/projects/{project_id}/agents/{agent_id}",
+            json=body,
+            keep_null=tuple(field for field, clear in cleared.items() if clear),
         )
         return result
 
@@ -285,7 +448,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Liga ou desliga o handoff de uma coluna de um quadro Kanban (board_id; omitido, o quadro padrão): "
             "produces faz os agentes da coluna gravarem um handoff (resumo, decisões, pendências, riscos) e consumes "
-            "faz a coluna receber o handoff das anteriores. Só as flags enviadas mudam; envie ao menos uma. A coluna "
+            "faz todos os agentes da coluna receberem o handoff da última coluna que produziu, com as referências "
+            "(arquivos, commits, PR e checks). Só as flags enviadas mudam; envie ao menos uma. A coluna "
             "inicial não aceita handoff e produzir exige agentes na coluna: use junto com set_pipeline, que define os "
             "agentes. Ao ligar consumes na review sem o PR writer como primeiro passo, a resposta traz um warning; a "
             "tool não altera os agentes."

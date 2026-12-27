@@ -251,9 +251,9 @@ def test_report_of_a_large_epic_is_fast_and_uses_few_queries(client: TestClient)
     elapsed, queries, total = run_db(measure)
     assert total == 500
     assert elapsed < 3.0
-    # Epic+project, archive events, cards, runs, decisions (+ versions), board columns:
-    # constant, not one per card.
-    assert queries <= 7
+    # Epic+project, archive events, cards, runs, decisions (+ versions), board columns, and the repository
+    # section (links, epic repositories, usage per repository): constant, not one per card.
+    assert queries <= 10
 
 
 # ---------- self-contained report (007 US3) ----------
@@ -391,3 +391,75 @@ def test_v2_snapshot_normalizes_ready_for_merge_to_executing() -> None:
     report = SNAPSHOT_SCHEMAS[2](payload)
     assert report.epic.status == EpicStatus.EXECUTING
     assert payload["epic"]["status"] == "ready_for_merge"  # type: ignore[index]
+
+
+# ---------- repositories (epic 1e9a218d, D18) ----------
+
+
+def test_report_has_the_card_repository_and_a_section_per_repository(client: TestClient) -> None:
+    from app.models import EpicRepository, FeaturePrState, PrepareStatus
+    from tests.test_usage_summary import add_record
+
+    project = make_project(
+        client,
+        repositories=[
+            {"repo_url": "https://github.com/acme/api", "alias": "api"},
+            {"repo_url": "https://github.com/acme/web", "alias": "web"},
+            {"repo_url": "https://github.com/acme/docs", "alias": "docs"},
+        ],
+    )
+    api, web, _ = (repo["id"] for repo in project["repositories"])
+    epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "Auth"}).json()
+    cards = [
+        client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": title, "repository_id": repo}).json()
+        for title, repo in (("A1", api), ("A2", api), ("W1", web))
+    ]
+    _add(EpicRepository(
+        epic_id=uuid.UUID(epic["id"]), repository_id=uuid.UUID(api), position=0, prepare_status=PrepareStatus.DONE,
+        feature_pr_url="https://github.com/acme/api/pull/7", feature_pr_state=FeaturePrState.OPEN,
+    ))
+    agent = make_agent(client, project["id"])
+    add_record(project["id"], agent["id"], at=T0, cost="2.0", epic_id=epic["id"], repository_id=api)
+    add_record(project["id"], agent["id"], at=T0, cost="1.0", epic_id=epic["id"], repository_id=web)
+    add_record(project["id"], agent["id"], at=T0, source="discover", cost="0.5", epic_id=epic["id"])
+
+    report = _report(client, project["id"], epic["id"])
+    assert [(c["title"], c["repository"]["label"]) for c in report["cards"]] == [
+        ("A1", "api"), ("A2", "api"), ("W1", "web"),
+    ]
+    assert cards[0]["id"] == report["cards"][0]["id"]
+    # Prepared first, then the project's order; docs has no card, preparation or usage.
+    assert [
+        (r["label"], r["prepare_status"], r["feature_pr_url"], r["feature_pr_state"], r["cards_total"],
+         r["usage"]["cost_usd"], r["usage"]["tokens"]["total"])
+        for r in report["repositories"]
+    ] == [
+        ("api", "done", "https://github.com/acme/api/pull/7", "open", 2, 2.0, 1000),
+        ("web", None, None, None, 1, 1.0, 1000),
+    ]
+    assert report["project_level_usage"]["cost_usd"] == 0.5
+
+
+def test_report_without_planning_usage_has_no_project_level_usage(client: TestClient) -> None:
+    project_id, epic = _create(client)
+    report = _report(client, project_id, epic["id"])
+    assert (report["repositories"], report["project_level_usage"]) == ([], None)
+
+
+def test_v2_snapshot_reads_without_the_repository_section() -> None:
+    now = datetime(2026, 10, 1, tzinfo=UTC).isoformat()
+    card = {
+        "id": str(uuid.uuid4()), "title": "C", "column": "doing", "status": "idle", "branch_name": None,
+        "commit_hash": None, "archived_at": None, "latest_runs": [],
+    }
+    payload = {
+        "epic": {
+            "id": str(uuid.uuid4()), "project_id": str(uuid.uuid4()), "title": "Auth", "objective": "",
+            "status": "completed", "created_at": now, "updated_at": now,
+        },
+        "project": {"id": str(uuid.uuid4()), "name": "Demo"},
+        "prd": "", "technical_summary": None, "decisions": [], "archive": None, "archive_history": [],
+        "run_summary": [], "cards": [card],
+    }
+    report = SNAPSHOT_SCHEMAS[2](payload)
+    assert (report.repositories, report.project_level_usage, report.cards[0].repository) == ([], None, None)

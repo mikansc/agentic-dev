@@ -175,6 +175,8 @@ def test_change_board_moves_the_card_and_keeps_its_traceability(client: TestClie
     assert moved["commit_hash"] == "abc123"
     assert moved["pr_url"] == "https://github.com/acme/demo/pull/1"
     assert moved["pr_merged_at"] is not None
+    assert moved["repository_id"] == card["repository_id"] == project["repositories"][0]["id"]
+    assert moved["repository"]["slug"] == "acme/demo"
 
     # The old board's number is not reused after the card leaves.
     replacement = _card(client, project["id"])

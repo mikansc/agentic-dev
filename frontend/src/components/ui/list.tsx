@@ -1,4 +1,5 @@
 import styled, { css } from 'styled-components';
+import { down } from '../../styles/theme';
 import type { TextTone } from './typography';
 
 /** Converte um valor numérico de comprimento em pixels; strings passam intactas. */
@@ -69,6 +70,25 @@ export const PlainList = styled.ul<PlainListProps>`
       max-height: ${cssLength($maxHeight)};
       overflow-y: auto;
     `}
+`;
+
+/**
+ * Grade responsiva de cards, com a semântica e o reset de `PlainList`.
+ *
+ * Três colunas em telas largas, duas abaixo de `xl` (1100px) e uma abaixo
+ * de `md` (720px). `$gap` usa os passos de `theme.space` e tem padrão `3`
+ * (12px). Aceita `as="ol"` como `PlainList`.
+ */
+export const CardGrid = styled(PlainList)`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: ${({ $gap = 3, theme }) => theme.space($gap)};
+  ${down('xl')} {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  ${down('md')} {
+    grid-template-columns: minmax(0, 1fr);
+  }
 `;
 
 /** Props puramente de estilo de `BulletList`. */

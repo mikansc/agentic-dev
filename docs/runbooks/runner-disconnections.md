@@ -9,8 +9,8 @@ O card estava em execução (`RUNNING`) e passou para `runner_disconnected` com 
 
 - `Runner '<nome>' disconnected during the job` — o backend perdeu a sessão WebSocket com a máquina; ou
 - `Server restarted during the job` — o backend reiniciou com o job em andamento
-  (`backend/app/services/orchestrator.py:1439`, `recover_after_restart`; o `last_error` é gravado em
-  `:1472` e `:1487`).
+  (`backend/app/services/orchestrator.py:1687`, `recover_after_restart`; o `last_error` é gravado em
+  `:1720` e `:1735`).
 
 Com o protocolo v15, os jobs de card ficam reservados na janela de tolerância (grace): o card só vai para
 `runner_disconnected` se a máquina não reconectar dentro da janela, se reconectar sem reivindicar o job
@@ -18,6 +18,11 @@ Com o protocolo v15, os jobs de card ficam reservados na janela de tolerância (
 em execução terminam com `runner_disconnected` e os passos pendentes ficam `skipped`; o card pode ser
 reexecutado (ou retomado automaticamente ao reconectar), mas o trabalho do agente já feito é perdido. Se o
 job for reivindicado dentro da janela, o card continua `RUNNING` e as runs seguem intactas.
+
+Um passo que já estava no modelo de fallback (protocolo v17, épico f80aaa16) segue a mesma regra: dentro da
+janela, o runner conclui o fallback no mesmo `job_id` e o resultado chega pelo job reivindicado
+(`backend/tests/test_runner_reconnect_grace.py`); fora dela, a retomada automática recomeça a cadeia do passo
+0 pelo modelo principal, sem guardar estado do fallback (`backend/tests/test_runner_auto_resume.py`).
 
 ## Causa raiz confirmada: deploy automático do backend
 

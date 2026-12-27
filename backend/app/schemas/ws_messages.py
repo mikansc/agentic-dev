@@ -8,10 +8,10 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, model_validator
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, CloneStatus, DiscoverTurnStatus, LogStream
-from app.schemas.agents import AgentRunRead, RunWarning, StepSpec
+from app.schemas.agents import AgentRunRead, FallbackStatus, RunWarning, StepSpec
 from app.schemas.clone import CloneConfirmationRead, MachineCloneRead
 from app.schemas.handoff import DispatchHandoff
 from app.schemas.slot_queue import SlotQueueItem
@@ -35,11 +35,31 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # and ignore the unknown key; the minimum remains 9. v14 adds optional `outcome`/`outcome_reason` to
 # AgentRunFinished for the agent verdict block (feature 039): a runner below 14 would ignore an error
 # verdict, so the minimum is raised to 14 and older runners are refused (close 4426, FR-027). v15 adds
-# optional `session_id` and `active_jobs` to RUNNER_REGISTER: a reconnecting machine claims the card jobs
+# v15 adds optional `session_id` and `active_jobs` to RUNNER_REGISTER: a reconnecting machine claims the card jobs
 # it still has in flight, so a short disconnect or a backend restart does not fail the card. Both fields are
 # additive and ignored by v14 runners, which keep failing their jobs immediately; the minimum stays 14.
-MIN_RUNNER_PROTOCOL_VERSION = 14
-RUNNER_PROTOCOL_VERSION = 15
+# v16 adds `repository_id` to repository-scoped messages (JOB_DISPATCH, EPIC_DISPATCH, DISCOVER_DISPATCH,
+# CLONE_*, REPO_STATS, RUNNER_RESCAN, WORKTREE_SYNC, WORKTREE_RELEASE), keeping v14/v15 compatibility via
+# `project_id` <-> `repository_id` translation for single-repository jobs; multi-repo planning/generation requires v16.
+# v17 adds the optional `fallback` of a card StepSpec and the optional `fallback`/`primary_attempt` of
+# AGENT_RUN_FINISHED (epic f80aaa16, D2): a v17 runner retries an eligible failure once with the fallback
+# model, in the same slot and job. v14-v16 runners ignore the key and keep running cards normally; when
+# their primary fails for an eligible reason, the cloud reports the fallback as `outdated_runner`. The
+# minimum stays 14 (RF-14).
+# v18 adds the optional `idea_context` of DISCOVER_DISPATCH (epic a3d8de89, D8): the files and links of a product
+# idea, put in the prompt of a new session, and WebSocket messages of up to 8 MiB. A runner below 18 would ignore
+# it and the agent would answer without the context, so the cloud refuses a turn with context when the owner has
+# none at 18 or more (`runner_outdated`); an idea without context runs on any runner. The minimum stays 14.
+# v19 adds `handoff.refs` and `handoff_chars` to AGENT_RUN_FINISHED, `handoff_system_refs` to JOB_FINISHED and the
+# optional `reason` of a run warning (epic 3d19367b, D6). A runner below 19 would never send them, so the cloud
+# refuses it on connect (close 4426) and the minimum rises to 19. Deploy Runner 19 before the backend.
+# v20 adds `restricted`, `actions` and `denied_actions` to the StepSpec of card jobs (epic 1cc2aba3, D5, D8): the
+# agent's selected Agentic Dev actions and what the runner must deny. A runner below 20 would ignore them and
+# leave every action within the agent's reach, so card jobs only go to runners at 20 or more (the card waits in the
+# queue with a notice); discover, epic and card generation jobs keep going to any runner. The minimum stays 19.
+MIN_RUNNER_PROTOCOL_VERSION = 19
+CARD_ACTIONS_PROTOCOL_VERSION = 20
+RUNNER_PROTOCOL_VERSION = 20
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
 
@@ -86,10 +106,16 @@ MAX_STEP_TOOLS = 20
 MAX_TOOL_TARGET_CHARS = 200
 
 OutputKind = Literal["json", "markdown", "text"]
+StepOrigin = Literal["main", "subagent"]
 
 
 def _output_kind(value: Any) -> str | None:
     return value if value in ("json", "markdown", "text") else None
+
+
+def _step_origin(value: Any) -> str | None:
+    """Who made a step; anything but `main` or `subagent` is unknown and never rejects the message (ADR D10)."""
+    return value if isinstance(value, str) and value in ("main", "subagent") else None
 
 
 class RunStepTool(BaseModel):
@@ -114,6 +140,45 @@ class RunStep(BaseModel):
     cache_write_tokens: TokenCount = 0
     text_chars: TokenCount = 0
     tools: list[RunStepTool] = Field(default_factory=list)
+    # Additive (epic f8e061c6 D3, no protocol bump): `main` or `subagent`; None for older runners, other harnesses or a
+    # value this version doesn't know.
+    origin: Annotated[StepOrigin | None, BeforeValidator(_step_origin)] = None
+
+
+MAX_PROMPT_PARTS_SCHEME = 32767  # SmallInteger
+MAX_PROMPT_PART_CHARS = 2**31 - 1  # Integer
+PROMPT_PART_FIELDS = ("agent", "card", "epic", "instructions", "handoff", "chained")
+
+
+class RunPromptParts(BaseModel):
+    """Characters of each part of a card's prompt, as the runner delimits them under `scheme` (epic f8e061c6, D8).
+
+    Sizes only, never the content; a part that does not apply is 0."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    scheme: int
+    agent: int
+    card: int
+    epic: int
+    instructions: int
+    handoff: int
+    chained: int
+
+
+def _in_range(value: Any, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def _prompt_parts(value: Any) -> Any:
+    """The sizes only when every field is valid; otherwise unknown (None), never rejecting the message (ADR D10)."""
+    if isinstance(value, RunPromptParts):  # built in code, not off the wire: same checks over its fields
+        value = value.model_dump()
+    if not isinstance(value, dict) or not _in_range(value.get("scheme"), 1, MAX_PROMPT_PARTS_SCHEME):
+        return None
+    if not all(_in_range(value.get(name), 0, MAX_PROMPT_PART_CHARS) for name in PROMPT_PART_FIELDS):
+        return None
+    return value
 
 
 class RunUsage(BaseModel):
@@ -140,6 +205,9 @@ class RunUsage(BaseModel):
     tool_signature: list[str] | None = None
     # The runner cut steps, tools or targets beyond its caps.
     truncated: bool = False
+    # Additive (epic f8e061c6, D8/D10, no protocol bump): only on card executions of a runner that measures its prompt.
+    # Anything not entirely valid is None.
+    prompt_parts: Annotated[RunPromptParts | None, BeforeValidator(_prompt_parts)] = None
 
 
 # `owner/repo` of a clone under the runner's root folder, as the runner normalizes its `origin` (D17).
@@ -214,6 +282,9 @@ class JobFinished(_Msg):
     error_code: Literal["merge_conflict", "pr_failed", "clone_missing"] | None = None
     pr_url: str | None = None
     pr_merged: bool | None = None
+    # v19 (epic 3d19367b, D6): the system references (PR, issue, files, commits, checks) the runner collected
+    # for the card; a dict so a malformed value never drops the message; consumers revalidate with `parse_refs`.
+    handoff_system_refs: dict[str, Any] | None = None
 
 
 class EpicFinished(_Msg):
@@ -271,33 +342,92 @@ class AgentRunFinished(_Msg):
     usage: RunUsage | None = None
     # Feature 027: only on the last step of a producing column, status "success" — the block the runner
     # extracted and validated; the cloud validates it again before keeping it.
+    # v19: the dict may carry `refs`, the agent references the runner already checked (same shape as HandoffRefs).
     handoff: dict[str, Any] | None = None
+    # v19: size in characters of the handoff section delivered in the prompt (after the cut); absent on older runners.
+    handoff_chars: int | None = Field(default=None, ge=0)
     # Feature 039: only when the runner saw a valid `<agent_status>` block. `outcome="error"` means the
     # declared verdict stopped the chain; `status`/`error` carry the same failure. Absent when no block.
     outcome: Literal["success", "error"] | None = None
     outcome_reason: str | None = None
+    # v17 (epic f80aaa16, D2/D4): only when the primary failed for an eligible reason and the step had a
+    # fallback. `fallback` tells what happened to the single fallback attempt; `primary_attempt` describes the
+    # failed primary. `usage` above is then the fallback attempt's, `primary_attempt.usage` the primary's.
+    fallback: "FallbackReport | None" = None
+    primary_attempt: "PrimaryAttemptReport | None" = None
+
+
+class FallbackReport(BaseModel):
+    """The fallback attempt of a step (v17, D2): `success`/`failed`/`cancelled` once it ran; `unavailable_harness`
+    or `profile_unavailable` when it could not start; `outdated_runner` is set by the cloud for runners below v17."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    status: FallbackStatus
+    model: str | None = None
+    title: str | None = None
+    harness: str | None = None
+    effort: str | None = None
+    error: str | None = None
+
+
+class PrimaryAttemptReport(BaseModel):
+    """The primary attempt that failed for an eligible reason (v17, D2/D3)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    model: str | None = None
+    harness: str | None = None
+    error: str | None = None
+    reason_code: str | None = None
+    reason_summary: str | None = None
+    usage: RunUsage | None = None
+    # The primary attempt's redacted logs (the tail of at most 256 KB), sent only when the fallback was
+    # triggered (D5); the cloud redacts and cuts them again before keeping them for on-demand reading.
+    logs: str | None = None
+    logs_truncated: bool = False
+
+
+AgentRunFinished.model_rebuild()
 
 
 CloneOutcome = Literal["success", "failed"]
 
 
-class CloneProgress(_Msg):
-    """Progress of a clone (v9, RF-14): the phase as git reports it and its percentage, at most ~1 per second."""
+class _RepoScopedMsg(_Msg):
+    """Runner -> Cloud message carrying `repository_id` (v16) or `project_id` (v14/v15 compat)."""
+
+    repository_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _require_target_id(self) -> "_RepoScopedMsg":
+        if self.repository_id is None and self.project_id is None:
+            raise ValueError("Either repository_id or project_id is required")
+        return self
+
+    @property
+    def resolved_repository_id(self) -> uuid.UUID:
+        target = self.repository_id or self.project_id
+        assert target is not None
+        return target
+
+
+class CloneProgress(_RepoScopedMsg):
+    """Progress of a clone (v9/v16, RF-14): the phase as git reports it and its percentage, at most ~1 per second."""
 
     type: Literal["CLONE_PROGRESS"]
     request_id: uuid.UUID
-    project_id: uuid.UUID
     phase: str | None = Field(default=None, max_length=200)
     percent: int | None = Field(default=None, ge=0, le=100)
 
 
-class CloneResult(_Msg):
-    """End of a clone request (v9). `cloned` is False when `<root>/<repo>` already was a clone of the same
+class CloneResult(_RepoScopedMsg):
+    """End of a clone request (v9/v16). `cloned` is False when `<root>/<repo>` already was a clone of the same
     `origin` (RNF-08); a failure carries its `category` and the runner's message (RF-13)."""
 
     type: Literal["CLONE_RESULT"]
     request_id: uuid.UUID
-    project_id: uuid.UUID
     status: CloneOutcome
     cloned: bool = False
     path: str | None = Field(default=None, max_length=1000)
@@ -330,13 +460,12 @@ class CloneGitIssue(BaseModel):
     stash_count: int = Field(default=0, ge=0)
 
 
-class CloneDeleteResult(_Msg):
-    """End of a CLONE_DELETE (v11, D1, D4): the correlated answer to its `request_id`. Blocked statuses carry
+class CloneDeleteResult(_RepoScopedMsg):
+    """End of a CLONE_DELETE (v11/v16, D1, D4): the correlated answer to its `request_id`. Blocked statuses carry
     what stood in the way; `error` means the runner could not complete the deletion."""
 
     type: Literal["CLONE_DELETE_RESULT"]
     request_id: uuid.UUID
-    project_id: uuid.UUID
     status: CloneDeleteStatus
     active_jobs: list[CloneDeleteActiveJob] = Field(default_factory=list)
     git_issues: list[CloneGitIssue] = Field(default_factory=list)
@@ -346,29 +475,19 @@ class CloneDeleteResult(_Msg):
 CloneMissingReason = Literal["missing", "invalid_git", "origin_mismatch"]
 
 
-class CloneMissing(_Msg):
-    """The project's clone under the runner's root folder is gone or unusable (v11, D1, D6). The project leaves
-    the served set through the RUNNER_REPOS the runner sends first; the reason classifies why."""
+class CloneMissing(_RepoScopedMsg):
+    """The repository's clone under the runner's root folder is gone or unusable (v11/v16, D1, D6)."""
 
     type: Literal["CLONE_MISSING"]
-    project_id: uuid.UUID
     repo_url: str | None = Field(default=None, max_length=1000)
     reason: CloneMissingReason
     path: str | None = Field(default=None, max_length=1000)
 
 
-class RepoStats(_Msg):
-    """Size of a project's clone, measured in the background (v9, D13, RF-31). A failed measurement sends
-    nothing: the last value stays (RF-33).
-
-    `dirty` and `branch` describe the clone's checkout (RF-29); both are optional (an older runner, or git
-    could not read the clone): without `dirty`, nothing is known of it. `branch` is None on a detached HEAD.
-    v11 adds `worktrees_size_bytes`, the size of the project's job worktrees (epic 2866c246, D5); absent from
-    older runners and from a measurement that could not read them. `path` is the clone's real folder (#256):
-    absent from older runners, which only know `<root>/<repo>`."""
+class RepoStats(_RepoScopedMsg):
+    """Size of a repository's clone, measured in the background (v9/v16, D13, RF-31)."""
 
     type: Literal["REPO_STATS"]
-    project_id: uuid.UUID
     size_bytes: int = Field(ge=0)
     measured_at: datetime
     dirty: bool | None = None
@@ -422,7 +541,8 @@ class WorktreeSync(_Msg):
 
     type: Literal["WORKTREE_SYNC"] = "WORKTREE_SYNC"
     project_id: uuid.UUID
-    # Non-archived cards of the project, from every board.
+    repository_id: uuid.UUID | None = None
+    # Non-archived cards of the project/repository.
     cards: list[uuid.UUID]
     # Non-archived epics of the project.
     epics: list[uuid.UUID]
@@ -433,6 +553,7 @@ class WorktreeRelease(_Msg):
 
     type: Literal["WORKTREE_RELEASE"] = "WORKTREE_RELEASE"
     project_id: uuid.UUID
+    repository_id: uuid.UUID | None = None
     kind: Literal["card", "epic"]
     id: uuid.UUID
 
@@ -454,8 +575,9 @@ class DispatchEpic(BaseModel):
 
 class JobDispatch(_Msg):
     type: Literal["JOB_DISPATCH"] = "JOB_DISPATCH"
-    # v8 (D5): the session serves many projects, so every job names its project and repository.
+    # v8 (D5): the session serves many projects; v16 adds repository_id.
     project_id: uuid.UUID
+    repository_id: uuid.UUID | None = None
     repo_url: str
     task_id: uuid.UUID
     job_id: uuid.UUID
@@ -478,7 +600,7 @@ class JobDispatch(_Msg):
     previous_output: str | None = None
     # Feature 027: the last step must end with a valid <handoff> block (the runner adds the instruction).
     produce_handoff: bool = False
-    # Newest handoff of the last other column that produced one; the runner shows it to step 0 only.
+    # Newest handoff of the last other column that produced one; the runner shows it to every agent of the chain.
     handoff: DispatchHandoff | None = None
     # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
     setup_command: str | None = None
@@ -505,11 +627,27 @@ class EpicPullRequest(BaseModel):
     body: str
 
 
+class DispatchRepository(BaseModel):
+    """A repository of the project's planning workspace (v16, D4): the runner checks it out, detached at
+    `origin/<base_branch>`, in `<workspace>/<folder>/`. `folder` is unique in the project, case-insensitively."""
+
+    repository_id: uuid.UUID
+    repo_url: str
+    base_branch: str
+    label: str
+    folder: str
+
+
 class EpicDispatch(_Msg):
-    """A job on an epic's feature branch (feature 029, contracts/runner-protocol.md)."""
+    """A job on an epic's feature branch (feature 029, contracts/runner-protocol.md). A prepare/update_adrs job
+    works on one affected repository (`repository_id`, epic 1e9a218d, D12): its base branch, `adr_dir`, setup
+    command, ADRs and PR body are that repository's."""
 
     type: Literal["EPIC_DISPATCH"] = "EPIC_DISPATCH"
     project_id: uuid.UUID
+    repository_id: uuid.UUID | None = None
+    # How the repository is named in the runner's log; runners before this field ignore it.
+    repository_label: str | None = None
     repo_url: str
     epic_id: uuid.UUID
     job_id: uuid.UUID
@@ -517,16 +655,23 @@ class EpicDispatch(_Msg):
     base_branch: str
     feature_branch: str
     setup_command: str | None = None
+    # The repository's ADR folder; every path in `adrs` is inside it (D13).
+    adr_dir: str | None = None
     adrs: list[EpicAdrFile] = Field(default_factory=list)
     commit_message: str | None = None
     pr: EpicPullRequest | None = None
     steps: list[StepSpec] = Field(default_factory=list)
     context: dict[str, Any] = Field(default_factory=dict)
+    # v16 (D4): the project's planning workspace. For a card generation, only the affected repositories, each
+    # with `base_branch` set to the feature branch it is checked out at (D14); runners before v16 ignore it and
+    # run the generation in the epic's worktree of `repository_id`.
+    repositories: list[DispatchRepository] = Field(default_factory=list)
 
 
 class DiscoverDispatch(_Msg):
     type: Literal["DISCOVER_DISPATCH"] = "DISCOVER_DISPATCH"
     project_id: uuid.UUID
+    repository_id: uuid.UUID | None = None
     repo_url: str
     job_id: uuid.UUID
     idea_id: uuid.UUID
@@ -544,45 +689,50 @@ class DiscoverDispatch(_Msg):
     # The history without `message`, only used when the session cannot be resumed.
     transcript: str
     step: StepSpec
+    # v16 (D4): every active repository of the project, each read in its own folder of the read-only
+    # workspace. Runners before v16 ignore it and read `repo_url` alone.
+    repositories: list[DispatchRepository] = Field(default_factory=list)
+    # v18 (D8): the files and links the idea was registered with, rendered as reference material. Only a product
+    # idea with context has it, in every turn; the runner puts it in the prompt of a new session only. Never logged.
+    idea_context: str | None = None
 
 
 class RunnerRescanProject(BaseModel):
-    """A project whose clone the rescan must verify and measure (v11, D1, D5)."""
+    """A repository/project whose clone the rescan must verify and measure (v11/v16, D1, D5)."""
 
     model_config = ConfigDict(extra="ignore")
 
-    project_id: uuid.UUID
+    project_id: uuid.UUID | None = None
+    repository_id: uuid.UUID | None = None
     repo_url: str = Field(min_length=1, max_length=1000)
 
 
 class RunnerRescan(_Msg):
-    """"Verificar agora" (v9, D5, RF-26): the runner scans its root now and answers with RUNNER_REPOS, so a clone
-    made by hand is recognized on demand (there is no periodic scan, epic 2866c246). v11 adds `projects` to
-    target the check and the on-demand REPO_STATS (epic 2866c246, D1); absent, the runner keeps its former
-    full scan."""
+    """"Verificar agora" (v9/v16, D5, RF-26): the runner scans its root now and answers with RUNNER_REPOS."""
 
     type: Literal["RUNNER_RESCAN"] = "RUNNER_RESCAN"
     projects: list[RunnerRescanProject] = Field(default_factory=list)
+    repositories: list[RunnerRescanProject] = Field(default_factory=list)
 
 
 class CloneRequestMsg(_Msg):
-    """Clones the project at `<root>/<repo>` (v9, D5, D6). No credential travels here (RNF-01): the runner
-    clones with the machine's own git and gh."""
+    """Clones the repository at `<root>/<repo>` (v9/v16, D5, D6). No credential travels here (RNF-01)."""
 
     type: Literal["CLONE_REQUEST"] = "CLONE_REQUEST"
     request_id: uuid.UUID
     project_id: uuid.UUID
+    repository_id: uuid.UUID | None = None
     repo_url: str
     attempt: int = 1
 
 
 class CloneDelete(_Msg):
-    """Deletes the project's clone on the machine (v11, D1, D4). `force` skips the git safety check; active jobs
-    block the deletion even with it. `repo_url` is the repository the clone must have as `origin`."""
+    """Deletes the repository's clone on the machine (v11/v16, D1, D4)."""
 
     type: Literal["CLONE_DELETE"] = "CLONE_DELETE"
     request_id: uuid.UUID
     project_id: uuid.UUID
+    repository_id: uuid.UUID | None = None
     repo_url: str | None = Field(default=None, max_length=1000)
     force: bool = False
 
@@ -675,6 +825,13 @@ class BoardsUpdatedEvent(_Msg):
     project_id: uuid.UUID
 
 
+class ProjectUpdatedEvent(_Msg):
+    """The project or one of its repository links changed (epic 1e9a218d, D2); clients refetch it."""
+
+    type: Literal["PROJECT_UPDATED"] = "PROJECT_UPDATED"
+    project_id: uuid.UUID
+
+
 class CardHandoffEvent(_Msg):
     """A new handoff version was saved for a card (feature 027); clients refetch its handoffs."""
 
@@ -715,6 +872,8 @@ class CloneStateEvent(_Msg):
 
     type: Literal["CLONE_STATE"] = "CLONE_STATE"
     project_id: uuid.UUID
+    # The repository link the row describes (v16, D3): the browser updates that repository's row only (R8).
+    repository_id: uuid.UUID | None = None
     runner_id: uuid.UUID
     machine: MachineCloneRead
 

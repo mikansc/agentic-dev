@@ -212,10 +212,61 @@ class GitHubUnavailableError(DomainError):
 
 
 class RepoAccessDeniedError(DomainError):
-    """The user cannot see the repository through the GitHub App (FR-028)."""
+    """The user cannot see the repository through the GitHub App (FR-028); `repositories` names the refused URLs."""
 
     status_code = 403
     code = "repo_access_denied"
+
+
+class DuplicateRepositoryError(ConflictError):
+    """The repository is already linked to the project, or repeated in the request (D21)."""
+
+    code = "duplicate_repository"
+
+
+class DuplicateAliasError(ConflictError):
+    """Another active link of the project already uses the alias, case-insensitively (D1, D21)."""
+
+    code = "duplicate_alias"
+
+
+class LastRepositoryError(ConflictError):
+    """The project must keep at least one active repository link (D15, D21)."""
+
+    code = "last_repository"
+
+
+class RepositoryUnlinkBlockedError(ConflictError):
+    """Unarchived cards or open/incomplete epics still reference the link (D15, D21); `blockers` lists them."""
+
+    code = "repository_unlink_blocked"
+
+
+class RepositoryRequiredError(DomainError):
+    """A repository must be chosen (D2, D7, D21): a project needs at least one, and a card of a project with
+    several active links and no board default needs one (`repositories` lists the choices)."""
+
+    status_code = 422
+    code = "repository_required"
+
+
+class RepositoryUnlinkedError(ConflictError):
+    """The repository link is unlinked and read-only until the same repository is added again (D15, D21)."""
+
+    code = "repository_unlinked"
+
+
+class NoAffectedRepositoriesError(ConflictError):
+    """No active decision of the epic cites a repository of the project, so the approval has nothing to prepare
+    (epic 1e9a218d, D10, D21): the decisions must be reviewed to name the affected repositories."""
+
+    code = "no_affected_repositories"
+
+
+class IssueRepositoryMismatchError(ValidationFailed):
+    """The issue URL points to another repository than the card's (D7, D21)."""
+
+    code = "issue_repository_mismatch"
 
 
 class GitHubIssuesPermissionError(DomainError):
@@ -339,6 +390,59 @@ class IdeaNotRefiningError(ConflictError):
     """Any write to a closed or discarded idea, which is read-only."""
 
     code = "idea_not_refining"
+
+
+class IdeaChangedError(ConflictError):
+    """The idea's text or context changed since the revision the caller read (D6): it must read it again."""
+
+    code = "idea_changed"
+
+
+class IdeaTitleChangedError(ConflictError):
+    """The title is no longer the one the caller read (D3): `current_title` in the body lets it decide again."""
+
+    code = "idea_title_changed"
+
+
+class IdeaTitleInvalidError(ValidationFailed):
+    """The title is empty, too long or has control characters (D4): refused whole, never cut."""
+
+    code = "idea_title_invalid"
+
+    def __init__(self, detail: str, reason: str) -> None:
+        super().__init__(detail)
+        # `empty`, `too_long` or `control`: for the logs only, never part of the response.
+        self.reason = reason
+
+
+class IdeaNotStartedError(ConflictError):
+    """A conversation action on an idea still `awaiting`: the refinement has not started (D1)."""
+
+    code = "idea_not_started"
+
+
+class IdeaAlreadyStartedError(ConflictError):
+    """Editing the text of an idea whose refinement already started: the text is fixed as its first message."""
+
+    code = "idea_already_started"
+
+
+class IdeaContextLimitError(ConflictError):
+    """The context of the idea already has the maximum of links (D5): nothing more fits until one is removed."""
+
+    code = "idea_context_limit"
+
+
+class LinkInvalidError(ValidationFailed):
+    """The address, title or description of a reference link breaks a rule (D5, D12, D13)."""
+
+    code = "link_invalid"
+
+
+class LinkDuplicateError(ValidationFailed):
+    """The idea already has a link to this address, ignoring the case of scheme and host (D5, D12)."""
+
+    code = "link_duplicate"
 
 
 class TurnInProgressError(ConflictError):
@@ -483,6 +587,12 @@ class HandoffColumnNotProducerError(ValidationFailed):
     """A new version for a removed column or one that does not produce a handoff."""
 
     code = "handoff_column_not_producer"
+
+
+class HandoffRefsReadOnlyError(ValidationFailed):
+    """References sent in a handoff write: they are not editable, a human version keeps the previous ones (D7)."""
+
+    code = "handoff_refs_read_only"
 
 
 # ---------- technical epic (feature 029) ----------

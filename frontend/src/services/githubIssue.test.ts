@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { githubIssueUrl, parseGitHubIssueInput } from './githubIssue';
+import { githubIssueUrl, githubIssueUrlInput, parseGitHubIssueInput } from './githubIssue';
 
 describe('parseGitHubIssueInput', () => {
   it.each([
@@ -32,6 +32,21 @@ describe('parseGitHubIssueInput', () => {
     const result = parseGitHubIssueInput(raw);
     expect(result.value).toBeNull();
     expect(result.error).toBeTruthy();
+  });
+});
+
+describe('githubIssueUrlInput', () => {
+  it('preserves trimmed GitHub issue URLs and returns null for plain numbers or invalid strings', () => {
+    expect(githubIssueUrlInput('  https://github.com/acme/web/issues/42  ')).toBe(
+      'https://github.com/acme/web/issues/42',
+    );
+    expect(githubIssueUrlInput('https://github.com/acme/web/issues/42?tab=1#top')).toBe(
+      'https://github.com/acme/web/issues/42?tab=1#top',
+    );
+    expect(githubIssueUrlInput('42')).toBeNull();
+    expect(githubIssueUrlInput('#42')).toBeNull();
+    expect(githubIssueUrlInput('https://gitlab.com/acme/web/issues/42')).toBeNull();
+    expect(githubIssueUrlInput('')).toBeNull();
   });
 });
 

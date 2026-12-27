@@ -9,6 +9,7 @@ function renderPage(permissions: string[]) {
   vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ permissions: permissions as never }));
   vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
   vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+  vi.spyOn(api, 'listModels').mockResolvedValue([]);
   return renderWithProviders(<GlobalSettingsPage />);
 }
 

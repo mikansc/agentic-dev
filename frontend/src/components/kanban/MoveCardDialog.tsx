@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { useBoardColumns, useBoards } from '../../hooks/useBoards';
 import { boardCardPath } from '../../routes/paths';
 import { api, errorCode, errorMessage } from '../../services/api';
+import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import {
   FINAL_COLUMN_KEY,
   INITIAL_COLUMN_KEY,
@@ -57,7 +58,7 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
           : `Card ${moved.key} movido para outro quadro.`,
         // D11: without the destination board loaded there is no address to link to.
         action: destination
-          ? { label: 'Abrir card no destino', to: boardCardPath(card.project_id, moved.id, prefix) }
+          ? { label: 'Abrir card no destino', to: boardCardPath(card.project_id, moved.key, prefix) }
           : undefined,
       });
       onClose();
@@ -68,7 +69,7 @@ export function MoveCardDialog({ card, onClose }: { card: TaskCard; onClose: () 
         setConfirming(true);
         return;
       }
-      setError(errorMessage(err));
+      setError(dispatchErrorMessage(err));
     },
   });
 

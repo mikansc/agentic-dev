@@ -320,11 +320,25 @@ async def create_board(session: AsyncSession, project_id: uuid.UUID, data: Board
         next_card_number=1,
         columns_version=0,
         columns=_new_columns(auto),
+        default_repository_id=await _default_repository(session, project_id, data.default_repository_id),
     )
     session.add(board)
     await session.commit()
     await _broadcast(project_id)
     return board
+
+
+async def _default_repository(
+    session: AsyncSession, project_id: uuid.UUID, repository_id: uuid.UUID | None
+) -> uuid.UUID | None:
+    """A board's default repository is an active link of its project (D7): 404 for another project's or an
+    unknown link, `repository_unlinked` for an unlinked one."""
+    if repository_id is None:
+        return None
+    from app.services import project_repositories as repository_service
+
+    link = await repository_service.get_repository(session, project_id, repository_id)
+    return repository_service.ensure_active_link(link).id
 
 
 async def update_board(session: AsyncSession, board: KanbanBoard, data: BoardUpdate) -> KanbanBoard:
@@ -335,6 +349,10 @@ async def update_board(session: AsyncSession, board: KanbanBoard, data: BoardUpd
         board.name = name
     if "description" in fields:
         board.description = _clean_description(fields["description"])
+    if "default_repository_id" in fields:
+        board.default_repository_id = await _default_repository(
+            session, board.project_id, fields["default_repository_id"]
+        )
     if "is_default" in fields:
         if fields["is_default"] is not True:
             raise ValidationFailed(

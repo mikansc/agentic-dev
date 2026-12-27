@@ -64,7 +64,7 @@
 ## DISCOVER_DISPATCH — alterações
 
 - `conversation_kind: "product" | "technical"`.
-- `context` (só `technical`): `{prd, technical_summary, decisions, review_scope?: [{key, comment}]}`.
+- `context` (só `technical`): `{prd, technical_summary, repositories, decisions, review_scope?: [{key, comment}]}`. Em `context.repositories`, cada item traz `{label, slug, folder, base_branch}` dos vínculos ativos do projeto; em `context.decisions`, cada item inclui `repositories: [{id, label, unlinked}]` (`backend/app/services/epic_technical.py:211-244`, `backend/app/schemas/tech_decision.py:12-26`).
 - `turn_kind` aceita `tech_close`.
 
 ## WORKTREE_SYNC / WORKTREE_RELEASE

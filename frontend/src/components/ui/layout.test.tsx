@@ -100,6 +100,15 @@ describe('layout primitives', () => {
     expect(row).not.toHaveAttribute('$align');
   });
 
+  it('Row supports $inline as inline-flex without leaking a DOM attribute', () => {
+    const css = cssOf(<Row $inline>conteúdo</Row>);
+    expect(css).toContain('display:inline-flex');
+
+    const { container } = renderWithTheme(<Row $inline>conteúdo</Row>);
+    const row = container.firstElementChild as HTMLElement;
+    expect(row).not.toHaveAttribute('$inline');
+  });
+
   it('Stack supports $flex and $minHeight without leaking DOM attributes', () => {
     const css = cssOf(
       <Stack $flex={1} $minHeight={200}>
@@ -211,6 +220,18 @@ describe('layout primitives', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expect(header.querySelector('p')).toBeNull();
+  });
+
+  it('PageHeader with an editor keeps the current title in a visually hidden h1 and shows the editor instead', () => {
+    renderWithTheme(<PageHeader title="Título atual" editor={<input aria-label="Campo" />} />);
+    const heading = screen.getByRole('heading', { level: 1, name: 'Título atual' });
+    expect(heading).toHaveStyle({ width: '1px', height: '1px', overflow: 'hidden', position: 'absolute' });
+    expect(screen.getByRole('textbox', { name: 'Campo' })).toBeInTheDocument();
+  });
+
+  it('PageHeader without an editor shows the title in the visible h1', () => {
+    renderWithTheme(<PageHeader title="Título atual" />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Título atual' })).not.toHaveStyle({ width: '1px' });
   });
 
   it('SectionHeader defaults to a 16px h2 and honors level 3 as a 15px h3', () => {
@@ -379,6 +400,7 @@ describe('layout primitives', () => {
   it('InsetCard inherits the surrounding ink and removes the link underline', () => {
     const css = cssOf(<InsetCard>cartão</InsetCard>);
     expect(css).toContain('color:inherit');
+    expect(css).toContain('text-align:inherit');
     expect(css).toContain('text-decoration:none');
   });
 
@@ -413,9 +435,23 @@ describe('layout primitives', () => {
 
   it('InsetCard $interactive adds hover and :focus-visible outlines', () => {
     const css = cssOf(<InsetCard $interactive>cartão</InsetCard>);
+    expect(css).toContain('cursor:pointer');
     expect(css).toContain('border-color:#6c8cff');
     expect(css).toContain('outline:2px solid #6c8cff');
     expect(css).toContain('outline-offset:-2px');
+  });
+
+  it('InsetCard $lifted adds the theme shadow and the primary border; it is off by default', () => {
+    const lifted = cssOf(<InsetCard $lifted>cartão</InsetCard>);
+    expect(lifted).toContain('box-shadow:0 8px 24px rgba(0, 0, 0, 0.35)');
+    expect(lifted).toContain('border-color:#6c8cff');
+
+    const plain = cssOf(<InsetCard>cartão</InsetCard>);
+    expect(plain).not.toContain('box-shadow');
+    expect(plain).not.toContain('border-color');
+
+    const { container } = renderWithTheme(<InsetCard $lifted>cartão</InsetCard>);
+    expect(container.firstElementChild).not.toHaveAttribute('$lifted');
   });
 
   it('InsetCard $align, $width and $minHeight normalize layout values', () => {

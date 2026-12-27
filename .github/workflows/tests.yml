@@ -42,6 +42,7 @@ jobs:
               - 'backend/**'
               - 'mcp-server/**'
               - 'contracts/**'
+              - 'deploy/Dockerfile'
             mcp-server:
               - *python-api
               # The docs consistency tests in tests/contract/test_tools.py and test_docs_contracts*.py read these files.
@@ -56,6 +57,9 @@ jobs:
             runner:
               - *workflow
               - 'runner/**'
+              # Only the fixtures the runner tests read; add new ones here.
+              - 'contracts/fallback-cases.json'
+              - 'contracts/workspace-folder-cases.json'
             frontend:
               - *workflow
               - 'contracts/**'

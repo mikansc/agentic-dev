@@ -1,18 +1,22 @@
-import re
 import uuid
+from datetime import date
+from typing import Annotated
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Query, status
 from sqlalchemy import select
+from sqlalchemy.orm import undefer
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.models import FINAL_KEY, AgentRun, AgentRunLog, Epic, KanbanBoard, TaskCard
-from app.schemas.agents import AgentRunRead
+from app.schemas.agents import AgentRunRead, FallbackLogsRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
 from app.schemas.task_card import (
     AgenticExecutionUpdate,
     AgentRunLogRead,
+    ArchivedCardFilters,
+    ArchivedCardPage,
     CardMove,
     StepActionRequest,
     TaskCardCreate,
@@ -20,6 +24,7 @@ from app.schemas.task_card import (
     TaskCardUpdate,
 )
 from app.services import agents as agent_service
+from app.services import archived_cards as archived_card_service
 from app.services import boards as board_service
 from app.services import card_chain
 from app.services import cards as card_service
@@ -27,7 +32,7 @@ from app.services import epics as epic_service
 from app.services import handoffs as handoff_service
 from app.services import projects as project_service
 from app.services import repo_access
-from app.services.errors import CardNotFoundError, ConflictError, ValidationFailed
+from app.services.errors import CardNotFoundError, ConflictError, NotFoundError, ValidationFailed
 from app.services.orchestrator import active_card_filter, get_card, orchestrator
 
 router = APIRouter(tags=["cards"])
@@ -82,26 +87,72 @@ async def list_epic_cards(epic_id: uuid.UUID, session: SessionDep, include_archi
 async def create_project_card(project_id: uuid.UUID, data: TaskCardCreate, session: SessionDep) -> TaskCard:
     """New card in the Backlog of `board_id` (default board when omitted); `epic_id` and
     `github_issue_number` (positive int, `#N`, or GitHub issue URL) are optional.
+
+    `repository_id` omitted resolves the board's default repository, else the project's only active link,
+    else 422 `repository_required` listing the links (D7); an unlinked link is a 409 `repository_unlinked`.
     """
     return await card_service.create_card(session, project_id, data)
 
 
-CARD_KEY = re.compile(r"^([A-Za-z]{2,10})-([1-9][0-9]*)$")
+@router.get("/projects/{project_id}/cards/archived", response_model=ArchivedCardPage)
+async def list_archived_cards(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    q: str | None = None,
+    date_from: Annotated[date | None, Query(alias="from")] = None,
+    date_to: Annotated[date | None, Query(alias="to")] = None,
+    tz: str | None = None,
+    epic_id: str | None = None,
+    requested_by_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ArchivedCardPage:
+    """Finalized cards of the project across all boards, newest archive first (UC041, D2-D5, D13).
+
+    `q` matches the title ignoring case and accents or the exact card key ignoring case; `from`/`to`
+    are inclusive local days in the required `tz`; `epic_id` and `requested_by_id` accept a UUID or
+    `none`; `limit` is 1-100 (default 30) and `offset` starts at 0.
+    """
+    await project_service.get_project(session, project_id)
+    filters = archived_card_service.parse_archived_filters(
+        q=q,
+        date_from=date_from,
+        date_to=date_to,
+        tz_name=tz,
+        epic_id=epic_id,
+        requested_by_id=requested_by_id,
+        limit=limit,
+        offset=offset,
+    )
+    return await archived_card_service.list_archived_cards(session, project_id, filters)
+
+
+@router.get("/projects/{project_id}/cards/archived/filters", response_model=ArchivedCardFilters)
+async def list_archived_card_filters(
+    project_id: uuid.UUID, session: SessionDep
+) -> ArchivedCardFilters:
+    """Epics and requesters that have finalized cards in the project, plus `has_unrequested` (D4).
+
+    Computed over every archived card of the project, without cascading; any authenticated user can read.
+    """
+    await project_service.get_project(session, project_id)
+    return await archived_card_service.list_archived_filters(session, project_id)
 
 
 @router.get("/projects/{project_id}/cards/by-key/{key}", response_model=TaskCardRead)
 async def get_card_by_key(project_id: uuid.UUID, key: str, session: SessionDep) -> TaskCard:
     """Resolves a readable key such as SPEC-7 within the project (used by the MCP server)."""
-    match = CARD_KEY.match(key.strip())
+    parsed = card_service.parse_card_key(key)
     card = None
-    if match:
+    if parsed is not None:
+        prefix, number = parsed
         card = await session.scalar(
             select(TaskCard)
             .join(KanbanBoard, KanbanBoard.id == TaskCard.board_id)
             .where(
                 TaskCard.project_id == project_id,
-                KanbanBoard.prefix == match.group(1).upper(),
-                TaskCard.number == int(match.group(2)),
+                KanbanBoard.prefix == prefix,
+                TaskCard.number == number,
             )
         )
     if card is None:
@@ -131,13 +182,13 @@ async def read_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
 async def update_card(card_id: uuid.UUID, data: TaskCardUpdate, session: SessionDep) -> TaskCard:
     """Edit a card's fields; it keeps its column, position, board, number and key (D2).
 
-    `title`, `description`, `epic_id` and `github_issue_number` (positive int, `#N`, GitHub issue URL,
-    or `null` to unlink) stay restricted to a card idle in the Backlog, not archived, of an active
+    `title`, `description`, `epic_id`, `repository_id` and `github_issue_number` (positive int, `#N`, GitHub
+    issue URL, or `null` to unlink) stay restricted to a card idle in the Backlog, not archived, of an active
     epic; `epic_id: null` is rejected with 422 when the resulting card type is `epic`.
     A payload with only `type` edits the type in any column and status, including a running job, and
     on an archived card; a card that is not archived stays read-only while its epic is archived. A
     payload mixing `type` with another field follows the Backlog rule and applies nothing when
-    refused.
+    refused. Becoming `epic` clears the repository; leaving it resolves one like a new card (D7, D8).
     """
     return await card_service.update_card(session, await get_card(session, card_id), data)
 
@@ -176,6 +227,26 @@ async def read_card_runs(card_id: uuid.UUID, session: SessionDep) -> list[AgentR
     return await agent_service.list_runs(session, AgentRun.card_id == card_id)
 
 
+@router.get("/cards/{card_id}/runs/{run_id}/fallback-logs", response_model=FallbackLogsRead)
+async def read_card_run_fallback_logs(
+    card_id: uuid.UUID, run_id: uuid.UUID, session: SessionDep
+) -> FallbackLogsRead:
+    """Redacted tail logs (up to 256 KB) of the failed primary attempt for a run that triggered fallback (D5)."""
+    await get_card(session, card_id)
+    run = await session.scalar(
+        select(AgentRun)
+        .options(undefer(AgentRun.fallback_primary_logs))
+        .where(AgentRun.id == run_id, AgentRun.card_id == card_id)
+    )
+    if run is None or run.fallback_primary_logs is None:
+        raise NotFoundError("Fallback logs not found")
+    info = run.fallback_info if isinstance(run.fallback_info, dict) else {}
+    return FallbackLogsRead(
+        logs=run.fallback_primary_logs,
+        truncated=bool(info.get("primary_logs_truncated", False)),
+    )
+
+
 @router.get("/cards/{card_id}/chain", response_model=CardChainRead)
 async def read_card_chain(card_id: uuid.UUID, session: SessionDep) -> CardChainRead:
     """Agents of the card's current column, each with its latest run and whether it can restart or stop."""
@@ -199,7 +270,10 @@ async def read_card_handoff_version(
 async def create_card_handoff(
     card_id: uuid.UUID, data: CardHandoffCreate, session: SessionDep, user: CurrentUserDep
 ) -> CardHandoffRead:
-    """A new human version of a producing column's handoff; refused while the card's job runs."""
+    """A new human version of a producing column's handoff; refused while the card's job runs.
+
+    The new version keeps the references of the previous one; sending `refs` (top level or inside `content`)
+    answers `422 handoff_refs_read_only`."""
     return await handoff_service.create_human(session, await get_card(session, card_id), data, user.id)
 
 
@@ -209,7 +283,7 @@ async def restart_card_step(
 ) -> TaskCard:
     """Runs the chain again from this agent, with the previous agent's output and current agent versions."""
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.restart_step")
     return await orchestrator.restart_step(session, card, step_index, data.agent_id, requested_by=user.id)
 
 
@@ -219,7 +293,7 @@ async def run_card_step(
 ) -> TaskCard:
     """Runs only this agent of the chain (Play), regardless of the card's agentic flag."""
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.run_step")
     return await orchestrator.run_step(session, card, step_index, data.agent_id, requested_by=user.id)
 
 
@@ -238,7 +312,7 @@ async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, use
     `board_id` of another board of the project moves the card there, with a new number and key (D7);
     without it, or with the card's current board, the move stays within the card's board."""
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.move")
     if data.board_id is not None and data.board_id != card.board_id:
         return await orchestrator.change_board(session, card, data.board_id, data.column, force=data.force)
     return await orchestrator.move_card(
@@ -249,7 +323,7 @@ async def move_card(card_id: uuid.UUID, data: CardMove, session: SessionDep, use
 @router.post("/cards/{card_id}/retry", response_model=TaskCardRead)
 async def retry_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep) -> TaskCard:
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.retry")
     return await orchestrator.retry_card(session, card, requested_by=user.id)
 
 
@@ -258,7 +332,7 @@ async def run_card(card_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
     """Runs the whole chain of the card's current column on demand, regardless of the agentic flag
     (RF-16, D6); the card must have no active run and its column must have agents."""
     card = await _get_active_card(session, card_id)
-    await repo_access.require_dispatch_access(session, user, card.project_id)
+    await repo_access.require_dispatch_access(session, user, card.project_id, action="cards.run")
     return await orchestrator.run_card(session, card, requested_by=user.id)
 
 

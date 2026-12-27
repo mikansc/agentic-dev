@@ -21,14 +21,17 @@ from app.models import (
     BoardColumn,
     DiscoverIdea,
     DiscoverTurn,
+    DiscoverTurnStatus,
     IdeaKind,
     ModelCatalogEntry,
     ModelHarness,
     PipelineScope,
     Project,
+    ProjectRepository,
     TaskCard,
     UsageRecord,
     UsageRecordModel,
+    UsageRecordPromptParts,
     UsageRecordStep,
     UsageSource,
     UsageState,
@@ -43,6 +46,9 @@ from app.schemas.usage import (
     CallSort,
     EpicUsageRead,
     Granularity,
+    OriginBucket,
+    OriginSplit,
+    OriginTotals,
     RunModelUsageRead,
     SortOrder,
     TokenTotals,
@@ -52,11 +58,12 @@ from app.schemas.usage import (
     UsageBucket,
     UsageModelRow,
     UsageRange,
+    UsageRepositoryRow,
     UsageSeries,
     UsageSummaryRead,
     UsageTotals,
 )
-from app.schemas.ws_messages import RunUsage
+from app.schemas.ws_messages import MAX_RUN_STEPS, PROMPT_PART_FIELDS, RunUsage
 from app.services.errors import NotFoundError, ValidationFailed
 from app.services.local_days import load_timezone, local_day_range
 
@@ -137,6 +144,35 @@ def turn_stage(idea_kind: IdeaKind) -> Stage:
     return TECHNICAL_STAGE if idea_kind == IdeaKind.TECHNICAL else DISCOVER_STAGE
 
 
+def _origin_counters(steps: Sequence[Any] | None, truncated: bool = False) -> dict[str, Any]:
+    """The per-origin columns of a call (epic f8e061c6, D4, D20): steps and tokens made by the main agent and by subagents.
+
+    Reported only for a call that has steps and whose every step has an origin: one step of unknown origin makes the
+    whole call unidentified, since its share could not be told. So does a call whose steps the runner cut at its cap
+    (`truncated` with `MAX_RUN_STEPS` steps): the dropped steps' origin is unknown. Then `origin_reported` is false and
+    the counters stay NULL. Computed once, when the call is recorded: the steps are never edited afterwards."""
+    if not steps or any(step.origin is None for step in steps):
+        return {"origin_reported": False}
+    if truncated and len(steps) >= MAX_RUN_STEPS:
+        return {"origin_reported": False}
+    counters: dict[str, Any] = {"origin_reported": True}
+    for side in ("main", "subagent"):
+        own = [step for step in steps if step.origin == side]
+        counters[f"{side}_steps"] = len(own)
+        for name in TOKEN_FIELDS:
+            counters[f"{side}_{name}"] = sum(getattr(step, name) for step in own)
+    return counters
+
+
+def _origin_counters_safely(steps: Sequence[Any] | None, truncated: bool = False) -> dict[str, Any]:
+    """`_origin_counters`, but a failure only leaves the call unidentified: it never loses the call (ADR D10, D21)."""
+    try:
+        return _origin_counters(steps, truncated)
+    except Exception:
+        logger.warning("Could not compute the origin of the steps of a call", exc_info=True)
+        return {"origin_reported": False}
+
+
 def _is_mechanical(step: Any) -> bool:
     names = {tool.name for tool in step.tools}
     return bool(names) and names <= MECHANICAL_TOOLS and step.text_chars <= MECHANICAL_MAX_TEXT_CHARS
@@ -152,6 +188,28 @@ async def _epic_of(session: AsyncSession, run: AgentRun | None, turn: DiscoverTu
     return await session.scalar(select(DiscoverIdea.epic_id).where(DiscoverIdea.id == turn.idea_id))
 
 
+async def _repository_of(session: AsyncSession, run: AgentRun | None) -> uuid.UUID | None:
+    """The repository a call is charged to: its card's for a card execution, None for the project level (D18)."""
+    if run is None or run.card_id is None:
+        return None
+    return await session.scalar(select(TaskCard.repository_id).where(TaskCard.id == run.card_id))
+
+
+_TURN_RUN_STATUS: Final = {
+    DiscoverTurnStatus.SUCCEEDED: "success",
+    DiscoverTurnStatus.FAILED: "failed",
+    DiscoverTurnStatus.CANCELLED: "cancelled",
+}
+
+
+def turn_run_status(turn: DiscoverTurn) -> str:
+    """`run_status` of a finished turn's call: its persisted final status, in the vocabulary of runs.
+
+    Not what the runner reported: `finish_turn` may fail a turn the runner called a success (issue #467)."""
+    assert turn.status in _TURN_RUN_STATUS, f"turn {turn.id} is not finished: {turn.status}"
+    return _TURN_RUN_STATUS[turn.status]
+
+
 async def record_usage(
     session: AsyncSession,
     *,
@@ -161,14 +219,20 @@ async def record_usage(
     turn: DiscoverTurn | None = None,
     project_id: uuid.UUID | None = None,
     idea_kind: IdeaKind | None = None,
+    attempt_index: int = 1,
+    harness_override: str | None = None,
 ) -> UsageRecord | None:
     """Adds the call of a finished run or turn (once): its stage, totals and steps. Returns None if it already had one.
 
     A run with nothing reported is still recorded (`none`), so the dashboard can count it. `idea_kind`
-    is the kind of the conversation of a turn."""
+    is the kind of the conversation of a turn. A run whose fallback was triggered has one call per attempt
+    (epic f80aaa16, D5): `attempt_index` 1 is the primary, 2 the fallback, each priced on its own harness
+    (`harness_override`, else the snapshot's)."""
     assert (run is None) != (turn is None)
     if run is not None:
-        existing = select(UsageRecord.id).where(UsageRecord.agent_run_id == run.id)
+        existing = select(UsageRecord.id).where(
+            UsageRecord.agent_run_id == run.id, UsageRecord.attempt_index == attempt_index
+        )
         source = UsageSource.CARD if run.card_id is not None else UsageSource.EPIC
         owner_project, agent_id, snapshot = run.project_id, run.agent_id, run.agent_snapshot
         started: datetime | None = run.started_at or run.finished_at
@@ -195,10 +259,12 @@ async def record_usage(
     record = UsageRecord(
         id=uuid.uuid4(),
         agent_run_id=run.id if run is not None else None,
+        attempt_index=attempt_index,
         retry_of_run_id=retry_of,
         discover_turn_id=turn.id if turn is not None else None,
         project_id=owner_project,
         epic_id=await _epic_of(session, run, turn),
+        repository_id=await _repository_of(session, run),
         source=source,
         agent_id=agent_id,
         agent_name=str(snapshot.get("name") or "?")[:200],
@@ -220,13 +286,14 @@ async def record_usage(
         steps_count=len(steps) if steps is not None else None,
         mechanical_steps=sum(_is_mechanical(step) for step in steps) if steps is not None else None,
         tool_call_count=sum(len(step.tools) for step in steps) if steps is not None else None,
+        **_origin_counters_safely(steps, usage is not None and usage.truncated),
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
         prices = await _catalog_prices(
             session,
             {model.model for model in usage.models},
-            harness=_snapshot_harness(snapshot),
+            harness=harness_override or _snapshot_harness(snapshot),
         )
         seen: set[str] = set()
         for model in usage.models:
@@ -267,11 +334,24 @@ async def record_usage(
                 position=position,
                 model=step.model,
                 text_chars=step.text_chars,
+                origin=step.origin,
                 tools=[tool.model_dump() for tool in step.tools],
                 **{field: getattr(step, field) for field in TOKEN_FIELDS},
             )
         )
     session.add(record)
+    if source == UsageSource.CARD and usage is not None and usage.prompt_parts is not None:
+        # The sizes of the card prompt (epic f8e061c6, D8), in the call's own savepoint; no row without them. The row has no
+        # relationship to the call, so the call is flushed first to keep the INSERT order under a foreign key.
+        parts = usage.prompt_parts
+        await session.flush()
+        session.add(
+            UsageRecordPromptParts(
+                usage_record_id=record.id,
+                scheme=parts.scheme,
+                **{f"{name}_chars": getattr(parts, name) for name in PROMPT_PART_FIELDS},
+            )
+        )
     return record
 
 
@@ -328,13 +408,14 @@ async def _catalog_prices(
     return prices
 
 
-async def record_usage_safely(session: AsyncSession, **kwargs: object) -> None:
+async def record_usage_safely(session: AsyncSession, **kwargs: object) -> UsageRecord | None:
     """`record_usage` in a savepoint: a usage problem is logged and never fails the run (FR-005)."""
     try:
         async with session.begin_nested():
-            await record_usage(session, **kwargs)  # type: ignore[arg-type]
+            return await record_usage(session, **kwargs)  # type: ignore[arg-type]
     except Exception:
         logger.exception("Could not record usage")
+        return None
 
 
 async def record_backend_usage(
@@ -402,6 +483,8 @@ async def record_backend_usage(
         steps_count=1,
         mechanical_steps=0,
         tool_call_count=0,
+        # A platform call has no agent steps to attribute (D22).
+        origin_reported=False,
         **tokens,
     )
     record.models.append(
@@ -495,6 +578,33 @@ def parse_query(
         raise ValidationFailed("Invalid usage query", errors=errors)
     local_day_range(date_from, date_to, tz)
     return tz, key, epic
+
+
+NO_REPOSITORY: Final = "none"
+RepositoryFilter = uuid.UUID | Literal["none"] | None
+
+
+def parse_repository(repository_id: str | None) -> RepositoryFilter:
+    """The `repository_id` filter (D18): a link id, `none` for the project level (planning), or None for all."""
+    if repository_id is None:
+        return None
+    if repository_id == NO_REPOSITORY:
+        return NO_REPOSITORY
+    try:
+        return uuid.UUID(repository_id)
+    except ValueError:
+        raise ValidationFailed(
+            "Invalid usage query",
+            errors=[{"loc": ["query", "repository_id"], "msg": "Must be a repository id or `none`"}],
+        ) from None
+
+
+def _repository_condition(repository: RepositoryFilter) -> ColumnElement[bool] | None:
+    if repository == NO_REPOSITORY:
+        return UsageRecord.repository_id.is_(None)
+    if repository is not None:
+        return UsageRecord.repository_id == repository
+    return None
 
 
 @dataclass(frozen=True)
@@ -592,7 +702,7 @@ def _cost_source(sources: set[str]) -> Literal["cli", "calculated", "mixed"] | N
 
 
 @dataclass
-class _Acc:
+class UsageAcc:
     """Running sums of a group of usage records."""
 
     cost: Decimal | None = None
@@ -622,18 +732,109 @@ class _Acc:
         return _token_totals(self.tokens)
 
     @property
+    def cost_usd(self) -> float | None:
+        return _money(self.cost)
+
+    @property
     def total_tokens(self) -> int:
         return sum(self.tokens)
 
 
-def _token_totals(tokens: list[int]) -> TokenTotals:
+def _token_totals(tokens: Sequence[int]) -> TokenTotals:
     i, o, r, w = tokens
     return TokenTotals(input=i, output=o, cache_read=r, cache_write=w, total=i + o + r + w)
+
+
+def splits_by_origin(source: UsageSource, state: UsageState) -> bool:
+    """Whether a call can be split by origin: the platform's own calls and calls without usage data are in no bucket."""
+    return source != UsageSource.BACKEND and state != UsageState.NONE
+
+
+def origin_totals(
+    *,
+    eligible: int,
+    reported: int,
+    main: Sequence[int],
+    subagent: Sequence[int],
+    unidentified: Sequence[int],
+    unidentified_calls: int,
+    partial_calls: int,
+) -> OriginTotals | None:
+    """The one place that builds the per-origin split of a row or group (epic f8e061c6, D5, D11, D15).
+
+    `eligible` counts the calls that can be split (see `splits_by_origin`) and `reported` those among them whose every
+    step has an origin. Null without an eligible call; `main`/`subagent` are null without a reported one, since a zero
+    is real data only when there is a call to say it. Token lists are input, output, cache read and cache write."""
+    if not eligible:
+        return None
+    return OriginTotals(
+        main=_token_totals(main) if reported else None,
+        subagent=_token_totals(subagent) if reported else None,
+        unidentified=_token_totals(unidentified),
+        unidentified_calls=unidentified_calls,
+        partial_calls=partial_calls,
+    )
+
+
+ORIGIN_SIDES = ("main", "subagent")
+
+
+@dataclass
+class OriginAcc:
+    """Running per-origin sums of the calls of one agent row (the Python counterpart of the SQL in `candidates`)."""
+
+    eligible: int = 0
+    reported: int = 0
+    main: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    subagent: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    unidentified: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    unidentified_calls: int = 0
+    partial_calls: int = 0
+
+    def add(self, row: Any) -> None:
+        if not splits_by_origin(row.source, row.state):
+            return
+        self.eligible += 1
+        if (row.steps_count or 0) >= MAX_RUN_STEPS:
+            self.partial_calls += 1
+        if row.origin_reported:
+            self.reported += 1
+            for side in ORIGIN_SIDES:
+                bucket = getattr(self, side)
+                for i, name in enumerate(TOKEN_FIELDS):
+                    bucket[i] += getattr(row, f"{side}_{name}") or 0
+            return
+        self.unidentified_calls += 1
+        for i, name in enumerate(TOKEN_FIELDS):
+            self.unidentified[i] += getattr(row, name)
+
+    def totals(self) -> OriginTotals | None:
+        return origin_totals(
+            eligible=self.eligible,
+            reported=self.reported,
+            main=self.main,
+            subagent=self.subagent,
+            unidentified=self.unidentified,
+            unidentified_calls=self.unidentified_calls,
+            partial_calls=self.partial_calls,
+        )
+
+
+async def origin_since(session: AsyncSession, project_id: uuid.UUID | None = None) -> datetime | None:
+    """Earliest `occurred_at` of a call with the per-origin split; the period and the filters never move it (D13).
+
+    Scoped to the project when there is one, like `steps_since`; otherwise it looks at every project."""
+    query = select(func.min(UsageRecord.occurred_at)).where(UsageRecord.origin_reported.is_(True))
+    if project_id is not None:
+        query = query.where(UsageRecord.project_id == project_id)
+    since = await session.scalar(query)
+    return _utc(since) if since is not None else None
 
 
 def _filters(
     start: datetime, end: datetime, project_id: uuid.UUID | None, agent: AgentKey | None,
     source: UsageSource | None, statuses: Sequence[str] | None, epic: uuid.UUID | Literal["none"] | None = None,
+    repository: RepositoryFilter = None,
 ) -> list[ColumnElement[bool]]:
     conditions = [UsageRecord.occurred_at >= start, UsageRecord.occurred_at < end]
     if project_id is not None:
@@ -648,7 +849,51 @@ def _filters(
         conditions.append(UsageRecord.epic_id.is_(None))
     elif epic is not None:
         conditions.append(UsageRecord.epic_id == epic)
+    if (repository_condition := _repository_condition(repository)) is not None:
+        conditions.append(repository_condition)
     return conditions
+
+
+async def _repository_rows(
+    session: AsyncSession, by_repository: dict[uuid.UUID | None, UsageAcc], projects_of: dict[uuid.UUID, uuid.UUID]
+) -> list[UsageRepositoryRow]:
+    """The usage per repository link, in each project's link order, and the project level (planning) last (D18).
+
+    The label is the link's current one; `projects_of` maps each link to its project."""
+    links = {
+        link.id: link
+        for link in await session.scalars(
+            select(ProjectRepository).where(ProjectRepository.id.in_([key for key in by_repository if key is not None]))
+        )
+    }
+    project_names = dict(
+        (await session.execute(select(Project.id, Project.name).where(Project.id.in_(set(projects_of.values()))))).all()
+    )
+    rows: list[tuple[tuple[Any, ...], UsageRepositoryRow]] = []
+    for repository_id, acc in by_repository.items():
+        link = links.get(repository_id) if repository_id is not None else None
+        project_id = link.project_id if link is not None else None
+        project_name = project_names.get(project_id) if project_id is not None else None
+        order = (
+            (1, "", 0, "") if link is None
+            else (0, (project_name or "").lower(), link.position, str(link.id))
+        )
+        rows.append((
+            order,
+            UsageRepositoryRow(
+                repository_id=repository_id if link is not None else None,
+                label=link.label if link is not None else None,
+                project_id=project_id,
+                project_name=project_name,
+                unlinked=link is not None and link.unlinked_at is not None,
+                cost_usd=_money(acc.cost),
+                tokens=acc.token_totals(),
+                runs=acc.runs,
+                no_data_runs=acc.no_data,
+            ),
+        ))
+    rows.sort(key=lambda item: item[0])
+    return [row for _, row in rows]
 
 
 async def _names(session: AsyncSession, project_ids: set[uuid.UUID], agent_ids: set[uuid.UUID]) -> tuple[
@@ -688,17 +933,21 @@ async def summarize(
     source: UsageSource | None = None,
     statuses: Sequence[str] | None = None,
     epic_id: str | None = None,
+    repository_id: str | None = None,
 ) -> UsageSummaryRead:
     """Aggregates the usage records of the range in Python, by local day of `tz_name` (research R5)."""
     tz, agent_key, epic = parse_query(date_from, date_to, tz_name, agent, epic_id)
+    repository = parse_repository(repository_id)
     start, end = local_day_range(date_from, date_to, tz)
-    conditions = _filters(start, end, project_id, agent_key, source, statuses, epic)
+    conditions = _filters(start, end, project_id, agent_key, source, statuses, epic, repository)
     rows = (
         await session.execute(
             select(
-                UsageRecord.project_id, UsageRecord.agent_id, UsageRecord.agent_name, UsageRecord.agent_version,
+                UsageRecord.project_id, UsageRecord.repository_id, UsageRecord.agent_id, UsageRecord.agent_name, UsageRecord.agent_version,
                 UsageRecord.source, UsageRecord.occurred_at, UsageRecord.state, UsageRecord.cost_usd,
                 UsageRecord.duration_ms, UsageRecord.num_turns, *(getattr(UsageRecord, name) for name in TOKEN_FIELDS),
+                UsageRecord.steps_count, UsageRecord.origin_reported,
+                *(getattr(UsageRecord, f"{side}_{name}") for side in ORIGIN_SIDES for name in TOKEN_FIELDS),
             ).where(*conditions)
         )
     ).all()
@@ -715,17 +964,24 @@ async def summarize(
     data_since = await session.scalar(select(func.min(UsageRecord.occurred_at)).where(UsageRecord.state != UsageState.NONE))
 
     granularity = granularity_of(date_from, date_to)
-    totals = _Acc()
-    by_agent: dict[str, _Acc] = defaultdict(_Acc)
-    by_version: dict[str, dict[int | None, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
-    by_bucket: dict[date, dict[str, _Acc]] = defaultdict(lambda: defaultdict(_Acc))
+    totals = UsageAcc()
+    by_agent: dict[str, UsageAcc] = defaultdict(UsageAcc)
+    by_version: dict[str, dict[int | None, UsageAcc]] = defaultdict(lambda: defaultdict(UsageAcc))
+    by_origin: dict[str, OriginAcc] = defaultdict(OriginAcc)
+    by_bucket: dict[date, dict[str, UsageAcc]] = defaultdict(lambda: defaultdict(UsageAcc))
+    by_repository: dict[uuid.UUID | None, UsageAcc] = defaultdict(UsageAcc)
+    repository_projects: dict[uuid.UUID, uuid.UUID] = {}
     identity: dict[str, tuple[uuid.UUID | None, uuid.UUID, str, bool]] = {}
     for row in rows:
         key = AgentKey.of(row.agent_id, row.project_id, row.agent_name, row.source)
         is_deleted = row.agent_id is None and row.source != UsageSource.BACKEND
         identity.setdefault(key, (row.agent_id, row.project_id, row.agent_name, is_deleted))
         totals.add(row)
+        by_repository[row.repository_id].add(row)
+        if row.repository_id is not None:
+            repository_projects[row.repository_id] = row.project_id
         by_agent[key].add(row)
+        by_origin[key].add(row)
         by_version[key][row.agent_version].add(row)
         local_day = _utc(row.occurred_at).astimezone(tz).date()
         by_bucket[bucket_start(local_day, granularity)][key].add(row)
@@ -760,6 +1016,7 @@ async def summarize(
                     for version, v in sorted(by_version[key].items(), key=lambda item: -(item[0] or 0))
                     if v.runs
                 ],
+                origin_split=by_origin[key].totals(),
             )
         )
     agents.sort(key=lambda r: (r.cost_usd is None, -(r.cost_usd or 0), -r.tokens.total, r.name))
@@ -817,30 +1074,70 @@ async def summarize(
         series=UsageSeries(series_keys=series_keys, buckets=buckets),
         agents=agents,
         models=model_list,
+        by_repository=await _repository_rows(session, by_repository, repository_projects),
+        origin_since=await origin_since(session, project_id),
     )
 
 
-async def epic_usage(session: AsyncSession, epic_id: uuid.UUID) -> EpicUsageRead:
-    """Total consumption of an epic over its whole history, in one aggregate query.
+@dataclass
+class EpicUsageGroups:
+    """An epic's usage summed per repository link (None: the project level) and in total."""
 
-    `no_data_runs` counts the records without a cost (no data or partial): their tokens are summed, their US$ is not."""
+    total: UsageAcc
+    by_repository: dict[uuid.UUID | None, UsageAcc]
+    projects_of: dict[uuid.UUID, uuid.UUID]
+
+
+async def epic_usage_groups(
+    session: AsyncSession, epic_id: uuid.UUID, repository: RepositoryFilter = None
+) -> EpicUsageGroups:
+    """One aggregate query: the epic's records per repository. Every record counts as a run (none included), and
+    `no_data` counts those without a cost; their tokens are summed, their US$ is not."""
+    conditions = [UsageRecord.epic_id == epic_id]
+    if (repository_condition := _repository_condition(repository)) is not None:
+        conditions.append(repository_condition)
     sums = [func.coalesce(func.sum(getattr(UsageRecord, name)), 0) for name in TOKEN_FIELDS]
-    row = (
+    grouped = (
         await session.execute(
             select(
+                UsageRecord.repository_id,
+                UsageRecord.project_id,
                 func.count(UsageRecord.id),
                 func.count(UsageRecord.id).filter(UsageRecord.cost_usd.is_(None)),
                 func.sum(UsageRecord.cost_usd),
                 *sums,
-            ).where(UsageRecord.epic_id == epic_id)
+            )
+            .where(*conditions)
+            .group_by(UsageRecord.repository_id, UsageRecord.project_id)
         )
-    ).one()
-    runs, no_data, cost, *tokens = row
+    ).all()
+    groups = EpicUsageGroups(total=UsageAcc(), by_repository=defaultdict(UsageAcc), projects_of={})
+    for repo_id, project_id, runs, no_data, cost, *tokens in grouped:
+        amount = None if cost is None else Decimal(str(cost))
+        for acc in (groups.total, groups.by_repository[repo_id]):
+            acc.runs += runs
+            acc.no_data += no_data
+            if amount is not None:
+                acc.cost = (acc.cost or Decimal(0)) + amount
+            for i, value in enumerate(tokens):
+                acc.tokens[i] += int(value)
+        if repo_id is not None:
+            groups.projects_of[repo_id] = project_id
+    return groups
+
+
+async def epic_usage(session: AsyncSession, epic_id: uuid.UUID, repository_id: str | None = None) -> EpicUsageRead:
+    """Total consumption of an epic over its whole history, and its share per repository (D18).
+
+    `repository_id` narrows it to one link or to the project level (`none`). `no_data_runs` counts the records
+    without a cost (no data or partial): their tokens are summed, their US$ is not."""
+    groups = await epic_usage_groups(session, epic_id, parse_repository(repository_id))
     return EpicUsageRead(
-        cost_usd=_money(None if cost is None else Decimal(str(cost))) or 0.0,
-        tokens=_token_totals([int(t) for t in tokens]),
-        runs=runs,
-        no_data_runs=no_data,
+        cost_usd=_money(groups.total.cost) or 0.0,
+        tokens=groups.total.token_totals(),
+        runs=groups.total.runs,
+        no_data_runs=groups.total.no_data,
+        by_repository=await _repository_rows(session, groups.by_repository, groups.projects_of),
     )
 
 
@@ -910,6 +1207,7 @@ async def list_calls(
     stage_key: str | None = None,
     statuses: Sequence[str] | None = None,
     states: Sequence[UsageState] | None = None,
+    repository_id: str | None = None,
     sort: CallSort = "cost",
     order: SortOrder = "desc",
     limit: int = 50,
@@ -919,8 +1217,9 @@ async def list_calls(
 
     `steps_since` looks at the whole project: filters and paging do not move it."""
     tz, agent_key, _ = parse_query(date_from, date_to, tz_name, agent)
+    repository = parse_repository(repository_id)
     start, end = local_day_range(date_from, date_to, tz)
-    conditions = _filters(start, end, project_id, agent_key, None, statuses)
+    conditions = _filters(start, end, project_id, agent_key, None, statuses, repository=repository)
     if stage_kind is not None:
         conditions.append(UsageRecord.stage_kind == stage_kind)
     if stage_key is not None:
@@ -954,8 +1253,12 @@ async def get_call(session: AsyncSession, project_id: uuid.UUID, call_id: uuid.U
     )
     if record is None:
         raise NotFoundError("Call not found")
-    steps = await session.scalars(
-        select(UsageRecordStep).where(UsageRecordStep.usage_record_id == record.id).order_by(UsageRecordStep.position)
+    steps = list(
+        await session.scalars(
+            select(UsageRecordStep)
+            .where(UsageRecordStep.usage_record_id == record.id)
+            .order_by(UsageRecordStep.position)
+        )
     )
     return AgentCallDetail(
         **_call_read(record),
@@ -967,7 +1270,46 @@ async def get_call(session: AsyncSession, project_id: uuid.UUID, call_id: uuid.U
                 tokens=_token_totals([getattr(step, name) for name in TOKEN_FIELDS]),
                 text_chars=step.text_chars,
                 tools=[AgentCallStepTool(name=tool["name"], target=tool.get("target")) for tool in step.tools],
+                # A call whose origin was not reported is unidentified as a whole, whatever its steps hold (D13).
+                origin=step.origin if record.origin_reported else None,
+                tokens_reported=any(getattr(step, name) > 0 for name in TOKEN_FIELDS),
             )
             for step in steps
         ],
+        origin_split=_origin_split(record, steps),
+    )
+
+
+def _origin_split(record: UsageRecord, steps: Sequence[UsageRecordStep]) -> OriginSplit | None:
+    """The per-origin summary of a call (epic f8e061c6, D5): null without per-step detail or without steps (D12).
+
+    A reported call reads the counters stored when it was recorded; an unreported one sums its steps into the
+    unidentified bucket, which may not add up to the call's total (the steps can be capped)."""
+    if not record.steps_reported or not steps:
+        return None
+    partial = (record.steps_count or 0) >= MAX_RUN_STEPS
+    if record.origin_reported:
+        return OriginSplit(
+            reported=True,
+            partial=partial,
+            main=_origin_bucket(record, "main"),
+            subagent=_origin_bucket(record, "subagent"),
+            unidentified=None,
+        )
+    return OriginSplit(
+        reported=False,
+        partial=partial,
+        main=None,
+        subagent=None,
+        unidentified=OriginBucket(
+            steps=len(steps),
+            tokens=_token_totals([sum(getattr(step, name) for step in steps) for name in TOKEN_FIELDS]),
+        ),
+    )
+
+
+def _origin_bucket(record: UsageRecord, side: str) -> OriginBucket:
+    return OriginBucket(
+        steps=getattr(record, f"{side}_steps") or 0,
+        tokens=_token_totals([getattr(record, f"{side}_{name}") or 0 for name in TOKEN_FIELDS]),
     )

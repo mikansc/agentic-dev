@@ -6,11 +6,17 @@ from it (tracked changes and untracked, non-ignored files) as blobs in the git o
 files, while preserving changes the developer already had before the agent ran.
 
 Paths ignored by .gitignore are out of scope (see ADR-0001).
+
+Workspace mode (epic 1e9a218d, D4): a planning workspace is a plain folder holding one worktree per
+repository. `snapshot_workspace` records each child worktree and the entries of the common folder;
+`restore_workspace` restores every child and removes whatever the agent created in the common folder.
 """
 
 import asyncio
 import os
+import shutil
 import stat
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -162,3 +168,40 @@ async def restore(repo: Path, snap: Snapshot) -> list[str]:
                 _remove(repo, path)
         reverted.extend(clean_paths)
     return sorted(set(reverted), key=lambda p: (p != "HEAD", p))
+
+
+@dataclass
+class WorkspaceSnapshot:
+    # Folder -> snapshot of the worktree checked out in it.
+    children: dict[str, Snapshot]
+    # Names in the common folder before the agent ran.
+    entries: frozenset[str]
+
+
+async def snapshot_workspace(root: Path, folders: Iterable[str]) -> WorkspaceSnapshot:
+    """Snapshots every child worktree of a planning workspace and lists the common folder."""
+    children = {folder: await snapshot(root / folder) for folder in sorted(folders)}
+    return WorkspaceSnapshot(children=children, entries=frozenset(entry.name for entry in root.iterdir()))
+
+
+async def restore_workspace(root: Path, snap: WorkspaceSnapshot, keep: Collection[str] = ()) -> list[str]:
+    """Restores each child worktree and removes what was created in the common folder, except the folders in
+    `keep` (worktrees another turn mounted meanwhile). Returns what was reverted, as `<folder>/<path>` for a
+    child and `<name>` for the common folder; a child the agent made unusable is listed as `<folder>/`."""
+    reverted: list[str] = []
+    for folder, child in snap.children.items():
+        try:
+            reverted += [f"{folder}/{path}" for path in await restore(root / folder, child)]
+        except (GuardError, OSError):
+            # The agent removed or broke the worktree: the next mount checks it out again.
+            reverted.append(f"{folder}/")
+    for entry in sorted(root.iterdir()):
+        if entry.name in snap.entries or entry.name in snap.children or entry.name in keep:
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            await asyncio.to_thread(shutil.rmtree, entry, True)
+            reverted.append(f"{entry.name}/")
+        else:
+            entry.unlink()
+            reverted.append(entry.name)
+    return reverted

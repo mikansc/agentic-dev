@@ -6,7 +6,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
 import type { CatalogModel, CatalogModelUsage } from '../../types/api';
 import { Button, ConfirmDialog, ErrorText, Muted, Modal, Row, TypedConfirmDialog } from '../ui';
-import { modelDeleteError, usageSummary } from './modelRules';
+import { deleteImpact, modelDeleteError, usageSummary } from './modelRules';
 import { ModelUsageList } from './ModelUsageList';
 
 /**
@@ -86,7 +86,7 @@ export function ModelDeleteDialog({ model, onClose }: { model: CatalogModel; onC
       {hasAgentUsages && usages && (
         <>
           <ErrorText as="p">
-            A exclusão afeta {usageSummary(usages)}: eles voltam ao modelo padrão e têm a versão incrementada.
+            A exclusão afeta {usageSummary(usages)}: {deleteImpact(usages)}.
           </ErrorText>
           <ModelUsageList usages={usages} />
         </>

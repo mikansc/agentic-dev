@@ -1,6 +1,7 @@
 import { ExternalLink } from 'lucide-react';
-import type { ProjectFromTemplateResult, ProvisioningWarning } from '../../types/api';
+import type { ProvisioningWarning } from '../../types/api';
 import { BulletList, Button, IconLink, InlineCode, Muted, Notice, Row, Stack, Text } from '../ui';
+import type { TemplateDestination } from './DestinationSelector';
 
 /** Actionable text for each warning; the backend detail wins when it sent one (RF-09). */
 export function warningMessage(warning: ProvisioningWarning): string {
@@ -18,24 +19,42 @@ export function warningMessage(warning: ProvisioningWarning): string {
 }
 
 interface Props {
-  result: ProjectFromTemplateResult;
+  destination?: TemplateDestination;
+  repositoryFullName: string;
+  projectName: string;
+  warnings: ProvisioningWarning[];
   onOpenProject: () => void;
 }
 
-/** Post-creation banner: partial failures stay visible until the user opens the new project (D17). */
-export function CreationWarnings({ result, onOpenProject }: Props) {
+/** Post-creation banner: partial failures stay visible until the user opens the target project (D17). */
+export function CreationWarnings({
+  destination = 'new',
+  repositoryFullName,
+  projectName,
+  warnings,
+  onOpenProject,
+}: Props) {
   return (
     <Notice $tone="warning" role="status" aria-label="Avisos da criação">
       <Stack $gap={2}>
         <Text as="strong" $size="base" $weight={600}>
-          Projeto criado com avisos
+          {destination === 'existing' ? 'Repositório criado e vinculado com avisos' : 'Projeto criado com avisos'}
         </Text>
         <Muted>
-          O repositório <InlineCode>{result.repository.full_name}</InlineCode> e o projeto{' '}
-          <strong>{result.project.name}</strong> foram criados.
+          {destination === 'existing' ? (
+            <>
+              O repositório <InlineCode>{repositoryFullName}</InlineCode> foi vinculado ao projeto{' '}
+              <strong>{projectName}</strong>.
+            </>
+          ) : (
+            <>
+              O repositório <InlineCode>{repositoryFullName}</InlineCode> e o projeto{' '}
+              <strong>{projectName}</strong> foram criados.
+            </>
+          )}
         </Muted>
         <BulletList $gap={1}>
-          {result.warnings.map((warning) => (
+          {warnings.map((warning) => (
             <li key={warning.code}>
               {warningMessage(warning)}
               {warning.install_url && (
