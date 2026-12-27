@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { api } from '../../services/api';
 import { makeProjectRepository } from '../../test/factories';
-import { makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
+import { makeAgentCallGroup, makeAgentCallPage, makeOriginTotals, makeUsageSummary } from '../../test/usage';
 import { renderWithProviders } from '../../test/utils';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 
@@ -89,5 +89,90 @@ describe('UsageCandidates', () => {
     render('/projects/p1/settings/usage?period=custom&from=2026-10-01&to=2026-10-15');
     expect(await screen.findByText('Nenhuma chamada neste período.')).toBeInTheDocument();
     expect(spy.mock.lastCall?.[1]).toMatchObject({ from: '2026-10-01', to: '2026-10-15' });
+  });
+
+  describe('tokens by origin', () => {
+    const tokens = (total: number) => ({ input: total, output: 0, cache_read: 0, cache_write: 0, total });
+    const region = () => screen.getByRole('region', { name: 'Candidatos à economia' });
+
+    it('shows, in each group, the tokens of the main agent, of the subagents and the unidentified ones apart', async () => {
+      vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
+        items: [
+          makeAgentCallGroup({
+            origin_split: makeOriginTotals({ main: tokens(3000), subagent: tokens(1200), unidentified: tokens(450), unidentified_calls: 1 }),
+          }),
+          makeAgentCallGroup({ agent_id: 'a2', agent_name: 'Reviewer', origin_split: makeOriginTotals({ main: tokens(900), subagent: tokens(0) }) }),
+        ],
+        origin_since: '2026-10-05T12:00:00Z',
+      });
+      render();
+      const [first, second] = await screen.findAllByTestId('candidate');
+      const origin = (card: HTMLElement, name: string) => within(card).getByText(name).nextElementSibling?.textContent;
+      expect(origin(first!, 'Agente principal')).toBe('3 mil');
+      expect(origin(first!, 'Subagentes')).toBe('1,2 mil');
+      expect(origin(first!, 'Origem não identificada')).toBe('450');
+      // The group's own Tokens and cost stay the call's.
+      expect(first).toHaveTextContent('48 mil');
+      expect(first).toHaveTextContent('US$ 3,60');
+      expect(origin(second!, 'Subagentes')).toBe('0');
+    });
+
+    it('shows a dash for main and subagents when the group has no identified call, and all tokens as unidentified', async () => {
+      vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
+        items: [makeAgentCallGroup({ origin_split: makeOriginTotals({ main: null, subagent: null, unidentified: tokens(48000), unidentified_calls: 12 }) })],
+        origin_since: null,
+      });
+      render();
+      const card = await screen.findByTestId('candidate');
+      const origin = (name: string) => within(card).getByText(name).nextElementSibling?.textContent;
+      expect([origin('Agente principal'), origin('Subagentes'), origin('Origem não identificada')]).toEqual(['—', '—', '48 mil']);
+    });
+
+    it('shows no origin items for a group of platform calls or calls without usage', async () => {
+      vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [makeAgentCallGroup({ origin_split: null })], origin_since: null });
+      render();
+      const card = await screen.findByTestId('candidate');
+      expect(card).not.toHaveTextContent('Agente principal');
+      expect(card).not.toHaveTextContent('Origem não identificada');
+      expect(region()).not.toHaveTextContent('Divisão por origem');
+    });
+
+    it('flags the split as partial only for the group with a call cut at the step cap', async () => {
+      vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
+        items: [
+          makeAgentCallGroup({ origin_split: makeOriginTotals({ partial_calls: 2 }) }),
+          makeAgentCallGroup({ agent_id: 'a2', agent_name: 'Reviewer', origin_split: makeOriginTotals() }),
+        ],
+        origin_since: '2026-10-05T12:00:00Z',
+      });
+      render();
+      const [capped, whole] = await screen.findAllByTestId('candidate');
+      expect(within(capped!).getByText('parcial')).toBeInTheDocument();
+      expect(within(whole!).queryByText('parcial')).not.toBeInTheDocument();
+    });
+
+    it('says since when the split exists when the period has unidentified calls, and "ainda sem dados" when none has it', async () => {
+      const unidentified = makeOriginTotals({ unidentified: tokens(10), unidentified_calls: 1 });
+      const spy = vi
+        .spyOn(api, 'getAgentCallGroups')
+        .mockResolvedValue({ items: [makeAgentCallGroup({ origin_split: unidentified })], origin_since: '2026-10-05T12:00:00Z' });
+      const { unmount } = render();
+      expect(await screen.findByText('Divisão por origem disponível desde 05/10/2026.')).toBeInTheDocument();
+      unmount();
+      spy.mockResolvedValue({ items: [makeAgentCallGroup({ origin_split: unidentified })], origin_since: null });
+      render();
+      expect(await screen.findByText('Divisão por origem: ainda sem dados.')).toBeInTheDocument();
+      expect(region()).not.toHaveTextContent('disponível desde');
+    });
+
+    it('says nothing about since when every call of the period is identified', async () => {
+      vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
+        items: [makeAgentCallGroup({ origin_split: makeOriginTotals() })],
+        origin_since: '2026-10-05T12:00:00Z',
+      });
+      render();
+      await screen.findByTestId('candidate');
+      expect(region()).not.toHaveTextContent('Divisão por origem');
+    });
   });
 });

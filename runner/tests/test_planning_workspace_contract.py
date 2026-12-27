@@ -11,7 +11,7 @@ import pytest
 
 from agentic_runner import executor as executor_module
 from agentic_runner.discover_worktree import PlanningWorkspace, WorkspaceRepository
-from agentic_runner.executor import Executor
+from agentic_runner.executor import BuiltPrompt, Executor
 from tests.conftest import PROJECT_ID, REPO_URL, Recorder, epic_job, git, steps
 
 
@@ -48,7 +48,7 @@ async def test_run_step_in_a_planning_workspace_keeps_the_guard_without_force_re
     async with workspace.turn([repository]):
         await workspace.prepare([repository], log)
         output = await runner._run_step(
-            "job-456", step, None, lambda _s, _c, _w: "prompt", log, cwd=path, workspace=workspace
+            "job-456", step, None, lambda _s, _c, _w: BuiltPrompt("prompt"), log, cwd=path, workspace=workspace
         )
 
     assert "can_write=0" in output

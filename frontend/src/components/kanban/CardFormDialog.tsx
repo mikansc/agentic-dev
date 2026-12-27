@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useState, type FormEvent } from 'react';
-import { boardShowsCard, queryKeys } from '../../hooks/useWebSocket';
+import { boardShowsCard, queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { githubIssueUrlInput, parseGitHubIssueInput } from '../../services/githubIssue';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
@@ -24,7 +24,7 @@ interface CardDraft {
 
 /** Replaces the card in every cached board list of the project that shows it, and drops it from the others. */
 export function upsertBoardCard(client: ReturnType<typeof useQueryClient>, card: TaskCard): void {
-  for (const [key] of client.getQueriesData<TaskCard[]>({ queryKey: ['board', card.project_id] })) {
+  for (const [key] of client.getQueriesData<TaskCard[]>({ queryKey: queryKeyPrefixes.board(card.project_id) })) {
     const visible = boardShowsCard(key, card);
     client.setQueryData<TaskCard[]>(key, (old) => {
       if (!old) return old;

@@ -130,6 +130,30 @@ describe('DropdownMenu', () => {
     expect(editar).toHaveFocus();
   });
 
+  it('keeps an aria-disabled item in the arrow navigation, unlike a disabled one', async () => {
+    const user = setupUser();
+    render(
+      <ThemeProvider theme={theme}>
+        <DropdownMenu open onDismiss={() => undefined} label="Ações do arquivo">
+          <DropdownItem>Visualizar</DropdownItem>
+          <DropdownItem disabled>Renomear</DropdownItem>
+          <DropdownItem aria-disabled="true" aria-describedby="motivo">
+            Excluir
+          </DropdownItem>
+        </DropdownMenu>
+        <p id="motivo">O refinamento já começou</p>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByRole('menuitem', { name: 'Visualizar' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    const excluir = screen.getByRole('menuitem', { name: 'Excluir' });
+    expect(excluir).toHaveFocus();
+    expect(excluir).toHaveAccessibleDescription('O refinamento já começou');
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Visualizar' })).toHaveFocus();
+  });
+
   it('jumps to the first and last enabled items with Home and End', async () => {
     const user = setupUser();
     render(<MenuHarness />);
@@ -212,6 +236,12 @@ describe('DropdownItem', () => {
   it('uses the danger token for destructive actions', () => {
     const css = cssOf(<DropdownItem $danger>Excluir</DropdownItem>);
     expect(css).toContain('color:#ef5f5f');
+  });
+
+  it('dims an aria-disabled item like a disabled one and keeps its hover plain', () => {
+    const css = cssOf(<DropdownItem aria-disabled="true">Excluir</DropdownItem>);
+    expect(css).toContain("&[aria-disabled='true']{opacity:0.5;cursor:not-allowed;}".replace('&', ''));
+    expect(css).toContain(':hover:not(:disabled):not([aria-disabled=\'true\'])');
   });
 
   it('preserves the global Blueprint Cobalt :focus-visible outline', () => {

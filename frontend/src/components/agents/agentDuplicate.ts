@@ -1,4 +1,4 @@
-import type { EffortLevel } from '../../types/api';
+import type { Agent, EffortLevel } from '../../types/api';
 
 /** Longest agent name the API accepts (`backend/app/schemas/agents.py`); the name field also caps here. */
 export const AGENT_NAME_MAX_LENGTH = 200;
@@ -43,4 +43,16 @@ export function duplicateFallback(
     fallback_model_id: fallbackModelId,
     fallback_effort: duplicateEffort(fallbackEffort, fallbackAvailableEfforts),
   };
+}
+
+/**
+ * Selection and scope of the copy: the exact list of actions and the skills of the original, and a copy of a
+ * global agent is born global (epic 1cc2aba3, D13). Lists are copied, so editing the form never touches the original.
+ */
+export function duplicateSelection(agent: Pick<Agent, 'actions' | 'skills' | 'is_global'>): {
+  actions: string[];
+  skills: string[];
+  is_global: boolean;
+} {
+  return { actions: [...agent.actions], skills: [...agent.skills], is_global: agent.is_global };
 }

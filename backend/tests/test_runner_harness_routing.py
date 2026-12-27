@@ -12,9 +12,10 @@ from starlette.websockets import WebSocketDisconnect
 from app.api.websocket import RUNNER_OUTDATED_DETAIL, WS_RUNNER_OUTDATED
 from app.core.harnesses import missing_harness_error
 from app.models import ModelHarness, Runner
-from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from app.services import runners as runner_service
 from tests.conftest import (
+    simulate_protocol,
     issue_token,
     make_agent,
     make_idea,
@@ -57,13 +58,15 @@ def _register(
         "version": "0.10.0",
         "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
         "repos": repos or [],
-        "protocol_version": protocol_version,
+        "protocol_version": max(protocol_version, MIN_RUNNER_PROTOCOL_VERSION),
     }
     if harnesses is not None:
         payload["harnesses"] = harnesses
     ws.send_json(payload)
     reply: dict[str, Any] = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
+    if protocol_version < MIN_RUNNER_PROTOCOL_VERSION:
+        simulate_protocol(reply["runner_id"], protocol_version)  # older runners are refused at the socket
     if sync:
         for _ in payload["repos"]:
             msg = ws.receive_json()
@@ -289,6 +292,7 @@ def test_stored_harnesses_distinguishes_legacy_rows_from_explicit_empty(client: 
     assert by_id[empty_id]["harnesses"] == []
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_runner_rejects_v7_v8_and_omitted_harnesses_default_to_claude(client: TestClient) -> None:
     project = make_project(client)
     slug = repo_slug(project["repo_url"])
@@ -607,6 +611,7 @@ def test_fallback_harness_is_not_required_to_start_the_card(client: TestClient) 
 
 
 @pytest.mark.parametrize("protocol_version", [14, 15])
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_pre_v17_runner_starts_the_card_and_reports_outdated_only_on_eligible_failure(
     client: TestClient, protocol_version: int
 ) -> None:
@@ -651,6 +656,7 @@ def test_pre_v17_runner_starts_the_card_and_reports_outdated_only_on_eligible_fa
         ),
     ],
 )
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_pre_v17_runner_non_eligible_failure_keeps_the_primary_error(
     client: TestClient, error: str, extra: dict[str, Any]
 ) -> None:

@@ -80,6 +80,7 @@ export function QuestionCard({ questions, answered = false, answers, onSubmit, d
     return (
       <Panel
         as="div"
+        role="group"
         aria-label="Perguntas respondidas"
         data-testid="question-card-answered"
         $gap={4}

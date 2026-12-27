@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
+import { queryKeyPrefixes } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import type { TaskCard } from '../../types/api';
 import { ConfirmDialog } from '../ui';
@@ -10,7 +11,7 @@ export function DeleteCardDialog({ card, onClose, onDeleted }: { card: TaskCard;
   const remove = useMutation({
     mutationFn: () => api.deleteCard(card.id),
     onSuccess: () => {
-      for (const [key] of queryClient.getQueriesData<TaskCard[]>({ queryKey: ['board', card.project_id] })) {
+      for (const [key] of queryClient.getQueriesData<TaskCard[]>({ queryKey: queryKeyPrefixes.board(card.project_id) })) {
         queryClient.setQueryData<TaskCard[]>(key, (old) => old?.filter((c) => c.id !== card.id));
       }
       onDeleted();

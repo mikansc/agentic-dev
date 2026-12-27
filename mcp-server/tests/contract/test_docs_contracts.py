@@ -59,3 +59,58 @@ def test_documented_code_reference_paths_exist() -> None:
         if not (REPO_ROOT / path).exists()
     ]
     assert missing == [], "UC/US reference code paths that do not exist:\n" + "\n".join(missing)
+
+
+WS_MESSAGES_FILE = REPO_ROOT / "backend" / "app" / "schemas" / "ws_messages.py"
+# Epic 1cc2aba3 (D2, D4, D5, D7, D8, D9, D10, D12): the decisions the product docs and UCs cite as ADRs.
+EPIC_7F145A2B_ADR_DECISIONS = ("D1", "D2", "D3", "D4", "D8")
+EPIC_1CC2ABA3_ADR_DECISIONS = ("D2", "D4", "D5", "D7", "D8", "D9", "D10", "D12")
+
+
+def _runner_protocol_version() -> int:
+    source = WS_MESSAGES_FILE.read_text(encoding="utf-8")
+    match = re.search(r"^RUNNER_PROTOCOL_VERSION\s*=\s*(\d+)", source, re.MULTILINE)
+    assert match is not None, "RUNNER_PROTOCOL_VERSION not found in ws_messages.py"
+    return int(match.group(1))
+
+
+def test_epic_1cc2aba3_adrs_exist() -> None:
+    adr_dir = REPO_ROOT / "docs" / "adr"
+    missing = [d for d in EPIC_1CC2ABA3_ADR_DECISIONS if not list(adr_dir.glob(f"1cc2aba3-{d}-*.md"))]
+    assert missing == [], f"missing ADRs of epic 1cc2aba3 in docs/adr: {missing}"
+
+
+def test_epic_7f145a2b_adrs_exist_with_implementation_notes() -> None:
+    adr_dir = REPO_ROOT / "docs" / "adr"
+    missing = [d for d in EPIC_7F145A2B_ADR_DECISIONS if not list(adr_dir.glob(f"7f145a2b-{d}-*.md"))]
+    assert missing == [], f"missing ADRs of epic 7f145a2b in docs/adr: {missing}"
+    without_notes = [
+        path.name
+        for d in EPIC_7F145A2B_ADR_DECISIONS
+        for path in adr_dir.glob(f"7f145a2b-{d}-*.md")
+        if "## Notas de implementação" not in path.read_text(encoding="utf-8")
+    ]
+    assert without_notes == [], f"ADRs of epic 7f145a2b without implementation notes: {without_notes}"
+
+
+def test_title_release_note_and_docs_describe_the_detached_title() -> None:
+    note = (REPO_ROOT / "docs" / "releases" / "titulo-da-ideia-no-discover.md").read_text(encoding="utf-8")
+    mentions = ("PATCH /api/v1/ideas/{id}", "update_idea_text", "update_idea_title", "PUT /api/v1/ideas/{id}/title")
+    for expected in mentions:
+        assert expected in note, f"release note does not mention {expected}"
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "**Editar** troca só o texto" in readme, "README must say that editing the text keeps the title"
+    contract = (REPO_ROOT / "specs" / "019-product-discover-flow" / "contracts" / "discover-api.md").read_text(
+        encoding="utf-8"
+    )
+    assert "| `PUT /ideas/{id}/title` |" in contract, "discover-api contract lacks the PUT /ideas/{id}/title route"
+    assert "recalcula `title`" not in contract, "contract still says editing the text recalculates the title"
+
+
+def test_documented_runner_protocol_matches_code() -> None:
+    version = _runner_protocol_version()
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"o runner fala o protocolo {version} " in readme, f"README does not state the runner protocol {version}"
+    note = (REPO_ROOT / "docs" / "releases" / "acoes-e-skills-dos-agentes.md").read_text(encoding="utf-8")
+    assert f"protocolo {version}" in note, f"release notes do not state the mandatory runner update to {version}"
+    assert "obrigatório" in note, "release notes do not mark the runner update as mandatory"

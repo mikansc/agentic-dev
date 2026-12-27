@@ -3,7 +3,7 @@ from app.models.audit_event import AuditEvent
 from app.models.board import BoardColumn, KanbanBoard
 from app.models.clone import CloneRequest, RunnerRepoStat
 from app.models.agent import Agent, AgentRun, PipelineStep
-from app.models.discover import DiscoverIdea, DiscoverMessage, DiscoverTurn
+from app.models.discover import DiscoverIdea, DiscoverIdeaFile, DiscoverIdeaLink, DiscoverMessage, DiscoverTurn
 from app.models.discover_restart import DiscoverRestart
 from app.models.epic import Epic
 from app.models.epic_archive import EpicArchiveEvent, EpicDeletion
@@ -66,7 +66,7 @@ from app.models.runner import Runner
 from app.models.session import UserSession
 from app.models.task_card import AgentRunLog, TaskCard
 from app.models.tech_decision import TechDecision, TechDecisionVersion, TechRound
-from app.models.usage import UsageRecord, UsageRecordModel, UsageRecordStep, UsageTriage
+from app.models.usage import UsageRecord, UsageRecordModel, UsageRecordPromptParts, UsageRecordStep, UsageTriage
 from app.models.user import User
 
 __all__ = [
@@ -96,6 +96,8 @@ __all__ = [
     "DecisionReviewState",
     "DiscoverAuthor",
     "DiscoverIdea",
+    "DiscoverIdeaFile",
+    "DiscoverIdeaLink",
     "DiscoverMessage",
     "DiscoverMessageKind",
     "DiscoverMessageState",
@@ -142,6 +144,7 @@ __all__ = [
     "TokenScope",
     "UsageRecord",
     "UsageRecordModel",
+    "UsageRecordPromptParts",
     "UsageRecordStep",
     "UsageSource",
     "UsageState",

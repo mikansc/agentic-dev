@@ -343,7 +343,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Reinicia a cadeia a partir deste agente e segue até o fim, como no fluxo automático: recebe a saída do "
             "agente anterior, usa a configuração atual dos agentes e aplica o avanço automático da coluna. Os "
             "agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card e todos os agentes "
-            "anteriores concluíram com sucesso; sem runner, o card fica na fila. Para executar só este agente "
+            "anteriores concluíram com sucesso; sem runner, o card fica na fila. Em coluna que consome handoff, cada "
+            "agente da cadeia recebe o handoff com as referências; sem handoff, o passo falha com 'Handoff "
+            "indisponível'. Para executar só este agente "
             "(Play), use run_card_agent; para rodar a cadeia inteira desde o início, use retry_card ou run_card. "
             "Cards type=epic nunca executam agentes (conflito/epic_card_agent_forbidden)."
         ),
@@ -380,7 +382,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Executa só este agente da cadeia do card (Play), com a configuração atual e independentemente da "
-            "Execução Agêntica: os agentes anteriores e os seguintes não rodam. Só vale para passo que não rodou, "
+            "Execução Agêntica: os agentes anteriores e os seguintes não rodam. Em coluna que consome handoff, o "
+            "agente recebe o handoff com as referências; sem handoff, o passo falha com 'Handoff indisponível'. Só "
+            "vale para passo que não rodou, "
             "foi pulado ou foi cancelado (can_run em get_card_chain) e com o card sem execução ativa; sem runner, "
             "o card fica na fila. Para reiniciar a partir deste agente e seguir até o fim da cadeia, use "
             "restart_card_agent; para rodar a cadeia inteira, use run_card ou retry_card. Cards type=epic nunca "
@@ -415,7 +419,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Lê o handoff (resumo, decisões, pendências e riscos) que as colunas deixaram para um card. Sem "
             "column_key, devolve a versão mais recente de cada coluna (com o histórico de versões) e as colunas "
-            "produtoras do quadro; com column_key, a mais recente dela; com column_key e version, aquela versão."
+            "produtoras do quadro; com column_key, a mais recente dela; com column_key e version, aquela versão. "
+            "Cada versão traz `refs` (arquivos, commits, PR e checks), ou null quando não há referências; todos os "
+            "agentes da coluna consumidora recebem essa versão com as referências."
         ),
     )
     async def get_card_handoff(
@@ -445,7 +451,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Grava uma nova versão do handoff de uma coluna do card (o card não pode estar em execução; senão, "
             "conflito/card_running). A coluna precisa produzir handoff. A próxima coluna que consome handoff "
-            "recebe a versão mais recente. Também cria a primeira versão, destravando uma coluna consumidora."
+            "recebe a versão mais recente. Também cria a primeira versão, destravando uma coluna consumidora. Não há "
+            "parâmetro de referências: a nova versão mantém as `refs` da versão anterior da coluna (sem "
+            "anterior, nasce sem) e enviá-las é recusado (validacao/handoff_refs_read_only)."
         ),
     )
     async def update_card_handoff(

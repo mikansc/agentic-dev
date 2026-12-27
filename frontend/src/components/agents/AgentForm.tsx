@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Save } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
@@ -27,7 +27,10 @@ import {
 } from '../ui';
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
-import { duplicateEffort, duplicateFallback, duplicateName } from './agentDuplicate';
+import { AgentActionsField } from './AgentActionsField';
+import { AgentNotices } from './AgentNotices';
+import { RolloutNote } from './RolloutNote';
+import { duplicateEffort, duplicateFallback, duplicateName, duplicateSelection } from './agentDuplicate';
 
 const CommandLabel = styled(Label)`
   margin-top: ${({ theme }) => theme.space(2)};
@@ -39,6 +42,7 @@ const empty: AgentInput = {
   model_id: null,
   prompt: '',
   skills: [],
+  actions: [],
   command: null,
   can_write: false,
   effort: null,
@@ -49,7 +53,7 @@ const empty: AgentInput = {
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   if (!agent) return empty;
-  const { name, description, model_id, prompt, skills, command, can_write, effort, is_global } = agent;
+  const { name, description, model_id, prompt, command, can_write, effort } = agent;
   // A custom command replaces the LLM, so it never carries a fallback (backend `_normalize_command`).
   const fallback = command?.trim()
     ? { fallback_model_id: null, fallback_effort: null }
@@ -61,12 +65,12 @@ function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
     description,
     model_id,
     prompt,
-    skills,
     command,
     can_write,
     effort: duplicate ? duplicateEffort(effort, agent.model?.available_efforts) : effort,
     ...fallback,
-    is_global: duplicate ? false : is_global,
+    // Actions, skills and scope of a copy follow the original; a copy of a global agent is born global (D13).
+    ...duplicateSelection(agent),
   };
 }
 
@@ -135,6 +139,14 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
         : { ...currentForm, command },
     );
   };
+
+  // Only the detail carries the skills not found; a copy is a new version, so the warning does not apply to it.
+  const editing = Boolean(agent && !duplicate);
+  const detail = useQuery({
+    queryKey: queryKeys.agent(projectId, agent?.id ?? ''),
+    queryFn: () => api.getAgent(projectId, agent?.id ?? ''),
+    enabled: editing,
+  });
 
   const isAlreadyGlobal = Boolean(agent && !duplicate && agent.is_global);
   const isPromoting = Boolean(agent && !duplicate && !agent.is_global && form.is_global);
@@ -258,6 +270,13 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             </Label>
           )}
           <ToolUseWarning />
+          <AgentNotices
+            agentName={form.name.trim() || 'sem nome'}
+            model={selectedModel}
+            fallbackModel={selectedFallback}
+            command={form.command}
+            skillsNotFound={editing ? detail.data?.skills_not_found : undefined}
+          />
           <Label>
             Descrição
             <Input
@@ -305,6 +324,8 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             Skills (separadas por vírgula)
             <Input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} placeholder="review, git, pytest" />
           </Label>
+          {agent && !duplicate && <RolloutNote agent={agent} />}
+          <AgentActionsField actions={form.actions} onChange={(actions) => set('actions', actions)} />
           <ChoiceCard
             as="label"
             $selected={form.can_write}

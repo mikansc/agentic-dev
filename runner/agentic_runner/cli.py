@@ -385,7 +385,7 @@ def run(
             envvar="AGENTIC_AGENT_COMMAND",
             help=(
                 "Shell template used to run an agent. Placeholders: {prompt} {model} {name} (already shell-quoted)"
-                " {model_flags} and {tool_flags}. See the README."
+                " {model_flags}, {tool_flags}, {session_flags} and {system_prompt_flags}. See the README."
             ),
         ),
     ] = DEFAULT_AGENT_COMMAND,

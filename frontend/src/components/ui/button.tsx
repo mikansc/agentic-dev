@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { Link, useInRouterContext } from 'react-router';
 import styled, { css } from 'styled-components';
+import { VisuallyHidden } from './layout';
 import { ErrorText } from './typography';
 
 /** Variante visual de `Button`/`ButtonLink`. */
@@ -318,15 +319,6 @@ export const COPY_FEEDBACK_MS = 2000;
 
 /** Mensagem anunciada quando o clipboard está indisponível ou nega a escrita. */
 export const COPY_ERROR_MESSAGE = 'Não foi possível copiar. Copie manualmente.';
-
-const VisuallyHidden = styled.span`
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-`;
 
 export interface CopyButtonProps {
   /** Conteúdo exato enviado ao clipboard. */

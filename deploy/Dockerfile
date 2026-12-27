@@ -27,6 +27,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/alembic.ini ./
 COPY backend/alembic ./alembic
 COPY backend/app ./app
+# The MCP operation catalog read by app/core/agent_actions.py (parents[3] of /app/app/core/agent_actions.py).
+COPY contracts/agent-actions.json /contracts/agent-actions.json
 RUN uv sync --frozen --no-dev
 COPY --from=web /web/dist ./static
 

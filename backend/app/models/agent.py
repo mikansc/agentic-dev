@@ -22,6 +22,7 @@ EXECUTION_FIELDS = (
     "model_id",
     "prompt",
     "skills",
+    "actions",
     "command",
     "can_write",
     "effort",
@@ -63,6 +64,10 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     )
     prompt: Mapped[str] = mapped_column(Text)
     skills: Mapped[list[str]] = mapped_column(JSONType, default=list)
+    # MCP operations the agent selected, by name from the catalog (epic 1cc2aba3, D4); empty by default.
+    actions: Mapped[list[str]] = mapped_column(JSONType, default=list, server_default=text("'[]'"))
+    # Outcome of the rollout that filled the selection; read only, not an execution field (D12/D13).
+    rollout_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     # Optional explicit shell command for the runner instead of invoking the default agent CLI.
     command: Mapped[str | None] = mapped_column(Text, default=None)
     # Off by default: the runner reverts any change a read-only agent leaves in the repository.
@@ -98,6 +103,7 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
             ),
             "prompt": self.prompt,
             "skills": list(self.skills),
+            "actions": list(self.actions),
             "command": self.command,
             "can_write": self.can_write,
             "effort": self.effort,
@@ -194,10 +200,12 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     outcome: Mapped[AgentRunOutcome | None] = mapped_column(str_enum(AgentRunOutcome), default=None)
     outcome_reason: Mapped[str | None] = mapped_column(Text, default=None)
     # Feature 027: the validated handoff the last step of a producing column returned (it becomes a
-    # CardHandoff version only if the job succeeds), and the version step 0 received. The latter is a
+    # CardHandoff version only if the job succeeds), and the version each run of a consuming job received. The latter is a
     # plain reference: card_handoffs already points here, and both only go away with the card.
     produced_handoff: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     consumed_handoff_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
+    # Size in characters of the handoff section the run received, as delivered after the cut (epic 3d19367b); NULL for older runs.
+    consumed_handoff_chars: Mapped[int | None] = mapped_column(Integer, default=None)
     # The run this one re-executes, set explicitly on card re-runs (registro de chamadas, D6).
     retry_of_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_runs.id", ondelete="SET NULL"), default=None
@@ -222,7 +230,7 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     usages: Mapped[list["UsageRecord"]] = relationship(
         viewonly=True, lazy="raise", foreign_keys="UsageRecord.agent_run_id", order_by="UsageRecord.attempt_index"
     )
-    # The handoff version step 0 received (feature 027); loaded only by readers that show it.
+    # The handoff version the run received (feature 027); loaded only by readers that show it.
     consumed_handoff: Mapped["CardHandoff | None"] = relationship(
         viewonly=True, lazy="raise", primaryjoin="foreign(AgentRun.consumed_handoff_id) == CardHandoff.id"
     )

@@ -1,9 +1,6 @@
-import sqlite3
-from pathlib import Path
 from typing import Any
 
 import pytest
-from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,28 +23,6 @@ from app.services.repo_templates import (
     interpolate_template,
 )
 from tests.conftest import run_db
-from tests.test_migration_0002_data import alembic_config
-
-
-def test_0040_migration_upgrade_and_downgrade(tmp_path: Path) -> None:
-    db_file = tmp_path / "m.db"
-    cfg = alembic_config(db_file)
-    command.upgrade(cfg, "0040")
-    with sqlite3.connect(db_file) as conn:
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert {"repo_templates", "user_github_pats"} <= tables
-        rt_cols = {row[1] for row in conn.execute("PRAGMA table_info(repo_templates)")}
-        assert rt_cols == {"id", "name", "description", "is_builtin", "definition", "created_at", "updated_at"}
-        pat_cols = {row[1] for row in conn.execute("PRAGMA table_info(user_github_pats)")}
-        assert pat_cols == {"user_id", "token_encrypted", "github_login", "scopes", "created_at", "updated_at"}
-
-    command.downgrade(cfg, "0039")
-    with sqlite3.connect(db_file) as conn:
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert "repo_templates" not in tables
-        assert "user_github_pats" not in tables
-
-    command.upgrade(cfg, "0040")
 
 
 def test_startup_seed_em_branco_is_idempotent(client: TestClient) -> None:

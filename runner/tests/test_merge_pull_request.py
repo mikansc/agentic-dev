@@ -172,3 +172,14 @@ async def test_feature_pr_body_sync_failure_does_not_fail_completed_merge(
     assert finished["status"] == "success" and finished["pr_merged"] is True
     assert fake_gh.prs[CARD]["state"] == "MERGED"
     assert "Aviso: não foi possível atualizar o corpo do PR" in rec.output()
+
+
+async def test_pull_request_url_is_read_only(repo: Path, fake_gh: FakeGh) -> None:
+    from agentic_runner.tools import github
+
+    assert await github.pull_request_url(repo, "feature/x") is None
+    fake_gh.update(prs={"feature/x": {"url": "https://github.com/acme/demo/pull/7", "state": "OPEN"}})
+    assert await github.pull_request_url(repo, "feature/x") == "https://github.com/acme/demo/pull/7"
+    assert all(call[:2] == ["pr", "view"] for call in fake_gh.calls)
+    fake_gh.update(fail={"pr view": "boom"})
+    assert await github.pull_request_url(repo, "feature/x") is None

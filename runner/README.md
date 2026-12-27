@@ -42,6 +42,9 @@ dele: cada CLI usa o login local da máquina.
 - As permissões de leitura/escrita da política de comandos são traduzidas para os controles nativos de cada
   CLI; em qualquer execução somente leitura, o runner continua revertendo ao final o que o agente tiver
   alterado no repositório.
+- Em coluna que consome handoff, todo agente da cadeia recebe o handoff completo no prompt, com a seção **Referências**
+  quando há referências, seja qual for o passo de partida (cadeia inteira, reinício, Play); o corte geral de
+  100 000 caracteres vale para a seção.
 - Os turnos de Discover e a recuperação de handoff retomam a sessão do próprio CLI (`--resume`). Ao trocar
   o harness no meio de uma conversa, a sessão anterior é descartada e o turno começa com o histórico.
 
@@ -107,7 +110,7 @@ a configuração do runner no ambiente.
 
 As opções `--token`, `--server-url` e `--root` (e as variáveis `AGENTIC_RUNNER_TOKEN` e
 `AGENTIC_SERVER_URL`) foram removidas: rode o `setup`. Continuam valendo, definidas antes do `start`,
-`AGENTIC_AGENT_COMMAND` (template do comando dos agentes do harness `claude`), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
+`AGENTIC_AGENT_COMMAND` (template do comando dos agentes do harness `claude`; placeholders no README da raiz, incluindo `{system_prompt_flags}`), `AGENTIC_RUNNER_PERMISSIONS` (arquivo de
 permissões) e `AGENTIC_RUNNER_DATA_DIR` (pasta das worktrees, padrão: a pasta do runner).
 
 ## `status`
@@ -164,13 +167,35 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 17; o servidor exige no mínimo o protocolo 14, então runners abaixo disso são
-recusados no registro (close `4426`). Atualize com `uv sync` e rode `agentic-runner setup`.
+O runner fala o protocolo 20; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
+recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
+Atualize com `uv sync` e rode `agentic-runner setup`.
+
+**Ordem de implantação:** publique e atualize o Runner 19 em todas as máquinas antes de implantar o backend que
+sobe o mínimo para 19. Se o backend subir primeiro, todo Runner anterior é recusado até a atualização; o
+rollback é voltar o backend para o mínimo anterior.
+
+O protocolo 19 acrescenta as referências do handoff: `handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`,
+`handoff_system_refs` em `JOB_FINISHED` e o `reason` opcional dos avisos de execução (campos opcionais).
+
+O protocolo 20 acrescenta ao `StepSpec` dos jobs de card `restricted`, `actions` e `denied_actions`: as ações do Agentic
+Dev selecionadas para o agente e as que o harness deve negar. O servidor só envia jobs de card a runners no protocolo 20
+ou superior; com um Runner 19, o card fica na fila com o aviso de runner desatualizado, e Discover e jobs de épico seguem
+rodando. Atualize o runner antes de implantar o backend desta versão.
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,
 falta de acesso ao modelo ou credencial inválida. Runners 14 a 16 rodam o card normalmente, mas o passo
 falha pedindo a atualização do runner se o principal falhar por um desses motivos.
+
+A partir do protocolo 18, o runner aceita mensagens da nuvem de até 8 MiB (o padrão da biblioteca é 1 MiB) e insere o
+`idea_context` do `DISCOVER_DISPATCH` (os arquivos e os links da ideia) no prompt de toda sessão nova do Discover, antes
+do histórico da conversa; uma sessão retomada não o recebe de novo. Runners 14 a 17 seguem rodando ideias sem contexto, mas
+um turno de ideia com contexto é recusado com `runner_outdated` até a atualização. Um prompt de até 100.000 bytes vai ao
+agente como argumento de linha de comando e em `AGENTIC_PROMPT`; acima disso (o limite do sistema é 128 KiB por argumento
+no Linux e 1 MiB de argumentos e ambiente no macOS), o `claude` o recebe por stdin, com o argumento do prompt omitido e
+`AGENTIC_PROMPT` vazio (um comando próprio lê o prompt do stdin). O `agy` não lê o prompt do stdin: o passo ou turno falha
+antes de iniciar o agente, pedindo o harness `claude` ou um contexto menor.
 
 ## Pasta do runner
 

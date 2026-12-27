@@ -13,6 +13,10 @@ A coluna de Review encadeia os agentes na ordem abaixo, com "usar resposta do pa
 
 - **PR writer** (primeiro passo, quando a coluna consome handoff): reescreve o corpo do PR a partir do
   handoff da coluna anterior.
+
+Em coluna que consome handoff, **todos** os agentes da cadeia (PR writer, Mapeador, Corretor e Juiz) recebem o handoff
+da última coluna que produziu, com as referências (arquivos alterados e lidos, commits, PR, testes e lint), inclusive
+em Play e reinício de passo. Os revisores começam pelos arquivos listados em vez de redescobrir o que mudou.
 - **Review - Mapeador**: relê o PR e publica **apenas os achados novos** como comentários no PR (não repete
   achados já comentados ou resolvidos).
 - **Review - Corretor**: corrige os achados apontados, roda a validação, commita com

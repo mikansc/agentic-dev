@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { useProjectContext } from '../components/layout/ProjectContext';
 import { defaultBoard, useBoards } from '../hooks/useBoards';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -35,6 +35,7 @@ const CONFIRM_ERRORS: Record<string, string> = {
 
 function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
   const navigate = useNavigate();
+  const { state } = useLocation();
   const queryClient = useQueryClient();
   const boards = useBoards(idea.project_id);
   const [title, setTitle] = useState(draft.title);
@@ -124,7 +125,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
         />
         {confirm.error && <ErrorText role="alert">{(code && CONFIRM_ERRORS[code]) || errorMessage(confirm.error)}</ErrorText>}
         <Row $justify="space-between">
-          <Button type="button" onClick={() => void navigate(chat)}>
+          <Button type="button" onClick={() => void navigate(chat, { state })}>
             <ArrowLeft size={14} aria-hidden /> Voltar ao chat
           </Button>
           <Button type="submit" $variant="primary" disabled={!valid || confirm.isPending}>
@@ -139,6 +140,7 @@ function PrdReview({ idea, draft }: { idea: Idea; draft: IdeaDraft }) {
 /** Editable review of the PRD the agent drafted, before it becomes an epic. */
 export function IdeaReviewPage() {
   const { project } = useProjectContext();
+  const location = useLocation();
   const { ideaId = '' } = useParams();
   const idea = useQuery({ queryKey: queryKeys.idea(ideaId), queryFn: () => api.getIdea(ideaId) });
   useDocumentTitle('Revisar PRD', SECTION_LABELS.discover, project.name);
@@ -147,6 +149,6 @@ export function IdeaReviewPage() {
   if (idea.error || !idea.data) return <ErrorText>{errorMessage(idea.error)}</ErrorText>;
   const { draft } = idea.data;
   // Nothing to review (no PRD yet, or the idea already left refinement): back to the conversation.
-  if (!draft || idea.data.status !== 'refining') return <Navigate replace to={ideaPath(project.id, ideaId)} />;
+  if (!draft || idea.data.status !== 'refining') return <Navigate replace to={ideaPath(project.id, ideaId)} state={location.state} />;
   return <PrdReview key={`${idea.data.id}:${draft.drafted_at}`} idea={idea.data} draft={draft} />;
 }

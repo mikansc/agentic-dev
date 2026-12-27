@@ -14,12 +14,16 @@ from app.models import (
     AgentRun,
     AgentRunStatus,
     CardStatus,
+    HandoffOrigin,
     PipelineScope,
     PipelineStep,
     ProjectRepository,
     TaskCard,
     User,
 )
+from app.schemas.handoff import HandoffCommitRef, HandoffContent, HandoffRefs
+from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.services import handoffs as handoff_service
 from app.services.connection_manager import RunnerConnection, manager
 
 from agentic_mcp.client import ToolError
@@ -271,6 +275,7 @@ async def _runner_of_admin(socket: FakeSocket, project_id: str) -> RunnerConnect
         name="fake",
         projects=frozenset({uuid.UUID(project_id)}),
         repositories=await _repository_ids(project_id),
+        protocol_version=RUNNER_PROTOCOL_VERSION,
     )
 
 
@@ -609,6 +614,40 @@ async def test_us3_run_card_reruns_a_failed_card_with_the_flag_on(env: Env) -> N
     ran = await env.write.call("run_card", card_id=card["id"])
     assert (ran["status"], ran["agentic_execution"]) == ("running", True)
     assert "JOB_DISPATCH" in runner.types()
+
+
+async def test_us3_handoff_edit_keeps_the_refs_of_the_previous_version(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await env.write.call("set_column_handoff", project_id=project["id"], column="doing", produces=True)
+    refs = HandoffRefs(commits=[HandoffCommitRef(sha="abcdef1")], pr_url="https://github.com/acme/app/pull/1")
+    async with db.session() as session:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        content = HandoffContent(summary="Feito", decisions=[], pending=[], risks=[])
+        await handoff_service.create_version(
+            session, row, "doing", content, origin=HandoffOrigin.AGENT, refs=refs, agent_refs_status="accepted"
+        )
+
+    seen = await env.read.call("get_card_handoff", card_id=card["id"], column_key="doing")
+    assert seen["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
+    saved = await env.write.call(
+        "update_card_handoff", card_id=card["id"], column_key="doing", summary="Editado", decisions=[], pending=[], risks=[]
+    )
+    assert (saved["version"], saved["content"]["summary"]) == (2, "Editado")
+    assert saved["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
+    assert [c["sha"] for c in saved["refs"]["commits"]] == ["abcdef1"]
+    previous = await env.read.call("get_card_handoff", card_id=card["id"], column_key="doing", version=1)
+    assert previous["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
+
+
+async def test_us3_handoff_refs_in_the_body_are_refused_by_the_api(env: Env) -> None:
+    project, card = await _card_with_doing_agent(env)
+    await env.write.call("set_column_handoff", project_id=project["id"], column="doing", produces=True)
+    content = {"summary": "S", "decisions": [], "pending": [], "risks": []}
+    response = await env.rest.post(
+        f"/api/v1/cards/{card['id']}/handoffs", json={"column_key": "doing", "content": content, "refs": {}}
+    )
+    assert (response.status_code, response.json()["code"]) == (422, "handoff_refs_read_only")
 
 
 # ---------- US4: configure projects, agents and pipelines ----------
@@ -1181,11 +1220,141 @@ QUESTIONS = {
 PRD = {"type": "prd", "title": "Login com GitHub", "objective": "Entrar com a conta do GitHub.", "prd": "# Login\n\n## Problema"}
 
 
-async def _idea(env: Env) -> tuple[dict[str, Any], DiscoverRunner, dict[str, Any]]:
+async def _registered(env: Env, text: str = "Quero login com GitHub") -> tuple[dict[str, Any], DiscoverRunner, dict[str, Any]]:
+    """A project with its runner online and an idea registered through MCP, still `awaiting`."""
     project = await env.project()
     runner = await _discover_runner(project["id"])
-    idea = await env.write.call("create_idea", project_id=project["id"], text="Quero login com GitHub")
+    idea = await env.write.call("create_idea", project_id=project["id"], text=text)
+    assert idea["status"] == "awaiting" and idea["active_turn"] is None and idea["messages"] == []
     return project, runner, idea
+
+
+async def _idea(env: Env) -> tuple[dict[str, Any], DiscoverRunner, dict[str, Any]]:
+    """An idea in refinement with its first turn running: registered and started through MCP."""
+    project, runner, registered = await _registered(env)
+    started = await env.write.call(
+        "start_idea_refinement",
+        idea_id=registered["id"],
+        expected_revision=registered["context_revision"],
+        confirm=True,
+    )
+    return project, runner, started
+
+
+@requires_discover_backend
+async def test_discover_create_registers_without_starting_the_agent(env: Env) -> None:
+    project, runner, idea = await _registered(env)
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+    page = await env.read.call("list_ideas", project_id=project["id"], status="awaiting")
+    assert [item["id"] for item in page["items"]] == [idea["id"]] and page["items"][0]["status"] == "awaiting"
+    assert (await env.read.call("list_ideas", project_id=project["id"], status="refining"))["items"] == []
+
+    failure = await env.write.fail("send_idea_message", idea_id=idea["id"], text="Oi")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_not_started")
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+
+@requires_discover_backend
+async def test_discover_prepares_the_context_then_starts_with_the_same_rules_as_the_web(env: Env) -> None:
+    _, runner, idea = await _registered(env)
+
+    edited = await env.write.call(
+        "update_idea_text",
+        idea_id=idea["id"],
+        text="Login com GitHub e Google",
+        expected_revision=idea["context_revision"],
+    )
+    assert edited["initial_text"] == "Login com GitHub e Google" and edited["context_revision"] > idea["context_revision"]
+
+    # The stale revision of the edit is refused.
+    failure = await env.write.fail(
+        "update_idea_text", idea_id=idea["id"], text="Outro", expected_revision=idea["context_revision"]
+    )
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_changed")
+
+    added = await env.write.call(
+        "add_idea_files",
+        idea_id=idea["id"],
+        files=[{"name": "contexto.md", "content": "# Contexto\n\nRegras de login."}, {"name": "a.txt", "content": "x"}],
+    )
+    assert [f["name"] for f in added["idea"]["context"]["files"]] == ["contexto.md"]
+    assert [r["name"] for r in added["rejected"]] == ["a.txt"] and added["rejected"][0]["code"] and added["rejected"][0]["message"]
+    file_id = added["idea"]["context"]["files"][0]["id"]
+    file = await env.read.call("get_idea_file", idea_id=idea["id"], file_id=file_id)
+    assert file["content"] == "# Contexto\n\nRegras de login."
+
+    linked = await env.write.call(
+        "add_idea_link", idea_id=idea["id"], url="https://example.com/spec", title="Spec", description="Regras"
+    )
+    link_id = linked["context"]["links"][0]["id"]
+    failure = await env.write.fail("add_idea_link", idea_id=idea["id"], url="HTTPS://EXAMPLE.com/spec")
+    assert (failure.categoria, failure.payload["code"]) == ("validacao", "link_duplicate")
+    failure = await env.write.fail("add_idea_link", idea_id=idea["id"], url="ftp://example.com/a")
+    assert (failure.categoria, failure.payload["code"]) == ("validacao", "link_invalid")
+
+    removed = await env.write.call("delete_idea_link", idea_id=idea["id"], link_id=link_id)
+    assert removed["context"]["links"] == []
+    removed = await env.write.call("delete_idea_file", idea_id=idea["id"], file_id=file_id)
+    assert removed["context"]["files"] == []
+    await env.write.call("add_idea_files", idea_id=idea["id"], files=[{"name": "contexto.md", "content": "# Contexto"}])
+    ready = await env.read.call("get_idea", idea_id=idea["id"])
+    assert len(ready["context"]["files"]) == 1 and ready["context"]["limits"]["files"]["used"] == 1
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+    # The revision the summary was built from is the one the start must carry.
+    stale = await env.write.fail(
+        "start_idea_refinement", idea_id=idea["id"], expected_revision=idea["context_revision"], confirm=True
+    )
+    assert (stale.categoria, stale.payload["code"]) == ("conflito", "idea_changed")
+    assert (await env.read.call("get_idea", idea_id=idea["id"]))["status"] == "awaiting"
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+    started = await env.write.call(
+        "start_idea_refinement", idea_id=idea["id"], expected_revision=ready["context_revision"], confirm=True
+    )
+    assert started["status"] == "refining" and started["active_turn"]["status"] == "running"
+    assert started["messages"][0]["body"] == "Login com GitHub e Google"
+    assert runner.last_dispatch()["idea_id"] == idea["id"]
+
+
+@requires_discover_backend
+async def test_discover_start_without_confirm_is_refused_and_nothing_starts(env: Env) -> None:
+    _, runner, idea = await _registered(env)
+    for confirm in ({}, {"confirm": False}):
+        failure = await env.write.fail(
+            "start_idea_refinement", idea_id=idea["id"], expected_revision=idea["context_revision"], **confirm
+        )
+        assert failure.categoria == "validacao"
+    assert (await env.read.call("get_idea", idea_id=idea["id"]))["status"] == "awaiting"
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+
+@requires_discover_backend
+async def test_discover_a_started_idea_freezes_its_context_and_cannot_start_again(env: Env) -> None:
+    _, runner, idea = await _registered(env)
+    added = await env.write.call("add_idea_files", idea_id=idea["id"], files=[{"name": "a.md", "content": "# A"}])
+    file_id = added["idea"]["context"]["files"][0]["id"]
+    linked = await env.write.call("add_idea_link", idea_id=idea["id"], url="https://example.com/a")
+    link_id = linked["context"]["links"][0]["id"]
+    revision = linked["context_revision"]
+    await env.write.call("start_idea_refinement", idea_id=idea["id"], expected_revision=revision, confirm=True)
+    dispatches = len([m for m in runner.socket.sent if m.get("type") == "DISCOVER_DISPATCH"])
+
+    frozen = [
+        ("update_idea_text", {"text": "Mudou", "expected_revision": revision}),
+        ("add_idea_files", {"files": [{"name": "b.md", "content": "# B"}]}),
+        ("delete_idea_file", {"file_id": file_id}),
+        ("add_idea_link", {"url": "https://example.com/b"}),
+        ("delete_idea_link", {"link_id": link_id}),
+        ("start_idea_refinement", {"expected_revision": revision, "confirm": True}),
+    ]
+    for tool, arguments in frozen:
+        failure = await env.write.fail(tool, idea_id=idea["id"], **arguments)
+        assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_already_started"), tool
+
+    # The file stays readable after the start, and nothing was dispatched again.
+    assert (await env.read.call("get_idea_file", idea_id=idea["id"], file_id=file_id))["content"] == "# A"
+    assert len([m for m in runner.socket.sent if m.get("type") == "DISCOVER_DISPATCH"]) == dispatches
 
 
 @requires_discover_backend
@@ -1307,11 +1476,15 @@ async def test_discover_cancel_the_running_turn(env: Env) -> None:
 
 
 @requires_discover_backend
-async def test_discover_without_runner_no_idea_is_created(env: Env) -> None:
+async def test_discover_without_runner_the_idea_is_registered_awaiting(env: Env) -> None:
     project = await env.project()
-    failure = await env.write.fail("create_idea", project_id=project["id"], text="Ideia")
-    assert (failure.categoria, failure.payload["code"]) == ("conflito", "runner_offline")
-    assert (await env.read.call("list_ideas", project_id=project["id"]))["items"] == []
+    idea = await env.write.call("create_idea", project_id=project["id"], text="Ideia")
+    assert (idea["status"], idea["messages"], idea["active_turn"]) == ("awaiting", [], None)
+    page = await env.read.call("list_ideas", project_id=project["id"])
+    assert [(i["id"], i["status"]) for i in page["items"]] == [(idea["id"], "awaiting")]
+
+    failure = await env.write.fail("send_idea_message", idea_id=idea["id"], text="Oi")
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "idea_not_started")
 
 
 @requires_discover_backend
@@ -1442,3 +1615,44 @@ async def test_us4_global_agents_create_promote_read_and_delete_conflict(env: En
         project_b["id"],
     }
 
+
+@requires_discover_backend
+async def test_discover_title_adjust_is_read_back_and_does_not_start_the_agent(env: Env) -> None:
+    project, runner, idea = await _registered(env, "Login com GitHub\nDetalhes do fluxo")
+    assert idea["title"] == "Login com GitHub"
+
+    adjusted = await env.write.call(
+        "update_idea_title", idea_id=idea["id"], title="Entrada\ncom conta", expected_title=idea["title"]
+    )
+    assert adjusted["title"] == "Entrada com conta"
+    assert (await env.read.call("get_idea", idea_id=idea["id"]))["title"] == "Entrada com conta"
+    page = await env.read.call("list_ideas", project_id=project["id"], status="awaiting")
+    assert [item["title"] for item in page["items"]] == ["Entrada com conta"]
+    assert "DISCOVER_DISPATCH" not in runner.socket.types()
+
+    # The title is independent of the text: editing the text leaves it as adjusted.
+    edited = await env.write.call(
+        "update_idea_text",
+        idea_id=idea["id"],
+        text="Outra primeira linha",
+        expected_revision=adjusted["context_revision"],
+    )
+    assert edited["title"] == "Entrada com conta"
+
+
+@requires_discover_backend
+async def test_discover_title_refusals_use_the_same_codes_as_the_web(env: Env) -> None:
+    _, _, idea = await _registered(env)
+
+    stale = await env.write.fail("update_idea_title", idea_id=idea["id"], title="Novo", expected_title="Outro")
+    assert (stale.categoria, stale.payload["code"]) == ("conflito", "idea_title_changed")
+    assert stale.payload["detalhes"]["current_title"] == idea["title"]
+
+    blank = await env.write.fail("update_idea_title", idea_id=idea["id"], title="   ", expected_title=idea["title"])
+    assert (blank.categoria, blank.payload["code"]) == ("validacao", "idea_title_invalid")
+    long = await env.write.fail("update_idea_title", idea_id=idea["id"], title="x" * 121, expected_title=idea["title"])
+    assert long.payload["code"] == "idea_title_invalid"
+
+    await env.write.call("discard_idea", idea_id=idea["id"], confirm=True)
+    closed = await env.write.fail("update_idea_title", idea_id=idea["id"], title="Novo", expected_title=idea["title"])
+    assert (closed.categoria, closed.payload["code"]) == ("conflito", "idea_not_refining")

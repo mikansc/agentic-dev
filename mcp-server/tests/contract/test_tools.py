@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 import pytest
 from mcp import Client
-from mcp.types import Tool
+from mcp.types import Tool, ToolAnnotations
 
 from agentic_mcp.client import ApiClient
 from agentic_mcp.results import SECRET_KEYS, sanitize
@@ -42,6 +42,7 @@ READ_TOOLS = {
     "get_global_settings",
     "get_card_handoff",
     "list_repo_templates",
+    "list_agent_actions",
 }
 EPIC_TOOLS = {
     "create_epic",
@@ -85,9 +86,17 @@ CONFIG_TOOLS = {
     "set_column_handoff",
     "set_board_default_repository",
 }
-DISCOVER_READ_TOOLS = {"list_ideas", "get_idea"}
+DISCOVER_READ_TOOLS = {"list_ideas", "get_idea", "get_idea_file"}
 DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
     "create_idea",
+    "update_idea_text",
+    "update_idea_title",
+    "add_idea_files",
+    "get_idea_file",
+    "delete_idea_file",
+    "add_idea_link",
+    "delete_idea_link",
+    "start_idea_refinement",
     "send_idea_message",
     "answer_idea_questions",
     "cancel_idea_turn",
@@ -97,7 +106,14 @@ DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
 }
 NOTES_READ_TOOLS = {"list_notes", "get_note"}
 NOTES_TOOLS = NOTES_READ_TOOLS | {"create_note", "update_note", "archive_note", "reopen_note"}
-DESTRUCTIVE_TOOLS = {"archive_epic", "delete_agent", "delete_card", "discard_idea"}
+DESTRUCTIVE_TOOLS = {
+    "archive_epic",
+    "delete_agent",
+    "delete_card",
+    "discard_idea",
+    "delete_idea_file",
+    "delete_idea_link",
+}
 OUT_OF_SCOPE = {"delete_epic", "unarchive_epic", "rotate_runner_token", "delete_project", "delete_note"}
 # Removed by feature 029 with the delivery phases.
 REMOVED = {
@@ -146,6 +162,7 @@ READ_CALLS = [
     Call("get_project", {"project_id": P}, "GET", f"/projects/{P}"),
     Call("list_project_repositories", {"project_id": P}, "GET", f"/projects/{P}/repositories", response=[]),
     Call("get_global_settings", {}, "GET", "/settings"),
+    Call("list_agent_actions", {}, "GET", "/agent-actions"),
     Call("list_epics", {"project_id": P}, "GET", f"/projects/{P}/epics", response=[]),
     Call("list_epics", {"project_id": P, "archived": True}, "GET", f"/projects/{P}/epics/archived", response=[]),
     Call("get_epic", {"project_id": P, "epic_id": E}, "GET", f"/projects/{P}/epics/{E}"),
@@ -641,6 +658,34 @@ CONFIG_CALLS = [
         body={"name": "Dev Global", "prompt": "Implemente.", "can_write": False, "is_global": True},
     ),
     Call(
+        "create_agent",
+        {"project_id": P, "name": "Dev", "prompt": "Implemente.", "skills": ["git"], "actions": ["get_card"]},
+        "POST",
+        f"/projects/{P}/agents",
+        body={
+            "name": "Dev",
+            "prompt": "Implemente.",
+            "skills": ["git"],
+            "actions": ["get_card"],
+            "can_write": False,
+            "is_global": False,
+        },
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "actions": ["get_card"], "skills": []},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"actions": ["get_card"], "skills": []},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "actions": []},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"actions": []},
+    ),
+    Call(
         "update_agent",
         {"project_id": P, "agent_id": A, "can_write": True},
         "PATCH",
@@ -843,6 +888,52 @@ DISCOVER_CALLS = [
     ),
     Call("get_idea", {"idea_id": I}, "GET", f"/ideas/{I}"),
     Call("create_idea", {"project_id": P, "text": "Login com GitHub"}, "POST", f"/projects/{P}/ideas", body={"text": "Login com GitHub"}),
+    Call(
+        "update_idea_text",
+        {"idea_id": I, "text": "Login com GitHub e Google", "expected_revision": 3},
+        "PATCH",
+        f"/ideas/{I}",
+        body={"text": "Login com GitHub e Google", "expected_revision": 3},
+    ),
+    Call(
+        "update_idea_title",
+        {"idea_id": I, "title": "Login social", "expected_title": "Login com GitHub"},
+        "PUT",
+        f"/ideas/{I}/title",
+        body={"title": "Login social", "expected_title": "Login com GitHub"},
+    ),
+    Call(
+        "add_idea_files",
+        {"idea_id": I, "files": [{"name": "contexto.md", "content": "# Contexto"}]},
+        "POST",
+        f"/ideas/{I}/files",
+        body={"files": [{"name": "contexto.md", "content": "# Contexto"}]},
+        response={"idea": {}, "rejected": []},
+    ),
+    Call("get_idea_file", {"idea_id": I, "file_id": "f1"}, "GET", f"/ideas/{I}/files/f1"),
+    Call("delete_idea_file", {"idea_id": I, "file_id": "f1"}, "DELETE", f"/ideas/{I}/files/f1"),
+    Call(
+        "add_idea_link",
+        {"idea_id": I, "url": "https://example.com/spec", "title": "Spec", "description": "Regras de login"},
+        "POST",
+        f"/ideas/{I}/links",
+        body={"url": "https://example.com/spec", "title": "Spec", "description": "Regras de login"},
+    ),
+    Call(
+        "add_idea_link",
+        {"idea_id": I, "url": "https://example.com/spec"},
+        "POST",
+        f"/ideas/{I}/links",
+        body={"url": "https://example.com/spec"},
+    ),
+    Call("delete_idea_link", {"idea_id": I, "link_id": "l1"}, "DELETE", f"/ideas/{I}/links/l1"),
+    Call(
+        "start_idea_refinement",
+        {"idea_id": I, "expected_revision": 4, "confirm": True},
+        "POST",
+        f"/ideas/{I}/start",
+        body={"expected_revision": 4},
+    ),
     Call("send_idea_message", {"idea_id": I, "text": "Só web"}, "POST", f"/ideas/{I}/messages", body={"text": "Só web"}),
     Call(
         "answer_idea_questions",
@@ -1240,8 +1331,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_72_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 72
+async def test_catalog_has_81_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 81
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1996,6 +2087,40 @@ async def test_discard_idea_requires_confirmation(mcp: Client, mock_api: MockApi
     assert mock_api.requests == []
 
 
+@pytest.mark.parametrize("confirm", [None, False])
+async def test_start_idea_refinement_requires_confirmation(mcp: Client, mock_api: MockApi, confirm: bool | None) -> None:
+    arguments: dict[str, Any] = {"idea_id": I, "expected_revision": 2}
+    if confirm is not None:
+        arguments["confirm"] = confirm
+    is_error, text = await call(mcp, "start_idea_refinement", arguments)
+    assert is_error
+    assert text.startswith("validacao: iniciar aciona o agente; confirme com confirm=true")
+    assert mock_api.requests == []
+
+
+async def test_start_idea_refinement_requires_the_revision(mcp: Client, mock_api: MockApi) -> None:
+    schema = (await tools(mcp))["start_idea_refinement"].input_schema
+    assert set(schema["required"]) == {"idea_id", "expected_revision"}
+    is_error, _ = await call(mcp, "start_idea_refinement", {"idea_id": I, "confirm": True})
+    assert is_error
+    assert mock_api.requests == []
+
+
+async def test_start_idea_refinement_tells_the_assistant_to_present_the_summary_first(mcp: Client) -> None:
+    description = (await tools(mcp))["start_idea_refinement"].description or ""
+    assert "get_idea" in description and "ok explícito" in description and "confirm=true" in description
+    assert "idea_changed" in description and "de novo" in description
+    assert "active_turn" in description
+
+
+async def test_start_idea_refinement_refusals_pass_unchanged(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(f"POST /ideas/{I}/start", {"detail": "A ideia mudou", "code": "idea_changed"}, status=409)
+    is_error, text = await call(mcp, "start_idea_refinement", {"idea_id": I, "expected_revision": 1, "confirm": True})
+    assert is_error
+    assert text.startswith("conflito: A ideia mudou\n")
+    assert json.loads(text.partition("\n")[2])["code"] == "idea_changed"
+
+
 async def test_send_idea_message_with_pending_questions_is_a_conflict(mcp: Client, mock_api: MockApi) -> None:
     mock_api.respond(
         f"POST /ideas/{I}/messages",
@@ -2009,9 +2134,34 @@ async def test_send_idea_message_with_pending_questions_is_a_conflict(mcp: Clien
     assert (payload["code"], payload["status"]) == ("questions_pending", 409)
 
 
+async def test_list_ideas_sends_several_statuses_as_a_repeated_param(mcp: Client, mock_api: MockApi) -> None:
+    is_error, _ = await call(mcp, "list_ideas", {"project_id": P, "status": ["awaiting", "refining"]})
+    assert not is_error
+    assert mock_api.requests[0].query == [("status", "awaiting"), ("status", "refining")]
+    is_error, _ = await call(mcp, "list_ideas", {"project_id": P, "status": ["awaiting", "open"]})
+    assert is_error
+    assert len(mock_api.requests) == 1
+
+
+async def test_list_ideas_sends_q_and_passes_the_totals_through(mcp: Client, mock_api: MockApi) -> None:
+    body = {"items": [], "next_offset": 50, "total": 7, "project_total": 30}
+    mock_api.responses[f"GET /projects/{P}/ideas"] = (200, body)
+    is_error, text = await call(mcp, "list_ideas", {"project_id": P, "q": "Média"})
+    payload = json.loads(text)
+    assert not is_error
+    assert mock_api.requests[0].query == [("q", "Média")]
+    assert (payload["total"], payload["project_total"], payload["next_offset"]) == (7, 30, 50)
+
+
+async def test_list_ideas_description_mentions_search_statuses_and_totals(mcp: Client) -> None:
+    description = (await tools(mcp))["list_ideas"].description or ""
+    for term in ("título", "várias situações", "total", "project_total", "next_offset"):
+        assert term in description
+
+
 async def test_list_ideas_filters_by_status(mcp: Client, mock_api: MockApi) -> None:
     status = (await tools(mcp))["list_ideas"].input_schema["properties"]["status"]
-    assert "refining" in json.dumps(status) and "discarded" in json.dumps(status)
+    assert "awaiting" in json.dumps(status) and "refining" in json.dumps(status) and "discarded" in json.dumps(status)
     is_error, _ = await call(mcp, "list_ideas", {"project_id": P, "status": "open"})
     assert is_error
     assert mock_api.requests == []
@@ -2027,9 +2177,113 @@ async def test_answer_idea_questions_validates_the_answers(mcp: Client, mock_api
     assert mock_api.requests == []
 
 
+async def test_create_idea_only_registers_and_does_not_trigger_the_agent(mcp: Client) -> None:
+    description = (await tools(mcp))["create_idea"].description or ""
+    assert "awaiting" in description and "sem acionar o agente" in description
+    assert "start_idea_refinement" in description
+    assert "active_turn" not in description and "runner_offline" not in description
+
+
+async def test_conversation_tools_point_an_awaiting_idea_to_start_idea_refinement(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    for name in ("send_idea_message", "answer_idea_questions", "close_idea"):
+        description = catalog[name].description or ""
+        for term in ("awaiting", "conflito/idea_not_started", "start_idea_refinement", "confirm=true"):
+            assert term in description, (name, term)
+
+
+async def test_get_note_points_to_the_start_step_after_create_idea(mcp: Client) -> None:
+    description = (await tools(mcp))["get_note"].description or ""
+    assert "create_idea" in description and "start_idea_refinement" in description and "confirm=true" in description
+
+
+async def test_preparation_tools_require_the_revision_and_the_files(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    assert set(catalog["update_idea_text"].input_schema["required"]) == {"idea_id", "text", "expected_revision"}
+    assert set(catalog["add_idea_files"].input_schema["required"]) == {"idea_id", "files"}
+    is_error, _ = await call(mcp, "update_idea_text", {"idea_id": I, "text": "x", "expected_revision": -1})
+    assert is_error
+    is_error, _ = await call(mcp, "add_idea_files", {"idea_id": I, "files": [{"name": "a.md"}]})
+    assert is_error
+    assert mock_api.requests == []
+
+
+async def test_idea_changed_is_a_conflict_that_asks_to_read_again(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(
+        f"PATCH /ideas/{I}", {"detail": "A ideia mudou", "code": "idea_changed"}, status=409
+    )
+    is_error, text = await call(mcp, "update_idea_text", {"idea_id": I, "text": "x", "expected_revision": 1})
+    assert is_error
+    assert text.startswith("conflito: A ideia mudou\n")
+    assert json.loads(text.partition("\n")[2])["code"] == "idea_changed"
+    description = (await tools(mcp))["update_idea_text"].description or ""
+    assert "idea_changed" in description and "get_idea" in description
+
+
+async def test_update_idea_title_requires_both_titles_and_describes_the_rules(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    tool_ = catalog["update_idea_title"]
+    assert set(tool_.input_schema["required"]) == {"idea_id", "title", "expected_title"}
+    assert tool_.annotations is not None and tool_.annotations.read_only_hint is False
+    description = tool_.description or ""
+    for term in ("120", "independente do texto", "expected_title", "get_idea", "não aciona o agente", "espaço"):
+        assert term in description, term
+    assert "primeira linha" in (catalog["create_idea"].description or "")
+    assert "título" in (catalog["update_idea_text"].description or "")
+    assert "update_idea_title" in (catalog["update_idea_text"].description or "")
+    is_error, _ = await call(mcp, "update_idea_title", {"idea_id": I, "title": "x"})
+    assert is_error
+    assert mock_api.requests == []
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "category"),
+    [
+        (422, "idea_title_invalid", "validacao"),
+        (409, "idea_not_refining", "conflito"),
+        (409, "technical_conversation", "conflito"),
+    ],
+)
+async def test_update_idea_title_passes_the_refusals_unchanged(
+    mcp: Client, mock_api: MockApi, status: int, code: str, category: str
+) -> None:
+    mock_api.respond(f"PUT /ideas/{I}/title", {"detail": "Recusado", "code": code}, status=status)
+    is_error, text = await call(mcp, "update_idea_title", {"idea_id": I, "title": "x", "expected_title": "y"})
+    assert is_error
+    assert text.startswith(f"{category}: Recusado\n")
+    assert json.loads(text.partition("\n")[2])["code"] == code
+
+
+async def test_update_idea_title_concurrent_change_returns_the_current_title(mcp: Client, mock_api: MockApi) -> None:
+    body = {"detail": "O título mudou", "code": "idea_title_changed", "current_title": "Outro título"}
+    mock_api.respond(f"PUT /ideas/{I}/title", body, status=409)
+    is_error, text = await call(mcp, "update_idea_title", {"idea_id": I, "title": "x", "expected_title": "y"})
+    assert is_error
+    assert text.startswith("conflito: O título mudou\n")
+    payload = json.loads(text.partition("\n")[2])
+    assert (payload["code"], payload["detalhes"]["current_title"]) == ("idea_title_changed", "Outro título")
+
+
+async def test_add_idea_files_returns_the_idea_and_the_rejected_files(mcp: Client, mock_api: MockApi) -> None:
+    rejected = [{"name": "a.txt", "code": "file_name_invalid", "message": "Só .md"}]
+    mock_api.respond(f"POST /ideas/{I}/files", {"idea": {"id": I}, "rejected": rejected})
+    is_error, text = await call(mcp, "add_idea_files", {"idea_id": I, "files": [{"name": "a.txt", "content": "x"}]})
+    assert not is_error, text
+    assert json.loads(text) == {"idea": {"id": I}, "rejected": rejected}
+
+
+async def test_get_idea_file_returns_the_whole_content(mcp: Client, mock_api: MockApi) -> None:
+    content = "linha\n" * 10_000
+    mock_api.respond(f"GET /ideas/{I}/files/f1", {"id": "f1", "name": "a.md", "content": content})
+    is_error, text = await call(mcp, "get_idea_file", {"idea_id": I, "file_id": "f1"})
+    assert not is_error, text
+    result = json.loads(text)
+    assert result["content"] == content and "truncated" not in result
+
+
 async def test_turn_starting_tools_explain_the_polling(mcp: Client) -> None:
     catalog = await tools(mcp)
-    for name in ("create_idea", "send_idea_message", "answer_idea_questions"):
+    for name in ("send_idea_message", "answer_idea_questions"):
         assert "active_turn" in (catalog[name].description or ""), name
 
 
@@ -2037,8 +2291,37 @@ async def test_instructions_mention_the_idea_to_epic_flow() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
     assert "create_idea" in INSTRUCTIONS and "confirm_idea" in INSTRUCTIONS
-    assert "ideia → PRD → épico" in INSTRUCTIONS
+    assert "ideia → preparar → iniciar → conversar → PRD → épico" in INSTRUCTIONS
     assert "Entrega" not in INSTRUCTIONS and "fase" not in INSTRUCTIONS
+
+
+async def test_instructions_explain_that_creating_an_idea_does_not_trigger_the_agent(mcp: Client) -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    catalog = await tools(mcp)
+    for name in (
+        "update_idea_text",
+        "add_idea_files",
+        "get_idea_file",
+        "delete_idea_file",
+        "add_idea_link",
+        "delete_idea_link",
+        "start_idea_refinement",
+    ):
+        assert name in catalog and f"`{name}`" in INSTRUCTIONS, name
+    assert "`create_idea` só registra a ideia" in INSTRUCTIONS and "não aciona o agente" in INSTRUCTIONS
+    assert "`start_idea_refinement`" in INSTRUCTIONS and "ok explícito" in INSTRUCTIONS
+    assert "único gatilho do agente" in INSTRUCTIONS
+    assert "`idea_changed`" in INSTRUCTIONS and "apresente o resumo de novo" in INSTRUCTIONS
+    assert "iniciar o refinamento exigem `confirm=true`" in INSTRUCTIONS
+
+
+async def test_discover_import_instructions_mention_the_start_step() -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    note_flow = INSTRUCTIONS[INSTRUCTIONS.index("Para levar uma nota ao Discover") :]
+    assert "`create_idea`" in note_flow and "`start_idea_refinement`" in note_flow
+    assert "o agente só começa depois do passo de iniciar" in note_flow
 
 
 async def test_card_key_requires_the_project(mcp: Client, mock_api: MockApi) -> None:
@@ -2066,6 +2349,29 @@ async def test_get_card_handoff_picks_the_column(mcp: Client, mock_api: MockApi)
     assert not is_error and json.loads(text)["version"] == 3
     is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "review"})
     assert is_error and text.startswith("nao_encontrado:")
+
+
+async def test_get_card_handoff_returns_the_refs(mcp: Client, mock_api: MockApi) -> None:
+    refs = {"files": [], "commits": [{"sha": "abcdef1", "url": None}], "pr_url": "https://github.com/a/b/pull/1", "checks": []}
+    latest = {"column_key": "doing", "version": 3, "content": {"summary": "S"}, "refs": refs}
+    mock_api.respond(f"GET /cards/{C}/handoffs/doing/3", latest)
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "doing", "version": 3})
+    assert not is_error and json.loads(text)["refs"] == refs
+
+
+async def test_update_card_handoff_has_no_refs_parameter_and_says_refs_are_kept(mcp: Client) -> None:
+    tool = next(t for t in (await mcp.list_tools()).tools if t.name == "update_card_handoff")
+    assert not {"refs", "references"} & set(tool.input_schema["properties"])
+    assert "handoff_refs_read_only" in (tool.description or "")
+    assert "mantém" in (tool.description or "")
+
+
+async def test_update_card_handoff_refs_refusal_is_a_validation_error(mcp: Client, mock_api: MockApi) -> None:
+    detail = "As referências do handoff não são editáveis; a nova versão mantém as da versão anterior."
+    mock_api.respond(f"POST /cards/{C}/handoffs", {"detail": detail, "code": "handoff_refs_read_only"}, status=422)
+    arguments = {"card_id": C, "column_key": "doing", "summary": "S", "decisions": [], "pending": [], "risks": []}
+    is_error, text = await call(mcp, "update_card_handoff", arguments)
+    assert is_error and text.startswith("validacao:") and "não são editáveis" in text
 
 
 async def test_get_card_handoff_version_needs_the_column(mcp: Client, mock_api: MockApi) -> None:
@@ -2125,6 +2431,48 @@ async def test_set_column_handoff_rules_come_from_the_api(
     is_error, text = await handoff(mcp, mock_api, {}, **arguments)
     assert is_error and text.startswith("validacao: ")
     assert code in text
+
+
+@pytest.mark.parametrize("tool_name", ["create_agent", "update_agent"])
+async def test_invalid_actions_come_back_as_validation_errors_on_actions(
+    mcp: Client, mock_api: MockApi, tool_name: str
+) -> None:
+    detail = {
+        "detail": "Invalid actions",
+        "code": "validation_error",
+        "errors": [{"loc": ["body", "actions", 0], "msg": "blocked action: delete_card"}],
+    }
+    if tool_name == "create_agent":
+        mock_api.respond(f"POST /projects/{P}/agents", detail, status=422)
+        arguments: dict[str, Any] = {"project_id": P, "name": "Dev", "prompt": "x", "actions": ["delete_card"]}
+    else:
+        mock_api.respond(f"PATCH /projects/{P}/agents/{A}", detail, status=422)
+        arguments = {"project_id": P, "agent_id": A, "actions": ["delete_card"]}
+    is_error, text = await call(mcp, tool_name, arguments)
+    assert is_error and text.startswith("validacao: ")
+    assert "actions.0" in text and "blocked action: delete_card" in text
+
+
+@pytest.mark.parametrize("tool_name", ["create_agent", "update_agent"])
+async def test_agent_tools_describe_skills_and_actions_as_rules(mcp: Client, tool_name: str) -> None:
+    schema = (await tools(mcp))[tool_name].input_schema["properties"]
+    for field in ("skills", "actions"):
+        assert "A lista é regra" in schema[field]["description"]
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "rule_phrase"),
+    [
+        ("list_agents", "a seleção é regra"),
+        ("get_agent", "a lista é regra"),
+    ],
+)
+async def test_agent_read_tools_describe_skills_and_actions_as_rules(
+    mcp: Client, tool_name: str, rule_phrase: str
+) -> None:
+    description = (await tools(mcp))[tool_name].description or ""
+    assert "skills" in description and "actions" in description
+    assert rule_phrase in description
 
 
 async def test_review_starting_to_consume_without_the_pr_writer_warns(mcp: Client, mock_api: MockApi) -> None:
@@ -2250,3 +2598,33 @@ def test_cli_harnesses_description_matches_backend_registry() -> None:
     from agentic_mcp.tools.config import CLI_HARNESSES
 
     assert set(re.findall(r'harness="([^"]+)"', CLI_HARNESSES)) == set(cli_harnesses())
+
+
+AGENT_ACTIONS_FILE = REPO_ROOT / "contracts" / "agent-actions.json"
+
+
+def _catalog_actions() -> dict[str, dict[str, Any]]:
+    actions = json.loads(AGENT_ACTIONS_FILE.read_text(encoding="utf-8"))["actions"]
+    return {action["name"]: action for action in actions}
+
+
+async def test_every_registered_tool_is_in_the_agent_actions_catalog(mcp: Client) -> None:
+    """Epic 1cc2aba3 D2: a tool registered outside contracts/agent-actions.json (or left there after it was
+    removed) fails here, so each new operation is classified in the same PR."""
+    registered = set(await tools(mcp))
+    cataloged = set(_catalog_actions())
+    assert registered - cataloged == set(), "registered tools missing from contracts/agent-actions.json"
+    assert cataloged - registered == set(), "catalog entries without a registered tool"
+
+
+async def test_consulta_group_has_only_read_only_tools(mcp: Client) -> None:
+    registered = await tools(mcp)
+    consulta = {name for name, action in _catalog_actions().items() if action.get("group") == "consulta"}
+    assert consulta
+    assert {name for name in consulta if (registered[name].annotations or ToolAnnotations()).read_only_hint is not True} == set()
+    assert "list_agent_actions" in consulta
+
+
+async def test_list_agent_actions_takes_no_parameters(mcp: Client) -> None:
+    tool = (await tools(mcp))["list_agent_actions"]
+    assert tool.input_schema.get("properties", {}) == {}
