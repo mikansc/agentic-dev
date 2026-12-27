@@ -222,6 +222,18 @@ describe('layout primitives', () => {
     expect(header.querySelector('p')).toBeNull();
   });
 
+  it('PageHeader with an editor keeps the current title in a visually hidden h1 and shows the editor instead', () => {
+    renderWithTheme(<PageHeader title="Título atual" editor={<input aria-label="Campo" />} />);
+    const heading = screen.getByRole('heading', { level: 1, name: 'Título atual' });
+    expect(heading).toHaveStyle({ width: '1px', height: '1px', overflow: 'hidden', position: 'absolute' });
+    expect(screen.getByRole('textbox', { name: 'Campo' })).toBeInTheDocument();
+  });
+
+  it('PageHeader without an editor shows the title in the visible h1', () => {
+    renderWithTheme(<PageHeader title="Título atual" />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Título atual' })).not.toHaveStyle({ width: '1px' });
+  });
+
   it('SectionHeader defaults to a 16px h2 and honors level 3 as a 15px h3', () => {
     const h2Css = cssOf(<SectionHeader title="Configurações" />);
     expect(h2Css).toContain('font-size:16px');

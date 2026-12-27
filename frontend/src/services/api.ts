@@ -522,6 +522,12 @@ export const api = {
   updateIdeaText: (ideaId: string, text: string, expectedRevision: number) =>
     data<Idea>(http.patch(`/ideas/${ideaId}`, { text, expected_revision: expectedRevision })),
   /**
+   * Renames an idea that is `awaiting` or `refining`; `expectedTitle` is the title the editor read (409
+   * `idea_title_changed` with `current_title` when it moved, 409 `idea_not_refining` when the idea is over).
+   */
+  updateIdeaTitle: (ideaId: string, title: string, expectedTitle: string) =>
+    data<Idea>(http.put(`/ideas/${ideaId}/title`, { title, expected_title: expectedTitle })),
+  /**
    * Starts the refinement of an `awaiting` idea (202): the only trigger of the agent. `expectedRevision` is the
    * `context_revision` the confirmation summarized; 409 `idea_changed` when the text or context moved since.
    */
