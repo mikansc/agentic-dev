@@ -1,12 +1,11 @@
 """Issue #450: nothing stops an Alembic migration from binding json.dumps(...) into sa.text(...) for a JSON/JSONB column."""
 
-from pathlib import Path
-
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 
-TESTS = Path(__file__).parent
+from tests.test_migration_conventions import violations
+
 JSON_TYPE = sa.JSON().with_variant(JSONB(), "postgresql")
 ORIGINAL_0051 = "UPDATE tech_decision_versions SET repository_ids = :repo_ids WHERE decision_id = :id"
 
@@ -19,14 +18,11 @@ def test_untyped_text_bind_reaches_postgresql_without_jsonb_type() -> None:
     assert isinstance(typed.binds["repo_ids"].type.dialect_impl(dialect), JSONB)
 
 
-def test_a_guard_inspects_migrations_for_json_dumps_in_text_binds() -> None:
-    guards = [
-        path.name
-        for path in TESTS.glob("test_*.py")
-        if path.name != Path(__file__).name
-        and "alembic" in (source := path.read_text(encoding="utf-8"))
-        and "versions" in source
-        and "json.dumps" in source
-        and "bindparam" in source
-    ]
-    assert guards, "no test in backend/tests checks backend/alembic/versions for json.dumps in sa.text binds"
+def test_the_guard_flags_the_original_0051_bind_and_accepts_the_typed_one() -> None:
+    untyped = f"import json\ndef upgrade():\n    bind.execute(sa.text({ORIGINAL_0051!r}), {{'repo_ids': json.dumps([1]), 'id': 1}})\n"
+    typed = (
+        f"import json\ndef upgrade():\n    stmt = sa.text({ORIGINAL_0051!r}).bindparams(sa.bindparam('repo_ids', type_=JSON))\n"
+        "    bind.execute(stmt, {'repo_ids': json.dumps([1]), 'id': 1})\n"
+    )
+    assert len(violations(untyped)) == 1
+    assert violations(typed) == []
