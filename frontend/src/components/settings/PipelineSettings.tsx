@@ -86,7 +86,7 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
     },
   });
 
-  if (pipeline.error || agents.error) return <ErrorText>{errorMessage(pipeline.error ?? agents.error)}</ErrorText>;
+  if (pipeline.error || agents.error) return <ErrorText role="alert">{errorMessage(pipeline.error ?? agents.error)}</ErrorText>;
   if (pipeline.isLoading || agents.isLoading) return <Muted>Carregando pipeline…</Muted>;
   const catalog = agents.data ?? [];
   if (catalog.length === 0) {

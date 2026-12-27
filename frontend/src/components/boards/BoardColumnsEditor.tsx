@@ -44,7 +44,7 @@ export function BoardColumnsEditor({
   const { columns, items, stepsByKey, pendingKeys, dispatch, status } = autosave;
 
   const failure = autosave.loadError ?? agents.error;
-  if (failure) return <ErrorText>{errorMessage(failure)}</ErrorText>;
+  if (failure) return <ErrorText role="alert">{errorMessage(failure)}</ErrorText>;
   if (autosave.isLoading || agents.isLoading) return <Muted>Carregando colunas…</Muted>;
   const full = columns.length >= MAX_COLUMNS;
   const catalog = agents.data ?? [];

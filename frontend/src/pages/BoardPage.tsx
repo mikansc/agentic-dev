@@ -127,7 +127,7 @@ export function BoardPage() {
 
   // The saved board is per user: wait for /me so the restoration reads the right key.
   if (boards.isLoading || !userReady) return <LoadingState label="Carregando quadros…" />;
-  if (boards.error) return <ErrorText>{errorMessage(boards.error)}</ErrorText>;
+  if (boards.error) return <ErrorText role="alert">{errorMessage(boards.error)}</ErrorText>;
   if (!board) return <ErrorText>O projeto não tem quadro padrão.</ErrorText>;
 
   return (

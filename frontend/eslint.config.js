@@ -61,6 +61,7 @@ export default [
       'design-system/no-raw-css-tokens': 'error',
       'design-system/no-raw-aria-selection-role': 'error',
       'design-system/no-aria-label-on-generic': 'error',
+      'design-system/no-unannounced-api-error': 'error',
 
       // Gate de chaves de cache literais (issue #448); o registro e os testes ficam isentos abaixo.
       'no-restricted-syntax': ['error', ...QUERY_KEY_LITERAL_SELECTORS],
@@ -122,6 +123,7 @@ export default [
   {
     files: ['**/*.test.*'],
     rules: {
+      'design-system/no-unannounced-api-error': 'off',
       'design-system/no-redundant-styled': 'off',
       'design-system/no-raw-aria-selection-role': 'off',
       'design-system/no-aria-label-on-generic': 'off',

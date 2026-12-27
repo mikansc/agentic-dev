@@ -26,7 +26,7 @@ export function EpicPage() {
 
   if (tab === null) return <Navigate replace to={epicPath(project.id, epicId)} />;
   if (epic.isLoading) return <LoadingState label="Carregando épico…" />;
-  if (epic.error || !epic.data) return <ErrorText>{errorMessage(epic.error)}</ErrorText>;
+  if (epic.error || !epic.data) return <ErrorText role="alert">{errorMessage(epic.error)}</ErrorText>;
   const data = epic.data;
   const onDeleted = () => void navigate(projectPath(project.id, 'epics'));
   if (data.archived_at !== null) return <EpicReport projectId={project.id} epicId={data.id} />;

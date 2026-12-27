@@ -22,6 +22,9 @@ Aplicam-se a todo código em `frontend/src/`.
 - Usar `role="radiogroup"`, `role="listbox"`, `role="radio"` ou `role="option"` escrito à mão fora de `components/ui/` é bloqueado pelo lint.
 - `aria-label`/`aria-labelledby` em `div`, `span`, `Row`, `Stack`, `InsetCard` ou `Panel as="div"`/`as="span"` (papel implícito `generic`, onde o nome acessível é proibido pela WAI-ARIA) exige um `role` semântico (ex.: `role="group"`) ou um `as` semântico (ex.: `as="section"`); sem isso o lint bloqueia.
 
+## Falhas de API anunciadas
+- `<ErrorText>` que exibe `errorMessage(...)` (falha de query/mutation) DEVE ter `role="alert"` (ou `role="status"`/`aria-live` diferente de `off`), pois `ErrorText` é um `<p>` sem papel implícito e a falha não seria anunciada a leitores de tela. Dentro de um `Notice` ou de um ancestral que já anuncia, o papel não é exigido; sem isso o lint bloqueia.
+
 ## Módulos públicos de `frontend/src/components/ui/index.ts`
 O barrel público expõe os 19 módulos abaixo:
 - Layout e listas: `layout`, `list`
@@ -54,3 +57,4 @@ As 12 regras abaixo rodam em `npm run lint` com baseline zero:
 10. `hooks/no-identity-dep-reset`: bloqueia efeitos que resetam estado local dependendo de objeto/array/referência instável (ver [frontend-hooks.md](./frontend-hooks.md)).
 11. `hooks/no-router-setter-in-timer-effect`: bloqueia efeitos com `setTimeout`/`setInterval` que dependem de setters instáveis de `useSearchParams`/`useNavigate` (ver [frontend-hooks.md](./frontend-hooks.md)).
 12. `design-system/no-aria-label-on-generic`: proíbe `aria-label`/`aria-labelledby` em `div`, `span`, `Row`, `Stack`, `InsetCard` e `Panel as="div"`/`as="span"` sem `role` semântico (diferente de `generic`/`presentation`/`none`) nem `as` semântico, fora de `components/ui/` e de arquivos de teste.
+13. `design-system/no-unannounced-api-error`: exige `role="alert"` (ou `role="status"`/`aria-live` diferente de `off`) em `<ErrorText>` que exibe `errorMessage(...)`, salvo dentro de `Notice` ou de ancestral que já anuncia; vale em `components/ui/` e é desligado em arquivos de teste.

@@ -353,7 +353,7 @@ export function AgentRunList({
   showUsage?: boolean;
   projectId?: string;
 }) {
-  if (error) return <ErrorText>{errorMessage(error)}</ErrorText>;
+  if (error) return <ErrorText role="alert">{errorMessage(error)}</ErrorText>;
   if (loading) return <Muted>Carregando execuções…</Muted>;
   if (!runs?.length) return <Muted>Nenhuma execução de agente ainda.</Muted>;
 
