@@ -983,8 +983,9 @@ def check_revision(idea: DiscoverIdea, expected_revision: int) -> None:
 async def update_idea_text(
     session: AsyncSession, idea_id: uuid.UUID, text: str, expected_revision: int
 ) -> IdeaRead:
-    """Rewrites the text of an `awaiting` idea, and its title with it, unless someone changed it first (D6).
+    """Rewrites the text of an `awaiting` idea unless someone changed it first (D6).
 
+    The title is set once, at registration: editing the text never touches it (D1).
     Any user may edit: the idea belongs to the project, not to who registered it."""
     idea = await lock_idea(session, idea_id)
     check_product(idea)
@@ -996,7 +997,6 @@ async def update_idea_text(
     if text == idea.initial_text:
         return await get_idea_read(session, idea.id)
     idea.initial_text = text
-    idea.title = idea_title(text)
     bump_revision(idea)
     idea.touch()
     return await _broadcast(session, idea)
