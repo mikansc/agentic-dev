@@ -29,9 +29,13 @@ def normalize_name(value: str) -> str:
 
 
 def validate_default_branch(value: str) -> str:
-    """Normalizes a default branch and refuses names GitHub would reject (D11)."""
+    """Normalizes a default branch and refuses names GitHub would reject (D11).
+
+    Git refs cannot hold whitespace or control characters (incl. DEL); the length check is reachable
+    from the provisioning service, whose template defaults carry no `Field(max_length=...)`.
+    """
     value = value.strip()
-    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+    if not value or any(ch.isspace() or not ch.isprintable() for ch in value):
         raise ValueError("default_branch must not be blank or contain whitespace/control characters")
     if len(value) > MAX_DEFAULT_BRANCH:
         raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")

@@ -55,6 +55,29 @@ def test_update_project_rejects_blank_default_branch(client: TestClient, blank: 
     assert stored["default_branch"] == project["default_branch"]
 
 
+@pytest.mark.parametrize("value", ["my branch", "a\tb", "a\x7fb"], ids=["space", "tab", "del"])
+def test_project_rejects_default_branch_with_whitespace_or_control(client: TestClient, value: str) -> None:
+    response = client.post(
+        "/api/v1/projects",
+        json={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": value},
+    )
+    assert response.status_code == 422, response.text
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"default_branch": value})
+    assert response.status_code == 422, response.text
+
+
+def test_project_strips_default_branch(client: TestClient) -> None:
+    response = client.post(
+        "/api/v1/projects",
+        json={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": " main "},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["default_branch"] == "main"
+    patched = client.patch(f"/api/v1/projects/{response.json()['id']}", json={"default_branch": " dev "})
+    assert patched.json()["default_branch"] == "dev"
+
+
 def _content() -> HandoffContent:
     return HandoffContent(summary="ok", decisions=[], pending=[], risks=[])
 
