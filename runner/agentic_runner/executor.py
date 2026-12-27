@@ -1377,6 +1377,8 @@ class Executor:
     ) -> str:
         """Runs one step in `cwd` (the job's worktree, or a planning workspace) and reports it; returns its
         final answer or raises."""
+        # A planning workspace is read-only by contract (issue #456): never trust the caller to say so.
+        force_read_only = force_read_only or workspace is not None
         index = step["step_index"]
         warnings: list[dict[str, str]] = []
         chained = chained_input(previous, warnings) if step.get("chain_previous") and previous is not None else None
@@ -1525,6 +1527,7 @@ class Executor:
         """One run of the step's agent; whatever a read-only agent changed is reverted when it ends, success or not.
 
         In a planning workspace (v16, D4) the snapshot covers every repository folder of it."""
+        force_read_only = force_read_only or workspace is not None
         snap: workspace_guard.Snapshot | None = None
         ws_snap: workspace_guard.WorkspaceSnapshot | None = None
         if force_read_only or not step.get("can_write"):
@@ -1578,6 +1581,7 @@ class Executor:
         It runs in the caller's slot, worktree lock and job, with no timeout of its own. Returns its parser on
         success; otherwise raises `AgentFailed` with both reasons. `result` gets `primary_attempt` and `fallback`.
         """
+        force_read_only = force_read_only or workspace is not None
         fallback: Mapping[str, Any] = step["fallback"]
         label = fallback_label(fallback)
         primary_error = redact_secrets(str(primary_exc), secrets)
@@ -2162,7 +2166,9 @@ class Executor:
         stderr: list[str] = []
         parsers.append(parser)
         try:
-            await self._run_agent(step, prompt, log, cwd=cwd, command=command, stderr=stderr, parser=parser)
+            await self._run_agent(
+                step, prompt, log, cwd=cwd, command=command, stderr=stderr, parser=parser, force_read_only=True
+            )
         except AgentFailed as exc:
             if adapter is not None and adapter.is_session_not_found("".join(stderr), exc.parser, session_id):
                 raise SessionNotFound(f"Session {session_id} not found", exc.parser) from exc
