@@ -1029,6 +1029,32 @@ def normalize_idea_title(value: str) -> str:
     return title
 
 
+IDEA_TITLE_CHANGED_MESSAGE = "O título da ideia foi alterado por outra pessoa: confira o título atual"
+
+
+async def update_idea_title(
+    session: AsyncSession, idea_id: uuid.UUID, title: str, expected_title: str
+) -> IdeaRead:
+    """Adjusts the title of an `awaiting` or `refining` idea (D2, D3, D4).
+
+    Checked under the lock, in order: technical conversation, status, the new title, no change (200 without
+    effect) and `expected_title` against the stored one. Only the title and `updated_at` change: no revision
+    bump, message or turn, and nothing is dispatched. Any user may adjust it."""
+    idea = await lock_idea(session, idea_id)
+    if idea.kind != IdeaKind.PRODUCT:
+        raise TechnicalConversationError("A conversa técnica não tem o título ajustado: ele vem do épico")
+    if idea.status not in (IdeaStatus.AWAITING, IdeaStatus.REFINING):
+        raise IdeaNotRefiningError("A ideia está encerrada e é somente leitura")
+    new_title = normalize_idea_title(title)
+    if new_title == idea.title:
+        return await get_idea_read(session, idea.id)
+    if expected_title != idea.title:
+        raise IdeaTitleChangedError(IDEA_TITLE_CHANGED_MESSAGE, current_title=idea.title)
+    idea.title = new_title
+    idea.touch()
+    return await _broadcast(session, idea)
+
+
 def check_context_editable(idea: DiscoverIdea) -> None:
     """The context only changes while the idea is `awaiting` (D1): afterwards it is what the agent was given."""
     check_product(idea)
