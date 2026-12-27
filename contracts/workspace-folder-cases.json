@@ -1,0 +1,232 @@
+{
+  "max_length": 100,
+  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
+  "reserved": [
+    ".",
+    ".."
+  ],
+  "sanitize_cases": [
+    {
+      "id": "plain",
+      "name": "api",
+      "expected": "api"
+    },
+    {
+      "id": "upper_case_is_lowered",
+      "name": "MyRepo",
+      "expected": "myrepo"
+    },
+    {
+      "id": "leading_underscore",
+      "name": "_tools",
+      "expected": "tools"
+    },
+    {
+      "id": "leading_dot",
+      "name": ".github",
+      "expected": "github"
+    },
+    {
+      "id": "leading_dash",
+      "name": "-dash",
+      "expected": "dash"
+    },
+    {
+      "id": "trailing_separators",
+      "name": "repo._-",
+      "expected": "repo"
+    },
+    {
+      "id": "inner_dot_is_kept",
+      "name": "acme-web.v2",
+      "expected": "acme-web.v2"
+    },
+    {
+      "id": "unsafe_run_becomes_one_dash",
+      "name": "a b!!c",
+      "expected": "a-b-c"
+    },
+    {
+      "id": "only_separators_fall_back",
+      "name": "___",
+      "expected": "repo"
+    },
+    {
+      "id": "empty_falls_back",
+      "name": "",
+      "expected": "repo"
+    },
+    {
+      "id": "capped_at_max_length",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "cut_ending_in_separator_is_trimmed",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b",
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "validity_cases": [
+    {
+      "id": "plain",
+      "folder": "api",
+      "valid": true
+    },
+    {
+      "id": "inner_dot_and_dash",
+      "folder": "acme-web.v2",
+      "valid": true
+    },
+    {
+      "id": "upper_case",
+      "folder": "Api",
+      "valid": true
+    },
+    {
+      "id": "digit_first",
+      "folder": "1app",
+      "valid": true
+    },
+    {
+      "id": "max_length",
+      "folder": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "id": "over_max_length",
+      "folder": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false
+    },
+    {
+      "id": "dot_dot",
+      "folder": "..",
+      "valid": false
+    },
+    {
+      "id": "single_dot",
+      "folder": ".",
+      "valid": false
+    },
+    {
+      "id": "leading_dot",
+      "folder": ".git",
+      "valid": false
+    },
+    {
+      "id": "leading_dash",
+      "folder": "-x",
+      "valid": false
+    },
+    {
+      "id": "leading_underscore",
+      "folder": "_x",
+      "valid": false
+    },
+    {
+      "id": "separator",
+      "folder": "a/b",
+      "valid": false
+    },
+    {
+      "id": "empty",
+      "folder": "",
+      "valid": false
+    }
+  ],
+  "workspace_folders_cases": [
+    {
+      "id": "single_repository",
+      "repo_slugs": [
+        "acme/api"
+      ],
+      "expected": [
+        "api"
+      ]
+    },
+    {
+      "id": "unsafe_names_are_sanitized",
+      "repo_slugs": [
+        "acme/_tools",
+        "acme/.github",
+        "acme/___"
+      ],
+      "expected": [
+        "tools",
+        "github",
+        "repo"
+      ]
+    },
+    {
+      "id": "shared_name_uses_owner_prefix",
+      "repo_slugs": [
+        "one/api",
+        "two/api"
+      ],
+      "expected": [
+        "one-api",
+        "two-api"
+      ]
+    },
+    {
+      "id": "identical_slugs_get_numeric_suffix",
+      "repo_slugs": [
+        "acme/api",
+        "acme/api"
+      ],
+      "expected": [
+        "acme-api",
+        "acme-api-2"
+      ]
+    },
+    {
+      "id": "long_names_stay_within_max_length",
+      "repo_slugs": [
+        "ooooooooooooooooooooooooooooooooooooooo/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "ooooooooooooooooooooooooooooooooooooooo/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrx"
+      ],
+      "expected": [
+        "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+        "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrx"
+      ]
+    },
+    {
+      "id": "suffix_on_a_max_length_base",
+      "repo_slugs": [
+        "ppppppppppppppppppppppppppppppppppppppp/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "ppppppppppppppppppppppppppppppppppppppp/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+      ],
+      "expected": [
+        "ppppppppppppppppppppppppppppppppppppppp-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "ppppppppppppppppppppppppppppppppppppppp-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-2"
+      ]
+    }
+  ],
+  "legacy_fallback_cases": [
+    {
+      "id": "leading_underscore",
+      "repo_url": "https://github.com/acme/_tools",
+      "expected": "tools"
+    },
+    {
+      "id": "leading_dot",
+      "repo_url": "https://github.com/acme/.github",
+      "expected": "github"
+    },
+    {
+      "id": "leading_dash",
+      "repo_url": "https://github.com/acme/-dash",
+      "expected": "dash"
+    },
+    {
+      "id": "over_max_length",
+      "repo_url": "https://github.com/acme/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "upper_case",
+      "repo_url": "https://github.com/acme/MyRepo.git",
+      "expected": "myrepo"
+    }
+  ]
+}

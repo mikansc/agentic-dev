@@ -53,7 +53,7 @@ function VersionHistory({ projectId, epicId, decision }: { projectId: string; ep
     queryKey: queryKeys.decisionVersions(projectId, epicId, decision.key),
     queryFn: () => api.getDecisionVersions(projectId, epicId, decision.key),
   });
-  if (versions.error) return <ErrorText>{errorMessage(versions.error)}</ErrorText>;
+  if (versions.error) return <ErrorText role="alert">{errorMessage(versions.error)}</ErrorText>;
   if (!versions.data) return <Muted>Carregando…</Muted>;
   return (
     <PlainList as="ol" aria-label={`Versões de ${decision.key}`} $gap={2}>

@@ -159,7 +159,7 @@ export function Board({ projectId, boardId, epicId, onOpenCard }: Props) {
   }, [registerCommands, selection.count]);
 
   if (board.isLoading || columns.isLoading) return <LoadingState label="Carregando quadro…" />;
-  if (board.error || columns.error) return <ErrorText>{errorMessage(board.error ?? columns.error)}</ErrorText>;
+  if (board.error || columns.error) return <ErrorText role="alert">{errorMessage(board.error ?? columns.error)}</ErrorText>;
 
   return (
     <>

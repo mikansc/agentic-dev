@@ -75,7 +75,7 @@ export function ProjectLayout() {
       : [];
 
   if (notFound) return <ProjectNotFound />;
-  if (project.error) return <ErrorText>{errorMessage(project.error)}</ErrorText>;
+  if (project.error) return <ErrorText role="alert">{errorMessage(project.error)}</ErrorText>;
   if (!loaded) return <LoadingState label="Carregando projeto…" />;
 
   return (

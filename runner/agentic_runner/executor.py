@@ -469,6 +469,16 @@ def build_fallback_step(step: Mapping[str, Any], fallback: Mapping[str, Any]) ->
     return fallback_step
 
 
+def _discover_workspace_key(project_id: str) -> str:
+    """Key of the project's discover workspace in `Executor._workspaces`; it lives as long as the runner."""
+    return f"discover:{project_id}"
+
+
+def _epic_workspace_key(project_id: str, epic_id: str) -> str:
+    """Key of an epic's card generation workspace in `Executor._workspaces`; removed when the epic is released."""
+    return f"epic:{project_id}:{epic_id}"
+
+
 TOOL_FLAGS_MISSING_DETAIL = (
     "AGENTIC_AGENT_COMMAND não tem {tool_flags}: as ações e as skills do agente não são aplicadas nesta execução."
 )
@@ -1325,7 +1335,7 @@ class Executor:
             path = epic_workspace_path(self.data_dir, canonical_project, epic_id)
         except ValueError:
             return
-        key = f"epic:{canonical_project}:{path.name}"
+        key = _epic_workspace_key(canonical_project, path.name)
         workspace = self._workspaces.get(key)
         try:
             if workspace is not None:
@@ -1354,7 +1364,7 @@ class Executor:
                 keep.add(str(uuid.UUID(str(raw_epic))))
             except (TypeError, ValueError):
                 continue
-        prefix = f"epic:{canonical_project}:"
+        prefix = _epic_workspace_key(canonical_project, "")
         candidates = {key.removeprefix(prefix) for key in list(self._workspaces) if key.startswith(prefix)}
         epics_root = workspaces_root(self.data_dir, canonical_project) / "epics"
         if epics_root.is_dir():
@@ -1605,6 +1615,8 @@ class Executor:
     ) -> str:
         """Runs one step in `cwd` (the job's worktree, or a planning workspace) and reports it; returns its
         final answer or raises."""
+        # A planning workspace is read-only by contract (issue #456): never trust the caller to say so.
+        force_read_only = force_read_only or workspace is not None
         index = step["step_index"]
         warnings: list[dict[str, str]] = []
         tool_flags_in_command = "{tool_flags}" in self.agent_command
@@ -1768,6 +1780,7 @@ class Executor:
         """One run of the step's agent; whatever a read-only agent changed is reverted when it ends, success or not.
 
         In a planning workspace (v16, D4) the snapshot covers every repository folder of it."""
+        force_read_only = force_read_only or workspace is not None
         snap: workspace_guard.Snapshot | None = None
         ws_snap: workspace_guard.WorkspaceSnapshot | None = None
         if force_read_only or not step.get("can_write"):
@@ -1822,6 +1835,7 @@ class Executor:
         It runs in the caller's slot, worktree lock and job, with no timeout of its own. Returns its parser on
         success; otherwise raises `AgentFailed` with both reasons. `result` gets `primary_attempt` and `fallback`.
         """
+        force_read_only = force_read_only or workspace is not None
         fallback: Mapping[str, Any] = step["fallback"]
         label = fallback_label(fallback)
         primary_error = redact_secrets(str(primary_exc), secrets)
@@ -2448,11 +2462,15 @@ class Executor:
     # ---------- discover turns ----------
 
     def _workspace_of(self, project_id: str) -> PlanningWorkspace:
-        workspace = self._workspaces.get(project_id)
+        return self._cached_workspace(
+            _discover_workspace_key(project_id), lambda: discover_workspace_path(self.data_dir, project_id)
+        )
+
+    def _cached_workspace(self, key: str, path: Callable[[], Path]) -> PlanningWorkspace:
+        """The only writer of `_workspaces`: the entry of `key`, created on first use (issue #456)."""
+        workspace = self._workspaces.get(key)
         if workspace is None:
-            workspace = self._workspaces[project_id] = PlanningWorkspace(
-                discover_workspace_path(self.data_dir, project_id)
-            )
+            workspace = self._workspaces[key] = PlanningWorkspace(path())
         return workspace
 
     async def _resolve_workspace_repositories(
@@ -2517,10 +2535,7 @@ class Executor:
             raise RepositoryError(str(exc)) from exc
         requested = _workspace_repositories(job, fallback_ref=str(job.get("feature_branch") or ""))
         resolved = await self._resolve_workspace_repositories(job, requested)
-        key = f"epic:{project_id}:{path.name}"
-        workspace = self._workspaces.get(key)
-        if workspace is None:
-            workspace = self._workspaces[key] = PlanningWorkspace(path)
+        workspace = self._cached_workspace(_epic_workspace_key(project_id, path.name), lambda: path)
         return workspace, resolved
 
     async def _discover_workspace(self, job: dict[str, Any]) -> tuple[PlanningWorkspace, list[WorkspaceRepository]]:
@@ -2583,7 +2598,9 @@ class Executor:
         stderr: list[str] = []
         parsers.append(parser)
         try:
-            await self._run_agent(step, prompt, log, cwd=cwd, command=command, stderr=stderr, parser=parser)
+            await self._run_agent(
+                step, prompt, log, cwd=cwd, command=command, stderr=stderr, parser=parser, force_read_only=True
+            )
         except AgentFailed as exc:
             if adapter is not None and adapter.is_session_not_found("".join(stderr), exc.parser, session_id):
                 raise SessionNotFound(f"Session {session_id} not found", exc.parser) from exc
