@@ -115,7 +115,7 @@ function NewEpic({ projectId }: { projectId: string }) {
           PRD (Markdown)
           <TextArea rows={8} value={prd} onChange={(e) => setPrd(e.target.value)} />
         </Label>
-        {create.error && <ErrorText>{errorMessage(create.error)}</ErrorText>}
+        {create.error && <ErrorText role="alert">{errorMessage(create.error)}</ErrorText>}
         <Row>
           <Button $variant="primary" type="submit" disabled={!title.trim() || create.isPending}>
             <Plus size={14} /> Criar épico
@@ -153,7 +153,7 @@ export function EpicsView({ projectId, tab }: Props) {
   return (
     <Stack $gap={4}>
       {tab === 'active' && <NewEpic projectId={projectId} />}
-      {query.error && <ErrorText>{errorMessage(query.error)}</ErrorText>}
+      {query.error && <ErrorText role="alert">{errorMessage(query.error)}</ErrorText>}
       {query.isLoading ? (
         <Muted>Carregando épicos…</Muted>
       ) : list.length === 0 ? (

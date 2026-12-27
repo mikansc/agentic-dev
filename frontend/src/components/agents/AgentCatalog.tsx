@@ -182,7 +182,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
   });
 
   if (agents.isLoading) return <Muted>Carregando agentes…</Muted>;
-  if (agents.error) return <ErrorText>{errorMessage(agents.error)}</ErrorText>;
+  if (agents.error) return <ErrorText role="alert">{errorMessage(agents.error)}</ErrorText>;
   const list = agents.data ?? [];
 
   return (
