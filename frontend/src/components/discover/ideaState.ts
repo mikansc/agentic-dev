@@ -23,8 +23,11 @@ export const MAX_IDEA_LENGTH = 20_000;
 /** Longest idea title the backend accepts, counted in code points (after normalizing). */
 export const MAX_IDEA_TITLE_LENGTH = 120;
 
-/** The title as the backend stores it: each run of line breaks and tabs becomes one space, the ends are trimmed. */
-export const normalizeIdeaTitle = (value: string): string => value.replace(/[\r\n\t]+/g, ' ').trim();
+/** Each run of line breaks and tabs becomes one space; the ends are kept (what a paste inserts mid-word needs them). */
+export const collapseTitleBreaks = (value: string): string => value.replace(/[\r\n\t]+/g, ' ');
+
+/** The title as the backend stores it (`normalize_idea_title`): breaks collapsed, the ends trimmed. */
+export const normalizeIdeaTitle = (value: string): string => collapseTitleBreaks(value).trim();
 
 /** Length in code points, the way the backend counts (an emoji is one character, not two). */
 export const titleLength = (value: string): number => Array.from(value).length;
