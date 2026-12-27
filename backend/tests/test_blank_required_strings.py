@@ -1,8 +1,14 @@
 """Required text fields of input schemas reject whitespace-only strings with 422 (issue #432)."""
 
+from collections.abc import Callable
+
+import pydantic
 import pytest
 from fastapi.testclient import TestClient
 
+from app.schemas.handoff import CardHandoffCreate, DispatchHandoff, HandoffContent
+from app.schemas.task_card import CardMove
+from app.schemas.tech_decision import ReviewItem
 from tests.conftest import make_epic, make_project
 
 BLANKS = ["   ", "\n\t "]
@@ -47,3 +53,29 @@ def test_update_project_rejects_blank_default_branch(client: TestClient, blank: 
     assert response.status_code == 422, response.text
     stored = client.get(f"/api/v1/projects/{project['id']}").json()
     assert stored["default_branch"] == project["default_branch"]
+
+
+def _content() -> HandoffContent:
+    return HandoffContent(summary="ok", decisions=[], pending=[], risks=[])
+
+
+@pytest.mark.parametrize("blank", BLANKS, ids=["spaces", "newline_tab"])
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda b: DispatchHandoff(column_key=b, column_name="Dev", version=1, content=_content()),
+        lambda b: CardHandoffCreate(column_key=b, content=_content()),
+        lambda b: CardMove(column=b),
+        lambda b: ReviewItem(key=b),
+    ],
+    ids=["DispatchHandoff.column_key", "CardHandoffCreate.column_key", "CardMove.column", "ReviewItem.key"],
+)
+def test_key_fields_reject_blank_values(build: Callable[[str], object], blank: str) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        build(blank)
+
+
+def test_key_fields_strip_surrounding_whitespace() -> None:
+    assert CardMove(column="  doing ").column == "doing"
+    assert ReviewItem(key=" D1 ").key == "D1"
+    assert CardHandoffCreate(column_key=" doing ", content=_content()).column_key == "doing"

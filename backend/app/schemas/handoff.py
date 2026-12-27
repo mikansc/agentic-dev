@@ -9,11 +9,12 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.models.enums import COLUMN_KEY_MAX, HandoffOrigin
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+ColumnKeyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=COLUMN_KEY_MAX)]
 
 # Last <handoff>…</handoff> block of an agent's answer (research R1).
 HANDOFF_BLOCK = re.compile(r"<handoff>(.*?)</handoff>", re.S)
@@ -33,7 +34,7 @@ class HandoffContent(BaseModel):
 class DispatchHandoff(BaseModel):
     """The handoff a consuming column's job carries in JOB_DISPATCH."""
 
-    column_key: Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
+    column_key: ColumnKeyStr
     column_name: str
     version: int
     content: HandoffContent
@@ -87,5 +88,5 @@ class CardHandoffsRead(BaseModel):
 class CardHandoffCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    column_key: Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
+    column_key: ColumnKeyStr
     content: HandoffContent
