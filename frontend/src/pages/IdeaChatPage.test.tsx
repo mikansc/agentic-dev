@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate } from '../components/tokens/TokenList';
+import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import {
   emptyPipeline,
@@ -1148,5 +1149,50 @@ describe('IdeaChatPage', () => {
       expect(retryTurn).toHaveBeenCalledWith('i1', 't-close');
       expect(await screen.findByRole('status', { name: 'Gerando PRD…' })).toBeInTheDocument();
     });
+  });
+});
+
+describe('IdeaChatPage title edit', () => {
+  const headerOf = (container: HTMLElement) => within(container.querySelector('header')!);
+
+  it('saves the title, updating the header, the browser tab and the list, with the title read as the base', async () => {
+    const put = vi.spyOn(api, 'updateIdeaTitle').mockResolvedValue(makeIdea({ title: 'Título novo' }));
+    const { client, container } = renderPage(makeIdea({ title: 'Título antigo' }));
+    client.setQueryData(queryKeys.ideas('p1'), {});
+    await user.click(await screen.findByRole('button', { name: 'Editar título da ideia' }));
+    const field = screen.getByRole('textbox', { name: 'Título da ideia' });
+    await user.clear(field);
+    await user.type(field, 'Título novo{Enter}');
+    await waitFor(() => expect(headerOf(container).getByRole('heading', { name: 'Título novo' })).toBeInTheDocument());
+    expect(put).toHaveBeenCalledWith('i1', 'Título novo', 'Título antigo');
+    expect(document.title).toMatch(/^Título novo · /);
+    expect(client.getQueryState(queryKeys.ideas('p1'))?.isInvalidated).toBe(true);
+  });
+
+  it('shows the title another session saved, at the top and in the tab, when the update event arrives', async () => {
+    const { client, container } = renderPage(makeIdea({ title: 'Título antigo' }));
+    await screen.findByRole('heading', { name: 'Título antigo' });
+    vi.spyOn(api, 'getIdea').mockResolvedValue(makeIdea({ title: 'Título da outra sessão' }));
+    act(() => applyServerEvent(client, 'p1', { type: 'DISCOVER_UPDATED', idea_id: 'i1' }));
+    await waitFor(() =>
+      expect(headerOf(container).getByRole('heading', { name: 'Título da outra sessão' })).toBeInTheDocument(),
+    );
+    expect(document.title).toMatch(/^Título da outra sessão · /);
+  });
+
+  it('shows formatting, HTML and addresses in the title as plain text, in the header and in the tab', async () => {
+    const title = '<b>Exportar</b> **PDF** https://exemplo.com/a';
+    const { container } = renderPage(makeIdea({ title }));
+    const heading = await screen.findByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent(title);
+    expect(heading.querySelector('b, strong, a')).toBeNull();
+    expect(container.querySelector('header a[href^="https://exemplo"]')).toBeNull();
+    expect(document.title).toMatch(/^<b>Exportar<\/b> \*\*PDF\*\* https:\/\/exemplo.com\/a · /);
+  });
+
+  it.each(['closed', 'discarded'] as const)('offers no title edit on a %s idea', async (status) => {
+    renderPage(makeIdea({ status }));
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('button', { name: 'Editar título da ideia' })).not.toBeInTheDocument();
   });
 });

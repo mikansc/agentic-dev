@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { queryKeys } from '../hooks/useWebSocket';
+import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import { emptyPipeline, makeAppSettings, makeIdea, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../test/utils';
@@ -80,6 +80,26 @@ describe('DiscoverPage', () => {
     expect(list.getByText('Fechada')).toBeInTheDocument();
     expect(screen.getByText('há 5 minutos')).toBeInTheDocument();
     expect(screen.getByText('Pensando…')).toBeInTheDocument();
+  });
+
+  it('shows a renamed idea in its new position, with the title as plain text, when the update event arrives', async () => {
+    const { client } = renderPage({
+      items: [summary({ id: 'i1', title: 'Primeira ideia' }), summary({ id: 'i2', title: 'Segunda ideia' })],
+    });
+    await screen.findByText('Primeira ideia');
+    const renamed = summary({ id: 'i2', title: '<b>Segunda</b> https://exemplo.com' });
+    vi.spyOn(api, 'listIdeas').mockResolvedValue({
+      items: [renamed, summary({ id: 'i1', title: 'Primeira ideia' })],
+      next_offset: null,
+      total: 2,
+      project_total: 2,
+    });
+    act(() => applyServerEvent(client, 'p1', { type: 'DISCOVER_UPDATED', idea_id: 'i2' }));
+    await waitFor(() => expect(screen.getByText('<b>Segunda</b> https://exemplo.com')).toBeInTheDocument());
+    const rows = within(screen.getByRole('list', { name: 'Ideias' })).getAllByRole('link');
+    expect(rows[0]).toHaveTextContent('<b>Segunda</b> https://exemplo.com');
+    expect(rows[1]).toHaveTextContent('Primeira ideia');
+    expect(rows[0]!.querySelector('b, a')).toBeNull();
   });
 
   it('shows an empty state', async () => {
