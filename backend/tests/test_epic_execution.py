@@ -262,8 +262,9 @@ def test_prepare_failure_and_retry(client: TestClient) -> None:
         assert client.post(epic_url(epic, "/cards/generate")).json()["code"] == "epic_state"
         assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
         [again] = dispatches(runner)
+        # Still preparing while the runner is online; once it disconnects the job fails and a retry is allowed again.
+        assert client.post(epic_url(epic, "/prepare/retry")).json()["code"] == "epic_state"
     assert again["action"] == "prepare"
-    assert client.post(epic_url(epic, "/prepare/retry")).json()["code"] == "epic_state"
 
 
 def test_reapproval_updates_the_adrs_and_cards_come_for_the_changes(client: TestClient) -> None:
