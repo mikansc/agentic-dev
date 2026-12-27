@@ -44,6 +44,14 @@ describe('StartRefinementDialog', () => {
     expect(dialog).toHaveTextContent('não poderão ser alterados');
   });
 
+  it('keeps the freeze copy about text, files and links only, never presenting the title as locked', () => {
+    open(awaiting({ title: 'Título distinto do texto' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Iniciar refinamento' });
+    expect(dialog).toHaveTextContent('o texto, os arquivos e os links não poderão ser alterados');
+    expect(dialog).not.toHaveTextContent(/t[íi]tulo/i);
+  });
+
   it('starts an idea without context and says there is none', () => {
     const { onConfirm } = open(awaiting());
 
