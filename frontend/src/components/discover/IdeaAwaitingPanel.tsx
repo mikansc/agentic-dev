@@ -89,6 +89,9 @@ export function IdeaAwaitingPanel({ idea, edit, error, onStart, startBlock = nul
             if (canSave) edit.save();
           }}
         >
+          <Notice $tone="info" role="status" data-testid="idea-title-detached">
+            O título não acompanha mais o texto. Para mudá-lo, use Editar título no topo da tela.
+          </Notice>
           {edit.conflictText !== null && (
             <Notice $tone="warning" role="status" data-testid="idea-conflict">
               <Stack $gap={2}>

@@ -148,6 +148,19 @@ describe('IdeaAwaitingPanel', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
+  it('warns while editing the text that the title no longer follows it, and only then', async () => {
+    renderWithProviders(<Harness initial={awaiting()} />);
+    expect(screen.queryByTestId('idea-title-detached')).not.toBeInTheDocument();
+    await startEditing();
+    const notice = screen.getByTestId('idea-title-detached');
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(notice).toHaveTextContent(
+      'O título não acompanha mais o texto. Para mudá-lo, use Editar título no topo da tela.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByTestId('idea-title-detached')).not.toBeInTheDocument();
+  });
+
   it('cancels keeping the previous text and calling nothing', async () => {
     const update = vi.spyOn(api, 'updateIdeaText');
     renderWithProviders(<Harness initial={awaiting()} />);
