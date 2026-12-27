@@ -23,3 +23,8 @@ export function invalidateModelQueries(client: QueryClient): void {
     void client.invalidateQueries({ queryKey });
   }
 }
+
+/** MCP operations an agent can select, by group, and the always-blocked ones (GET /agent-actions). */
+export function useAgentActions() {
+  return useQuery({ queryKey: queryKeys.agentActions, queryFn: api.getAgentActions, staleTime: Infinity });
+}

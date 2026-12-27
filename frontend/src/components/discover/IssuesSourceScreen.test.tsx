@@ -77,7 +77,7 @@ describe('IssuesSourceScreen', () => {
     expect(item.getByText('bug')).toBeInTheDocument();
     expect(item.getByText('ui')).toBeInTheDocument();
     expect(item.getByText('Aberta em 28/10/2026')).toBeInTheDocument();
-    expect(item.getByLabelText('Comentários: 3')).toHaveTextContent('3');
+    expect(item.getByRole('group', { name: 'Comentários: 3' })).toHaveTextContent('3');
     const link = item.getByRole('link', { name: /#7 no github/i });
     expect(link).toHaveAttribute('href', 'https://github.com/acme/demo/issues/7');
     expect(link).toHaveAttribute('target', '_blank');

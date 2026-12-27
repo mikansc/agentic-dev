@@ -1,4 +1,4 @@
-import { down, theme, up } from './theme';
+import { down, maxWidthQuery, theme, up } from './theme';
 
 type Rgb = [number, number, number];
 
@@ -44,6 +44,10 @@ describe('theme tokens', () => {
     expect(theme.colors.backdrop).toBe('rgba(0, 0, 0, 0.55)');
   });
 
+  it('exposes the touch target token as 44px', () => {
+    expect(theme.touchTarget).toBe('44px');
+  });
+
   it('exposes pill and full radii alongside the existing scale', () => {
     expect(theme.radii).toEqual({ sm: '6px', md: '10px', lg: '14px', pill: '999px', full: '50%' });
   });
@@ -63,6 +67,11 @@ describe('theme tokens', () => {
 
   it('exposes the five breakpoint tokens (D2, D7)', () => {
     expect(theme.breakpoints).toEqual({ xs: 520, sm: 640, md: 720, lg: 900, xl: 1100 });
+  });
+
+  it('maxWidthQuery() is the media query of down() without the at-rule, for matchMedia', () => {
+    expect(maxWidthQuery('lg')).toBe('(max-width: 900px)');
+    expect(down('lg')).toBe(`@media ${maxWidthQuery('lg')}`);
   });
 
   it('down() and up() build the full media at-rules (D11)', () => {

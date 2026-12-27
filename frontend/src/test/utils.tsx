@@ -40,6 +40,8 @@ export function renderWithProviders(ui: ReactElement, options: QueryClient | Ren
       </Routes>
     );
   }
+  // The provider sits inside the router, as in the AppShell: the toast action is a router link.
+  tree = <ToastProvider>{tree}</ToastProvider>;
   if (opts.route) {
     tree = (
       <MemoryRouter initialEntries={[opts.route]}>
@@ -53,7 +55,7 @@ export function renderWithProviders(ui: ReactElement, options: QueryClient | Ren
     ...render(
       <QueryClientProvider client={client}>
         <ThemeProvider theme={theme}>
-          <ToastProvider>{tree}</ToastProvider>
+          {tree}
         </ThemeProvider>
       </QueryClientProvider>,
     ),

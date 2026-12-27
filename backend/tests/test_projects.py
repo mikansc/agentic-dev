@@ -172,6 +172,7 @@ def test_pipeline_order_is_persisted(client: TestClient) -> None:
         "name": "Backend Senior Developer",
         "model": None,
         "skills": ["git"],
+        "actions": [],
         "can_write": True,
         "is_global": False,
     }

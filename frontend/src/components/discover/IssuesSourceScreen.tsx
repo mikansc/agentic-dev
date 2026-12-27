@@ -210,7 +210,7 @@ function IssuesRepositoryContent({
               )}
               <Row $gap={3}>
                 <Muted>Aberta em {new Date(issue.created_at).toLocaleDateString('pt-BR')}</Muted>
-                <Row $gap={1} aria-label={`Comentários: ${issue.comments}`}>
+                <Row $gap={1} role="group" aria-label={`Comentários: ${issue.comments}`}>
                   <MessageSquare size={12} aria-hidden /> <Muted>{issue.comments}</Muted>
                 </Row>
                 <IconLink href={issue.html_url} $size="sm">

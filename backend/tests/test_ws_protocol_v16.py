@@ -3,6 +3,7 @@
 import uuid
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.schemas.ws_messages import (
@@ -14,7 +15,7 @@ from app.schemas.ws_messages import (
     runner_message_adapter,
 )
 from app.services.connection_manager import RunnerConnection, translate_for_runner
-from tests.conftest import make_chain, make_project, sync_runner
+from tests.conftest import make_chain, make_idea, make_project, simulate_protocol, sync_runner
 
 
 class _NullSocket:
@@ -37,8 +38,8 @@ def _conn(protocol_version: int) -> RunnerConnection:
 
 
 def test_protocol_version_constants() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 17
-    assert MIN_RUNNER_PROTOCOL_VERSION == 14
+    assert RUNNER_PROTOCOL_VERSION == 20
+    assert MIN_RUNNER_PROTOCOL_VERSION == 19
 
 
 def test_translate_for_runner_v16_keeps_repository_id_and_repositories() -> None:
@@ -113,6 +114,7 @@ def test_runner_message_adapter_accepts_v16_and_v15_repo_stats() -> None:
     assert v15.resolved_repository_id == repo_id  # type: ignore[union-attr]
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_v15_runner_executes_card_in_multi_repo_project(client: TestClient) -> None:
     project = make_project(
         client,
@@ -135,10 +137,12 @@ def test_v15_runner_executes_card_in_multi_repo_project(client: TestClient) -> N
                 "token": project["runner_token"],
                 "runner_name": "v15-machine",
                 "repos": ["acme/api"],
-                "protocol_version": 15,
+                "protocol_version": RUNNER_PROTOCOL_VERSION,
             }
         )
-        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        reply = ws.receive_json()
+        assert reply["type"] == "RUNNER_REGISTERED"
+        simulate_protocol(reply["runner_id"], 15)
         sync_runner(ws)
 
         moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
@@ -165,15 +169,18 @@ def test_multi_repo_discover_with_only_v15_runner_fails_with_runner_outdated(cli
                 "token": project["runner_token"],
                 "runner_name": "v15-machine",
                 "repos": ["acme/api", "acme/web"],
-                "protocol_version": 15,
+                "protocol_version": RUNNER_PROTOCOL_VERSION,
             }
         )
-        assert ws.receive_json()["type"] == "RUNNER_REGISTERED"
+        reply = ws.receive_json()
+        assert reply["type"] == "RUNNER_REGISTERED"
+        simulate_protocol(reply["runner_id"], 15)
         sync_runner(ws)
 
-        resp = client.post(
-            f"/api/v1/projects/{project['id']}/ideas",
-            json={"text": "Ideia multi-repo"},
-        )
+        # Registering does not run the agent, so the outdated runner only blocks the conversation (D1).
+        registered = client.post(f"/api/v1/projects/{project['id']}/ideas", json={"text": "Ideia multi-repo"})
+        assert registered.status_code == 201 and registered.json()["status"] == "awaiting"
+        idea = make_idea(client, project["id"], "Ideia multi-repo", dispatch=False)
+        resp = client.post(f"/api/v1/ideas/{idea['id']}/messages", json={"text": "Mais"})
         assert resp.status_code == 409
         assert resp.json()["code"] == "runner_outdated"

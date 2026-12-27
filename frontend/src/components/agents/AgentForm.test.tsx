@@ -1,11 +1,24 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { makeAgent, makeModel } from '../../test/factories';
+import { makeAgent, makeAgentActionsCatalog, makeModel } from '../../test/factories';
+import type { RolloutSummary } from '../../types/api';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
+import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
+
+const summary: RolloutSummary = {
+  rollout: '0063',
+  version: 4,
+  window: { days: 90, from: '2026-09-26T00:00:00+00:00', to: '2026-12-25T00:00:00+00:00' },
+  previous_skills: ['old-skill'],
+  previous_actions: [],
+  filled: { actions: ['get_card', 'move_card'], skills: ['review'] },
+  removed_forbidden: ['delete_card'],
+  no_history: false,
+};
 
 let user: ReturnType<typeof setupUser>;
 
@@ -16,7 +29,9 @@ beforeEach(() => {
 describe('AgentForm', () => {
   beforeEach(() => {
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+    vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages: [] }));
   });
 
   describe('duplicando um agente', () => {
@@ -28,6 +43,7 @@ describe('AgentForm', () => {
       model,
       prompt: 'Implemente a tarefa do card',
       skills: ['code', 'git'],
+      actions: ['get_card', 'list_epics'],
       can_write: true,
     });
 
@@ -63,6 +79,7 @@ describe('AgentForm', () => {
         model_id: 'opus',
         prompt: 'Implemente a tarefa do card',
         skills: ['code', 'git'],
+        actions: ['get_card', 'list_epics'],
         command: null,
         can_write: true,
         effort: null,
@@ -71,6 +88,26 @@ describe('AgentForm', () => {
         is_global: false,
       });
       expect(onClose).toHaveBeenCalled();
+    });
+
+    it('creates a global copy with the actions and skills of a global agent', async () => {
+      const globalAgent = makeAgent({
+        id: 'g',
+        project_id: null,
+        is_global: true,
+        skills: ['code'],
+        actions: ['create_card', 'move_card'],
+      });
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={vi.fn()} />);
+
+      expect(await screen.findByLabelText('Agente global')).toBeChecked();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ is_global: true, skills: ['code'], actions: ['create_card', 'move_card'] }),
+      );
     });
 
     it('copies the effort while the model still offers it', async () => {
@@ -131,6 +168,144 @@ describe('AgentForm', () => {
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update.mock.calls[0]![2]).toMatchObject({ effort: 'high' });
+    });
+  });
+
+  describe('ações por grupo (epic 1cc2aba3, D4)', () => {
+    const GROUPS: Array<[string, string[]]> = [
+      ['Consulta', ['get_card', 'list_epics']],
+      ['Cards', ['create_card', 'update_card']],
+      ['Movimentação', ['move_card']],
+      ['Execução', ['run_card', 'stop_card_agent']],
+      ['Épicos', ['create_epic']],
+      ['Discover', ['create_idea']],
+      ['Notas', ['create_note']],
+    ];
+
+    function renderForm(agent = null as ReturnType<typeof makeAgent> | null, duplicate = false) {
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate={duplicate} onClose={vi.fn()} />);
+      return { create, update };
+    }
+
+    async function fillAndSave() {
+      await user.type(screen.getByLabelText('Nome'), 'Novo');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Faça algo');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+    }
+
+    const trigger = () => screen.findByRole('button', { name: 'Ações do agente' });
+    async function openMenu() {
+      await user.click(await trigger());
+      return screen.getByRole('listbox', { name: 'Ações do agente' });
+    }
+    const option = (menu: HTMLElement, label: string) => within(menu).getByRole('option', { name: new RegExp(`^${label}`) });
+
+    it('starts a new agent with no group selected and no skills', async () => {
+      const { create } = renderForm();
+      expect(await trigger()).toHaveTextContent('Nenhuma ação liberada');
+
+      const menu = await openMenu();
+      for (const [label] of GROUPS) {
+        expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+      }
+      await fillAndSave();
+
+      expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ actions: [], skills: [] }));
+    });
+
+    it.each(GROUPS)('selects and unselects the %s group', async (label, names) => {
+      const { create } = renderForm();
+      const menu = await openMenu();
+
+      await user.click(option(menu, label));
+      expect(option(menu, label)).toHaveAttribute('aria-selected', 'true');
+      expect(await trigger()).toHaveTextContent(label);
+      await user.click(option(menu, label));
+      expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+      await user.click(option(menu, label));
+      await fillAndSave();
+
+      expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({ actions: names }));
+    });
+
+    it('summarizes many selected groups with a +N in the trigger label', async () => {
+      renderForm(makeAgent({ actions: GROUPS.flatMap(([, names]) => names) }));
+
+      expect(await trigger()).toHaveTextContent('Consulta, Cards, Movimentação +4');
+    });
+
+    it('unselecting a group removes only its operations from the saved list', async () => {
+      const agent = makeAgent({ actions: ['get_card', 'list_epics', 'create_card', 'update_card'] });
+      const { update } = renderForm(agent);
+
+      await user.click(option(await openMenu(), 'Cards'));
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card', 'list_epics'] }));
+    });
+
+    it('shows a group as partial when the list holds only part of it, and a click completes it', async () => {
+      const agent = makeAgent({ actions: ['create_card'] });
+      const { update } = renderForm(agent);
+      const menu = await openMenu();
+
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-checked', 'mixed');
+      expect(option(menu, 'Consulta')).toHaveAttribute('aria-selected', 'false');
+
+      await user.click(option(menu, 'Cards'));
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'true');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card', 'update_card'] }));
+    });
+
+    it('marks a new operation of a partial group as new and off, and nowhere else', async () => {
+      renderForm(makeAgent({ actions: ['create_card', 'get_card', 'list_epics'] }));
+      const menu = await openMenu();
+
+      expect(within(option(menu, 'Cards')).getByText('Nova · desligada')).toBeInTheDocument();
+      expect(within(option(menu, 'Consulta')).queryByText(/Nova/)).toBeNull();
+      expect(within(option(menu, 'Notas')).queryByText(/Nova/)).toBeNull();
+    });
+
+    it('keeps the always-blocked operations in a closed accordion, with their reason', async () => {
+      renderForm();
+
+      const summary = await screen.findByText('Sempre bloqueadas (2)');
+      expect(summary.closest('details')).not.toHaveAttribute('open');
+      await user.click(summary);
+      expect(summary.closest('details')).toHaveAttribute('open');
+      const list = screen.getByRole('list', { name: 'Ações sempre bloqueadas' });
+      expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+        'delete_idea_file — Irreversível',
+        'approve_epic — Aprovação ou fechamento que depende de pessoa',
+      ]);
+      expect(screen.queryByRole('option', { name: /delete_idea_file/ })).toBeNull();
+    });
+
+    it('warns about saved operations outside the catalog and keeps them in the payload', async () => {
+      const agent = makeAgent({ actions: ['get_card', 'removed_tool'] });
+      const { update } = renderForm(agent);
+
+      expect(await screen.findByText(/não estão mais no catálogo: removed_tool/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card', 'removed_tool'] }));
+    });
+
+    it('shows an error when the catalog fails and still saves the stored operations', async () => {
+      vi.spyOn(api, 'getAgentActions').mockRejectedValue(new Error('offline'));
+      const agent = makeAgent({ actions: ['get_card'] });
+      const { update } = renderForm(agent);
+
+      expect(await screen.findByText(/Não foi possível carregar as ações disponíveis/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Ações do agente' })).toBeNull();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card'] }));
     });
   });
 
@@ -444,7 +619,7 @@ describe('AgentForm', () => {
       expect(onClose).toHaveBeenCalled();
     });
 
-    it('starts with Agente global unchecked when duplicating a global agent and preserves other fields', async () => {
+    it('keeps Agente global checked when duplicating a global agent and preserves other fields', async () => {
       const model = makeModel({ id: 'opus', title: 'Opus Principal' });
       const globalAgent = makeAgent({
         id: 'a-global',
@@ -455,6 +630,7 @@ describe('AgentForm', () => {
         model,
         prompt: 'Desenhe a solução',
         skills: ['arch', 'docs'],
+        actions: ['get_card'],
         can_write: false,
       });
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
@@ -462,8 +638,7 @@ describe('AgentForm', () => {
       renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={onClose} />);
 
       const toggle = screen.getByLabelText('Agente global');
-      expect(toggle).not.toBeChecked();
-      expect(toggle).toBeEnabled();
+      expect(toggle).toBeChecked();
       expect(screen.getByLabelText('Nome')).toHaveValue('Arquiteto - duplicado');
       expect(screen.getByLabelText('Descrição')).toHaveValue('Define arquitetura');
       expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Desenhe a solução');
@@ -479,7 +654,8 @@ describe('AgentForm', () => {
           model_id: 'opus',
           prompt: 'Desenhe a solução',
           skills: ['arch', 'docs'],
-          is_global: false,
+          actions: ['get_card'],
+          is_global: true,
         }),
       );
       expect(onClose).toHaveBeenCalled();
@@ -677,6 +853,112 @@ describe('AgentForm', () => {
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(create.mock.calls[0]![1]).toMatchObject({ fallback_model_id: 'neon', fallback_effort: 'high' });
+    });
+  });
+  describe('avisos de aplicação (D11)', () => {
+    const claude = makeModel({ id: 'cl', title: 'Claude', harness: 'claude' });
+    const agy = makeModel({ id: 'ag', title: 'Antigravity', harness: 'agy' });
+
+    it('não mostra aviso de harness nem de comando para um agente no Claude', () => {
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: claude })} onClose={vi.fn()} />);
+
+      expect(screen.queryByText(/^Avisos/)).not.toBeInTheDocument();
+      expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
+      expect(screen.queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
+    });
+
+    it('avisa do harness quando o modelo principal está fora do Claude', async () => {
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy })} onClose={vi.fn()} />);
+
+      const summary = screen.getByText('Avisos (1)');
+      expect(summary.closest('details')).not.toHaveAttribute('open');
+      await user.click(summary);
+      expect(summary.closest('details')).toHaveAttribute('open');
+      expect(screen.getByText(HARNESS_NOTICE)).toBeInTheDocument();
+    });
+
+    it('avisa do harness quando só o fallback está fora do Claude', () => {
+      renderWithProviders(
+        <AgentForm
+          projectId="p1"
+          agent={makeAgent({ model: claude, fallback_model: agy, fallback_model_id: agy.id })}
+          onClose={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByText(HARNESS_NOTICE)).toBeInTheDocument();
+    });
+
+    it('com comando personalizado mostra só o aviso de comando', () => {
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={makeAgent({ model: agy, command: 'make test' })} onClose={vi.fn()} />,
+      );
+
+      expect(screen.getByText('Avisos (1)')).toBeInTheDocument();
+      expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
+      expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
+    });
+
+    it('mostra o aviso de comando assim que o comando é digitado', async () => {
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      expect(screen.queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /avançado/i }));
+      await user.type(screen.getByLabelText(/comando \(opcional/i), 'make');
+
+      expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
+    });
+
+    it('nomeia a skill inexistente da versão atual', async () => {
+      vi.spyOn(api, 'getAgent').mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Dev' }), usages: [], skills_not_found: ['ghost'] });
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a', name: 'Dev' })} onClose={vi.fn()} />);
+
+      expect(await screen.findByText(/A skill "ghost" do agente "Dev" não foi encontrada/)).toBeInTheDocument();
+    });
+
+    it('não mostra skill inexistente quando o detalhe não traz nenhuma', async () => {
+      const get = vi.spyOn(api, 'getAgent');
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a' })} onClose={vi.fn()} />);
+
+      await waitFor(() => expect(get).toHaveBeenCalled());
+      expect(screen.queryByText(/não foi encontrada/)).not.toBeInTheDocument();
+    });
+
+    it('não consulta nem mostra skill inexistente ao duplicar', () => {
+      const get = vi.spyOn(api, 'getAgent').mockResolvedValue({ ...makeAgent(), usages: [], skills_not_found: ['ghost'] });
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a' })} duplicate onClose={vi.fn()} />);
+
+      expect(get).not.toHaveBeenCalled();
+      expect(screen.queryByText(/ghost/)).not.toBeInTheDocument();
+      });
+    });
+
+  describe('nota da virada', () => {
+    it('shows the summary while the agent is still on the rollout version', () => {
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={makeAgent({ version: 4, rollout_summary: summary })} onClose={vi.fn()} />,
+      );
+
+      const note = screen.getByTestId('rollout-note');
+      expect(note).toHaveTextContent('Virada para a v4');
+      expect(note).toHaveTextContent('Ações: get_card, move_card.');
+      expect(note).toHaveTextContent('Retiradas por serem proibidas: delete_card.');
+      expect(note).toHaveTextContent('antes: old-skill');
+    });
+
+    it('hides the note once the agent moved past the rollout version, and on duplicates and new agents', () => {
+      const edited = makeAgent({ version: 5, rollout_summary: summary });
+      const { unmount } = renderWithProviders(<AgentForm projectId="p1" agent={edited} onClose={vi.fn()} />);
+      expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
+      unmount();
+
+      const current = makeAgent({ version: 4, rollout_summary: summary });
+      const duplicate = renderWithProviders(<AgentForm projectId="p1" agent={current} duplicate onClose={vi.fn()} />);
+      expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
+      duplicate.unmount();
+
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
     });
   });
 });

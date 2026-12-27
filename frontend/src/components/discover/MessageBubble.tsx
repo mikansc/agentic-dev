@@ -1,10 +1,10 @@
-import { AlertTriangle, FileText, History, RotateCcw } from 'lucide-react';
+import { AlertTriangle, FileText, History, Paperclip, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import styled from 'styled-components';
-import { Badge, BulletList, Button, Markdown, Muted, Notice, Row, Stack, Text } from '../ui';
+import { Badge, BulletList, Button, Markdown, Muted, Notice, Row, SmartLink, Stack, Text } from '../ui';
 import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
-import { prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
+import { contextReadOf, isHttpUrl, prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
 
 const RestartButton = styled(Button)`
@@ -15,11 +15,11 @@ const ErrorIcon = styled(AlertTriangle)`
   margin-top: ${({ theme }) => theme.space(0.5)};
 `;
 
-const PrdStatusRow = styled(Row)`
+const SystemLine = styled(Row)`
   align-self: center;
 `;
 
-const PrdStatusText = styled(Muted)`
+const SystemLineText = styled(Muted)`
   display: inline-flex;
   align-items: center;
   gap: ${({ theme }) => theme.space(1.5)};
@@ -55,8 +55,12 @@ interface Props {
   answerDisabled?: boolean;
   /** Link of the PRD review, for a ready prd_status line. */
   reviewHref?: string;
+  /** History state the review link carries (the Discover view of origin). */
+  reviewState?: unknown;
   /** Texts of the prd_status line; the technical conversation generates decisions, not a PRD (feature 029). */
   statusText?: Record<PrdStatus, string>;
+  /** Renders the body as untrusted Markdown (the idea's own text, the first user message); plain text otherwise. */
+  markdownBody?: boolean;
 }
 
 /** Agent replies the conversation can restart from (recomeçar conversas, D11). */
@@ -79,7 +83,9 @@ export function MessageBubble({
   onAnswer,
   answerDisabled,
   reviewHref,
+  reviewState,
   statusText = PRD_TEXT,
+  markdownBody = false,
 }: Props) {
   const { author, kind, body, state } = message;
   const restart = onRestart && isRestartable(message) && (
@@ -117,19 +123,57 @@ export function MessageBubble({
   if (kind === 'prd_status') {
     const status = prdStatusOf(message) ?? 'generating';
     return (
-      <PrdStatusRow $gap={1} $align="center" data-testid="message-prd-status" data-prd-status={status}>
-        <PrdStatusText>
+      <SystemLine $gap={1} $align="center" data-testid="message-prd-status" data-prd-status={status}>
+        <SystemLineText>
           <FileText size={13} aria-hidden />
           {statusText[status]}
           {status === 'failed' && body && body !== statusText.failed && <span>({body})</span>}
           {status === 'ready' && reviewHref && (
             <>
               {' — '}
-              <Link to={reviewHref}>Revisar</Link>
+              <Link to={reviewHref} state={reviewState}>
+                Revisar
+              </Link>
             </>
           )}
-        </PrdStatusText>
-      </PrdStatusRow>
+        </SystemLineText>
+      </SystemLine>
+    );
+  }
+
+  if (kind === 'context') {
+    const read = contextReadOf(message);
+    const files = read?.files ?? [];
+    const links = read?.links ?? [];
+    const names = [
+      ...files.map((file) => <span key={file.id}>{file.name}</span>),
+      ...links.map((link) =>
+        isHttpUrl(link.url) ? (
+          <SmartLink key={link.id} href={link.url} external>
+            {link.title ?? link.url}
+          </SmartLink>
+        ) : (
+          <span key={link.id}>{link.title ?? link.url}</span>
+        ),
+      ),
+    ];
+    return (
+      <Stack $gap={0.5} $align="center" data-testid="message-context">
+        <SystemLineText>
+          <Paperclip size={13} aria-hidden />
+          {body}
+        </SystemLineText>
+        {names.length > 0 && (
+          <Muted $align="center" $overflowWrap="anywhere">
+            {names.map((name, index) => (
+              <span key={name.key}>
+                {index > 0 && ' · '}
+                {name}
+              </span>
+            ))}
+          </Muted>
+        )}
+      </Stack>
     );
   }
 
@@ -182,7 +226,9 @@ export function MessageBubble({
     <>
       <ChatBubbleSurface $mine={mine} data-testid={`message-${kind}`} data-author={author}>
         {kind === 'answers' && <Muted>Respostas enviadas</Muted>}
-        {mine || author === 'system' ? (
+        {mine && markdownBody ? (
+          <Markdown variant="untrusted" preserveBreaks>{body ?? ''}</Markdown>
+        ) : mine || author === 'system' ? (
           <Text as="div" $size="base" $whiteSpace="pre-wrap" $overflowWrap="anywhere">
             {body}
           </Text>

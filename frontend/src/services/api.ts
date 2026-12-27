@@ -1,6 +1,7 @@
 import axios, { AxiosError } from 'axios';
 import type {
   Agent,
+  AgentActionsCatalog,
   AgentDetail,
   AgentInput,
   AgentRun,
@@ -47,8 +48,12 @@ import type {
   Idea,
   IdeaConfirm,
   IdeaConfirmed,
+  IdeaFileContent,
+  IdeaFileInput,
+  IdeaFilesAdded,
+  IdeaLinkInput,
   IdeaPage,
-  IdeaStatus,
+  IdeaQuery,
   DiscoverAnswer,
   ColumnKey,
   AuditEventPage,
@@ -267,6 +272,7 @@ export const api = {
   resetSettings: () => data<AppSettings>(http.post('/settings/reset')),
   testStructuredOutput: (modelId: string) =>
     data<StructuredOutputTestResult>(http.post('/settings/structured-output/test', { model_id: modelId })),
+  getAgentActions: () => data<AgentActionsCatalog>(http.get('/agent-actions')),
   listHarnesses: () => data<HarnessInfo[]>(http.get('/harnesses')),
   listModels: () => data<CatalogModel[]>(http.get('/models')),
   createModel: (body: ModelInput) => data<CatalogModel>(http.post('/models', body)),
@@ -507,10 +513,37 @@ export const api = {
     data<TaskCard>(http.post(`/cards/${cardId}/steps/${stepIndex}/stop`, { agent_id: agentId })),
 
   // Discover (feature 019, contracts/discover-api.md).
-  listIdeas: (projectId: string, params: { status?: IdeaStatus; limit?: number; offset?: number } = {}) =>
-    data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params })),
+  /** `status` goes as a repeated parameter (`status=a&status=b`), as the API expects. */
+  listIdeas: (projectId: string, params: IdeaQuery & { limit?: number; offset?: number } = {}) =>
+    data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params, paramsSerializer: { indexes: null } })),
   getIdea: (ideaId: string) => data<Idea>(http.get(`/ideas/${ideaId}`)),
   createIdea: (projectId: string, text: string) => data<Idea>(http.post(`/projects/${projectId}/ideas`, { text })),
+  /** Edits the text of an `awaiting` idea; `expectedRevision` is the `context_revision` the editor read. */
+  updateIdeaText: (ideaId: string, text: string, expectedRevision: number) =>
+    data<Idea>(http.patch(`/ideas/${ideaId}`, { text, expected_revision: expectedRevision })),
+  /**
+   * Renames an idea that is `awaiting` or `refining`; `expectedTitle` is the title the editor read (409
+   * `idea_title_changed` with `current_title` when it moved, 409 `idea_not_refining` when the idea is over).
+   */
+  updateIdeaTitle: (ideaId: string, title: string, expectedTitle: string) =>
+    data<Idea>(http.put(`/ideas/${ideaId}/title`, { title, expected_title: expectedTitle })),
+  /**
+   * Starts the refinement of an `awaiting` idea (202): the only trigger of the agent. `expectedRevision` is the
+   * `context_revision` the confirmation summarized; 409 `idea_changed` when the text or context moved since.
+   */
+  startIdeaRefinement: (ideaId: string, expectedRevision: number) =>
+    data<Idea>(http.post(`/ideas/${ideaId}/start`, { expected_revision: expectedRevision })),
+  /** Attaches Markdown files to an `awaiting` idea in one request; the ones refused come back in `rejected`. */
+  addIdeaFiles: (ideaId: string, files: IdeaFileInput[]) =>
+    data<IdeaFilesAdded>(http.post(`/ideas/${ideaId}/files`, { files })),
+  /** Attaches a reference link to an `awaiting` idea (201); the address is only stored, never opened. */
+  addIdeaLink: (ideaId: string, link: IdeaLinkInput) => data<Idea>(http.post(`/ideas/${ideaId}/links`, link)),
+  /** Removes a link of an `awaiting` idea; answers with the idea. */
+  removeIdeaLink: (ideaId: string, linkId: string) => data<Idea>(http.delete(`/ideas/${ideaId}/links/${linkId}`)),
+  /** A file of the idea's context with its content, at any stage of the idea. */
+  getIdeaFile: (ideaId: string, fileId: string) => data<IdeaFileContent>(http.get(`/ideas/${ideaId}/files/${fileId}`)),
+  /** Takes a file out of the context of an `awaiting` idea: 404 when it is already gone, 409 once the idea started. */
+  deleteIdeaFile: (ideaId: string, fileId: string) => data<Idea>(http.delete(`/ideas/${ideaId}/files/${fileId}`)),
   sendIdeaMessage: (ideaId: string, text: string) => data<Idea>(http.post(`/ideas/${ideaId}/messages`, { text })),
   answerIdeaQuestions: (ideaId: string, questionMessageId: string, answers: DiscoverAnswer[]) =>
     data<Idea>(http.post(`/ideas/${ideaId}/answers`, { question_message_id: questionMessageId, answers })),

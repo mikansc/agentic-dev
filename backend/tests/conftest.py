@@ -11,8 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from alembic import command as alembic_command
-from alembic.config import Config as AlembicConfig
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.dialects.sqlite.aiosqlite import AsyncAdapt_aiosqlite_connection
@@ -56,7 +54,6 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
 
 
 _SCHEMA_TEMPLATE_BYTES: bytes | None = None
-_ALEMBIC_DB_CACHE: dict[str, bytes] = {}
 
 _SQLITE_TEST_PRAGMAS = """
 PRAGMA synchronous = OFF;
@@ -103,28 +100,6 @@ def _sqlite_file_path(url: str | None) -> Path | None:
             if raw and raw != ":memory:" and not raw.startswith("file:"):
                 return Path(raw)
     return None
-
-
-_orig_alembic_upgrade = alembic_command.upgrade
-
-
-def _cached_alembic_upgrade(config: AlembicConfig, revision: str, sql: bool = False, tag: str | None = None) -> None:
-    """Reuses a per-worker snapshot when upgrading an empty SQLite file from scratch."""
-    if not sql and tag is None:
-        db_path = _sqlite_file_path(config.get_main_option("sqlalchemy.url"))
-        if db_path is not None and not db_path.exists():
-            cached = _ALEMBIC_DB_CACHE.get(revision)
-            if cached is not None:
-                db_path.write_bytes(cached)
-                return
-            _orig_alembic_upgrade(config, revision, sql=sql, tag=tag)
-            if db_path.exists() and not Path(f"{db_path}-wal").exists():
-                _ALEMBIC_DB_CACHE[revision] = db_path.read_bytes()
-            return
-    _orig_alembic_upgrade(config, revision, sql=sql, tag=tag)
-
-
-alembic_command.upgrade = _cached_alembic_upgrade
 
 
 @pytest.fixture(scope="session")
@@ -820,6 +795,16 @@ def sync_runner(ws: Any) -> list[dict[str, Any]]:
     return received
 
 
+def simulate_protocol(runner_id: uuid.UUID | str, protocol_version: int) -> None:
+    """Records a registered runner as an older protocol.
+
+    The minimum is 19, so a runner below it is refused at the socket; tests of the compatibility with older
+    protocols register normally and downgrade the live connection (what dispatch and gating read)."""
+    conn = manager.get_runner(uuid.UUID(str(runner_id)))
+    assert conn is not None
+    conn.protocol_version = protocol_version
+
+
 def run_in_app[T](client: TestClient, work: Callable[[AsyncSession], Awaitable[T]]) -> T:
     """Like `run_db`, but on the app's event loop: needed when `work` talks to connected sockets
     (dispatching to a runner, broadcasting to browsers)."""
@@ -850,21 +835,14 @@ def make_idea(
     text: str = "Quero exportar relatórios em PDF",
     *,
     dispatch: bool = True,
-    direct: bool = False,
 ) -> dict[str, Any]:
-    """An idea created through POST /projects/{pid}/ideas (a runner must be online): the user's first
-    message and a running chat turn sent to the runner.
+    """An idea whose refinement has started (`refining`, `started_at` set), written straight in the database:
+    POST /projects/{pid}/ideas only registers it `awaiting`, and the card that starts it has no route yet (D7).
 
-    `direct` writes it straight in the database instead, skipping the route's checks: with `dispatch`
-    the turn is still sent (and failed at once when no runner is online); `dispatch=False` (implies
-    `direct`) leaves the idea without any turn."""
-    if dispatch and not direct:
-        response = client.post(f"/api/v1/projects/{project_id}/ideas", json={"text": text})
-        assert response.status_code == 201, response.text
-        created: dict[str, Any] = response.json()
-        return created
-
-    from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurnKind
+    It has the user's first message and, with `dispatch`, a running chat turn sent to the runner (failed at
+    once when no runner is online); `dispatch=False` leaves it without any turn."""
+    from app.models import DiscoverAuthor, DiscoverIdea, DiscoverMessageKind, DiscoverTurnKind, IdeaStatus
+    from app.models.mixins import utcnow
     from app.services import discover
     from app.services.orchestrator import orchestrator
 
@@ -872,7 +850,15 @@ def make_idea(
     requester = get_user().id
 
     async def work(session: AsyncSession) -> dict[str, Any]:
-        idea = DiscoverIdea(project_id=uuid.UUID(project_id), title=discover.idea_title(text), initial_text=text)
+        idea = DiscoverIdea(
+            project_id=uuid.UUID(project_id),
+            title=discover.idea_title(text),
+            initial_text=text,
+            status=IdeaStatus.REFINING,
+            created_by_id=requester,
+            started_at=utcnow(),
+            started_by_id=requester,
+        )
         session.add(idea)
         await session.flush()
         message = await discover.add_message(
@@ -955,3 +941,11 @@ class _NullSocket:
 
     async def close(self, code: int = 1000, reason: str | None = None) -> None:
         pass
+
+
+@pytest.fixture
+def card_jobs_to_any_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lifts the protocol-20 floor of card jobs (epic 1cc2aba3, D8) so a test can still reach what the cloud does for
+    a card job running on an older runner: the effort notice, the outdated-runner fallback and the v15 translation
+    stay in the code for jobs already in flight when a runner is replaced, but a new card job never gets there."""
+    monkeypatch.setattr("app.services.orchestrator.CARD_ACTIONS_PROTOCOL_VERSION", 0)

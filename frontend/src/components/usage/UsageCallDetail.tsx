@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import {
+  Badge,
   Button,
   DescriptionList,
   ErrorText,
@@ -20,10 +21,21 @@ import {
 import { queryKeys } from '../../hooks/useWebSocket';
 import { projectSettingsPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
-import type { AgentCallDetail, AgentCallStep, TokenTotals } from '../../types/api';
+import type { AgentCallDetail, AgentCallStep, OriginBucket, OriginSplit, TokenTotals } from '../../types/api';
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
 import { callStateTag } from './UsageCallList';
-import { callStatusLabel, ESTIMATE_LABEL, STATE_LABELS } from './labels';
+import {
+  callStatusLabel,
+  ESTIMATE_LABEL,
+  NOT_REPORTED_LABEL,
+  originLabel,
+  PARTIAL_SPLIT_NOTE,
+  STATE_LABELS,
+  stepCount,
+  stepsWithoutTokensLabel,
+  UNIDENTIFIED_ORIGIN_LABEL,
+  UNIDENTIFIED_SPLIT_NOTE,
+} from './labels';
 
 const Steps = styled(PlainList).attrs({ as: 'ol', $gap: 1.5 })``;
 
@@ -47,10 +59,15 @@ function StepItem({ step }: { step: AgentCallStep }) {
       <Row $gap={2}>
         <strong>Passo {step.position + 1}</strong>
         <Muted>{step.model ?? 'modelo desconhecido'}</Muted>
+        <Badge $tone={step.origin === null ? 'warning' : 'neutral'}>{originLabel(step.origin)}</Badge>
       </Row>
-      <span>
-        {formatTokens(step.tokens.total)} tokens <Muted>({breakdown(step.tokens)})</Muted>
-      </span>
+      {step.tokens_reported ? (
+        <span>
+          {formatTokens(step.tokens.total)} tokens <Muted>({breakdown(step.tokens)})</Muted>
+        </span>
+      ) : (
+        <Muted>{NOT_REPORTED_LABEL}</Muted>
+      )}
       <span>{step.text_chars === null ? 'text_chars: —' : `text_chars: ${step.text_chars}`}</span>
       {step.tools.length > 0 ? (
         <Tools aria-label="Ferramentas">
@@ -64,6 +81,45 @@ function StepItem({ step }: { step: AgentCallStep }) {
         <Muted>sem ferramentas</Muted>
       )}
     </Step>
+  );
+}
+
+/** Steps and tokens of one origin; a bucket with steps but no counters is "not reported", not "0 tokens" (D18). */
+function OriginLine({ label, bucket }: { label: string; bucket: OriginBucket }) {
+  const tokens =
+    bucket.steps > 0 && bucket.tokens.total === 0 ? NOT_REPORTED_LABEL : `${formatTokens(bucket.tokens.total)} tokens`;
+  return (
+    <li data-testid="origin-line">
+      {stepCount(bucket.steps)} {label} <Muted>· {tokens}</Muted>
+    </li>
+  );
+}
+
+function OriginSummary({ split, stepsWithoutTokens }: { split: OriginSplit; stepsWithoutTokens: number }) {
+  return (
+    <section aria-label="Passos por origem">
+      <StepsHeading>Passos por origem</StepsHeading>
+      <PlainList $gap={1}>
+        {split.main && <OriginLine label="do agente principal" bucket={split.main} />}
+        {split.subagent && (
+          <OriginLine label={split.subagent.steps === 1 ? 'de subagente' : 'de subagentes'} bucket={split.subagent} />
+        )}
+        {split.unidentified && (
+          <OriginLine label={`de ${UNIDENTIFIED_ORIGIN_LABEL}`} bucket={split.unidentified} />
+        )}
+      </PlainList>
+      {split.unidentified && (
+        <Text as="p" $tone="muted">
+          {UNIDENTIFIED_SPLIT_NOTE}
+        </Text>
+      )}
+      {split.partial && (
+        <Text as="p" $tone="warning" role="status">
+          {PARTIAL_SPLIT_NOTE}
+        </Text>
+      )}
+      {stepsWithoutTokens > 0 && <Text as="p" $tone="muted">{stepsWithoutTokensLabel(stepsWithoutTokens)}</Text>}
+    </section>
   );
 }
 
@@ -110,7 +166,7 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
           </div>
           <div>
             <dt>Tokens</dt>
-            <dd>
+            <dd data-testid="call-tokens">
               {formatTokens(call.tokens.total)} <Muted>({breakdown(call.tokens)})</Muted>
             </dd>
           </div>
@@ -127,6 +183,12 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
             <dd>{call.tool_signature ?? '—'}</dd>
           </div>
         </DescriptionList>
+        {call.origin_split && (
+          <OriginSummary
+            split={call.origin_split}
+            stepsWithoutTokens={call.steps.filter((step) => !step.tokens_reported).length}
+          />
+        )}
         {call.state === 'partial' && (
           <Text as="p" $tone="warning" role="status">
             Chamada interrompida antes do resultado final: os passos coletados estão abaixo e o custo não foi calculado.

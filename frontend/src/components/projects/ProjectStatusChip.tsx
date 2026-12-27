@@ -20,7 +20,7 @@ export function ProjectStatusChip({ running, queued, failed }: Props) {
     );
   }
   return (
-    <Row $gap={1} aria-label="Estado do projeto">
+    <Row $gap={1} role="group" aria-label="Estado do projeto">
       {running > 0 && (
         <StatusDotBadge $tone="info" $pulse>
           {running} em execução

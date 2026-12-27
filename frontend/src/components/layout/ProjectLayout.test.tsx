@@ -1,17 +1,12 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
-import { Route, Routes } from 'react-router';
-import { useToast } from '../ui';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeProject } from '../../test/factories';
-import { renderWithProviders, setupUser } from '../../test/utils';
+import { renderWithProviders } from '../../test/utils';
 import type { Project } from '../../types/api';
 import { ProjectLayout } from './ProjectLayout';
 
-let user: ReturnType<typeof setupUser>;
-
 beforeEach(() => {
-  user = setupUser();
   vi.spyOn(api, 'getRepositoryAccess').mockResolvedValue({ access: 'granted', repositories: [] });
   vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
 });
@@ -32,34 +27,6 @@ async function renderLayout(project: Project, route = '/projects/p1/kanban') {
   const heading = within(nav).getByRole('heading', { level: 1 });
   return { ...result, nav, heading, header: screen.getByRole('banner') };
 }
-
-function ToastProbe() {
-  const { showToast } = useToast();
-  return (
-    <button type="button" onClick={() => showToast({ message: 'Toast do projeto' })}>
-      Mostrar toast do projeto
-    </button>
-  );
-}
-
-describe('ProjectLayout toast', () => {
-  afterEach(() => vi.restoreAllMocks());
-
-  it('hosts the toast for the project pages (D6)', async () => {
-    vi.spyOn(api, 'getProject').mockResolvedValue(makeProject());
-    renderWithProviders(
-      <Routes>
-        <Route path="/projects/:projectId" element={<ProjectLayout />}>
-          <Route path="board" element={<ToastProbe />} />
-        </Route>
-      </Routes>,
-      { route: '/projects/p1/board' },
-    );
-
-    await user.click(await screen.findByRole('button', { name: 'Mostrar toast do projeto' }));
-    expect(screen.getByTestId('toast')).toHaveTextContent('Toast do projeto');
-  });
-});
 
 describe('ProjectLayout header', () => {
   afterEach(() => vi.restoreAllMocks());

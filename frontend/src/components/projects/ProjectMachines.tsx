@@ -277,7 +277,7 @@ export function ProjectMachines({ project }: { project: Project }) {
       {repositories.length > 0 ? (
         <Stack $gap={4}>
           {repositories.map((repo) => (
-            <Stack key={repo.repository_id} $gap={2} aria-label={`Máquinas de ${repo.label}`}>
+            <Stack key={repo.repository_id} $gap={2} role="group" aria-label={`Máquinas de ${repo.label}`}>
               <Row $gap={2} $align="center">
                 <Text as="strong" $size="base" $weight={600}>
                   {repo.label}

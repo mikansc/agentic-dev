@@ -7,6 +7,7 @@ import type {
   CloneConfirmation,
   CloneRequestStateEvent,
   Epic,
+  IdeaQuery,
   MachineClone,
   NoteListParams,
   ProjectClones,
@@ -21,6 +22,7 @@ export const queryKeys = {
   me: ['me'] as const,
   appSettings: ['appSettings'] as const,
   harnesses: ['harnesses'] as const,
+  agentActions: ['agentActions'] as const,
   models: ['models'] as const,
   providerProfiles: ['providerProfiles'] as const,
   modelUsage: (id: string) => ['modelUsage', id] as const,
@@ -73,7 +75,9 @@ export const queryKeys = {
   cardRunFallbackLogs: (cardId: string, runId: string) => ['cardRunFallbackLogs', cardId, runId] as const,
   cardChain: (cardId: string) => ['cardChain', cardId] as const,
   cardHandoffs: (cardId: string) => ['cardHandoffs', cardId] as const,
-  ideas: (projectId: string) => ['ideas', projectId] as const,
+  /** Ideas of the project; filters narrow the key, and the prefix without them reaches every variant. */
+  ideas: (projectId: string, filters?: IdeaQuery) =>
+    filters === undefined ? (['ideas', projectId] as const) : (['ideas', projectId, filters] as const),
   idea: (ideaId: string) => ['idea', ideaId] as const,
   notes: ['notes'] as const,
   notesList: (filters: Omit<NoteListParams, 'offset'> = {}) => ['notes', filters] as const,
@@ -91,7 +95,31 @@ export const queryKeys = {
   projectClonesGrouped: (projectId: string) => ['projectClones', projectId, 'grouped'] as const,
   /** The clone a card asked for, waiting for the current user's confirmation (D9, D12). */
   pendingClone: (projectId: string) => ['pendingClone', projectId] as const,
+  /** Informational GitHub access of the project's repositories (FR-029); refreshed by `PROJECT_UPDATED`. */
+  repositoryAccess: (projectId: string) => ['repositoryAccess', projectId] as const,
+  /** The repositories the user's GitHub token can see, for the repository picker. */
+  githubRepositories: ['githubRepositories'] as const,
+  /** A file of an idea's context with its content, read by the viewer (epic a3d8de89, D3). */
+  ideaFile: (ideaId: string, fileId: string) => ['ideaFile', ideaId, fileId] as const,
+  /** What restarting a discover idea from a message would discard (RestartDialog). */
+  restartPreview: (ideaId: string, messageId: string) => ['restartPreview', ideaId, messageId] as const,
 };
+
+/**
+ * Leading segments shared by every variant of a `queryKeys` factory, for partial-match `invalidateQueries` /
+ * `getQueriesData` / `setQueriesData` calls (issue #448). Keyed by the factory they prefix; the contract test checks
+ * that each one still prefixes the factory's key.
+ */
+export const queryKeyPrefixes = {
+  /** Every board list of the project, whatever the board and epic filter (`queryKeys.board`). */
+  board: (projectId: string) => ['board', projectId] as const,
+  /** Every card looked up by key in the project (`queryKeys.cardByKey`). */
+  cardByKey: (projectId: string) => ['cardByKey', projectId] as const,
+  /** Every usage triage list of the project, whatever the query (`queryKeys.agentCallGroups`). */
+  agentCallGroups: (projectId: string) => ['usage', 'call-groups', projectId] as const,
+  /** Every page of the audit trail (`queryKeys.auditEvents`). */
+  auditEvents: ['auditEvents'] as const,
+} satisfies Partial<Record<keyof typeof queryKeys, readonly unknown[] | ((...args: string[]) => readonly unknown[])>>;
 
 /** What `applyServerEvent` does to a cached key on an event. */
 export type CacheEffect = 'invalidate' | 'remove' | 'set';
@@ -115,6 +143,7 @@ export const queryKeyInvalidationMatrix = {
   me: { sources: ['user'], events: {}, reason: OWN_MUTATIONS },
   appSettings: { sources: ['settings'], events: {}, reason: OWN_MUTATIONS },
   harnesses: { sources: ['harness'], events: {}, reason: 'instance catalog, no WebSocket event' },
+  agentActions: { sources: ['agentAction'], events: {}, reason: 'static catalog of the MCP server, no WebSocket event' },
   models: { sources: ['model'], events: {}, reason: OWN_MUTATIONS },
   providerProfiles: { sources: ['providerProfile'], events: {}, reason: OWN_MUTATIONS },
   modelUsage: { sources: ['model', 'agent'], events: {}, reason: 'read on demand before a model change' },
@@ -205,6 +234,10 @@ export const queryKeyInvalidationMatrix = {
     events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'set' },
   },
   pendingClone: { sources: ['cloneRequest', 'runner'], events: { RUNNER_STATUS: 'invalidate', CLONE_REQUEST_STATE: 'set' } },
+  repositoryAccess: { sources: ['project', 'projectRepository', 'github'], events: { PROJECT_UPDATED: 'invalidate' } },
+  githubRepositories: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
+  restartPreview: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  ideaFile: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
 } satisfies Record<keyof typeof queryKeys, QueryKeyInvalidation>;
 
 /** Whether a cached board list (`queryKeys.board`) shows the card: same board, matching epic, not archived. */
@@ -447,6 +480,10 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'DISCOVER_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.idea(event.idea_id) });
+      // The idea changed: an open restart dialog refetches what the reset discards, whatever the message (`queryKeys.restartPreview`).
+      void client.invalidateQueries({ queryKey: ['restartPreview', event.idea_id] });
+      // The context changed: an open file viewer refetches (a file someone deleted answers 404 and says so; `queryKeys.ideaFile`).
+      void client.invalidateQueries({ queryKey: ['ideaFile', event.idea_id] });
       break;
     case 'DISCOVER_LOG':
       discoverLogStore.append(event.idea_id, { turn_id: event.turn_id, chunk: event.chunk });
@@ -473,7 +510,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.project(event.project_id) });
       void client.invalidateQueries({ queryKey: queryKeys.projects });
       void client.invalidateQueries({ queryKey: queryKeys.projectRepositories(event.project_id) });
-      void client.invalidateQueries({ queryKey: ['repositoryAccess', event.project_id] });
+      void client.invalidateQueries({ queryKey: queryKeys.repositoryAccess(event.project_id) });
       break;
     case 'PONG':
       break;

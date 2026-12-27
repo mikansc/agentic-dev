@@ -4,15 +4,17 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AgentRun, UsageRecord
-from app.schemas.ws_messages import RUNNER_PROTOCOL_VERSION
+from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from app.services import agents as agent_service
 from app.services.orchestrator import MAX_FALLBACK_PRIMARY_LOG_BYTES
 from tests.conftest import (
+    simulate_protocol,
     issue_token,
     make_agent,
     make_project,
@@ -64,11 +66,13 @@ def _register(
             "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
             "repos": repos,
             "harnesses": harnesses,
-            "protocol_version": protocol_version,
+            "protocol_version": max(protocol_version, MIN_RUNNER_PROTOCOL_VERSION),
         }
     )
     reply = ws.receive_json()
     assert reply["type"] == "RUNNER_REGISTERED", reply
+    if protocol_version < MIN_RUNNER_PROTOCOL_VERSION:
+        simulate_protocol(reply["runner_id"], protocol_version)  # older runners are refused at the socket
     for _ in repos:
         assert ws.receive_json()["type"] == "WORKTREE_SYNC"
 
@@ -348,6 +352,7 @@ def test_fallback_logs_endpoint_redacts_truncates_and_enforces_card_scope(client
     assert client.get(f"/api/v1/cards/{other_card['id']}/runs/{other_run['id']}/fallback-logs").status_code == 404
 
 
+@pytest.mark.usefixtures("card_jobs_to_any_runner")
 def test_outdated_runner_sets_primary_usage_record_id_and_has_no_fallback_logs(client: TestClient) -> None:
     project = make_project(client)
     primary, _ = _setup_agent_with_fallback(client, project)

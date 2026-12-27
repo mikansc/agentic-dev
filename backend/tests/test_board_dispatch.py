@@ -1,9 +1,12 @@
 """Cards run the agents of their own board's columns (feature 026, SC-004)."""
 
+import json
+import uuid
 from typing import Any
 
 from fastapi.testclient import TestClient
 
+from app.core.agent_actions import get_catalog
 from tests.conftest import (
     AGENT,
     default_board,
@@ -192,3 +195,90 @@ def test_job_dispatch_carries_github_issue_number_or_null(client: TestClient) ->
     assert dispatch_without["type"] == "JOB_DISPATCH"
     assert dispatch_without["github_issue_number"] is None
     assert dispatch_without["description"] == "Plain body"
+
+
+def _doing_card(client: TestClient, project: dict[str, Any], **agent: Any) -> dict[str, Any]:
+    dev = make_agent(client, project["id"], name="Dev", **agent)
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": dev["id"]}], False)})
+    return _card(client, project["id"])
+
+
+def test_card_job_carries_the_selection_and_everything_else_denied(client: TestClient) -> None:
+    catalog = get_catalog()
+    project = make_project(client)
+    card = _doing_card(client, project, actions=["get_card", "list_projects"])
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        sync_runner(runner)
+
+    [step] = dispatch["steps"]
+    assert step["restricted"] is True
+    assert step["actions"] == ["get_card", "list_projects"]
+    # The expectation is built from the catalog file, not from the function under test.
+    expected = sorted((catalog.selectable | catalog.blocked_names) - {"get_card", "list_projects"})
+    assert step["denied_actions"] == expected
+    assert {"get_card", "list_projects"}.isdisjoint(step["denied_actions"])
+    assert {"delete_card", "approve_epic", "create_agent"} <= set(step["denied_actions"])
+    assert "create_card" in step["denied_actions"] and "move_card" in step["denied_actions"]
+    run = client.get(f"/api/v1/cards/{card['id']}/runs").json()[0]
+    assert run["agent_snapshot"]["actions"] == ["get_card", "list_projects"]
+    assert run["agent_snapshot"]["restricted"] is True
+
+
+def test_card_job_of_an_agent_without_actions_is_restricted_with_the_whole_catalog_denied(client: TestClient) -> None:
+    catalog = get_catalog()
+    project = make_project(client)
+    card = _doing_card(client, project)
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        sync_runner(runner)
+
+    [step] = dispatch["steps"]
+    assert step["restricted"] is True and step["actions"] == []
+    assert set(step["denied_actions"]) == catalog.selectable | catalog.blocked_names
+
+
+def test_a_stale_selection_naming_a_blocked_action_still_denies_it() -> None:
+    from app.core.agent_actions import denied_actions
+
+    assert "delete_card" in denied_actions(["delete_card", "get_card"])
+    assert "get_card" not in denied_actions(["delete_card", "get_card"])
+
+
+def test_steps_of_other_jobs_carry_no_restriction_on_the_wire() -> None:
+    """Discover, epic and card generation build their steps without `restrict`: the three keys are not sent, even
+    when the agent has a selection (D6, D12)."""
+    from app.schemas.agents import StepSpec
+
+    base = {"step_index": 0, "agent_id": uuid.uuid4(), "version": 1, "name": "A", "prompt": "p"}
+    plain = StepSpec(**base, actions=["get_card"]).model_dump(mode="json")
+    assert {"restricted", "actions", "denied_actions"}.isdisjoint(plain)
+    restricted = StepSpec(**base, actions=[], restricted=True, denied_actions=["x"]).model_dump(mode="json")
+    assert (restricted["restricted"], restricted["actions"], restricted["denied_actions"]) == (True, [], ["x"])
+
+
+def test_runner_at_v18_gets_no_card_job_and_the_card_waits_with_a_notice(client: TestClient) -> None:
+    project = make_project(client)
+    card = _doing_card(client, project)
+
+    with client.websocket_connect("/ws/runners") as old:
+        register(old, project["runner_token"], protocol_version=18)
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        assert [m["type"] for m in sync_runner(old)] == []
+        queued = client.get(f"/api/v1/cards/{card['id']}").json()
+        assert queued["status"] == "queued"
+        assert "Runner desatualizado" in queued["last_error"]
+        assert client.get(f"/api/v1/cards/{card['id']}/runs").json() == []
+
+    with client.websocket_connect("/ws/runners") as current:
+        register(current, project["runner_token"], name="new-laptop")
+        dispatched = [m for m in sync_runner(current) if m["type"] == "JOB_DISPATCH"]
+    assert len(dispatched) == 1 and dispatched[0]["task_id"] == card["id"]
+    assert json.dumps(dispatched[0]["steps"][0]["restricted"]) == "true"
+    assert client.get(f"/api/v1/cards/{card['id']}").json()["last_error"] is None

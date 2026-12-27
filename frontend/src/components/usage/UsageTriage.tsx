@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import styled from 'styled-components';
+import { queryKeyPrefixes } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Input, Label, Muted, Row, Select, Text } from '../../components/ui';
 import { TRIAGE_NOTE_MAX, type AgentCallGroup, type TriageDecision, type TriageDecisionInput } from '../../types/api';
@@ -40,7 +41,7 @@ export function UsageTriage({ group, projectId }: { group: AgentCallGroup; proje
       }),
     onSuccess: (saved) => {
       if (!saved) setNote('');
-      return queryClient.invalidateQueries({ queryKey: ['usage', 'call-groups', projectId] });
+      return queryClient.invalidateQueries({ queryKey: queryKeyPrefixes.agentCallGroups(projectId) });
     },
   });
 

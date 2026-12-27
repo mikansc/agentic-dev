@@ -15,6 +15,7 @@ from agentic_mcp.http import McpHttpApp, build_http_app
 
 from app.api import websocket
 from app.api.v1 import (
+    agent_actions,
     agent_call_groups,
     agent_calls,
     agents,
@@ -41,6 +42,7 @@ from app.api.v1 import (
     usage,
     users,
 )
+from app.core.agent_actions import get_catalog
 from app.core.auth import AuthMiddleware
 from app.core.config import get_settings
 from app.core.database import db
@@ -125,6 +127,8 @@ class RedactOAuthCallback(logging.Filter):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # Fails the start-up on an invalid catalog file (epic 1cc2aba3 D2) instead of at the first request.
+    get_catalog()
     access_log = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, RedactOAuthCallback) for f in access_log.filters):
         access_log.addFilter(RedactOAuthCallback())
@@ -169,9 +173,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(request: Request, exc: RequestValidationError) -> Response:
-        """FastAPI's 422, except on paths that receive secrets: `input` and `ctx` would echo the token."""
+        """FastAPI's 422, except on paths that receive secrets or the content of files: `input` and `ctx` would
+        echo the token or the (up to 1 MB) file."""
         secret_paths = ("/api/v1/provider-profiles", "/api/v1/me/github-pat")
-        if not request.url.path.startswith(secret_paths):
+        path = request.url.path
+        idea_files = path.startswith("/api/v1/ideas/") and path.endswith("/files")
+        if not (path.startswith(secret_paths) or idea_files):
             return await request_validation_exception_handler(request, exc)
         errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": errors})
@@ -186,6 +193,7 @@ def create_app() -> FastAPI:
         boards.router,
         agents.router,
         harnesses.router,
+        agent_actions.router,
         models.router,
         provider_profiles.router,
         epics.router,

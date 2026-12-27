@@ -7,9 +7,16 @@ from typing import Any
 
 import pytest
 
-from agentic_runner.harnesses.agy import AGY_DISCOVER_MCP_DENIED, AGY_MCP_DENIED, AgyAdapter, AgyOutputParser
+from agentic_runner.harnesses.agy import (
+    AGY_DISCOVER_MCP_DENIED,
+    AGY_LEGACY_MCP_DENIED,
+    AGY_MCP_DENIED,
+    AgyAdapter,
+    AgyOutputParser,
+)
 from agentic_runner.tools.agent_output import MAX_STEP_TOOLS, MAX_STEPS, MAX_TOOL_TARGET_CHARS
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
+from tests.conftest import GITHUB_TOKEN_PREFIX
 
 REPO = Path("/work/repo")
 
@@ -54,6 +61,16 @@ def test_build_command_rejects_unknown_or_dash_effort() -> None:
         adapter.build_command({"name": "A", "model": "m", "effort": "-high"}, "hi", DEFAULT_POLICY)
 
 
+def test_build_command_refuses_a_prompt_too_large_for_argv_before_the_exec() -> None:
+    """R1 (PR 500): `agy -p` has no stdin input, so a prompt above the argv limit fails with a clear message."""
+    adapter = AgyAdapter()
+    step = {"name": "Discover", "model": "m"}
+    fits = "a" * 100_000
+    assert shlex.split(adapter.build_command(step, fits, DEFAULT_POLICY, discover=True))[-1] == fits
+    with pytest.raises(ValueError, match=r"100001 bytes, acima do limite de 100000 bytes .* harness claude"):
+        adapter.build_command(step, fits + "a", DEFAULT_POLICY, discover=True)
+
+
 def test_build_command_read_only_and_discover_flags() -> None:
     adapter = AgyAdapter()
     policy = CommandPolicy(read_allow=(*READ_COMMANDS, "uv run pytest"), read_deny=DEFAULT_POLICY.read_deny)
@@ -77,7 +94,7 @@ def test_build_command_read_only_and_discover_flags() -> None:
     deny = set(settings["permissions"]["deny"])
     assert {"mcp(agentic-dev)", "read_file(*)", "command(uv run pytest *)", "command(uv run pytest)"} <= allow
     assert {"command(rtk uv run pytest *)", "command(rtk git status *)", "command(rtk ls *)"} <= allow
-    assert {"write_file(*)", *AGY_MCP_DENIED, "command(git push *)", "command(rtk git push *)"} <= deny
+    assert {"write_file(*)", *AGY_LEGACY_MCP_DENIED, "command(git push *)", "command(rtk git push *)"} <= deny
     assert "mcp(agentic-dev:*idea*)" not in deny
 
     # Discover forces read-only even if can_write=True and denies *idea* MCP tools.
@@ -114,7 +131,7 @@ def test_build_command_write_mode_and_force_read_only() -> None:
     assert settings["toolPermission"] == "always-proceed"
     assert settings["permissions"]["allow"] == ["command(*)", "write_file(*)", "read_file(*)", "mcp(agentic-dev)"]
     assert set(settings["permissions"]["deny"]) == {
-        *AGY_MCP_DENIED,
+        *AGY_LEGACY_MCP_DENIED,
         "command(git push --force *)",
         "command(git push --force)",
         "command(rtk git push --force *)",
@@ -310,6 +327,52 @@ def test_parser_partial_usage_and_synthetic_tool_step() -> None:
     assert usage["steps"][0]["tools"] == [{"name": "write_to_file", "target": "app.py"}]
 
 
+def _agy_tool(index: int, tool_name: str, **parameters: Any) -> dict[str, Any]:
+    return {
+        "event": "step_update",
+        "step_update": {
+            "step_index": index,
+            "state": "ACTIVE",
+            "step_type": "tool",
+            "tool_name": tool_name,
+            "tool_info": {"parameters": parameters},
+        },
+    }
+
+
+def test_run_command_steps_skip_prefixes_and_resolve_files_from_cwd() -> None:
+    parser = AgyOutputParser(REPO)
+    feed(
+        parser,
+        {"event": "step_update", "step_update": {"step_index": 0, "step_type": "agent_response", "text_delta": "x", "usage": {"input_tokens": 1}}},
+        _agy_tool(1, "run_command", CommandLine="cd runner && pytest -q"),
+        _agy_tool(2, "run_command", CommandLine="cat a.py", Cwd="/work/repo/docs"),
+        _agy_tool(3, "run_command", CommandLine="cat a.py"),
+        _agy_tool(4, "run_command", CommandLine="cat a.py", Cwd="/elsewhere"),
+        _agy_tool(5, "run_command", CommandLine="head -n 5 $F", Cwd="/work/repo"),
+    )
+    assert parser.usage is not None
+    targets = [t["target"] for t in parser.usage["steps"][0]["tools"]]
+    # No state between commands: the second command's Cwd does not leak into the third.
+    assert targets == ["pytest", "cat docs/a.py", "cat a.py", "cat (fora do repo)", "head"]
+
+
+def test_a_failing_summary_does_not_break_the_agy_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_args: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("agentic_runner.harnesses.agy.describe_target", boom)
+    parser = AgyOutputParser(REPO)
+    shown = feed(
+        parser,
+        {"event": "step_update", "step_update": {"step_index": 0, "step_type": "agent_response", "text_delta": "x", "usage": {"input_tokens": 1}}},
+        _agy_tool(1, "run_command", CommandLine="cat a.py"),
+        {"event": "result", "result": {"status": "SUCCESS", "response": "ok"}},
+    )
+    assert shown[1] == "⚙ run_command\n"
+    assert parser.output == "ok" and parser.is_error is False
+
+
 def test_parser_error_status_raw_mode_and_caps() -> None:
     err = AgyOutputParser(REPO)
     feed(err, {"event": "result", "result": {"status": "FAILED", "response": "boom"}})
@@ -380,7 +443,7 @@ def test_is_session_not_found_detects_stderr_and_mismatched_conversation_id() ->
 
 
 def test_agy_error_metadata_capture_and_secret_redaction() -> None:
-    api_key = "ghp_1234567890abcdefghij1234567890"
+    api_key = GITHUB_TOKEN_PREFIX + "1234567890abcdefghij1234567890"
     custom_secret = "agy-secret-value-xyz"
     parser = AgyOutputParser(REPO)
     feed(
@@ -509,3 +572,23 @@ def test_agy_numeric_error_code_sets_error_subtype() -> None:
     bool_parser = AgyOutputParser(REPO)
     feed(bool_parser, {"event": "error", "error": {"code": True, "message": "Ignored bool"}})
     assert bool_parser.error_subtype is None
+
+
+def _deny_of(step: dict[str, object]) -> set[str]:
+    command = AgyAdapter().build_command(step, "Go", CommandPolicy(write_deny=("git push --force",)))
+    return set(_settings_from_args(shlex.split(command))["permissions"]["deny"])
+
+
+def test_card_job_denies_only_the_fixed_blocks_in_reading_and_writing() -> None:
+    for can_write in (False, True):
+        # Even a restricted step: agy has no per-agent selection, only the 21 fixed blocks (D5).
+        deny = _deny_of({"name": "Dev", "can_write": can_write, "card_job": True, "restricted": True, "actions": []})
+        assert set(AGY_MCP_DENIED) <= deny
+        assert {"mcp(agentic-dev:approve_epic)", "mcp(agentic-dev:create_agent)", "mcp(agentic-dev:delete_card)"} <= deny
+        assert not [d for d in deny if d.startswith("mcp(agentic-dev:") and d not in AGY_MCP_DENIED]
+
+
+def test_non_card_agy_steps_keep_the_three_legacy_denials() -> None:
+    deny = _deny_of({"name": "Dev", "can_write": True})
+    assert {d for d in deny if d.startswith("mcp(")} == set(AGY_LEGACY_MCP_DENIED)
+    assert "mcp(agentic-dev:approve_epic)" not in deny

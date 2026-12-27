@@ -45,6 +45,8 @@ JOB_CLAIM_PROTOCOL_VERSION = 15
 MULTI_REPO_PROTOCOL_VERSION = 16
 # First protocol version that runs a card step's fallback model on an eligible failure (epic f80aaa16, D2).
 FALLBACK_PROTOCOL_VERSION = 17
+# First protocol version that puts the idea's `idea_context` in the prompt of a Discover session (epic a3d8de89, D8).
+IDEA_CONTEXT_PROTOCOL_VERSION = 18
 # How long a CLONE_DELETE may wait before the caller gives up (ADR D2): a later result arrives orphaned.
 CLONE_DELETE_TIMEOUT_SECONDS = 60.0
 

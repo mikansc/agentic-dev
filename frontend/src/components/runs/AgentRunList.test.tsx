@@ -35,7 +35,11 @@ describe('AgentRunList', () => {
     expect(latest).toHaveAccessibleName('Execução mais recente');
     const steps = within(latest!).getAllByRole('listitem');
     expect(steps.map((s) => s.querySelector('strong')?.textContent)).toEqual(['1. Reviewer', '2. Docs']);
+    expect(within(steps[0]!).queryByTestId('run-output')).not.toBeInTheDocument();
+    await user.click(within(steps[0]!).getByRole('button', { name: 'Resposta' }));
     expect(within(steps[0]!).getByTestId('run-output')).toHaveTextContent('Found 2 issues');
+    await user.click(within(steps[0]!).getByRole('button', { name: 'Resposta' }));
+    expect(within(steps[0]!).queryByTestId('run-output')).not.toBeInTheDocument();
     expect(within(steps[0]!).getByText('Skills chamadas: review, git')).toBeInTheDocument();
     expect(within(steps[0]!).getByRole('status')).toHaveTextContent(/alterações foram desfeitas.*Reverted: notes\.md/);
     expect(within(steps[1]!).getByText('Não executado')).toBeInTheDocument();
@@ -77,7 +81,7 @@ describe('AgentRunList', () => {
     expect(previous).toHaveTextContent('Quadro: AD · Kanban - agentic-dev');
   });
 
-  it('shows no board label when the board was removed (D14)', () => {
+  it('shows no board label when the board was removed (D14)', async () => {
     renderWithProviders(
       <AgentRunList
         runs={[makeRun({ id: 'o1', board_id: null, board_prefix: null, board_name: null, status: 'success', output: 'ok' })]}
@@ -85,6 +89,7 @@ describe('AgentRunList', () => {
     );
     const [only] = screen.getAllByRole('region');
     expect(only).not.toHaveTextContent('Quadro:');
+    await user.click(within(only!).getByRole('button', { name: 'Resposta' }));
     expect(within(only!).getByTestId('run-output')).toHaveTextContent('ok');
   });
 
@@ -144,6 +149,19 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('explains skill and tool flags warnings in Portuguese instead of the raw code', () => {
+    const warnings = [
+      { code: 'skill_not_found', detail: 'ghost' },
+      { code: 'tool_flags_missing', detail: '' },
+    ];
+    renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', warnings })]} />);
+    const [skill, flags] = screen.getAllByRole('status');
+    expect(skill).toHaveTextContent(/skill do cadastro do agente não foi encontrada.*\(ghost\)/);
+    expect(skill).not.toHaveTextContent('skill_not_found');
+    expect(flags).toHaveTextContent(/comando personalizado do agente não tem \{tool_flags\}/);
+    expect(flags).not.toHaveTextContent('tool_flags_missing');
+  });
+
   it('shows the consumed handoff and its truncation warning', () => {
     const run = makeRun({
       consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 },
@@ -152,6 +170,20 @@ describe('AgentRunList', () => {
     renderWithProviders(<AgentRunList runs={[run]} />);
     expect(screen.getByTestId('consumed-handoff')).toHaveTextContent('Recebeu handoff de Doing (v2)');
     expect(screen.getByText(/O handoff recebido era longo demais/)).toBeInTheDocument();
+  });
+
+  it('shows the handoff version each run received, and nothing for a run without one', () => {
+    const runs = [
+      makeRun({ id: 'r1', consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 } }),
+      makeRun({ id: 'r2', consumed_handoff: { id: 'h2', column_key: 'doing', version: 3 } }),
+      makeRun({ id: 'r3', consumed_handoff: null }),
+    ];
+    renderWithProviders(<AgentRunList runs={runs} />);
+    const received = screen.getAllByTestId('consumed-handoff');
+    expect(received.map((el) => el.textContent?.trim())).toEqual([
+      'Recebeu handoff de Doing (v2)',
+      'Recebeu handoff de Doing (v3)',
+    ]);
   });
 
   it('displays clear Portuguese labels for structured output recovery warnings', () => {
@@ -181,6 +213,38 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('explains in Portuguese that the system references were not collected', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_system_refs_failed', detail: 'git merge-base falhou' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Não foi possível levantar arquivos, commits e PR do card.*git merge-base falhou/,
+    );
+  });
+
+  it('explains in Portuguese that the agent references were discarded, with the item and the reason', () => {
+    const detail = "Referências do agente descartadas (arquivo inexistente ou não versionado; o problema persistiu após a nova tentativa): files[0]: 'x.py' não é um arquivo versionado deste repositório";
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_refs_discarded', detail, reason: 'existence' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /As referências informadas pelo agente foram descartadas.*files\[0\]: 'x\.py' não é um arquivo versionado/,
+    );
+  });
+
+  it('explains in Portuguese that long reference notes were cut', () => {
+    const run = makeRun({
+      status: 'success',
+      warnings: [{ code: 'handoff_note_truncated', detail: 'Notas das referências acima de 200 caracteres foram cortadas em 200.' }],
+    });
+    renderWithProviders(<AgentRunList runs={[run]} />);
+    expect(screen.getByRole('status')).toHaveTextContent(/Notas das referências do agente acima de 200 caracteres foram cortadas\./);
+  });
+
   it('shows the chained input on demand', async () => {
     renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
     expect(screen.queryByText(/from A/)).not.toBeInTheDocument();
@@ -196,7 +260,9 @@ describe('AgentRunList', () => {
     act(() =>
       applyServerEvent(client, 'p1', { type: 'AGENT_RUN_UPDATED', run: makeRun({ status: 'success', output: 'Done!' }) }),
     );
-    expect(await screen.findByTestId('run-output')).toHaveTextContent('Done!');
+    expect(await screen.findByText('Concluído')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Resposta' }));
+    expect(screen.getByTestId('run-output')).toHaveTextContent('Done!');
     expect(screen.getByText('Concluído')).toBeInTheDocument();
   });
 

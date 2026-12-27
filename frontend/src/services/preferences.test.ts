@@ -1,12 +1,15 @@
 import {
+  lastBoardKey,
   panelSettingsKey,
   readAgentCatalogView,
+  readLastBoardId,
   readPanelSettings,
   readRecent,
   readSidebarCollapsed,
   removeRecent,
   touchRecent,
   writeAgentCatalogView,
+  writeLastBoardId,
   writePanelSetting,
   writeSidebarCollapsed,
 } from './preferences';
@@ -99,5 +102,49 @@ describe('preferences', () => {
     localStorage.setItem(panelSettingsKey('alice'), JSON.stringify({ agentCatalogView: 'table' }));
     expect(readPanelSettings('alice')).toEqual({ agentCatalogView: 'table' });
     expect(readAgentCatalogView('alice')).toBeNull();
+  });
+
+  it('stores the last board id per user and project and clears it with null', () => {
+    expect(lastBoardKey('alice', 'p1')).toBe('agentic:v1:alice:last-board:p1');
+    expect(readLastBoardId('alice', 'p1')).toBeNull();
+
+    writeLastBoardId('alice', 'p1', 'b2');
+    writeLastBoardId('alice', 'p2', 'b9');
+    expect(localStorage.getItem('agentic:v1:alice:last-board:p1')).toBe('b2');
+    expect(readLastBoardId('alice', 'p1')).toBe('b2');
+    expect(readLastBoardId('alice', 'p2')).toBe('b9');
+
+    writeLastBoardId('alice', 'p1', 'b3');
+    expect(readLastBoardId('alice', 'p1')).toBe('b3');
+
+    writeLastBoardId('alice', 'p1', null);
+    expect(localStorage.getItem('agentic:v1:alice:last-board:p1')).toBeNull();
+    expect(readLastBoardId('alice', 'p1')).toBeNull();
+    expect(readLastBoardId('alice', 'p2')).toBe('b9');
+
+    writeLastBoardId('bob', 'p2', 'b7');
+    expect(readLastBoardId('bob', 'p2')).toBe('b7');
+    expect(readLastBoardId('alice', 'p2')).toBe('b9');
+    expect(readLastBoardId('bob', 'p1')).toBeNull();
+  });
+
+  it('reads an empty last board value as absent', () => {
+    localStorage.setItem(lastBoardKey('alice', 'p1'), '');
+    expect(readLastBoardId('alice', 'p1')).toBeNull();
+  });
+
+  it('tolerates storage failures for the last board', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('blocked');
+    });
+    expect(readLastBoardId('alice', 'p1')).toBeNull();
+    expect(() => writeLastBoardId('alice', 'p1', 'b2')).not.toThrow();
+    expect(() => writeLastBoardId('alice', 'p1', null)).not.toThrow();
   });
 });

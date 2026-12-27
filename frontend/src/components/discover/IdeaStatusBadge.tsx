@@ -3,6 +3,7 @@ import { StatusDotBadge, type StatusTone } from '../ui';
 import { IDEA_STATUS_LABELS } from './ideaState';
 
 const TONES: Record<IdeaStatus, StatusTone> = {
+  awaiting: 'warning',
   refining: 'info',
   closed: 'success',
   discarded: 'neutral',

@@ -398,6 +398,15 @@ describe('applyServerEvent', () => {
     expect([stale(queryKeys.ideas('p1')), stale(queryKeys.idea('i1')), stale(queryKeys.idea('i2'))]).toEqual([true, true, false]);
   });
 
+  it('refreshes the files of the idea that changed on DISCOVER_UPDATED, and only those', () => {
+    const client = new QueryClient();
+    const mine = queryKeys.ideaFile('i1', 'f1');
+    const other = queryKeys.ideaFile('i2', 'f1');
+    for (const key of [mine, other]) client.setQueryData(key, {});
+    applyServerEvent(client, 'p1', { type: 'DISCOVER_UPDATED', idea_id: 'i1' });
+    expect([client.getQueryState(mine)?.isInvalidated, client.getQueryState(other)?.isInvalidated]).toEqual([true, false]);
+  });
+
   it('publishes DISCOVER_LOG lines per idea, keeping the last ones', () => {
     const client = new QueryClient();
     applyServerEvent(client, 'p1', { type: 'DISCOVER_LOG', idea_id: 'log-idea', turn_id: 't1', chunk: 'lendo README\n' });

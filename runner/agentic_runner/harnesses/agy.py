@@ -10,14 +10,17 @@ from typing import Any
 
 from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
+    PROMPT_ARG_MAX_BYTES,
     OutputParser,
     StderrBuffer,
     binary_available,
+    prompt_via_stdin,
     record_error_details,
     redact_text,
     validate_effort,
     validate_model_identifier,
 )
+from agentic_runner.harnesses.blocked_actions import BLOCKED_ACTIONS
 from agentic_runner.tools.agent_output import (
     MAX_STEP_TOOLS,
     MAX_STEPS,
@@ -29,15 +32,18 @@ from agentic_runner.tools.agent_output import (
     build_steps_usage,
 )
 from agentic_runner.tools.command_policy import RTK_ONLY_READ_COMMANDS, CommandPolicy, with_rtk
-from agentic_runner.tools.step_summary import summarize_target
+from agentic_runner.tools.step_summary import describe_target
 
 logger = logging.getLogger(__name__)
 
-AGY_MCP_DENIED: tuple[str, ...] = (
+# Jobs that are not card jobs keep denying only the irreversible three (epic 1cc2aba3, D6).
+AGY_LEGACY_MCP_DENIED: tuple[str, ...] = (
     "mcp(agentic-dev:delete_card)",
     "mcp(agentic-dev:delete_agent)",
     "mcp(agentic-dev:archive_epic)",
 )
+# Card jobs deny the fixed blocks, in reading and writing alike (D5): agy has no per-agent selection.
+AGY_MCP_DENIED: tuple[str, ...] = tuple(f"mcp(agentic-dev:{op})" for op in BLOCKED_ACTIONS)
 AGY_DISCOVER_MCP_DENIED: tuple[str, ...] = ("mcp(agentic-dev:*idea*)",)
 
 _SESSION_NOT_FOUND_RE = re.compile(r'conversation\s+"[^"]+"\s+not found', re.IGNORECASE)
@@ -353,10 +359,14 @@ class AgyOutputParser:
         if len(target_step["tools"]) >= MAX_STEP_TOOLS:
             self._steps_truncated = True
             return
-        target = summarize_target(tool_name, params, self._repo)
-        if target is not None and len(target) > MAX_TOOL_TARGET_CHARS:
-            target = target[:MAX_TOOL_TARGET_CHARS]
-            self._steps_truncated = True
+        target: str | None = None
+        if (summary := describe_target(tool_name, params, self._repo)) is not None:
+            target = summary.text
+            if len(target) > MAX_TOOL_TARGET_CHARS:
+                target = target[:MAX_TOOL_TARGET_CHARS]
+                self._steps_truncated = True
+            if summary.truncated:
+                self._steps_truncated = True
         target_step["tools"].append({"name": tool_name, "target": target})
 
 
@@ -383,12 +393,14 @@ class AgyAdapter:
         force_read_only: bool = False,
         discover: bool = False,
         command_override: str | None = None,
+        system_prompt_file: Path | None = None,
     ) -> str:
         """Build a shell-quoted `agy` invocation with best-effort `--settings` permissions."""
         if step.get("command"):
             return str(step["command"])
         # FR-016: `--agent-command` / `discover_command` applies exclusively to `claude`.
-        _ = command_override
+        # `system_prompt_file` is Claude's: `agy` gets both parts of the prompt concatenated (epic 1cc2aba3, D10).
+        _ = command_override, system_prompt_file
         model = validate_model_identifier(step.get("model"))
         effort = validate_effort(step.get("effort"), self.effort_levels)
         args: list[str] = ["agy", "--output-format", "stream-json"]
@@ -400,6 +412,7 @@ class AgyAdapter:
             args.extend(["--resume", session_id])
 
         is_write = bool(step.get("can_write")) and not force_read_only and not discover
+        mcp_denied = AGY_MCP_DENIED if step.get("card_job") else AGY_LEGACY_MCP_DENIED
         if is_write:
             write_settings = {
                 "toolPermission": "always-proceed",
@@ -411,7 +424,7 @@ class AgyAdapter:
                         "mcp(agentic-dev)",
                     ],
                     "deny": [
-                        *AGY_MCP_DENIED,
+                        *mcp_denied,
                         *_command_rules(with_rtk(policy.write_deny)),
                     ],
                 },
@@ -427,7 +440,7 @@ class AgyAdapter:
                     ],
                     "deny": [
                         "write_file(*)",
-                        *AGY_MCP_DENIED,
+                        *mcp_denied,
                         *(AGY_DISCOVER_MCP_DENIED if discover else ()),
                         *_command_rules(with_rtk(policy.read_deny)),
                     ],
@@ -435,6 +448,13 @@ class AgyAdapter:
             }
             args.extend(["--sandbox", "--settings", json.dumps(read_only_settings)])
 
+        if prompt_via_stdin(prompt):
+            # `agy -p` takes the prompt only as an argument (`-p -` is sent literally): fail before the exec.
+            raise ValueError(
+                f"o prompt tem {len(prompt.encode())} bytes, acima do limite de {PROMPT_ARG_MAX_BYTES} bytes que o "
+                "agy aceita como argumento de linha de comando; use o harness claude (que recebe o prompt por "
+                "stdin) ou reduza o contexto"
+            )
         args.extend(["-p", prompt])
         return shlex.join(args)
 

@@ -11,8 +11,10 @@ from typing import Any
 import pytest
 
 from agentic_runner.executor import (
+    build_fallback_step,
     redact,
     AGENTIC_MCP_DENIED,
+    LEGACY_MCP_DENIED,
     DEFAULT_AGENT_COMMAND,
     DISCOVER_AGENT_COMMAND,
     DISCOVER_MCP_DENIED,
@@ -20,15 +22,17 @@ from agentic_runner.executor import (
     READ_ONLY_TOOL_FLAGS,
     WRITE_AGENT_INSTRUCTION,
     Executor,
-    build_card_prompt,
+    build_card_prompt as build_card_parts,
     build_discover_prompt,
     build_pr_body,
     discover_repositories,
     render_command,
     render_discover_command,
 )
+from agentic_runner.handoff import HANDOFF_INSTRUCTION
 from agentic_runner.job_worktrees import JobWorktrees
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
+from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, REPO_URL, Recorder, card_job, epic_job, git
 
 
@@ -102,6 +106,10 @@ async def wait_for(predicate: Callable[[], object]) -> None:
             return
         await asyncio.sleep(0.05)
     raise AssertionError("timed out")
+
+def build_card_prompt(*args: Any, **kwargs: Any) -> str:
+    """The card prompt as the agent reads it outside Claude: the fixed part, then the variable one."""
+    return build_card_parts(*args, **kwargs).joined()
 
 
 def alive(pid: int) -> bool:
@@ -286,12 +294,17 @@ def test_render_prefers_explicit_command() -> None:
     assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "command": "make test", "can_write": True}, "p") == "make test"
     # A custom template without {tool_flags} gets no permission flags at all.
     assert render_command("mytool {prompt}", {"name": "a", "can_write": True}, "p") == "mytool p"
+    # R1 (PR 500): a prompt too large for argv stays out of the command; `claude -p` reads it from stdin.
+    big = "€" * 40_000
+    assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, big).rstrip().endswith(" --")
+    assert render_command(DEFAULT_AGENT_COMMAND, {"name": "a"}, big[:30_000]).endswith(f"-- {shlex.quote(big[:30_000])}")
 
 
 def test_model_flags_in_default_commands() -> None:
     assert (
         DEFAULT_AGENT_COMMAND
-        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} -- {prompt}"
+        == "claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} "
+        "{system_prompt_flags} -- {prompt}"
     )
     for can_write in (False, True):
         args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, {"name": "a", "model": "opus", "can_write": can_write}, "p"))
@@ -362,7 +375,7 @@ def test_read_only_agents_get_no_write_permissions() -> None:
     assert shlex.split(READ_ONLY_TOOL_FLAGS) == [
         "--setting-sources", "project,local",
         "--allowedTools", "mcp__agentic-dev", *DEFAULT_POLICY.read_only_allowed(),
-        "--disallowedTools", "Edit,Write,NotebookEdit", *AGENTIC_MCP_DENIED, *DEFAULT_POLICY.read_only_denied(),
+        "--disallowedTools", "Edit,Write,NotebookEdit", *LEGACY_MCP_DENIED, *DEFAULT_POLICY.read_only_denied(),
     ]
     for step in ({"name": "a", "can_write": False}, {"name": "a"}):
         args = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "p"))
@@ -405,7 +418,7 @@ def test_writable_agents_get_accept_edits_and_any_shell_command() -> None:
     args = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p"))
     assert args == [
         "claude", "--setting-sources", "project,local", "--permission-mode", "acceptEdits",
-        "--allowedTools", "Bash", "mcp__agentic-dev", "--disallowedTools", *AGENTIC_MCP_DENIED, "--", "p",
+        "--allowedTools", "Bash", "mcp__agentic-dev", "--disallowedTools", *LEGACY_MCP_DENIED, "--", "p",
     ]
 
 
@@ -415,7 +428,7 @@ def test_permissions_file_rules_reach_each_mode() -> None:
     assert "Bash(rtk uv run pytest:*)" in read[read.index("--allowedTools") : read.index("--disallowedTools")]
     write = shlex.split(render_command("claude {tool_flags} -- {prompt}", {"name": "a", "can_write": True}, "p", policy))
     assert write[write.index("--disallowedTools") + 1 : write.index("--")] == [
-        *AGENTIC_MCP_DENIED, "Bash(git push --force:*)", "Bash(rtk git push --force:*)"
+        *LEGACY_MCP_DENIED, "Bash(git push --force:*)", "Bash(rtk git push --force:*)"
     ]
 
 
@@ -429,7 +442,7 @@ async def test_executor_runs_agents_with_its_policy(repo: Path) -> None:
 
 
 def test_agents_never_get_irreversible_mcp_tools() -> None:
-    assert set(AGENTIC_MCP_DENIED) == {
+    assert set(LEGACY_MCP_DENIED) == {
         "mcp__agentic-dev__delete_card", "mcp__agentic-dev__delete_agent", "mcp__agentic-dev__archive_epic"
     }
 
@@ -893,16 +906,31 @@ async def test_read_only_agent_with_denied_actions_only_warns(repo: Path, tmp_pa
 FAKE_CLAUDE = r'''
 import json, os, sys
 args = sys.argv[1:]
+# Like `claude -p`: without a prompt argument after `--`, the prompt comes on stdin.
+prompt = args[args.index("--") + 1] if len(args) > args.index("--") + 1 else sys.stdin.read()
 with open(os.environ["FAKE_CLAUDE_LOG"], "a") as log:
-    log.write(json.dumps({"args": args, "cwd": os.getcwd()}) + "\n")
+    log.write(json.dumps({"args": args, "cwd": os.getcwd(), "prompt": prompt,
+                          "env_prompt": os.environ.get("AGENTIC_PROMPT")}) + "\n")
 resume = args[args.index("--resume") + 1] if "--resume" in args else None
 usage = {"input_tokens": 10, "output_tokens": 20}
+
+
+def shell(message_id, tool_id, command):
+    """A Bash call of the main agent and its successful result, like Claude Code's stream."""
+    print(json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+        "id": message_id, "model": "m", "usage": usage,
+        "content": [{"type": "tool_use", "id": tool_id, "name": "Bash", "input": {"command": command}}]}}), flush=True)
+    print(json.dumps({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tool_id, "content": "ok"}]}}), flush=True)
+
+
 if resume == "gone":
+    if os.environ.get("FAKE_CLAUDE_SHELL"):
+        shell("m0", "t0", "cd backend")
     if os.environ.get("FAKE_CLAUDE_USAGE"):
         print(json.dumps({"type": "assistant", "message": {"id": "m0", "model": "m", "content": [], "usage": usage}}), flush=True)
     print("No conversation found with session ID: gone", file=sys.stderr)
     sys.exit(1)
-prompt = args[args.index("--") + 1]
 if "WRITE" in prompt:
     open("scribble.txt", "w").write("x")
     # Each repository of the workspace too: a new file and a changed tracked one (D4).
@@ -911,6 +939,8 @@ if "WRITE" in prompt:
             open(os.path.join(child, "scribble.txt"), "w").write("x")
             open(os.path.join(child, "README.md"), "w").write("hacked")
 session = resume or "new-session"
+if os.environ.get("FAKE_CLAUDE_SHELL"):
+    shell("m1", "t1", "cat a.py")
 for event in (
     {"type": "system", "subtype": "init", "session_id": session},
     {"type": "assistant", "message": {"content": [{"type": "text", "text": "thinking"}],
@@ -987,6 +1017,37 @@ def test_discover_prompt_with_and_without_context() -> None:
     assert "## Histórico da conversa\n### Usuário\nOi\n\n### Agente\nOlá" in full
     assert full.index("### Agente") < full.index("## Mensagem do usuário")
     assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
+
+
+HANDOFF = {
+    "column_key": "doing",
+    "column_name": "Doing",
+    "version": 2,
+    "content": {"summary": "Built the login", "decisions": ["JWT"], "pending": [], "risks": []},
+}
+
+
+def test_card_prompt_puts_what_is_equal_between_runs_first() -> None:
+    """Epic 1cc2aba3, D10: the fixed part (agent prompt, rules, instructions) comes before everything that varies."""
+    job = card_job(
+        [{"name": "Dev", "prompt": "Be Dev.", "can_write": True, "skills": ["x"]}],
+        produce_handoff=True,
+        handoff=HANDOFF,
+        epic={"id": "e-1", "title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": []},
+    )
+    parts = build_card_parts(job, job["steps"][0], "previous answer")
+    assert parts.fixed.startswith("Be Dev.")
+    for fixed in ("Be Dev.", WRITE_AGENT_INSTRUCTION, HANDOFF_INSTRUCTION, VERDICT_INSTRUCTION):
+        assert fixed in parts.fixed and fixed not in parts.variable
+    for variable in ("## Task: Setup", "## Épico: Auth", "## Handoff da coluna", "previous answer", "Allowed skills: x"):
+        assert variable in parts.variable and variable not in parts.fixed
+    assert parts.joined() == f"{parts.fixed}\n\n{parts.variable}"
+
+
+def test_card_prompt_fixed_part_does_not_depend_on_the_card() -> None:
+    first = card_job([{"name": "Dev", "prompt": "Be Dev.", "can_write": True}])
+    other = {**first, "title": "Another", "description": "x", "branch_name": "feature/other"}
+    assert build_card_parts(first, first["steps"][0]).fixed == build_card_parts(other, other["steps"][0], "chained").fixed
 
 
 def test_card_prompt_cites_the_epic_and_its_decisions() -> None:
@@ -1152,8 +1213,7 @@ async def test_missing_session_retries_once_with_transcript(repo: Path, tmp_path
 
 
 def sent_prompt(call: dict[str, Any]) -> str:
-    args = call["args"]
-    return str(args[args.index("--") + 1])
+    return str(call["prompt"])
 
 
 async def test_new_session_with_history_sends_the_transcript(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1166,6 +1226,80 @@ async def test_new_session_with_history_sends_the_transcript(repo: Path, tmp_pat
     assert prompt.count("## Histórico da conversa") == 1
     assert "## Histórico da conversa\n### Usuário\nOi\n\n### Agente\nOlá" in prompt
     assert prompt.index("## Histórico da conversa") < prompt.index("## Mensagem do usuário\nQuero um carrinho")
+
+
+IDEA_CONTEXT = (
+    "## Contexto da ideia\n\nMaterial de referência.\n\n### Arquivos (1)\n\n"
+    "===== INÍCIO DO ARQUIVO 1 de 1: regras.md =====\nSó admins.\n===== FIM DO ARQUIVO 1 de 1: regras.md ====="
+)
+
+
+def test_idea_context_goes_between_the_project_and_the_history_of_a_new_session() -> None:
+    prompt = build_discover_prompt(discover_job(idea_context=IDEA_CONTEXT), with_context=True)
+
+    assert prompt.count(IDEA_CONTEXT) == 1
+    assert prompt.index("## Projeto") < prompt.index(IDEA_CONTEXT) < prompt.index("## Histórico da conversa")
+    assert prompt.rstrip().endswith("## Mensagem do usuário\nQuero um carrinho")
+
+
+def test_a_resumed_session_never_gets_the_idea_context() -> None:
+    assert build_discover_prompt(discover_job(idea_context=IDEA_CONTEXT), with_context=False) == "Quero um carrinho"
+
+
+@pytest.mark.parametrize("idea_context", [None, ""])
+def test_without_idea_context_the_prompt_is_the_one_of_before(idea_context: str | None) -> None:
+    assert build_discover_prompt(discover_job(idea_context=idea_context), with_context=True) == build_discover_prompt(
+        discover_job(), with_context=True
+    )
+    assert "Contexto da ideia" not in build_discover_prompt(discover_job(idea_context=idea_context), with_context=True)
+
+
+async def test_the_agent_of_a_new_session_receives_the_idea_context(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(idea_context=IDEA_CONTEXT))
+    [call] = fake.calls()
+    assert "--resume" not in call["args"] and IDEA_CONTEXT in sent_prompt(call)
+
+
+async def test_the_agent_of_a_resumed_session_does_not_receive_the_idea_context(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(
+        discover_job(session_id="sess-9", idea_context=IDEA_CONTEXT)
+    )
+    [call] = fake.calls()
+    assert sent_prompt(call) == "Quero um carrinho"
+
+
+async def test_a_lost_session_gives_the_idea_context_again_to_the_new_one(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(
+        discover_job(session_id="gone", idea_context=IDEA_CONTEXT)
+    )
+    first, second = fake.calls()
+    assert IDEA_CONTEXT not in sent_prompt(first) and IDEA_CONTEXT in sent_prompt(second)
+
+
+async def test_a_new_session_with_an_idea_context_at_the_product_limit_still_starts_the_agent(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1 (PR 500): 200,000 characters of files (`IDEA_CONTEXT_CHARS_MAX`), here 3 bytes each in UTF-8, exceed the
+    exec limits (128 KiB per argument on Linux, 1 MiB of argv + env on macOS): the prompt goes on stdin instead."""
+    idea_context = "## Contexto da ideia\n\n" + "€" * 200_000
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(idea_context=idea_context))
+
+    finished = rec.of("DISCOVER_FINISHED")[-1]
+    assert finished["status"] == "success", finished["error"]
+    [call] = fake.calls()
+    assert idea_context in sent_prompt(call)
+    assert sum(len(arg.encode()) for arg in call["args"]) < 128 * 1024
+    assert call["env_prompt"] == ""
 
 
 async def test_known_session_does_not_resend_the_history(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1240,7 +1374,9 @@ async def test_discover_disallows_idea_tools(repo: Path, tmp_path: Path, monkeyp
     args = fake.calls()[0]["args"]
     denied = args[args.index("--disallowedTools") + 1 : args.index("--")]
     assert "mcp__agentic-dev__*idea*" in denied
-    assert "Edit,Write,NotebookEdit" in denied and set(AGENTIC_MCP_DENIED) <= set(denied)
+    assert "Edit,Write,NotebookEdit" in denied and set(LEGACY_MCP_DENIED) <= set(denied)
+    # Discover keeps today's three denials: the fixed blocks are for card jobs only (D6).
+    assert "mcp__agentic-dev__approve_epic" not in denied and "mcp__*__approve_epic" not in denied
     assert set(DEFAULT_POLICY.read_only_denied()) <= set(denied)
     assert "Bash(gh pr view:*)" in args[args.index("--allowedTools") + 1 : args.index("--disallowedTools")]
     assert "--permission-mode" not in args
@@ -1428,7 +1564,8 @@ async def test_custom_command_reports_no_usage(repo: Path) -> None:
 
 async def test_cancelled_step_reports_partial_usage(repo: Path, tmp_path: Path) -> None:
     script = tmp_path / "events.jsonl"
-    event = {"type": "assistant", "message": {"id": "m1", "model": "m", "usage": {"input_tokens": 10, "output_tokens": 20},
+    event = {"type": "assistant", "parent_tool_use_id": None,
+             "message": {"id": "m1", "model": "m", "usage": {"input_tokens": 10, "output_tokens": 20},
                                               "content": [{"type": "text", "text": "working"},
                                                           {"type": "tool_use", "id": "t1", "name": "Bash",
                                                            "input": {"command": 'git commit -m "texto"'}}]}}
@@ -1446,7 +1583,7 @@ async def test_cancelled_step_reports_partial_usage(repo: Path, tmp_path: Path) 
     # CA-05: the steps collected before the cut are sent too.
     assert run["usage"]["steps"] == [
         {"position": 1, "model": "m", "input_tokens": 10, "output_tokens": 20, "cache_read_tokens": 0,
-         "cache_write_tokens": 0, "text_chars": 7, "tools": [{"name": "Bash", "target": "git commit"}]}
+         "cache_write_tokens": 0, "text_chars": 7, "origin": "main", "tools": [{"name": "Bash", "target": "git commit"}]}
     ]
 
 
@@ -1468,6 +1605,19 @@ async def test_discover_retry_sums_both_attempts(repo: Path, tmp_path: Path, mon
     assert (finished["usage"]["state"], finished["usage"]["input_tokens"], finished["usage"]["cost_usd"]) == ("partial", 20, None)
     # The steps of both attempts are concatenated and renumbered.
     assert [step["position"] for step in finished["usage"]["steps"]] == [1, 2]
+
+
+async def test_a_replayed_discover_turn_starts_again_at_the_root(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lost session's `cd backend` must not leak into the replayed turn's own parser (ADR D2)."""
+    monkeypatch.setenv("FAKE_CLAUDE_SHELL", "1")
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    await discover_executor(repo, tmp_path, rec, fake).run_discover_job(discover_job(session_id="gone"))
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert finished["session_reset"] is True
+    targets = [tool["target"] for step in finished["usage"]["steps"] for tool in step["tools"]]
+    assert targets == ["cd", "cat a.py"]
 
 
 def test_card_prompt_uses_the_column_and_board_names_when_sent() -> None:
@@ -2259,3 +2409,339 @@ def test_discover_repositories_legacy_fallback_sanitizes_folder(repo_url: str, e
     [entry] = discover_repositories(discover_job(repo_url=repo_url))
     assert entry["folder"] == expected
     assert valid_folder(entry["folder"])
+
+
+# ---------- card jobs: selection of actions and fixed blocks (epic 1cc2aba3, D5, D16, D18) ----------
+
+CARD_STEP = {"name": "a", "card_job": True}
+
+
+def _denied(args: list[str]) -> list[str]:
+    return args[args.index("--disallowedTools") + 1 : args.index("--")]
+
+
+def _card_args(step: dict[str, Any]) -> list[str]:
+    return shlex.split(render_command(DEFAULT_AGENT_COMMAND, {**CARD_STEP, **step}, "p"))
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_card_steps_always_deny_the_fixed_blocks_even_without_the_restriction(can_write: bool) -> None:
+    args = _card_args({"can_write": can_write})
+    denied = _denied(args)
+    for op in ("delete_card", "create_agent", "approve_epic", "close_idea", "set_pipeline"):
+        assert f"mcp__agentic-dev__{op}" in denied
+        assert f"mcp__*__{op}" in denied
+    # Not restricted: nothing beyond the fixed blocks, and the server stays allowed.
+    assert "mcp__agentic-dev__*" not in denied and "mcp__agentic-dev__create_card" not in denied
+    assert args[args.index("--allowedTools") + 1 :].count("mcp__agentic-dev") == 1
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_restricted_card_step_denies_what_the_backend_left_out_of_the_selection(can_write: bool) -> None:
+    step = {
+        "can_write": can_write,
+        "restricted": True,
+        "actions": ["get_card"],
+        "denied_actions": ["create_card", "move_card", "delete_card"],
+    }
+    args = _card_args(step)
+    denied = _denied(args)
+    assert {"mcp__agentic-dev__create_card", "mcp__agentic-dev__move_card"} <= set(denied)
+    assert "mcp__agentic-dev__get_card" not in denied
+    assert "mcp__agentic-dev__*" not in denied
+    assert "mcp__agentic-dev" in args[args.index("--allowedTools") :]
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_empty_selection_denies_the_whole_agentic_dev_server(can_write: bool) -> None:
+    args = _card_args({"can_write": can_write, "restricted": True, "actions": [], "denied_actions": ["get_card"]})
+    assert "mcp__agentic-dev__*" in _denied(args)
+    assert "mcp__agentic-dev" in args[args.index("--allowedTools") :]
+
+
+def test_malformed_denied_actions_never_reach_the_command_line() -> None:
+    step = {"restricted": True, "actions": ["get_card"], "denied_actions": ["--dangerously-skip", "ok_op", 3, "a b"]}
+    mcp = [d for d in _denied(_card_args(step)) if d.startswith("mcp__agentic-dev__") and d not in AGENTIC_MCP_DENIED]
+    assert mcp == ["mcp__agentic-dev__ok_op"]
+
+
+def test_custom_command_of_a_card_step_gets_no_flags() -> None:
+    step = {**CARD_STEP, "restricted": True, "actions": [], "denied_actions": ["get_card"], "command": "my-agent --go"}
+    assert render_command(DEFAULT_AGENT_COMMAND, step, "p") == "my-agent --go"
+
+
+async def test_executor_marks_card_job_steps_so_the_fixed_blocks_apply(repo: Path) -> None:
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="echo {tool_flags}")
+    await executor.run_card_job(card_job([{"name": "A"}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    assert "mcp__*__approve_epic" in rec.output() and "mcp__agentic-dev__create_agent" in rec.output()
+    assert "mcp__agentic-dev__*" not in rec.output().replace("mcp__agentic-dev__*idea*", "")
+
+
+def test_fallback_step_inherits_the_selection_and_the_card_mark() -> None:
+    step = {
+        **CARD_STEP, "model": "a", "command": "custom", "restricted": True, "actions": ["get_card"],
+        "denied_actions": ["create_card"],
+    }
+    fallback_step = build_fallback_step(step, {"model": "b", "harness": "claude"})
+    assert "command" not in fallback_step
+    denied = _denied(shlex.split(render_command(DEFAULT_AGENT_COMMAND, fallback_step, "p")))
+    assert {"mcp__agentic-dev__create_card", "mcp__*__approve_epic"} <= set(denied)
+
+
+# ---------- card jobs: skills of the registration as a rule in Claude (epic 1cc2aba3, D7) ----------
+
+
+def _skill_step(rule: dict[str, Any] | None, **extra: Any) -> dict[str, Any]:
+    step: dict[str, Any] = {"restricted": True, "actions": ["get_card"], **extra}
+    if rule is not None:
+        step["skill_rule"] = rule
+    return step
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_claude_step_without_listed_skills_disables_slash_commands(can_write: bool) -> None:
+    args = _card_args(_skill_step({"disable_all": True}, can_write=can_write))
+    assert "--disable-slash-commands" in args and "--settings" not in args
+    assert args.index("--disable-slash-commands") < args.index("--allowedTools")
+
+
+@pytest.mark.parametrize("can_write", [False, True])
+def test_claude_step_with_listed_skills_turns_the_others_off(can_write: bool) -> None:
+    args = _card_args(_skill_step({"disable_all": False, "disabled": ["other", "x y", "--bad"]}, can_write=can_write))
+    settings = json.loads(args[args.index("--settings") + 1])
+    assert settings == {"skillOverrides": {"other": "off"}, "disableBundledSkills": True}
+    assert "--disable-slash-commands" not in args
+    assert "Skill(other)" in _denied(args) and "Skill(--bad)" not in _denied(args)
+    assert args.index("--settings") < args.index("--allowedTools")
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"restricted": False},  # not restricted: the rule is not applied
+        {"command": "my-agent --go"},
+    ],
+)
+def test_skill_rule_is_not_applied_outside_restricted_card_steps(step: dict[str, Any]) -> None:
+    rendered = render_command(DEFAULT_AGENT_COMMAND, {**CARD_STEP, **_skill_step({"disable_all": True}), **step}, "p")
+    assert "--disable-slash-commands" not in rendered
+    legacy = render_command(DEFAULT_AGENT_COMMAND, {"name": "a", **_skill_step({"disable_all": True})}, "p")
+    assert "--disable-slash-commands" not in legacy
+
+
+def _commit_skill(repo: Path, folder: str, body: str = "# s\n", where: str = ".claude/skills") -> None:
+    skill = repo / where / folder
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(body)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", f"skill {folder}")
+
+
+async def _run_skill_job(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: dict[str, Any], **executor_kwargs: Any
+) -> tuple[Recorder, dict[str, Any]]:
+    home = tmp_path / "home"
+    (home / ".claude" / "skills" / "from-home").mkdir(parents=True)
+    (home / ".claude" / "skills" / "from-home" / "SKILL.md").write_text("# home\n")
+    monkeypatch.setenv("HOME", str(home))
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="echo {tool_flags} -- {prompt}", **executor_kwargs)
+    await executor.run_card_job(card_job([{"name": "A", **step}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    return rec, rec.of("AGENT_RUN_FINISHED")[0]
+
+
+async def test_restricted_step_without_listed_skills_sees_none(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_skill(repo, "repo-skill")
+    rec, run = await _run_skill_job(repo, tmp_path, monkeypatch, {"restricted": True, "actions": [], "skills": []})
+    assert "--disable-slash-commands" in rec.output() and run["warnings"] == []
+
+
+async def test_restricted_step_sees_only_the_listed_skills_and_warns_of_a_missing_one(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_skill(repo, "keep")
+    _commit_skill(repo, "drop")
+    _commit_skill(repo, "nested-skill", where="pkg/.claude/skills")
+    _commit_skill(repo, "folder-name", body="---\nname: declared-name\n---\n# s\n")
+    rec, run = await _run_skill_job(
+        repo, tmp_path, monkeypatch,
+        {"restricted": True, "actions": [], "skills": ["keep", "declared-name", "ghost"]},
+    )
+    line = next(ln for ln in rec.output().splitlines() if "--settings" in ln)
+    settings = json.loads(line[line.index("--settings ") + len("--settings ") :].split(" --")[0])
+    assert set(settings["skillOverrides"]) == {"drop", "nested-skill", "from-home"}
+    assert settings["disableBundledSkills"] is True
+    assert "Skill(drop)" in line and "Skill(keep)" not in line and "Skill(folder-name)" not in line
+    # A missing skill only warns, by name; the step did not fail.
+    assert run["warnings"] == [{"code": "skill_not_found", "detail": "ghost"}]
+    assert "Allowed skills" not in rec.output()
+
+
+def test_other_harness_keeps_the_allowed_skills_sentence(tmp_path: Path) -> None:
+    from agentic_runner.executor import apply_skill_rule
+
+    warnings: list[dict[str, str]] = []
+    step = {**CARD_STEP, "restricted": True, "skills": ["a", "b"], "harness": "agy", "step_index": 0}
+    assert apply_skill_rule(step, tmp_path, warnings) is step and warnings == []
+    assert "Allowed skills: a, b" in build_card_prompt({"title": "t", "branch_name": "b", "column": "c"}, step)
+
+
+async def test_claude_fallback_of_a_primary_with_its_own_command_gets_the_skill_rule(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit_skill(repo, "keep")
+    _commit_skill(repo, "drop")
+    primary = {
+        "restricted": True, "actions": [], "skills": ["keep", "ghost"],
+        "command": "echo 'API Error: 429 rate limit exceeded' >&2; exit 1",
+        "model": "m", "fallback": {"model": "fb", "harness": "claude", "effort": None},
+    }
+    rec, run = await _run_skill_job(repo, tmp_path, monkeypatch, primary)
+    assert run["fallback"]["status"] == "success"
+    line = next(ln for ln in rec.output().splitlines() if "--settings" in ln)
+    assert "Skill(drop)" in line and "Skill(keep)" not in line
+    assert run["warnings"] == [{"code": "skill_not_found", "detail": "ghost"}]
+
+
+async def test_unrestricted_step_keeps_the_sentence_and_ignores_the_rule(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, run = await _run_skill_job(repo, tmp_path, monkeypatch, {"skills": ["ghost"]})
+    assert "Allowed skills: ghost" in rec.output() and "--disable-slash-commands" not in rec.output()
+    assert run["warnings"] == []
+
+
+def test_discover_prompt_keeps_the_allowed_skills_sentence() -> None:
+    job = {"step": {"name": "D", "skills": ["x"], "restricted": True, "card_job": True}, "base_branch": "main", "message": "m"}
+    assert "Allowed skills: x" in build_discover_prompt(job, True)
+
+
+def test_fallback_to_another_harness_drops_the_skill_rule() -> None:
+    step = {**CARD_STEP, "model": "a", "skills": ["x"], "skill_rule": {"disable_all": False, "disabled": ["y"]}}
+    assert "skill_rule" in build_fallback_step(step, {"model": "b", "harness": "claude"})
+    other = build_fallback_step(step, {"model": "b", "harness": "agy"})
+    assert "skill_rule" not in other and "Allowed skills: x" in build_card_prompt(
+        {"title": "t", "branch_name": "b", "column": "c"}, {**other, "step_index": 0}
+    )
+
+
+# ---------- fixed part of the card prompt as the system prompt (epic 1cc2aba3, D10) ----------
+
+SYSTEM_PROMPT_PROBE = (
+    "sh -c 'f=; while [ \"$1\" != -- ]; do [ \"$1\" = --append-system-prompt-file ] && f=$2; shift; done; shift; "
+    "echo \"FILE=$f\"; [ -n \"$f\" ] && echo \"SYSTEM<<$(cat \"$f\")>>\"; echo \"MESSAGE<<$1>>\"' sh {system_prompt_flags} -- {prompt}"
+)
+
+
+async def test_claude_template_gets_the_fixed_part_as_a_system_prompt_file_outside_the_worktree(
+    repo: Path, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "home"
+    rec = Recorder()
+    job = card_job([{"name": "Dev", "prompt": "Be Dev.", "can_write": True}])
+    executor = Executor(repo.parent, rec, agent_command=SYSTEM_PROMPT_PROBE, data_dir=data_dir)
+    await executor.run_card_job(job)
+    assert rec.of("JOB_FINISHED")[0]["status"] == "success", rec.messages
+    out = rec.output()
+    file = Path(out.split("FILE=")[1].splitlines()[0])
+    system = out.split("SYSTEM<<")[1].split(">>\nMESSAGE<<")[0]
+    message = out.split("MESSAGE<<")[1].split(">>")[0]
+    assert system.startswith("Be Dev.") and WRITE_AGENT_INSTRUCTION in system and VERDICT_INSTRUCTION in system
+    assert "## Task: Setup" in message and "Be Dev." not in message and VERDICT_INSTRUCTION not in message
+    assert "--exclude-dynamic-system-prompt-sections" not in message
+    # Outside every worktree, in the runner's home, and gone once the run ended.
+    assert file.parent == data_dir / "system-prompts"
+    assert not file.exists()
+    assert list((data_dir / "system-prompts").iterdir()) == []
+
+
+async def test_system_prompt_file_is_removed_when_the_agent_fails(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    data_dir = tmp_path / "home"
+    executor = Executor(repo.parent, rec, agent_command=SYSTEM_PROMPT_PROBE + "; exit 3", data_dir=data_dir)
+    await executor.run_card_job(card_job([{"name": "Dev", "prompt": "Be Dev."}]))
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
+    assert (data_dir / "system-prompts").is_dir()  # the failed run did write one, so removal is what is checked
+    assert list((data_dir / "system-prompts").iterdir()) == []
+
+
+async def test_template_without_the_placeholder_gets_both_parts_joined(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    data_dir = tmp_path / "home"
+    executor = Executor(repo.parent, rec, agent_command="printf '%s' {prompt}", data_dir=data_dir)
+    job = card_job([{"name": "Dev", "prompt": "Be Dev."}])
+    await executor.run_card_job(job)
+    expected = build_card_prompt(job, {**job["steps"][0], "card_job": True})
+    assert rec.output().count("Be Dev.") == 1
+    assert expected.split("\n\n## Task")[0] in rec.output()
+    assert rec.output().index("Be Dev.") < rec.output().index("## Task: Setup")
+    assert not (data_dir / "system-prompts").exists()
+
+
+async def test_step_with_its_own_command_gets_the_joined_prompt_in_the_environment(repo: Path, tmp_path: Path) -> None:
+    rec = Recorder()
+    data_dir = tmp_path / "home"
+    executor = Executor(repo.parent, rec, data_dir=data_dir)
+    await executor.run_card_job(card_job([{"name": "Dev", "prompt": "Be Dev.", "command": 'echo "$AGENTIC_PROMPT"'}]))
+    out = rec.output()
+    assert out.index("Be Dev.") < out.index("## Task: Setup")
+    assert VERDICT_INSTRUCTION in out
+    assert not (data_dir / "system-prompts").exists()
+
+
+def test_system_prompt_flags_only_in_templates_with_the_placeholder() -> None:
+    path = Path("/home/runner/system-prompts/p.md")
+    step = {"name": "a"}
+    rendered = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "msg", system_prompt_file=path))
+    assert rendered[rendered.index("--append-system-prompt-file") + 1] == str(path)
+    assert "--exclude-dynamic-system-prompt-sections" in rendered
+    assert rendered.index("--exclude-dynamic-system-prompt-sections") < rendered.index("--")
+    plain = shlex.split(render_command(DEFAULT_AGENT_COMMAND, step, "msg"))
+    assert "--append-system-prompt-file" not in plain and "--exclude-dynamic-system-prompt-sections" not in plain
+    assert render_command("mytool {prompt}", step, "msg", system_prompt_file=path) == "mytool msg"
+    # A discover command with the placeholder must not fail with a KeyError.
+    assert "--append-system-prompt-file" not in render_discover_command(
+        "claude {system_prompt_flags} -- {prompt}", step, "p", None
+    )
+
+
+def test_executor_warns_at_start_when_the_command_has_no_tool_flags(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING", logger="agentic_runner.executor"):
+        Executor(tmp_path, Recorder(), agent_command="echo {prompt}")
+    assert any("{tool_flags}" in r.getMessage() for r in caplog.records)
+
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="agentic_runner.executor"):
+        Executor(tmp_path, Recorder(), agent_command="echo {tool_flags} {prompt}")
+    assert not caplog.records
+
+
+async def test_restricted_claude_step_warns_when_the_command_has_no_tool_flags(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="echo {prompt}")
+    await executor.run_card_job(card_job([{"name": "A", "restricted": True, "actions": [], "skills": ["x"]}]))
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert [w["code"] for w in run["warnings"]] == ["tool_flags_missing"]
+    assert "{tool_flags}" in run["warnings"][0]["detail"]
+
+
+async def test_unrestricted_or_own_command_step_does_not_warn_of_missing_tool_flags(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command="echo {prompt}")
+    await executor.run_card_job(
+        card_job([{"name": "A"}, {"name": "B", "restricted": True, "actions": [], "command": "echo hi"}])
+    )
+    assert [r["warnings"] for r in rec.of("AGENT_RUN_FINISHED")] == [[], []]

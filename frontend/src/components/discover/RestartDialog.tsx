@@ -36,7 +36,7 @@ export function RestartDialog({
 }) {
   const queryClient = useQueryClient();
   const preview = useQuery({
-    queryKey: ['restartPreview', ideaId, messageId],
+    queryKey: queryKeys.restartPreview(ideaId, messageId),
     queryFn: () => api.restartPreview(ideaId, messageId),
     gcTime: 0,
     retry: false,

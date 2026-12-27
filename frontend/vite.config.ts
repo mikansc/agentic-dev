@@ -6,6 +6,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    // The contract tests import the shared cases of `../contracts` with `?raw`, which Vite only serves when the
+    // folder is in the allow list (the default stops at this package): without it a changed JSON is denied.
+    fs: { allow: ['.', '../contracts'] },
     // The backend on :8000 answers /api and /ws, keeping the session cookie on this origin (feature 012).
     proxy: {
       '/api': 'http://localhost:8000',

@@ -48,7 +48,7 @@ export interface BoardColumn {
   auto_advance: boolean;
   /** Handoff between columns (feature 027): the last agent leaves a summary for the next consuming column. */
   handoff_produces: boolean;
-  /** The first agent receives the handoff of the last other column that produced one. */
+  /** Every agent of the column receives the handoff of the last other column that produced one. */
   handoff_consumes: boolean;
   active_cards: number;
 }
@@ -207,6 +207,8 @@ export interface AgentInput {
   model_id: string | null;
   prompt: string;
   skills: string[];
+  /** MCP operations the agent selected (catalog names); empty by default (epic 1cc2aba3, D4). */
+  actions: string[];
   command: string | null;
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
@@ -218,12 +220,52 @@ export interface AgentInput {
   is_global?: boolean;
 }
 
+/** A selectable group of MCP operations in the agent form (GET /agent-actions, epic 1cc2aba3, D4). */
+export interface AgentActionGroup {
+  id: string;
+  label: string;
+  actions: string[];
+}
+
+/** An MCP operation no agent can select, with the id of its reason (`AgentActionReason`). */
+export interface BlockedAgentAction {
+  name: string;
+  reason: string;
+}
+
+export interface AgentActionReason {
+  id: string;
+  label: string;
+}
+
+/** Catalog of MCP operations: selectable ones by group and the always-blocked ones. */
+export interface AgentActionsCatalog {
+  groups: AgentActionGroup[];
+  blocked: BlockedAgentAction[];
+  reasons: AgentActionReason[];
+}
+
+/** Outcome of the rollout that filled the agent's actions and skills (migration 0063, epic 1cc2aba3, D4/D9). */
+export interface RolloutSummary {
+  rollout: string;
+  /** The version the rollout gave the agent: the note shows while the agent is still on it. */
+  version: number;
+  window: { days: number; from: string; to: string };
+  previous_skills: string[];
+  previous_actions: string[];
+  filled: { actions: string[]; skills: string[] };
+  removed_forbidden: string[];
+  no_history: boolean;
+}
+
 export interface Agent extends AgentInput {
   id: string;
   project_id: string | null;
   is_global: boolean;
   model: ModelRef | null;
   fallback_model: ModelRef | null;
+  /** Read only: written by the rollout, never by the API. */
+  rollout_summary?: RolloutSummary | null;
   version: number;
   usage_count: number;
   created_at: string;
@@ -246,12 +288,15 @@ export interface AgentUsage {
 
 export interface AgentDetail extends Agent {
   usages: AgentUsage[];
+  /** Skills the latest run of the current version warned as not found; absent in older responses. */
+  skills_not_found?: string[];
 }
 
 export interface AgentSummary {
   name: string;
   model: ModelRef | null;
   skills: string[];
+  actions?: string[];
   can_write: boolean;
   is_global?: boolean;
 }
@@ -652,8 +697,10 @@ export interface AgentRunLog {
 export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped';
 
 export interface RunWarning {
-  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | string;
+  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | 'skill_not_found' | 'tool_flags_missing' | string;
   detail: string;
+  /** Why the warning was raised, when the runner or the platform says so (e.g. `format`, `existence`). */
+  reason?: string;
 }
 
 /** Named permissions granted by the backend (GET /me); the UI decides only on these. */
@@ -1177,7 +1224,7 @@ export interface AgentRun {
   usage?: RunUsage | null;
   /** The call recorded for this run (registro de chamadas, D7); null or absent when the run has no usage loaded. */
   usage_record_id?: string | null;
-  /** The handoff version the run's first agent received (feature 027). */
+  /** The handoff version the run's agent received (feature 027). */
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
   /** Fallback triggered for this step (epic f80aaa16, D5); never carries the primary's logs. */
   fallback?: AgentRunFallback | null;
@@ -1194,6 +1241,38 @@ export interface HandoffContent {
 
 export type HandoffOrigin = 'agent' | 'human';
 
+/** References a handoff leaves (epic 3d19367b): pointers only, never file content, diffs or logs. */
+export type HandoffFileChange = 'created' | 'modified' | 'deleted' | 'renamed';
+export type HandoffCheckResult = 'passed' | 'failed' | 'not_run';
+
+export interface HandoffFileRef {
+  path: string;
+  access: 'read' | 'changed';
+  change: HandoffFileChange | null;
+  previous_path: string | null;
+  note: string | null;
+}
+
+export interface HandoffCommitRef {
+  sha: string;
+  note: string | null;
+  /** Link to the commit in the card's repository; only in reads, null when it cannot be derived. */
+  url?: string | null;
+}
+
+export interface HandoffCheckRef {
+  name: string;
+  result: HandoffCheckResult;
+  note: string | null;
+}
+
+export interface HandoffRefs {
+  files: HandoffFileRef[];
+  commits: HandoffCommitRef[];
+  pr_url: string | null;
+  checks: HandoffCheckRef[];
+}
+
 export interface CardHandoff {
   id: string;
   column_key: ColumnKey;
@@ -1204,6 +1283,8 @@ export interface CardHandoff {
   edited_by: { id: string; name: string | null; github_login: string | null } | null;
   created_at: string;
   content: HandoffContent;
+  /** null when the version has no references, and for versions saved before they existed. */
+  refs: HandoffRefs | null;
 }
 
 export interface CardHandoffColumn {
@@ -1586,7 +1667,8 @@ export interface StructuredOutputTestResult {
 
 // --- Discover (feature 019): ideas refined in a chat with the project's discover agent. ---
 
-export type IdeaStatus = 'refining' | 'closed' | 'discarded';
+/** `awaiting`: registered, not started (no message, turn or agent yet). */
+export type IdeaStatus = 'awaiting' | 'refining' | 'closed' | 'discarded';
 
 export interface IdeaSummary {
   id: string;
@@ -1603,6 +1685,16 @@ export interface IdeaSummary {
 export interface IdeaPage {
   items: IdeaSummary[];
   next_offset: number | null;
+  /** Ideas matching the filters. */
+  total: number;
+  /** All ideas of the project, ignoring the filters. */
+  project_total: number;
+}
+
+/** Filters of the ideas list: `status` is repeated on the wire, `q` matches the title. */
+export interface IdeaQuery {
+  status?: IdeaStatus[];
+  q?: string;
 }
 
 export interface DiscoverOption {
@@ -1626,7 +1718,7 @@ export interface DiscoverAnswer {
 }
 
 export type IdeaMessageAuthor = 'user' | 'agent' | 'system';
-export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope';
+export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope' | 'context';
 export type IdeaMessageState = 'normal' | 'interrupted' | 'failed';
 export type PrdStatus = 'generating' | 'ready' | 'failed';
 
@@ -1642,6 +1734,12 @@ export interface AnswersPayload {
 
 export interface PrdStatusPayload {
   status: PrdStatus;
+}
+
+/** What was read of the idea's context (D9): names and addresses only, never the content of the files. */
+export interface ContextReadPayload {
+  files: { id: string; name: string; char_count: number }[];
+  links: { id: string; url: string; title: string | null }[];
 }
 
 /** A review round's opening system message (feature 029). */
@@ -1661,7 +1759,7 @@ export interface IdeaMessage {
   author: IdeaMessageAuthor;
   kind: IdeaMessageKind;
   body: string | null;
-  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | ReviewScopePayload | null;
+  payload: QuestionsPayload | AnswersPayload | PrdStatusPayload | ReviewScopePayload | ContextReadPayload | null;
   state: IdeaMessageState;
   turn_id: string | null;
   created_at: string;
@@ -1688,6 +1786,70 @@ export interface IdeaDraft {
   drafted_at: string;
 }
 
+/** A Markdown file of an idea's context: its metadata only, the content never comes with the idea (D3). */
+export interface IdeaFile {
+  id: string;
+  name: string;
+  /** Code points of the stored text (BOM removed). */
+  char_count: number;
+  /** UTF-8 bytes of the stored text. */
+  byte_size: number;
+  created_by: UserRef | null;
+  created_at: string;
+}
+
+/** A reference link of an idea's context: the address and what people wrote about it; the page is never read. */
+export interface IdeaLink {
+  id: string;
+  url: string;
+  title: string | null;
+  description: string | null;
+  created_by: UserRef | null;
+  created_at: string;
+}
+
+/** The fields of POST /ideas/{id}/links; the backend strips them, and a blank title or description becomes null. */
+export interface IdeaLinkInput {
+  url: string;
+  title?: string;
+  description?: string;
+}
+
+/** GET /ideas/{id}/files/{file_id}: the file with its content, the only place the content comes from (D3). */
+export interface IdeaFileContent extends IdeaFile {
+  content: string;
+}
+
+export interface ContextLimit {
+  used: number;
+  max: number;
+}
+
+/** What the idea carries as context and how much of each limit it uses (D3, D5). */
+export interface IdeaContext {
+  files: IdeaFile[];
+  links: IdeaLink[];
+  limits: { files: ContextLimit; chars: ContextLimit; links: ContextLimit };
+}
+
+export interface IdeaFileInput {
+  name: string;
+  content: string;
+}
+
+/** A file the context did not take: `message` is worded by the backend, `code` is for the program. */
+export interface IdeaFileRejection {
+  name: string;
+  code: string;
+  message: string;
+}
+
+/** POST /ideas/{id}/files: the idea (with the files taken) and the files refused, even when none was taken. */
+export interface IdeaFilesAdded {
+  idea: Idea;
+  rejected: IdeaFileRejection[];
+}
+
 export interface Idea extends IdeaSummary {
   initial_text: string;
   /** Ordered by seq. */
@@ -1697,6 +1859,11 @@ export interface Idea extends IdeaSummary {
   draft: IdeaDraft | null;
   closed_at: string | null;
   discarded_at: string | null;
+  /** Null until the refinement starts (awaiting ideas, and the ones that predate the two-step flow). */
+  started_at: string | null;
+  context_revision: number;
+  /** Files and links attached as context (the empty context on ideas that predate it) and the limits in use. */
+  context: IdeaContext;
   /** The latest turn when it is a failed chat turn: what "Tentar novamente" runs again. */
   retry_turn_id: string | null;
 }
@@ -1800,6 +1967,19 @@ export interface UsageAgentVersion {
   avg_cost_per_run: number | null;
 }
 
+/**
+ * Tokens of a group of calls told apart by who made them (epic f8e061c6, D5). `main` and `subagent` are null when the
+ * group has no call whose every step has an origin; `unidentified` sums the totals of the other calls, not their steps.
+ * `partial_calls` counts the calls cut at the runner's step cap.
+ */
+export interface OriginTotals {
+  main: TokenTotals | null;
+  subagent: TokenTotals | null;
+  unidentified: TokenTotals;
+  unidentified_calls: number;
+  partial_calls: number;
+}
+
 export interface UsageAgentRow {
   key: string;
   agent_id: string | null;
@@ -1816,6 +1996,8 @@ export interface UsageAgentRow {
   avg_num_turns: number | null;
   no_data_runs: number;
   versions: UsageAgentVersion[];
+  /** Null when the row has only platform calls or calls without usage data; absent on older servers. */
+  origin_split?: OriginTotals | null;
 }
 
 export type UsageCostSource = 'cli' | 'calculated' | 'mixed';
@@ -1836,6 +2018,8 @@ export interface UsageSummary {
   agents: UsageAgentRow[];
   models: UsageModelRow[];
   by_repository?: UsageRepositoryRow[];
+  /** Earliest call with the split by origin, whatever the period; null when there is none. Absent on older servers. */
+  origin_since?: string | null;
 }
 
 export interface UsageAgentOption {
@@ -1939,11 +2123,37 @@ export interface AgentCallStep {
   tokens: TokenTotals;
   text_chars: number | null;
   tools: AgentCallStepTool[];
+  /** Who made the step; null when unknown (older calls, older runners, other harnesses). */
+  origin: CallStepOrigin | null;
+  /** False when the provider sent no counter at all (the four are zero); computed on read. */
+  tokens_reported: boolean;
+}
+
+export type CallStepOrigin = 'main' | 'subagent';
+
+/** The steps one origin made in a call and their tokens. */
+export interface OriginBucket {
+  steps: number;
+  tokens: TokenTotals;
+}
+
+/**
+ * Who made the steps of a call. With `reported`, `main` and `subagent` are set (zero is real data) and
+ * `unidentified` is null; otherwise `unidentified` holds every step. `partial`: the call hit the step cap.
+ */
+export interface OriginSplit {
+  reported: boolean;
+  partial: boolean;
+  main: OriginBucket | null;
+  subagent: OriginBucket | null;
+  unidentified: OriginBucket | null;
 }
 
 export interface AgentCallDetail extends AgentCall {
   models: RunModelUsage[];
   steps: AgentCallStep[];
+  /** Null when the call has no per-step detail. */
+  origin_split: OriginSplit | null;
 }
 
 export interface AgentCallQuery {
@@ -2030,10 +2240,14 @@ export interface AgentCallGroup extends AgentCallStageOption {
   triage: AgentCallTriage | null;
   /** The agent's version in the group's latest call differs from the one the decision was made on. */
   agent_changed: boolean;
+  /** Null when the group has only platform calls or calls without usage data; absent on older servers. */
+  origin_split?: OriginTotals | null;
 }
 
 export interface AgentCallGroupList {
   items: AgentCallGroup[];
+  /** Earliest call with the split by origin, whatever the period; null when there is none. */
+  origin_since?: string | null;
 }
 
 /** Shell operating picture (feature 037): job counts, tokens today and a short recent-activity feed. */

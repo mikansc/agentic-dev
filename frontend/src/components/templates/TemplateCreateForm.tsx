@@ -143,7 +143,7 @@ export function TemplateCreateForm({ templates, owners }: Props) {
       const projectId = variables.projectId;
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
       void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
-      void queryClient.invalidateQueries({ queryKey: ['repositoryAccess', projectId] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.repositoryAccess(projectId) });
       if (result.warnings.length === 0) {
         void navigate(projectSettingsPath(projectId));
       } else {
@@ -184,7 +184,7 @@ export function TemplateCreateForm({ templates, owners }: Props) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects });
       if (targetDestination === 'existing') {
         void queryClient.invalidateQueries({ queryKey: queryKeys.project(projectId) });
-        void queryClient.invalidateQueries({ queryKey: ['repositoryAccess', projectId] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.repositoryAccess(projectId) });
         void navigate(projectSettingsPath(projectId));
       } else {
         void navigate(projectPath(projectId));

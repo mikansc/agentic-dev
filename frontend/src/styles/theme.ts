@@ -38,6 +38,8 @@ export const theme = {
   },
   radii: { sm: '6px', md: '10px', lg: '14px', pill: '999px', full: '50%' },
   breakpoints,
+  /** Altura mínima de um alvo de toque (RNF-03): a dos controles que o dedo precisa acertar em telas pequenas. */
+  touchTarget: '44px',
   space: (n: number) => `${n * 4}px`,
   fontSize: {
     '2xs': '10px',
@@ -74,7 +76,17 @@ export type AppTheme = typeof theme;
  * em styled-components como `${down('sm')}`.
  */
 export function down(breakpoint: Breakpoint): string {
-  return `@media (max-width: ${breakpoints[breakpoint]}px)`;
+  return `@media ${maxWidthQuery(breakpoint)}`;
+}
+
+/**
+ * Media query de largura máxima para um breakpoint do tema, sem o `@media`.
+ *
+ * Para `window.matchMedia` (ver `useMediaQuery`), de modo que o JS e o CSS mudem na mesma largura que
+ * `down(breakpoint)`.
+ */
+export function maxWidthQuery(breakpoint: Breakpoint): string {
+  return `(max-width: ${breakpoints[breakpoint]}px)`;
 }
 
 /**

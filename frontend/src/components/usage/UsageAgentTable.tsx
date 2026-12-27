@@ -1,11 +1,18 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import styled from 'styled-components';
-import { Button, Muted, Panel, Table, TableContainer, Td, Th } from '../../components/ui';
+import { Badge, Button, Muted, Panel, Table, TableContainer, Td, Th } from '../../components/ui';
 import type { UsageAgentRow } from '../../types/api';
-import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
+import { formatDuration, formatOriginTokens, formatTokens, formatUsd, tokenBreakdown } from '../../utils/formatUsage';
 import { EstimateHint } from './UsageCards';
-import { agentLabel } from './labels';
+import {
+  agentLabel,
+  MAIN_ORIGIN_COLUMN,
+  PARTIAL_ORIGIN_BADGE,
+  PARTIAL_ORIGIN_HINT,
+  SUBAGENT_ORIGIN_COLUMN,
+  UNIDENTIFIED_ORIGIN_COLUMN,
+} from './labels';
 
 const VersionsCell = styled(Td)`
   background: ${({ theme }) => theme.colors.bg};
@@ -37,6 +44,9 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
                 Custo <EstimateHint />
               </Th>
               <Th>Tokens</Th>
+              <Th>{MAIN_ORIGIN_COLUMN}</Th>
+              <Th>{SUBAGENT_ORIGIN_COLUMN}</Th>
+              <Th>{UNIDENTIFIED_ORIGIN_COLUMN}</Th>
               <Th>Runs</Th>
               <Th>Custo médio</Th>
               <Th>Duração média</Th>
@@ -72,6 +82,33 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
                     >
                       {formatTokens(agent.tokens.total)}
                     </Td>
+                    <Td
+                      $align="right"
+                      $numeric
+                      title={agent.origin_split?.main ? tokenBreakdown(agent.origin_split.main) : undefined}
+                    >
+                      {formatOriginTokens(agent.origin_split?.main)}
+                      {agent.origin_split && agent.origin_split.partial_calls > 0 && (
+                        <>
+                          {' '}
+                          <Badge $tone="warning" title={PARTIAL_ORIGIN_HINT}>{PARTIAL_ORIGIN_BADGE}</Badge>
+                        </>
+                      )}
+                    </Td>
+                    <Td
+                      $align="right"
+                      $numeric
+                      title={agent.origin_split?.subagent ? tokenBreakdown(agent.origin_split.subagent) : undefined}
+                    >
+                      {formatOriginTokens(agent.origin_split?.subagent)}
+                    </Td>
+                    <Td
+                      $align="right"
+                      $numeric
+                      title={agent.origin_split ? tokenBreakdown(agent.origin_split.unidentified) : undefined}
+                    >
+                      {formatOriginTokens(agent.origin_split?.unidentified)}
+                    </Td>
                     <Td $align="right" $numeric>{agent.runs}</Td>
                     <Td $align="right" $numeric>{formatUsd(agent.avg_cost_per_run)}</Td>
                     <Td $align="right" $numeric>{formatDuration(agent.avg_duration_ms)}</Td>
@@ -80,7 +117,7 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
                   </tr>
                   {expanded && (
                     <tr>
-                      <VersionsCell colSpan={8}>
+                      <VersionsCell colSpan={11}>
                         <VersionsTable aria-label={`Versões de ${agent.name}`}>
                           <thead>
                             <tr>

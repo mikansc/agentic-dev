@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.agent_actions import get_catalog
 from app.core.harnesses import get_harness
 from app.models import (
     PROJECT_SCOPE_TARGETS,
@@ -137,10 +138,37 @@ async def usages_for(
     return [usage(s) for s in sorted(steps, key=order)]
 
 
+# Runs scanned, newest first, to find the latest one of the agent's current version.
+SKILLS_NOT_FOUND_SCAN = 20
+
+
+async def skills_not_found_for(session: AsyncSession, agent: Agent, project_id: uuid.UUID) -> list[str]:
+    """Skills the latest run of `agent` (current version, in `project_id`) warned as `skill_not_found`.
+
+    The version is compared in Python, as a JSON filter on `agent_snapshot` is not portable between SQLite and
+    PostgreSQL. A newer run without the warning clears it; a run of an older version never counts (D11).
+    """
+    runs = await session.scalars(
+        select(AgentRun)
+        .where(AgentRun.agent_id == agent.id, AgentRun.project_id == project_id)
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+        .limit(SKILLS_NOT_FOUND_SCAN)
+    )
+    for run in runs:
+        if (run.agent_snapshot or {}).get("version") != agent.version:
+            continue
+        names = [w.get("detail", "") for w in run.warnings or [] if w.get("code") == "skill_not_found"]
+        return list(dict.fromkeys(n for n in names if n))
+    return []
+
+
 async def to_detail(session: AsyncSession, agent: Agent, project_id: uuid.UUID) -> AgentDetail:
     usages = await usages_for(session, agent.id, current_project_id=project_id)
     usage_count = sum(1 for u in usages if u.project_id == project_id)
-    return AgentDetail.model_validate(agent).model_copy(update={"usages": usages, "usage_count": usage_count})
+    missing = await skills_not_found_for(session, agent, project_id)
+    return AgentDetail.model_validate(agent).model_copy(
+        update={"usages": usages, "usage_count": usage_count, "skills_not_found": missing}
+    )
 
 
 async def _ensure_name_free(
@@ -211,10 +239,25 @@ def _validate_fallback_against_primary(
         )
 
 
+def _validate_actions(actions: list[str]) -> None:
+    """Each name must be a selectable action of the catalog: one error per name, located at its index (D10)."""
+    catalog = get_catalog()
+    selectable, blocked = catalog.selectable, catalog.blocked_names
+    errors = []
+    for index, name in enumerate(actions):
+        if name in selectable:
+            continue
+        kind = "blocked" if name in blocked else "unknown"
+        errors.append({"loc": ["body", "actions", index], "msg": f"{kind} action: {name}"})
+    if errors:
+        raise ValidationFailed("Invalid actions", errors=errors)
+
+
 async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: AgentCreate) -> Agent:
     target_project_id = None if data.is_global else project_id
     await _ensure_name_free(session, target_project_id, data.name)
     command = _normalize_command(data.command)
+    _validate_actions(data.actions)
     entry = await _find_model(session, data.model_id)
     _validate_effort(entry, data.effort)
     if command is not None:
@@ -257,6 +300,8 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
     changes = {k: v for k, v in changes.items() if v is not None or k in nullable}
     if "command" in changes:
         changes["command"] = _normalize_command(changes["command"])
+    if "actions" in changes:
+        _validate_actions(changes["actions"])
     target_project_id = None if promoting else agent.project_id
     final_name = changes.get("name", agent.name)
     if promoting or ("name" in changes and changes["name"] != agent.name):
