@@ -91,6 +91,12 @@ async def _local_log(stream: str, chunk: str) -> None:
 
 
 class PlanningWorkspace:
+    """A detached workspace of repository checkouts a planning agent reads (Discover turns, epic card generation).
+
+    Contract (issue #456): every agent step run in it is read-only with `workspace_guard`, whatever the step's
+    `can_write` says; the `Executor` enforces it in `_run_step`/`_attempt`/`_run_fallback`/`_discover_attempt`.
+    Its entry in `Executor._workspaces` is created only by `Executor._cached_workspace`."""
+
     def __init__(self, path: Path, legacy: Iterable[Path] = ()) -> None:
         self.path = path
         # Single-repository discover worktrees of older runners, removed on the first free mount.
