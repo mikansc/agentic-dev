@@ -28,3 +28,22 @@ def test_update_epic_rejects_blank_title(client: TestClient, blank: str) -> None
     stored = client.get(f"/api/v1/projects/{project['id']}/epics/{epic['id']}").json()
     assert stored["title"] == epic["title"]
     assert stored["cards"][0]["title"] == epic["title"]
+
+
+@pytest.mark.parametrize("blank", BLANKS, ids=["spaces", "newline_tab"])
+def test_create_project_rejects_blank_default_branch(client: TestClient, blank: str) -> None:
+    response = client.post(
+        "/api/v1/projects",
+        json={"name": "Demo", "repo_url": "https://github.com/acme/demo", "default_branch": blank},
+    )
+    assert response.status_code == 422, response.text
+    assert client.get("/api/v1/projects").json() == []
+
+
+@pytest.mark.parametrize("blank", BLANKS, ids=["spaces", "newline_tab"])
+def test_update_project_rejects_blank_default_branch(client: TestClient, blank: str) -> None:
+    project = make_project(client)
+    response = client.patch(f"/api/v1/projects/{project['id']}", json={"default_branch": blank})
+    assert response.status_code == 422, response.text
+    stored = client.get(f"/api/v1/projects/{project['id']}").json()
+    assert stored["default_branch"] == project["default_branch"]

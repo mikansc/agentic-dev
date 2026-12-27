@@ -28,6 +28,16 @@ def normalize_name(value: str) -> str:
     return value
 
 
+def validate_default_branch(value: str) -> str:
+    """Normalizes a default branch and refuses names GitHub would reject (D11)."""
+    value = value.strip()
+    if not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        raise ValueError("default_branch must not be blank or contain whitespace/control characters")
+    if len(value) > MAX_DEFAULT_BRANCH:
+        raise ValueError(f"default_branch must have at most {MAX_DEFAULT_BRANCH} characters")
+    return value
+
+
 def _normalize_description(value: object) -> object:
     # Blank descriptions mean "no description".
     return None if isinstance(value, str) and not value.strip() else value
@@ -54,6 +64,7 @@ class ProjectCreate(BaseModel):
 
     _check_repo = field_validator("repo_url")(_validate_repo_url)
     _check_name = field_validator("name")(normalize_name)
+    _check_default_branch = field_validator("default_branch")(validate_default_branch)
     _check_description = field_validator("description", mode="before")(_normalize_description)
 
 
@@ -70,6 +81,12 @@ class ProjectUpdate(BaseModel):
 
     _check_description = field_validator("description", mode="before")(_normalize_description)
     _check_adr_dir = field_validator("adr_dir")(_validate_adr_dir)
+
+    @field_validator("default_branch")
+    @classmethod
+    def _check_default_branch(cls, value: str | None) -> str | None:
+        return None if value is None else validate_default_branch(value)
+
     _check_setup_command = field_validator("worktree_setup_command", mode="before")(_normalize_description)
 
     @field_validator("repo_url")
