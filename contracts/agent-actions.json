@@ -225,6 +225,10 @@
       "group": "discover"
     },
     {
+      "name": "update_idea_title",
+      "group": "discover"
+    },
+    {
       "name": "add_idea_files",
       "group": "discover"
     },

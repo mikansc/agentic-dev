@@ -90,6 +90,7 @@ DISCOVER_READ_TOOLS = {"list_ideas", "get_idea", "get_idea_file"}
 DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
     "create_idea",
     "update_idea_text",
+    "update_idea_title",
     "add_idea_files",
     "get_idea_file",
     "delete_idea_file",
@@ -895,6 +896,13 @@ DISCOVER_CALLS = [
         body={"text": "Login com GitHub e Google", "expected_revision": 3},
     ),
     Call(
+        "update_idea_title",
+        {"idea_id": I, "title": "Login social", "expected_title": "Login com GitHub"},
+        "PUT",
+        f"/ideas/{I}/title",
+        body={"title": "Login social", "expected_title": "Login com GitHub"},
+    ),
+    Call(
         "add_idea_files",
         {"idea_id": I, "files": [{"name": "contexto.md", "content": "# Contexto"}]},
         "POST",
@@ -1323,8 +1331,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_80_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 80
+async def test_catalog_has_81_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 81
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -2210,6 +2218,50 @@ async def test_idea_changed_is_a_conflict_that_asks_to_read_again(mcp: Client, m
     assert json.loads(text.partition("\n")[2])["code"] == "idea_changed"
     description = (await tools(mcp))["update_idea_text"].description or ""
     assert "idea_changed" in description and "get_idea" in description
+
+
+async def test_update_idea_title_requires_both_titles_and_describes_the_rules(mcp: Client, mock_api: MockApi) -> None:
+    catalog = await tools(mcp)
+    tool_ = catalog["update_idea_title"]
+    assert set(tool_.input_schema["required"]) == {"idea_id", "title", "expected_title"}
+    assert tool_.annotations is not None and tool_.annotations.read_only_hint is False
+    description = tool_.description or ""
+    for term in ("120", "independente do texto", "expected_title", "get_idea", "não aciona o agente", "espaço"):
+        assert term in description, term
+    assert "primeira linha" in (catalog["create_idea"].description or "")
+    assert "título" in (catalog["update_idea_text"].description or "")
+    assert "update_idea_title" in (catalog["update_idea_text"].description or "")
+    is_error, _ = await call(mcp, "update_idea_title", {"idea_id": I, "title": "x"})
+    assert is_error
+    assert mock_api.requests == []
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "category"),
+    [
+        (422, "idea_title_invalid", "validacao"),
+        (409, "idea_not_refining", "conflito"),
+        (409, "technical_conversation", "conflito"),
+    ],
+)
+async def test_update_idea_title_passes_the_refusals_unchanged(
+    mcp: Client, mock_api: MockApi, status: int, code: str, category: str
+) -> None:
+    mock_api.respond(f"PUT /ideas/{I}/title", {"detail": "Recusado", "code": code}, status=status)
+    is_error, text = await call(mcp, "update_idea_title", {"idea_id": I, "title": "x", "expected_title": "y"})
+    assert is_error
+    assert text.startswith(f"{category}: Recusado\n")
+    assert json.loads(text.partition("\n")[2])["code"] == code
+
+
+async def test_update_idea_title_concurrent_change_returns_the_current_title(mcp: Client, mock_api: MockApi) -> None:
+    body = {"detail": "O título mudou", "code": "idea_title_changed", "current_title": "Outro título"}
+    mock_api.respond(f"PUT /ideas/{I}/title", body, status=409)
+    is_error, text = await call(mcp, "update_idea_title", {"idea_id": I, "title": "x", "expected_title": "y"})
+    assert is_error
+    assert text.startswith("conflito: O título mudou\n")
+    payload = json.loads(text.partition("\n")[2])
+    assert (payload["code"], payload["detalhes"]["current_title"]) == ("idea_title_changed", "Outro título")
 
 
 async def test_add_idea_files_returns_the_idea_and_the_rejected_files(mcp: Client, mock_api: MockApi) -> None:
