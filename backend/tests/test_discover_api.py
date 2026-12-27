@@ -2769,8 +2769,8 @@ def test_search_finds_the_new_title_and_no_longer_the_old_one(client: TestClient
 
     assert found("metricas") == [idea["id"]] and found("PAINEL DE MÉTRICAS") == [idea["id"]]
     assert found(old_term) == [] and found("exportacao") == []
-    # The title is independent of the text: a word only in the text still finds the idea (D7).
-    assert found("relatorios") in ([idea["id"]], [])
+    # The title is independent of the text: a word only in the text does not find the idea (D7).
+    assert found("relatorios") == []
 
 
 # ---------- title logs (ajuste do título, D9) ----------
