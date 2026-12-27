@@ -398,6 +398,23 @@ class IdeaChangedError(ConflictError):
     code = "idea_changed"
 
 
+class IdeaTitleChangedError(ConflictError):
+    """The title is no longer the one the caller read (D3): `current_title` in the body lets it decide again."""
+
+    code = "idea_title_changed"
+
+
+class IdeaTitleInvalidError(ValidationFailed):
+    """The title is empty, too long or has control characters (D4): refused whole, never cut."""
+
+    code = "idea_title_invalid"
+
+    def __init__(self, detail: str, reason: str) -> None:
+        super().__init__(detail)
+        # `empty`, `too_long` or `control`: for the logs only, never part of the response.
+        self.reason = reason
+
+
 class IdeaNotStartedError(ConflictError):
     """A conversation action on an idea still `awaiting`: the refinement has not started (D1)."""
 

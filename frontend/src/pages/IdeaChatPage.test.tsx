@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate } from '../components/tokens/TokenList';
+import { applyServerEvent, queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
 import {
   emptyPipeline,
@@ -365,7 +366,7 @@ describe('IdeaChatPage', () => {
       expect(close).toBeDisabled();
       expect(close).toHaveAccessibleDescription(/só fica disponível depois que o refinamento começa/i);
       expect(within(card()).getByRole('button', { name: /^descartar$/i })).toBeEnabled();
-      expect(screen.getByRole('button', { name: /editar/i })).toBeEnabled();
+      expect(screen.getByRole('button', { name: /^editar$/i })).toBeEnabled();
       expect(screen.queryByRole('log', { name: 'Conversa com o agente' })).not.toBeInTheDocument();
     });
 
@@ -374,7 +375,7 @@ describe('IdeaChatPage', () => {
       await screen.findByText('Exportar relatórios em PDF');
       expect(within(card()).getByRole('button', { name: /fechar ideia/i })).toBeEnabled();
       expect(screen.queryByTestId('close-unavailable')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^editar$/i })).not.toBeInTheDocument();
     });
 
     it('edits the text, updating the title shown in the header and the list', async () => {
@@ -382,7 +383,7 @@ describe('IdeaChatPage', () => {
         awaiting({ initial_text: 'Importar planilhas', title: 'Importar planilhas', context_revision: 1 }),
       );
       const { container } = renderPage(awaiting({ title: 'Quero exportar' }));
-      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      await user.click(await screen.findByRole('button', { name: /^editar$/i }));
       const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
       await user.clear(box);
       await user.click(box);
@@ -409,7 +410,7 @@ describe('IdeaChatPage', () => {
     it('turns to consultation with the draft when the save finds the refinement started', async () => {
       vi.spyOn(api, 'updateIdeaText').mockRejectedValue(conflict('idea_already_started'));
       const { client } = renderPage(awaiting());
-      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      await user.click(await screen.findByRole('button', { name: /^editar$/i }));
       const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
       await user.clear(box);
       await user.click(box);
@@ -421,7 +422,7 @@ describe('IdeaChatPage', () => {
       expect(screen.getByTestId('idea-lost-draft')).toHaveTextContent('Meu rascunho');
       expect(notice).toHaveTextContent(/não pode mais ser alterado/i);
       await waitFor(() => expect(screen.queryByTestId('idea-initial-text')).not.toBeInTheDocument());
-      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^editar$/i })).not.toBeInTheDocument();
       expect(client.getQueryData<Idea>(['idea', 'i1'])?.status).toBe('refining');
       await user.click(within(notice).getByRole('button', { name: 'Dispensar aviso' }));
       expect(screen.queryByTestId('idea-edit-lost')).not.toBeInTheDocument();
@@ -429,7 +430,7 @@ describe('IdeaChatPage', () => {
 
     it('turns to consultation when the update event brings the idea out of awaiting during the edit', async () => {
       const { client } = renderPage(awaiting());
-      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      await user.click(await screen.findByRole('button', { name: /^editar$/i }));
       const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
       await user.clear(box);
       await user.click(box);
@@ -446,7 +447,7 @@ describe('IdeaChatPage', () => {
       vi.spyOn(api, 'updateIdeaText').mockRejectedValue(conflict('idea_changed'));
       renderPage(awaiting());
       vi.spyOn(api, 'getIdea').mockResolvedValue(awaiting({ initial_text: 'Texto da outra pessoa', context_revision: 4 }));
-      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      await user.click(await screen.findByRole('button', { name: /^editar$/i }));
       const box = screen.getByRole('textbox', { name: 'Texto da ideia' });
       await user.clear(box);
       await user.click(box);
@@ -482,7 +483,7 @@ describe('IdeaChatPage', () => {
       expect(await screen.findByTestId('read-only-banner')).toHaveTextContent(/descartada/i);
       expect(screen.getByTestId('idea-initial-text')).toHaveTextContent('Quero exportar relatórios em PDF');
       expect(screen.queryByTestId('awaiting-guidance')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^editar$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('log', { name: 'Conversa com o agente' })).not.toBeInTheDocument();
     });
 
@@ -663,7 +664,7 @@ describe('IdeaChatPage', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       await waitFor(() => expect(screen.queryByTestId('idea-initial-text')).not.toBeInTheDocument());
       expect(screen.queryByRole('button', { name: 'Iniciar refinamento' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^editar$/i })).not.toBeInTheDocument();
       expect(screen.getAllByTestId('start-notice')).toHaveLength(1);
     });
 
@@ -729,7 +730,7 @@ describe('IdeaChatPage', () => {
 
     it('holds the start while the text edit is open, and gives it back when the edit is cancelled', async () => {
       renderPage(awaiting());
-      await user.click(await screen.findByRole('button', { name: /editar/i }));
+      await user.click(await screen.findByRole('button', { name: /^editar$/i }));
       expect(panelStart()).toBeDisabled();
       expect(cardStart()).toBeDisabled();
       expect(panelStart()).toHaveAccessibleDescription(/Salve ou cancele a edição/);
@@ -815,7 +816,10 @@ describe('IdeaChatPage', () => {
     expect(within(card()).getByRole('button', { name: /^descartar$/i })).toBeInTheDocument();
     const header = container.querySelector('header')!;
     expect(within(header).getByRole('heading', { name: 'Exportar relatórios em PDF' })).toBeInTheDocument();
-    expect(within(header).queryAllByRole('button')).toHaveLength(0);
+    // The only action in the header is the rename of the title; closing and discarding stay in the card.
+    expect(within(header).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Editar título da ideia',
+    ]);
   });
 
   it('shows "Revisar PRD" in the side card when a draft exists', async () => {
@@ -1145,5 +1149,50 @@ describe('IdeaChatPage', () => {
       expect(retryTurn).toHaveBeenCalledWith('i1', 't-close');
       expect(await screen.findByRole('status', { name: 'Gerando PRD…' })).toBeInTheDocument();
     });
+  });
+});
+
+describe('IdeaChatPage title edit', () => {
+  const headerOf = (container: HTMLElement) => within(container.querySelector('header')!);
+
+  it('saves the title, updating the header, the browser tab and the list, with the title read as the base', async () => {
+    const put = vi.spyOn(api, 'updateIdeaTitle').mockResolvedValue(makeIdea({ title: 'Título novo' }));
+    const { client, container } = renderPage(makeIdea({ title: 'Título antigo' }));
+    client.setQueryData(queryKeys.ideas('p1'), {});
+    await user.click(await screen.findByRole('button', { name: 'Editar título da ideia' }));
+    const field = screen.getByRole('textbox', { name: 'Título da ideia' });
+    await user.clear(field);
+    await user.type(field, 'Título novo{Enter}');
+    await waitFor(() => expect(headerOf(container).getByRole('heading', { name: 'Título novo' })).toBeInTheDocument());
+    expect(put).toHaveBeenCalledWith('i1', 'Título novo', 'Título antigo');
+    expect(document.title).toMatch(/^Título novo · /);
+    expect(client.getQueryState(queryKeys.ideas('p1'))?.isInvalidated).toBe(true);
+  });
+
+  it('shows the title another session saved, at the top and in the tab, when the update event arrives', async () => {
+    const { client, container } = renderPage(makeIdea({ title: 'Título antigo' }));
+    await screen.findByRole('heading', { name: 'Título antigo' });
+    vi.spyOn(api, 'getIdea').mockResolvedValue(makeIdea({ title: 'Título da outra sessão' }));
+    act(() => applyServerEvent(client, 'p1', { type: 'DISCOVER_UPDATED', idea_id: 'i1' }));
+    await waitFor(() =>
+      expect(headerOf(container).getByRole('heading', { name: 'Título da outra sessão' })).toBeInTheDocument(),
+    );
+    expect(document.title).toMatch(/^Título da outra sessão · /);
+  });
+
+  it('shows formatting, HTML and addresses in the title as plain text, in the header and in the tab', async () => {
+    const title = '<b>Exportar</b> **PDF** https://exemplo.com/a';
+    const { container } = renderPage(makeIdea({ title }));
+    const heading = await screen.findByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent(title);
+    expect(heading.querySelector('b, strong, a')).toBeNull();
+    expect(container.querySelector('header a[href^="https://exemplo"]')).toBeNull();
+    expect(document.title).toMatch(/^<b>Exportar<\/b> \*\*PDF\*\* https:\/\/exemplo.com\/a · /);
+  });
+
+  it.each(['closed', 'discarded'] as const)('offers no title edit on a %s idea', async (status) => {
+    renderPage(makeIdea({ status }));
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('button', { name: 'Editar título da ideia' })).not.toBeInTheDocument();
   });
 });

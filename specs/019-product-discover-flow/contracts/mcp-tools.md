@@ -7,7 +7,8 @@ O arquivo novo é `mcp-server/agentic_mcp/tools/discover.py`, registrado em `ser
 | `list_ideas` | `project_id`, `status?`, `limit?`, `offset?` | `GET /projects/{pid}/ideas` |
 | `get_idea` | `idea_id` | `GET /ideas/{id}` |
 | `create_idea` | `project_id`, `text` | `POST /projects/{pid}/ideas`; registra a ideia `awaiting`, sem acionar o agente |
-| `update_idea_text` | `idea_id`, `text`, `expected_revision` | `PATCH /ideas/{id}`; só em `awaiting` |
+| `update_idea_text` | `idea_id`, `text`, `expected_revision` | `PATCH /ideas/{id}`; só em `awaiting`; edita só o texto, o título não muda |
+| `update_idea_title` | `idea_id`, `title`, `expected_title` | `PUT /ideas/{id}/title`; em `awaiting` e `refining`; `expected_title` é o `title` lido em `get_idea`; recusas `idea_not_refining`, `technical_conversation`, `idea_title_invalid` e `idea_title_changed` (com `current_title`); não aciona o agente |
 | `add_idea_files` | `idea_id`, `files: [{name, content}]` | `POST /ideas/{id}/files`; devolve `{idea, rejected}` |
 | `get_idea_file` | `idea_id`, `file_id` | `GET /ideas/{id}/files/{file_id}`; devolve o conteúdo inteiro |
 | `delete_idea_file` | `idea_id`, `file_id` | `DELETE /ideas/{id}/files/{file_id}`; destrutiva |

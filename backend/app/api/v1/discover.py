@@ -22,6 +22,7 @@ from app.schemas.discover import (
     IdeaRead,
     IdeaStart,
     IdeaTextUpdate,
+    IdeaTitleUpdate,
     RestartPreview,
 )
 from app.services import discover as service
@@ -70,6 +71,17 @@ async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
 async def update_idea_text(idea_id: uuid.UUID, data: IdeaTextUpdate, session: SessionDep) -> IdeaRead:
     """Edits the text of an `awaiting` idea; any user may, and nothing is dispatched (D6)."""
     return await service.update_idea_text(session, idea_id, data.text, data.expected_revision)
+
+
+@router.put("/ideas/{idea_id}/title", response_model=IdeaRead)
+async def update_idea_title(
+    idea_id: uuid.UUID, data: IdeaTitleUpdate, session: SessionDep, user: CurrentUserDep
+) -> IdeaRead:
+    """Adjusts the title of an `awaiting` or `refining` idea; any user may. Nothing is dispatched, so it needs
+    no runner, agent or repository access (D2). The channel of the logs is how the caller signed in: the
+    browser session is `web`, a personal token (the assistant) is `assistant` (D9)."""
+    channel = "web" if user.auth_method == "session" else "assistant"
+    return await service.update_idea_title(session, idea_id, data.title, data.expected_title, user.id, channel)
 
 
 @router.post("/ideas/{idea_id}/start", response_model=IdeaRead, status_code=status.HTTP_202_ACCEPTED)

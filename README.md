@@ -220,8 +220,9 @@ A aba **Discover** do projeto transforma uma ideia num épico por meio de uma co
   aberta (`409 idea_changed`) o resumo é atualizado, e quem perdeu um início concorrente (`409 idea_already_started`)
   vê o aviso e a ideia em modo consulta. Uma ideia aguardando mostra o texto em destaque com a orientação do
   próximo passo, deixa **Fechar ideia** indisponível (com a explicação) e pode ser **Descartada** com confirmação
-  própria. **Editar** troca o texto e o título na própria tela, com contador de 20 mil caracteres, salvar e
-  cancelar; a edição manda a revisão lida (`PATCH /ideas/{id}`, `expected_revision`) e, se outra pessoa alterou a
+  própria. **Editar** troca só o texto, na própria tela, com contador de 20 mil caracteres, salvar e
+  cancelar (o título não acompanha mais o texto: ele é ajustado no topo da tela, em **Editar título**, em Aguardando
+  refinamento e em Em refinamento, e fica fixo em ideia fechada ou descartada); a edição manda a revisão lida (`PATCH /ideas/{id}`, `expected_revision`) e, se outra pessoa alterou a
   ideia antes (`409 idea_changed`), a tela mantém o rascunho e mostra o texto atual. Depois que o refinamento
   começa o texto é fixo (`409 idea_already_started`) e passa a ser a primeira mensagem da conversa. Qualquer
   participante do projeto pode editar, e os outros navegadores veem a mudança sem recarregar.
@@ -792,7 +793,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 80 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 81 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -875,7 +876,7 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (80).** Distribuição por módulo: `read.py` (19), `boards.py` (2), `discover.py` (16),
+**Operações (81).** Distribuição por módulo: `read.py` (19), `boards.py` (2), `discover.py` (17),
 `epics.py` (10), `kanban.py` (14), `config.py` (11), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
@@ -891,7 +892,7 @@ migração `0039` têm `outcome = null`. Elas também trazem `fallback`: resumo 
 `primary_usage`, `primary_usage_record_id` nem os logs do principal, e `null` quando o fallback não foi acionado;
 os logs da tentativa principal ficam só na interface. `list_agents` e `get_agent` devolvem `fallback_model_id`, `fallback_model` e
 `fallback_effort` de cada agente. Discover: `list_ideas` (com o estágio `awaiting`, várias situações em `status`, busca `q` e os totais `total` e `project_total`),
-`get_idea` (com o contexto e a `context_revision`), `create_idea` (só registra), `update_idea_text`, `add_idea_files`,
+`get_idea` (com o contexto e a `context_revision`), `create_idea` (só registra), `update_idea_text` (só o texto), `update_idea_title` (título de ideia aguardando ou em refinamento, com `expected_title`), `add_idea_files`,
 `get_idea_file`, `delete_idea_file`, `add_idea_link`, `delete_idea_link`, `start_idea_refinement` (exige
 `confirm=true`), `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,

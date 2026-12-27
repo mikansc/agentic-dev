@@ -48,3 +48,16 @@ def test_claude_and_agy_deny_exactly_the_catalog_blocks() -> None:
     assert _claude_denied() == blocked
     assert _agy_denied() == blocked
     assert {entry.removeprefix("mcp__*__") for entry in ANY_SERVER_MCP_DENIED} == blocked
+
+
+def test_update_idea_title_is_denied_to_the_discover_agent_in_both_harnesses() -> None:
+    from fnmatch import fnmatchcase
+
+    from agentic_runner.harnesses.agy import AGY_DISCOVER_MCP_DENIED
+    from agentic_runner.harnesses.claude import DISCOVER_MCP_DENIED
+
+    assert any(fnmatchcase(f"{CLAUDE_PREFIX}update_idea_title", rule) for rule in DISCOVER_MCP_DENIED)
+    assert any(fnmatchcase(f"{AGY_PREFIX}update_idea_title{AGY_SUFFIX}", rule) for rule in AGY_DISCOVER_MCP_DENIED)
+    # The rule is specific to idea tools: a tool without "idea" in the name is not caught by it.
+    assert not any(fnmatchcase(f"{CLAUDE_PREFIX}update_card", rule) for rule in DISCOVER_MCP_DENIED)
+    assert not any(fnmatchcase(f"{AGY_PREFIX}update_card{AGY_SUFFIX}", rule) for rule in AGY_DISCOVER_MCP_DENIED)

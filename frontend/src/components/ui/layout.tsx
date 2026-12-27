@@ -315,6 +315,16 @@ const BackLink = styled.div`
   font-size: ${({ theme }) => theme.fontSize.sm};
 `;
 
+/** Conteúdo só para leitores de tela: sai do fluxo visual, mas continua na árvore de acessibilidade. */
+export const VisuallyHidden = styled.span`
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+`;
+
 export interface PageHeaderProps {
   /** Título principal da página, renderizado em `h1` (20px / 700). */
   title: ReactNode;
@@ -324,6 +334,11 @@ export interface PageHeaderProps {
   actions?: ReactNode;
   /** Link de retorno opcional, exibido acima do título. */
   backLink?: ReactNode;
+  /**
+   * Editor opcional no lugar do título visível. O `h1` com o título atual continua na página, oculto
+   * visualmente, para que a estrutura de títulos e a navegação por leitor de tela não mudem durante a edição.
+   */
+  editor?: ReactNode;
   /** Adiciona borda inferior e respiro de 16px ao cabeçalho. */
   $bordered?: boolean;
   /** Alinhamento no eixo transversal repassado à `Row` interna. Padrão: `flex-start`. */
@@ -336,6 +351,7 @@ export function PageHeader({
   description,
   actions,
   backLink,
+  editor,
   $bordered = false,
   $align = 'flex-start',
 }: PageHeaderProps) {
@@ -344,7 +360,14 @@ export function PageHeader({
       {backLink && <BackLink>{backLink}</BackLink>}
       <Row $justify="space-between" $align={$align}>
         <TitleBlock>
-          <PageTitle>{title}</PageTitle>
+          {editor ? (
+            <>
+              <VisuallyHidden as="h1">{title}</VisuallyHidden>
+              {editor}
+            </>
+          ) : (
+            <PageTitle>{title}</PageTitle>
+          )}
           {description && <Description>{description}</Description>}
         </TitleBlock>
         {actions && <Actions>{actions}</Actions>}

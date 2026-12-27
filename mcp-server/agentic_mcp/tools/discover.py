@@ -106,8 +106,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Registra uma ideia de produto no projeto com o status awaiting (aguardando), sem acionar o agente "
-            "de discover: não há mensagem nem turno. Depois, edite o texto (update_idea_text), anexe arquivos e "
-            "links e inicie com start_idea_refinement, que é o único gatilho do agente."
+            "de discover: não há mensagem nem turno. O título inicial é a primeira linha do texto, com até 120 "
+            "caracteres; ajuste-o depois com update_idea_title. Depois, edite o texto (update_idea_text), anexe "
+            "arquivos e links e inicie com start_idea_refinement, que é o único gatilho do agente."
         ),
     )
     async def create_idea(
@@ -121,7 +122,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Edita o texto de uma ideia awaiting (1 a 20.000 caracteres); nada é disparado. Passe a "
+            "Edita o texto de uma ideia awaiting (1 a 20.000 caracteres); nada é disparado, e o título da ideia não "
+            "muda (use update_idea_title para ajustá-lo). Passe a "
             "context_revision lida em get_idea. Com a revisão desatualizada, a resposta é conflito/idea_changed; "
             "ideia já iniciada, fechada ou descartada é recusada, como na web."
         ),
@@ -133,6 +135,31 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     ) -> dict[str, Any]:
         result: dict[str, Any] = await client.patch(
             f"/ideas/{idea_id}", json={"text": text, "expected_revision": expected_revision}
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Ajusta o título de uma ideia (1 a 120 caracteres), com as mesmas regras e recusas da tela. O título é "
+            "independente do texto: editar o texto não o muda. Vale para ideia awaiting ou refining; ideia "
+            "encerrada (fechada ou descartada) é recusada com conflito/idea_not_refining, e conversa técnica de "
+            "épico, com technical_conversation. Quebras de linha viram espaço; em branco ou acima de 120 "
+            "caracteres é recusado com idea_title_invalid. Passe em expected_title o title lido em get_idea: se o "
+            "título mudou depois, a resposta é conflito/idea_title_changed com current_title, e você deve ler a "
+            "ideia de novo. Devolve a ideia atualizada e não aciona o agente de discover."
+        ),
+    )
+    async def update_idea_title(
+        idea_id: IdeaId,
+        title: Annotated[str, Field(description="Novo título da ideia (1 a 120 caracteres; quebras viram espaço).")],
+        expected_title: Annotated[
+            str, Field(description="O title atual lido em get_idea. Se mudou depois, a resposta é idea_title_changed.")
+        ],
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await client.put(
+            f"/ideas/{idea_id}/title", json={"title": title, "expected_title": expected_title}
         )
         return result
 
