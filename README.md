@@ -892,7 +892,7 @@ migração `0039` têm `outcome = null`. Elas também trazem `fallback`: resumo 
 `primary_usage`, `primary_usage_record_id` nem os logs do principal, e `null` quando o fallback não foi acionado;
 os logs da tentativa principal ficam só na interface. `list_agents` e `get_agent` devolvem `fallback_model_id`, `fallback_model` e
 `fallback_effort` de cada agente. Discover: `list_ideas` (com o estágio `awaiting`, várias situações em `status`, busca `q` e os totais `total` e `project_total`),
-`get_idea` (com o contexto e a `context_revision`), `create_idea` (só registra), `update_idea_text`, `add_idea_files`,
+`get_idea` (com o contexto e a `context_revision`), `create_idea` (só registra), `update_idea_text` (só o texto), `update_idea_title` (título de ideia aguardando ou em refinamento, com `expected_title`), `add_idea_files`,
 `get_idea_file`, `delete_idea_file`, `add_idea_link`, `delete_idea_link`, `start_idea_refinement` (exige
 `confirm=true`), `send_idea_message`, `answer_idea_questions`, `cancel_idea_turn`, `close_idea`,
 `confirm_idea`, `discard_idea`. Épicos: `create_epic`, `archive_epic`, `start_technical_refinement`,
