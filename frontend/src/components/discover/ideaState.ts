@@ -20,6 +20,15 @@ export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
 /** Longest idea text the backend accepts (after trimming). */
 export const MAX_IDEA_LENGTH = 20_000;
 
+/** Longest idea title the backend accepts, counted in code points (after normalizing). */
+export const MAX_IDEA_TITLE_LENGTH = 120;
+
+/** The title as the backend stores it: each run of line breaks and tabs becomes one space, the ends are trimmed. */
+export const normalizeIdeaTitle = (value: string): string => value.replace(/[\r\n\t]+/g, ' ').trim();
+
+/** Length in code points, the way the backend counts (an emoji is one character, not two). */
+export const titleLength = (value: string): number => Array.from(value).length;
+
 export const BLOCK_TURN = 'Aguardando o agente…';
 export const BLOCK_QUESTIONS = 'Responda às perguntas acima';
 export const BLOCK_NOT_STARTED = 'Inicie o refinamento para conversar com o agente';

@@ -274,6 +274,20 @@ describe('updateIdeaText', () => {
   });
 });
 
+describe('updateIdeaTitle', () => {
+  it('puts the new title with the title the editor read, the fields the API reads', async () => {
+    const requests: { method?: string; url: URL; body: unknown }[] = [];
+    http.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      requests.push({ method: config.method, url: new URL(http.getUri(config), 'http://localhost'), body: config.data });
+      return { data: null, status: 200, statusText: 'OK', headers: {}, config };
+    };
+    await api.updateIdeaTitle('i1', 'Novo título', 'Título antigo');
+    expect(requests[0]?.method).toBe('put');
+    expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/title$/);
+    expect(JSON.parse(requests[0]?.body as string)).toEqual({ title: 'Novo título', expected_title: 'Título antigo' });
+  });
+});
+
 describe('startIdeaRefinement', () => {
   it('posts the revision the confirmation summarized to the start route', async () => {
     const requests: { method?: string; url: URL; body: unknown }[] = [];
