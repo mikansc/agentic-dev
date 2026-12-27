@@ -2364,3 +2364,35 @@ def test_failed_precondition_before_start_turn_preserves_active_errors(client: T
 
     reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
     assert reread["messages"] == failed["messages"]
+
+
+# ---------- title normalization (ajuste do título, D4) ----------
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [
+        ("  Exportar PDF  ", "Exportar PDF"),
+        ("Exportar\nPDF", "Exportar PDF"),
+        ("Exportar\r\n\nPDF", "Exportar PDF"),
+        ("\tExportar\tPDF\t", "Exportar PDF"),
+        ("Exportar  PDF", "Exportar  PDF"),
+        ("🚀" * 120, "🚀" * 120),
+        ("x" * 120, "x" * 120),
+    ],
+)
+def test_normalize_idea_title_accepts_and_cleans(raw: str, stored: str) -> None:
+    from app.services.discover import normalize_idea_title
+
+    assert normalize_idea_title(raw) == stored
+
+
+@pytest.mark.parametrize(
+    "raw", ["", "   ", "\n\t ", "x" * 121, "🚀" * 121, "a\x00b", "a\x1fb", "\x1fa", "a\x85", "a\x7fb"]
+)
+def test_normalize_idea_title_refuses(raw: str) -> None:
+    from app.services.discover import normalize_idea_title
+    from app.services.errors import IdeaTitleInvalidError
+
+    with pytest.raises(IdeaTitleInvalidError):
+        normalize_idea_title(raw)

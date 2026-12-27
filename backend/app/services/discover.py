@@ -14,6 +14,8 @@ The orchestrator imports this module to finish turns, so this module reaches it 
 """
 
 import logging
+import re
+import unicodedata
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -95,6 +97,8 @@ from app.services.errors import (
     IdeaChangedError,
     IdeaNotRefiningError,
     IdeaNotStartedError,
+    IdeaTitleChangedError,
+    IdeaTitleInvalidError,
     MessageNotRestartableError,
     NoDraftError,
     NoRunnerError,
@@ -1000,6 +1004,29 @@ async def update_idea_text(
     bump_revision(idea)
     idea.touch()
     return await _broadcast(session, idea)
+
+
+IDEA_TITLE_EMPTY_MESSAGE = "O título não pode ficar vazio"
+IDEA_TITLE_LONG_MESSAGE = f"O título pode ter no máximo {IDEA_TITLE_MAX} caracteres"
+IDEA_TITLE_CONTROL_MESSAGE = "O título não pode ter caracteres de controle"
+_TITLE_LINE_BREAKS = re.compile(r"[\r\n\t]+")
+
+
+def normalize_idea_title(value: str) -> str:
+    """The title as it is stored (D4): each run of line breaks and tabs becomes one space, the ends are trimmed.
+
+    Other control characters (category Cc), an empty result and more than `IDEA_TITLE_MAX` code points are
+    refused with `IdeaTitleInvalidError`; nothing is cut and inner spaces are kept."""
+    spaced = _TITLE_LINE_BREAKS.sub(" ", value)
+    # Before trimming: `str.strip` would swallow control characters such as U+001F or U+0085 at the ends.
+    if any(unicodedata.category(char) == "Cc" for char in spaced):
+        raise IdeaTitleInvalidError(IDEA_TITLE_CONTROL_MESSAGE)
+    title = spaced.strip()
+    if not title:
+        raise IdeaTitleInvalidError(IDEA_TITLE_EMPTY_MESSAGE)
+    if len(title) > IDEA_TITLE_MAX:
+        raise IdeaTitleInvalidError(IDEA_TITLE_LONG_MESSAGE)
+    return title
 
 
 def check_context_editable(idea: DiscoverIdea) -> None:
