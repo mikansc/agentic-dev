@@ -113,6 +113,7 @@ class Opener:
     method: str  # the only `Executor` method calling `_cached_workspace` for it
     key: str
     persistent: bool  # kept after release/sync (Discover) or removed once idle (epic card generation)
+    takes_slot: bool = True  # Discover turns take no job slot (FR-011): a full SlotLimiter does not hold them back
 
     def job(self) -> dict[str, Any]:
         step = steps({"name": "Agent", "can_write": True, "command": STRAY_COMMAND})
@@ -140,7 +141,7 @@ class Opener:
 
 
 OPENERS = [
-    Opener("discover", "_workspace_of", f"discover:{PROJECT_ID}", persistent=True),
+    Opener("discover", "_workspace_of", f"discover:{PROJECT_ID}", persistent=True, takes_slot=False),
     Opener("epic generate_cards", "_epic_workspace", f"epic:{PROJECT_ID}:{EPIC_ID}", persistent=False),
 ]
 
@@ -179,7 +180,8 @@ async def test_opener_reserves_the_clone_before_taking_a_slot(opener: Opener, or
         assert runner.active_jobs_at(origin)
         [task] = list(runner._tasks.values())
         await asyncio.sleep(0.1)
-        assert not task.done()
+        if opener.takes_slot:  # a Discover turn takes no slot, so it may legitimately finish meanwhile
+            assert not task.done()
     await asyncio.wait_for(task, 60)
     assert not runner.active_jobs_of(PROJECT_ID)
 
