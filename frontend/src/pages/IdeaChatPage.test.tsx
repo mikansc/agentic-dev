@@ -71,6 +71,7 @@ const card = () => screen.getByRole('complementary', { name: 'Detalhes da ideia'
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
+  vi.spyOn(api, 'getIdeaTurnFallbacks').mockResolvedValue([]);
 });
 
 describe('IdeaChatPage', () => {
@@ -1194,5 +1195,105 @@ describe('IdeaChatPage title edit', () => {
     renderPage(makeIdea({ status }));
     await screen.findByRole('heading', { level: 1 });
     expect(screen.queryByRole('button', { name: 'Editar título da ideia' })).not.toBeInTheDocument();
+  });
+
+  describe('turn fallbacks', () => {
+    it('anchors a single compact notice per turn_id respecting priority and loads logs lazily', async () => {
+      const idea = makeIdea({
+        messages: [
+          makeIdeaMessage({
+            id: 'u-int',
+            seq: 1,
+            author: 'user',
+            kind: 'text',
+            state: 'interrupted',
+            turn_id: 't-fb',
+            body: 'Pergunta',
+          }),
+          makeIdeaMessage({
+            id: 'p-1',
+            seq: 2,
+            author: 'system',
+            kind: 'prd_status',
+            turn_id: 't-fb',
+            payload: { status: 'failed' },
+          }),
+          makeIdeaMessage({
+            id: 'e-1',
+            seq: 3,
+            author: 'system',
+            kind: 'error',
+            turn_id: 't-fb',
+            body: 'Erro intermediário',
+          }),
+          makeIdeaMessage({
+            id: 'a-1',
+            seq: 4,
+            author: 'agent',
+            kind: 'text',
+            turn_id: 't-fb',
+            body: 'Resposta final com fallback',
+          }),
+        ],
+      });
+      vi.spyOn(api, 'getIdeaTurnFallbacks').mockResolvedValue([
+        {
+          turn_id: 't-fb',
+          status: 'success',
+          reason_code: 'quota_or_rate_limit',
+          reason_summary: 'Limite de uso atingido',
+          primary_model: 'claude-opus-4-6',
+          model: 'claude-haiku-4-5',
+          title: 'Haiku',
+          primary_error: '429 rate limit',
+          primary_logs_available: true,
+          primary_logs_truncated: false,
+        },
+      ]);
+      const logsSpy = vi
+        .spyOn(api, 'getIdeaTurnFallbackLogs')
+        .mockResolvedValue({ logs: 'log da tentativa principal', truncated: false });
+
+      renderPage(idea);
+
+      const notices = await screen.findAllByTestId('compact-fallback-notice');
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toHaveTextContent(
+        'Modelo principal (claude-opus-4-6) falhou (Limite de uso atingido). Executado com fallback para Haiku.',
+      );
+      expect(logsSpy).not.toHaveBeenCalled();
+
+      await user.click(within(notices[0]).getByRole('button', { name: /tentativa principal/i }));
+      expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('log da tentativa principal');
+      expect(logsSpy).toHaveBeenCalledWith(idea.id, 't-fb');
+    });
+
+    it('invalidates and refetches turn fallbacks when DISCOVER_UPDATED arrives', async () => {
+      const idea = makeIdea({
+        messages: [
+          makeIdeaMessage({ id: 'a-1', seq: 1, author: 'agent', kind: 'text', turn_id: 't-1', body: 'Oi' }),
+        ],
+      });
+      const fbSpy = vi.spyOn(api, 'getIdeaTurnFallbacks').mockResolvedValue([]);
+      const { client } = renderPage(idea);
+
+      await screen.findByText('Oi');
+      expect(screen.queryByTestId('compact-fallback-notice')).not.toBeInTheDocument();
+
+      fbSpy.mockResolvedValue([
+        {
+          turn_id: 't-1',
+          status: 'success',
+          reason_code: 'provider_or_model_unavailable',
+          reason_summary: 'Timeout do provedor',
+          primary_model: 'claude-opus-4-6',
+          title: 'Sonnet',
+          primary_logs_available: false,
+          primary_logs_truncated: false,
+        },
+      ]);
+      act(() => applyServerEvent(client, 'p1', { type: 'DISCOVER_UPDATED', idea_id: idea.id }));
+      expect(await screen.findByTestId('compact-fallback-notice')).toHaveTextContent('Timeout do provedor');
+    });
   });
 });

@@ -55,6 +55,7 @@ beforeEach(() => {
   vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
   vi.spyOn(api, 'listGitHubLabels').mockResolvedValue({ items: [], truncated: false });
   vi.spyOn(api, 'listBoards').mockResolvedValue([]);
+  vi.spyOn(api, 'getIdeaTurnFallbacks').mockResolvedValue([]);
 });
 
 describe('back link of the idea', () => {
