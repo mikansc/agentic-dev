@@ -73,7 +73,7 @@ from app.schemas.discover import (
     IdeaTurnRead,
     RestartPreview,
 )
-from app.services import discover_context, discover_envelope
+from app.services import discover_context, discover_envelope, fallback_errors
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.connection_manager import IDEA_CONTEXT_PROTOCOL_VERSION, MULTI_REPO_PROTOCOL_VERSION, manager
@@ -365,17 +365,24 @@ async def resumed_session_id(session: AsyncSession, idea: DiscoverIdea, snapshot
     """
     if idea.agent_session_id is None:
         return None
-    previous = await session.scalar(
-        select(DiscoverTurn.agent_snapshot)
-        .where(DiscoverTurn.idea_id == idea.id)
-        .order_by(DiscoverTurn.started_at.desc())
-        .limit(1)
-    )
-    if previous is not None and (
-        (previous.get("harness") or "claude") != (snapshot.get("harness") or "claude")
-        or any(previous.get(key) != snapshot.get(key) for key in ("model", "provider_profile_id"))
-    ):
-        return None
+    row = (
+        await session.execute(
+            select(DiscoverTurn.agent_snapshot, DiscoverTurn.fallback_info)
+            .where(DiscoverTurn.idea_id == idea.id)
+            .order_by(DiscoverTurn.started_at.desc())
+            .limit(1)
+        )
+    ).first()
+    if row is not None:
+        previous, fallback_info = row
+        # Any turn that triggered fallback invalidates session resumption (epic 3d2a411e, D3/RF-05).
+        if fallback_info is not None:
+            return None
+        if previous is not None and (
+            (previous.get("harness") or "claude") != (snapshot.get("harness") or "claude")
+            or any(previous.get(key) != snapshot.get(key) for key in ("model", "provider_profile_id"))
+        ):
+            return None
     return idea.agent_session_id
 
 
@@ -472,6 +479,10 @@ async def _set_prd_status(session: AsyncSession, turn: DiscoverTurn, status: str
 
 
 async def _turn_agent_model(session: AsyncSession, turn: DiscoverTurn) -> tuple[str | None, uuid.UUID | None]:
+    if isinstance(turn.fallback_info, dict) and turn.fallback_info.get("status") == "success":
+        fb_ident = turn.fallback_info.get("model")
+        if isinstance(fb_ident, str) and fb_ident.strip():
+            return fb_ident.strip(), None
     raw_ident = turn.agent_snapshot.get("model") if turn.agent_snapshot else None
     ident = raw_ident.strip() if isinstance(raw_ident, str) and raw_ident.strip() else None
     if ident is not None:
@@ -505,6 +516,9 @@ async def finish_turn(
     """
     turn.output = output
     turn.session_reset = turn.session_reset or session_reset
+    fallback_succeeded_runner = (
+        isinstance(turn.fallback_info, dict) and turn.fallback_info.get("status") == "success"
+    )
     if status == DiscoverTurnStatus.SUCCEEDED:
         if not (output or "").strip():
             status, error = DiscoverTurnStatus.FAILED, EMPTY_REPLY
@@ -560,12 +574,26 @@ async def finish_turn(
             else:
                 status = DiscoverTurnStatus.FAILED
         else:
-            await _add_agent_reply(session, idea, turn, output or "")
+            reply_error = await _add_agent_reply(
+                session, idea, turn, output or "", fail_on_invalid_json=fallback_succeeded_runner
+            )
+            if reply_error is not None:
+                status, error = DiscoverTurnStatus.FAILED, reply_error
 
     trigger = await session.get(DiscoverMessage, turn.trigger_message_id) if turn.trigger_message_id else None
     user_trigger = trigger if trigger is not None and trigger.author == DiscoverAuthor.USER else None
     if status == DiscoverTurnStatus.FAILED:
-        error = error or "O agente falhou"
+        raw_error = error or "O agente falhou"
+        if fallback_succeeded_runner and isinstance(turn.fallback_info, dict):
+            # Fallback ran in the runner with status=success, then failed validation/normalization here (D3, RF-10).
+            turn.fallback_info = {**turn.fallback_info, "status": "failed", "error": raw_error}
+            error = fallback_errors.compose_failure(
+                turn.fallback_info.get("primary_error"),
+                fallback_errors.fallback_label(turn.fallback_info),
+                raw_error,
+            )
+        else:
+            error = raw_error
         if user_trigger is not None:
             user_trigger.state = DiscoverMessageState.FAILED
         await _set_prd_status(session, turn, "failed")
@@ -582,13 +610,23 @@ async def finish_turn(
     turn.finished_at = utcnow()
     if idea.active_turn_id == turn.id:
         idea.active_turn_id = None
-    if session_id:
+    if turn.fallback_info is not None:
+        # Never persist a fallback session id nor reuse the stale primary session (epic 3d2a411e, D3/RF-05).
+        idea.agent_session_id = None
+    elif session_id:
         idea.agent_session_id = session_id
     idea.touch()
     await session.flush()
 
 
-async def _add_agent_reply(session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn, output: str) -> None:
+async def _add_agent_reply(
+    session: AsyncSession,
+    idea: DiscoverIdea,
+    turn: DiscoverTurn,
+    output: str,
+    *,
+    fail_on_invalid_json: bool = False,
+) -> str | None:
     envelope = parse_envelope(output, DiscoverTurnKind.CHAT)
     if envelope is None and looks_like_json_attempt(output):
         ident, model_id = await _turn_agent_model(session, turn)
@@ -603,6 +641,8 @@ async def _add_agent_reply(session: AsyncSession, idea: DiscoverIdea, turn: Disc
         )
         if envelope is not None:
             turn.envelope_normalized = True
+        elif fail_on_invalid_json:
+            return INVALID_CLOSE_REPLY
     if isinstance(envelope, QuestionsEnvelope):
         await add_message(
             session,
@@ -613,11 +653,12 @@ async def _add_agent_reply(session: AsyncSession, idea: DiscoverIdea, turn: Disc
             payload={"questions": [q.model_dump(mode="json") for q in envelope.questions], "answered": False},
             turn_id=turn.id,
         )
-        return
+        return None
     text = envelope.text if isinstance(envelope, TextEnvelope) else output
     await add_message(
         session, idea, author=DiscoverAuthor.AGENT, kind=DiscoverMessageKind.TEXT, body=text, turn_id=turn.id
     )
+    return None
 
 
 # ---------- reads ----------

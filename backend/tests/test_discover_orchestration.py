@@ -2287,3 +2287,80 @@ def test_discover_runner_below_21_reports_outdated_runner_on_eligible_failure(cl
     assert "429" in turn.error
     assert "Backup Model" in turn.error
 
+
+def test_discover_session_is_cleared_after_fallback_and_not_resumed_next_turn(client: TestClient) -> None:
+    """Epic 3d2a411e (D3/RF-05): fallback clears idea.agent_session_id and resumed_session_id returns None."""
+    from app.models.enums import DiscoverTurnStatus
+
+    project = make_project(client)
+    idea = make_idea(client, project["id"], IDEA_TEXT, dispatch=False)
+
+    async def work(session: AsyncSession) -> tuple[str | None, str | None]:
+        found = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+        found.agent_session_id = "sess-primary-before"
+        msgs = await discover.list_messages(session, found.id)
+        turn = await discover.start_turn(session, found, DiscoverTurnKind.CHAT, msgs[0])
+        turn.fallback_info = {
+            "status": "success",
+            "model": "backup-model",
+            "title": "Backup Model",
+            "harness": "agy",
+            "primary_error": "429 rate limit",
+        }
+        await discover.finish_turn(
+            session, found, turn, DiscoverTurnStatus.SUCCEEDED, output="Resposta do fallback", session_id="sess-fb"
+        )
+        await session.commit()
+        resumed = await discover.resumed_session_id(session, found, turn.agent_snapshot)
+        return found.agent_session_id, resumed
+
+    stored_session, next_resumed = run_db(work)
+    assert stored_session is None
+    assert next_resumed is None
+
+
+def test_discover_fallback_invalid_chat_json_fails_with_composed_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Epic 3d2a411e (D3/RF-10): malformed JSON from fallback normalizes once with fallback model, then fails."""
+    from app.models.enums import DiscoverTurnStatus
+    from app.services import discover_envelope
+
+    seen_models: list[str | None] = []
+
+    async def fake_normalize(session: Any, output: str, kind: Any, **kwargs: Any) -> Any:
+        seen_models.append(kwargs.get("agent_model_identifier"))
+        return None
+
+    monkeypatch.setattr(discover_envelope, "normalize_discover_envelope", fake_normalize)
+
+    project = make_project(client)
+    idea = make_idea(client, project["id"], IDEA_TEXT, dispatch=False)
+
+    async def work(session: AsyncSession) -> DiscoverTurn:
+        found = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+        msgs = await discover.list_messages(session, found.id)
+        turn = await discover.start_turn(session, found, DiscoverTurnKind.CHAT, msgs[0])
+        turn.fallback_info = {
+            "status": "success",
+            "model": "backup-model",
+            "title": "Backup Model",
+            "harness": "claude",
+            "primary_error": "API Error: 429 rate_limit_error",
+        }
+        await discover.finish_turn(
+            session, found, turn, DiscoverTurnStatus.SUCCEEDED, output='{"type": "questions", broken'
+        )
+        await session.commit()
+        return turn
+
+    turn = run_db(work)
+    assert seen_models == ["backup-model"]
+    assert turn.status == DiscoverTurnStatus.FAILED
+    assert turn.fallback_info is not None
+    assert turn.fallback_info["status"] == "failed"
+    assert turn.error is not None
+    assert "429" in turn.error
+    assert "Backup Model" in turn.error
+
+
