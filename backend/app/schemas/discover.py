@@ -15,8 +15,9 @@ from app.models.enums import (
     DiscoverTurnStatus,
     IdeaStatus,
 )
-from app.schemas.agents import FallbackReasonCode, FallbackStatus
+from app.schemas.agents import FallbackStatus
 from app.schemas.user import UserRef
+from app.services.fallback_errors import FallbackReasonCode
 
 
 def _stripped(value: str) -> str:
