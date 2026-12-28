@@ -182,13 +182,13 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
             ),
             re.compile(r"\bhit\s+(?:your\s+)?(?:usage|rate|session|weekly|daily)\s+limit\b", re.IGNORECASE),
             re.compile(
-                r"\b\d+\s*[-\s]?\s*(?:hour|hr|h|hora)s?\s+(?:usage\s+|rate\s+|session\s+)?limit\b",
+                r"\b\d+[-\s]?(?:hour|hr|h|hora)s?\s+(?:usage\s+|rate\s+|session\s+)?limit\b",
                 re.IGNORECASE,
             ),
             re.compile(r"\blimite\s+de\s+\d+\s*h(?:oras?)?\b", re.IGNORECASE),
             re.compile(r"\byou(?:['’]ve|\s+have)\s+hit\s+your\s+(?:[\w-]+\s+){0,2}limit\b", re.IGNORECASE),
-            re.compile(r"\blimit\b[^\n]{0,60}\bresets?\s+(?:at|in)\b", re.IGNORECASE),
-            re.compile(r"\blimite\s+de\s+uso(?:\s+(?:atingido|excedido|esgotado))?\b", re.IGNORECASE),
+            re.compile(r"\blimit(?:\s+(?:reached|exceeded|hit))?[\s·:;,.()\-–—]{0,8}\bresets?\s+(?:at|in)\b", re.IGNORECASE),
+            re.compile(r"\blimite\s+de\s+uso\s+(?:atingido|excedido|esgotado)\b", re.IGNORECASE),
             re.compile(r"\bout\s+of\s+(?:extra\s+)?(?:usage|credits)\b", re.IGNORECASE),
             re.compile(
                 r"\b(?:no\s+(?:(?:remaining|available)\s+)?|insufficient\s+|exhausted\s+|depleted\s+|lack\s+of\s+)"

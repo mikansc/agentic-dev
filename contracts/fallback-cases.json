@@ -449,6 +449,26 @@
     "expected": null
   },
   {
+    "id": "d1_neg_limite_de_uso_de_memoria",
+    "error_text": "limite de uso de memória do processo",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_limit_parameter_resets_in",
+    "error_text": "the limit parameter resets in the next call",
+    "expected": null
+  },
+  {
+    "id": "d1_pos_hit_your_limit_resets_at",
+    "error_text": "You've hit your limit · resets at 3pm",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_five_hour_space_limit",
+    "error_text": "5 hour limit reached",
+    "expected": "quota_or_rate_limit"
+  },
+  {
     "id": "d1_neg_cancelled_flag",
     "error_text": "limite de uso atingido",
     "expected": null,
