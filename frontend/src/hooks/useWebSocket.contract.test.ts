@@ -112,6 +112,7 @@ const sampleEvents: { [T in EventType]: Extract<ServerEvent, { type: T }> } = {
   EPIC_DELETED: { type: 'EPIC_DELETED', epic_id: EPIC },
   AGENT_RUN_UPDATED: { type: 'AGENT_RUN_UPDATED', run: makeRun({ card_id: card.id }) },
   AGENTS_CHANGED: { type: 'AGENTS_CHANGED', project_id: PROJECT },
+  AGENT_TAGS_CHANGED: { type: 'AGENT_TAGS_CHANGED', project_id: PROJECT },
   BOARDS_UPDATED: { type: 'BOARDS_UPDATED', project_id: PROJECT },
   SLOT_QUEUE: { type: 'SLOT_QUEUE', project_id: PROJECT, items: [] },
   RUNNER_STATUS: { type: 'RUNNER_STATUS', project_id: PROJECT, online: true, runners: ['r1'] },
