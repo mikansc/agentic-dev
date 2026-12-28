@@ -1403,10 +1403,13 @@ def test_list_agents_filters_by_scope_query_and_tags(client: TestClient) -> None
     assert "Global AB" not in {a["name"] for a in client.get(url, params={"scope": "project"}).json()}
     assert "Local AB" in {a["name"] for a in client.get(url, params={"scope": "project"}).json()}
 
-    # Text search (case- and accent-insensitive) across name, description, model title/identifier and skills
+    # Text search (case- and accent-insensitive) across name, description, model label and skills
     assert [a["name"] for a in client.get(url, params={"q": "REVISAO"}).json()] == ["Local AB"]
     assert [a["name"] for a in client.get(url, params={"q": "rapido"}).json()] == ["Local AB"]
-    assert [a["name"] for a in client.get(url, params={"q": "claude-sonnet"}).json()] == ["Local AB"]
+    assert client.get(url, params={"q": "claude-sonnet"}).json() == []
+    default_model_names = {a["name"] for a in client.get(url, params={"q": "padrao"}).json()}
+    assert {"Local B", "Global AB", "Global Untag", "Local Untag"}.issubset(default_model_names)
+    assert "Local AB" not in default_model_names
     assert [a["name"] for a in client.get(url, params={"q": "fastapi"}).json()] == ["Local AB"]
     # Blank q returns the full list
     assert len(client.get(url, params={"q": "   "}).json()) == len(all_names)

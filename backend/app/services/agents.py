@@ -32,10 +32,9 @@ AgentTagMode = Literal["and", "or"]
 
 
 def _agent_matches_query(agent: Agent, needle: str) -> bool:
-    """Case- and accent-insensitive match restricted to name, description, model title/identifier and skills."""
-    fields = [agent.name, agent.description, *agent.skills]
-    if agent.model is not None:
-        fields.extend([agent.model.title, agent.model.identifier])
+    """Case- and accent-insensitive match restricted to name, description, model label and skills."""
+    model_label = agent.model.title if agent.model is not None else "modelo padrão"
+    fields = [agent.name, agent.description, model_label, *agent.skills]
     return any(needle in normalize_tag_name(field) for field in fields)
 
 
