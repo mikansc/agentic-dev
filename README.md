@@ -84,7 +84,7 @@ na reconexão, o modelo de fallback dos passos de card, o contexto da ideia no D
 
 ### Seed para testes locais
 
-`backend/app/seed.py` popula um banco **local** com dados de exemplo em todas as 34 tabelas da aplicação:
+`backend/app/seed.py` popula um banco **local** com dados de exemplo em todas as 36 tabelas da aplicação:
 usuários, projetos, quadros, agentes, épicos, Discover, cards, handoffs, execuções, consumo do Claude,
 runners e clones. A partir de `backend/`, com as migrações aplicadas e o `.env` preenchido:
 
@@ -349,6 +349,21 @@ Os agentes são cadastrados uma vez por projeto em **Propriedades → Agentes** 
 selecionados nos pipelines do projeto (**Propriedades → Pipelines**: Discover, Técnico e Geração de cards) e
 de cada coluna de cada quadro (**Propriedades → Quadros Kanban**). Em cada passo dá para ligar
 "usar resposta do passo anterior", que passa a resposta final do agente anterior para o próximo.
+
+**Catálogo global de tags:** o botão **Gerenciar tags** do cabeçalho de **Propriedades → Agentes** (visível mesmo sem
+agentes no projeto) abre o catálogo de tags da instância, compartilhado por todos os projetos: um aviso lembra que
+renomear, recolorir ou excluir vale para todos. Cada tag mostra a cor e o uso (`N agentes · M projetos`; com um agente
+global vinculado, os projetos são todos os da instância). Dá para criar (cor automática ou uma das 8 da paleta fixa:
+Ardósia, Violeta, Índigo, Turquesa, Rosa, Fúcsia, Coral e Lima), renomear, recolorir e excluir; tag sem uso sai
+direto, e tag em uso pede confirmação mostrando agentes e projetos afetados antes de desvincular. Nomes equivalentes
+ignorando espaços nas pontas, maiúsculas e acentos são a mesma tag. A API é `/api/v1/agent-tags`
+(`backend/app/api/v1/agent_tags.py`): `GET` ordenado com `agent_count`, `global_agent_count` e `project_count`; `POST`
+sem `color` escolhe a cor menos usada (`422` para nome em branco ou cor fora da paleta); `PATCH`; e
+`DELETE ?confirm=<bool>` (`204`; `409` com `tag_in_use` e as contagens se em uso e sem `confirm=true`). Colisão de nome
+responde `409` com `tag_name_conflict`. As tabelas são `agent_tags` e `agent_tag_links` (migração
+`backend/alembic/versions/0064_agent_tags.py`); as tags não entram nos campos de execução nem na versão do agente. Nesta
+etapa só o catálogo existe: o vínculo das tags aos agentes, os filtros na listagem e as tools MCP ainda não estão
+disponíveis.
 
 **Ações do Agentic Dev e skills:** em **Ações do agente** o cadastro lista as operações do servidor MCP por grupos
 (Consulta, Cards, Movimentação, Execução, Épicos, Discover e Notas). Marcar um grupo grava as ações dele naquele
