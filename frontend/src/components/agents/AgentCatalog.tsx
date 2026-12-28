@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, LayoutGrid, Pencil, PenLine, Plus, Trash2, TriangleAlert } from 'lucide-react';
+import { Copy, LayoutGrid, Pencil, PenLine, Plus, Tags, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
 import { useCurrentUsername } from '../../hooks/useCurrentUsername';
@@ -23,6 +23,7 @@ import {
   Tooltip,
 } from '../ui';
 import { AgentForm } from './AgentForm';
+import { AgentTagsModal } from './AgentTagsModal';
 import { agentNoticeMessages } from './AgentNotices';
 import { filterAgents, type AgentScopeFilter } from './agentSearch';
 import { GlobalBadge } from './GlobalBadge';
@@ -164,6 +165,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
   const { username } = useCurrentUsername();
   const [target, setTarget] = useState<FormTarget | null>(null);
   const [blocked, setBlocked] = useState<{ id: string; usages: AgentUsage[] } | null>(null);
+  const [tagsOpen, setTagsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<AgentScopeFilter>('all');
   const [view, setView] = useState<ViewMode>(() => readAgentCatalogView(username) ?? 'list');
@@ -192,9 +194,14 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
           title="Agentes do projeto"
           description="Cadastre cada agente uma vez e selecione-o nos pipelines do projeto e nas colunas dos quadros."
           actions={
-            <Button $variant="primary" onClick={() => setTarget({ kind: 'new' })}>
-              <Plus size={14} /> Novo agente
-            </Button>
+            <Row $gap={2}>
+              <Button onClick={() => setTagsOpen(true)}>
+                <Tags size={14} /> Gerenciar tags
+              </Button>
+              <Button $variant="primary" onClick={() => setTarget({ kind: 'new' })}>
+                <Plus size={14} /> Novo agente
+              </Button>
+            </Row>
           }
         />
         {remove.error && !blocked && <ErrorText role="alert">{errorMessage(remove.error)}</ErrorText>}
@@ -256,6 +263,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
           </List>
         )}
       </Stack>
+      {tagsOpen && <AgentTagsModal onClose={() => setTagsOpen(false)} />}
       {target && (
         <AgentForm
           projectId={projectId}
