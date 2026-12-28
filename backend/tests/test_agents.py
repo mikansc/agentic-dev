@@ -570,6 +570,69 @@ def test_global_agent_changes_broadcast_to_all_connected_projects(client: TestCl
         assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
 
 
+def test_agent_tag_link_changes_broadcast_agent_tags_changed(client: TestClient) -> None:
+    proj_a = make_project(client, name="Tags WS A")
+    proj_b = make_project(client, name="Tags WS B")
+    tag_1 = client.post("/api/v1/agent-tags", json={"name": "api"}).json()
+    tag_2 = client.post("/api/v1/agent-tags", json={"name": "ui"}).json()
+
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={proj_a['id']}") as ws_a,
+        client.websocket_connect(f"/ws/clients?project_id={proj_b['id']}") as ws_b,
+    ):
+        ws_a.receive_json()  # RUNNER_STATUS
+        ws_b.receive_json()  # RUNNER_STATUS
+
+        # Creating a local agent with tags emits AGENTS_CHANGED (A) + AGENT_TAGS_CHANGED (A and B).
+        created = client.post(
+            f"/api/v1/projects/{proj_a['id']}/agents",
+            json={"name": "Tagged", "prompt": "p", "tag_ids": [tag_1["id"]]},
+        ).json()
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Updating only description does NOT emit AGENT_TAGS_CHANGED (just AGENTS_CHANGED on A).
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"description": "no tag change"},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+
+        # Sending the exact same tag_ids does NOT emit AGENT_TAGS_CHANGED.
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"tag_ids": [tag_1["id"]]},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+
+        # Changing tag_ids emits AGENTS_CHANGED (A) + AGENT_TAGS_CHANGED (A and B).
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"tag_ids": [tag_2["id"]]},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Promoting a local agent with tags to global emits AGENTS_CHANGED + AGENT_TAGS_CHANGED to A and B.
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"is_global": True},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Deleting a global agent with tags emits AGENTS_CHANGED + AGENT_TAGS_CHANGED to A and B.
+        client.delete(f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}")
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+
 def test_global_agent_multi_project_usages_and_scoped_usage_count(client: TestClient) -> None:
     from app.models import PipelineScope, PipelineStep
 
