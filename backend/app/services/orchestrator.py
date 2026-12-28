@@ -3130,8 +3130,21 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
+            is_comment = epic.job_action == epic_execution.COMMENT_ADRS
+            if is_comment and self.connections.has_outdated_only(
+                owner_id, harnesses, min_protocol=ADR_COMMENT_PROTOCOL_VERSION
+            ):
+                # Only runners below v21 are online: ends now with guidance, without holding the queue (D5).
+                await epic_execution.fail_queued_job(session, epic, epic_execution.RUNNER_OUTDATED_ADR_COMMENT_ERROR)
+                await session.commit()
+                await self.broadcast_epic(epic)
+                return
             repo_ids, is_multi_repo_gen = await self._epic_target(session, epic)
-            min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
+            min_protocol = (
+                ADR_COMMENT_PROTOCOL_VERSION
+                if is_comment
+                else MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
+            )
             if is_multi_repo_gen and self.connections.has_outdated_only(
                 owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
             ):
