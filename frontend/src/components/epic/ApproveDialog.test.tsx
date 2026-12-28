@@ -75,4 +75,49 @@ describe('ApproveDialog per repository (epic 1e9a218d, D10, D11, D20)', () => {
     await waitFor(() => expect(screen.getByLabelText('Quadro dos cards')).toHaveValue('b1'));
     expect(screen.getByRole('button', { name: /Aprovar épico/ })).toBeDisabled();
   });
+
+  it('shows PR comment destination and zero-ADR warning when write_adrs is off', async () => {
+    render(
+      makeEpic({
+        technical_revision: 2,
+        write_adrs: false,
+        repositories: [
+          makeEpicRepository({ label: 'api', action: 'update_adrs', has_branch: true, adr_count: 2 }),
+          makeEpicRepository({ repository_id: 'r2', label: 'web', default_branch: 'develop', adr_count: 1 }),
+          makeEpicRepository({ repository_id: 'r3', label: 'worker', default_branch: 'main', adr_count: 0 }),
+        ],
+        decisions: [decision('D1', 'Glossário do domínio', [])],
+      }),
+    );
+    const repositories = screen.getByRole('region', { name: 'Repositórios a preparar' });
+    const items = within(repositories).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual([
+      'api atualiza o comentário de ADRs no PR da branch existente',
+      'web branch nova a partir de develop, ADRs no comentário do PR e PR em rascunho',
+      'worker branch nova a partir de main (nenhuma ADR a publicar) e PR em rascunho',
+    ]);
+    const project = screen.getByRole('region', { name: 'Decisões do projeto' });
+    expect(within(project).getByText(/comentário de ADRs de cada PR preparado/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Aprovar épico/ })).toBeEnabled());
+  });
+
+  it('signals when there is no ADR to publish even with write_adrs on', async () => {
+    render(
+      makeEpic({
+        technical_revision: 2,
+        write_adrs: true,
+        repositories: [
+          makeEpicRepository({ label: 'api', action: 'update_adrs', has_branch: true, adr_count: 0 }),
+          makeEpicRepository({ repository_id: 'r2', label: 'web', default_branch: 'main', adr_count: 0 }),
+        ],
+      }),
+    );
+    const repositories = screen.getByRole('region', { name: 'Repositórios a preparar' });
+    const items = within(repositories).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual([
+      'api atualiza a branch existente (nenhuma ADR a publicar)',
+      'web branch nova a partir de main (nenhuma ADR a publicar) e PR em rascunho',
+    ]);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Aprovar épico/ })).toBeEnabled());
+  });
 });
