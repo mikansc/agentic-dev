@@ -1003,3 +1003,81 @@ def test_only_generate_cards_carries_the_fallback_and_prepare_stays_without_it(c
     [step] = generate["steps"]
     assert step["model"] == "primary-model"
     assert step["fallback"]["model"] == "backup-model"
+
+
+def test_invalid_envelope_from_the_fallback_fails_both_attempts_and_keeps_prepared_repositories(
+    client: TestClient,
+) -> None:
+    import uuid
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import AgentRun, EpicRepository, PrepareStatus, UsageRecord
+    from tests.conftest import run_db
+
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, generate, "Não consegui.")
+        # No third attempt: the job ends and nothing else is dispatched.
+        assert finish(runner, generate, output="Não consegui.") == []
+
+        failed = client.get(epic_url(epic)).json()
+        assert failed["status"] == "prepare_failed"
+        error = failed["prepare_error"]
+        assert "rate limit exceeded" in error and "Resposta do gerador de cards inválida" in error
+        assert error.index("rate limit exceeded") < error.index("Resposta do gerador de cards inválida")
+
+        async def inspect_db(session: AsyncSession) -> tuple[AgentRun, list[UsageRecord], list[EpicRepository]]:
+            run = await session.scalar(select(AgentRun).where(AgentRun.job_id == uuid.UUID(generate["job_id"])))
+            assert run is not None
+            await session.refresh(run, ["usages"])
+            rows = (await session.scalars(select(EpicRepository).where(EpicRepository.epic_id == uuid.UUID(epic["id"])))).all()
+            return run, list(run.usages), list(rows)
+
+        run, usages, rows = run_db(inspect_db)
+        assert run.status.value == "failed" and run.outcome is not None and run.outcome.value == "error"
+        assert run.fallback_info["status"] == "failed" and run.fallback_info["error"] == "Resposta do gerador de cards inválida"
+        assert run.error == error
+        assert {u.attempt_index: u.run_status for u in usages} == {1: "failed", 2: "failed"}
+        assert rows and all(r.prepare_status == PrepareStatus.DONE for r in rows)
+
+        # "Tentar de novo" repeats only the card generation, with the fallback again.
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [again] = dispatches(runner)
+        assert again["action"] == "generate_cards" and again["steps"][0]["fallback"]["model"] == "backup-model"
+
+
+def test_invalid_repository_from_the_fallback_fails_the_run_with_both_reasons(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import epic_execution
+
+    monkeypatch.setattr(
+        epic_execution, "resolve_card_repositories", lambda cards, links, folders: ([], "Repositório inválido: x")
+    )
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, generate, "```json\n" + json.dumps(CARDS) + "\n```")
+        assert finish(runner, generate, output="```json\n" + json.dumps(CARDS) + "\n```") == []
+    failed = client.get(epic_url(epic)).json()
+    assert failed["status"] == "prepare_failed"
+    assert failed["prepare_error"].index("rate limit exceeded") < failed["prepare_error"].index("Repositório inválido: x")
+    assert [c for c in failed["cards"] if c["type"] != "epic"] == []
+
+
+def test_a_primary_only_failure_keeps_the_plain_invalid_cards_error(client: TestClient) -> None:
+    """Without a fallback in play, the epic error stays the plain one (RF-10 negative control)."""
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        assert [s.get("fallback") for s in generate["steps"]] == [None]
+        finish(runner, generate, output="Não consegui.")
+    assert client.get(epic_url(epic)).json()["prepare_error"] == "Resposta do gerador de cards inválida"

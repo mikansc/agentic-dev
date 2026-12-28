@@ -28,6 +28,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models import (
     CARD_GENERATION_TARGET,
+    AgentRunStatus,
     INITIAL_KEY,
     Agent,
     AgentRun,
@@ -47,10 +48,12 @@ from app.models import (
     TechDecision,
     TechDecisionVersion,
     TechRound,
+    UsageRecord,
 )
+from app.models.enums import AgentRunOutcome
 from app.models.mixins import utcnow
 from app.schemas.ws_messages import DispatchRepository, EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
-from app.services import default_agents
+from app.services import default_agents, fallback_errors
 from app.services import boards as board_service
 from app.services import discover_envelope, epic_repositories
 from app.services import project_repositories as repository_service
@@ -438,11 +441,58 @@ async def generate_for_changes(session: AsyncSession, epic: Epic, requested_by: 
     await queue(session, epic, GENERATE_CARDS, "changed", requested_by=requested_by)
 
 
+def _succeeded_fallback(run: AgentRun | None) -> dict[str, Any] | None:
+    """`fallback_info` of a run whose output came from its fallback model, else None."""
+    info = run.fallback_info if run is not None else None
+    return info if isinstance(info, dict) and info.get("status") == "success" else None
+
+
+async def _last_card_generation_run(session: AsyncSession, job_id: uuid.UUID) -> AgentRun | None:
+    return await session.scalar(
+        select(AgentRun)
+        .options(selectinload(AgentRun.usages))
+        .where(AgentRun.job_id == job_id)
+        .order_by(AgentRun.step_index.desc())
+        .limit(1)
+    )
+
+
+async def _fail_invalid_output(session: AsyncSession, epic: Epic, last_run: AgentRun | None, reason: str) -> None:
+    """The validated output is unusable (`INVALID_CARDS` or an invalid repository, D4). When it came from the
+    fallback the attempt failed after all: the run, its `fallback_info` and attempt 2's usage say so, and the
+    epic's error carries both reasons, the primary's first (RF-15). No third attempt is dispatched and the
+    repositories already `DONE` stay so, so "Tentar de novo" goes straight to the card generation (RF-10)."""
+    fallback = _succeeded_fallback(last_run)
+    if last_run is None or fallback is None:
+        _fail(epic, reason)
+        return
+    composed = fallback_errors.compose_failure(
+        fallback.get("primary_error"), fallback_errors.fallback_label(fallback), reason
+    )
+    last_run.status = AgentRunStatus.FAILED
+    last_run.outcome = AgentRunOutcome.ERROR
+    last_run.outcome_reason = reason[:500]
+    last_run.error = composed
+    last_run.fallback_info = {**fallback, "status": "failed", "error": reason}
+    for usage in last_run.usages:
+        if usage.attempt_index == 2:
+            usage.run_status = AgentRunStatus.FAILED.value
+    await session.flush()
+    _fail(epic, composed)
+    from app.services.orchestrator import orchestrator
+
+    await orchestrator._broadcast_runs(epic.project_id, [last_run])
+
+
 async def _card_generator_model(
     session: AsyncSession,
     project_id: uuid.UUID,
     last_run: AgentRun | None,
 ) -> tuple[str | None, uuid.UUID | None]:
+    # The model that answered: the fallback's when it produced the output (D4), else the step's own.
+    fallback = _succeeded_fallback(last_run)
+    if fallback is not None and isinstance(fallback.get("model"), str) and fallback["model"].strip():
+        return fallback["model"].strip(), None
     raw_ident = last_run.agent_snapshot.get("model") if last_run is not None and last_run.agent_snapshot else None
     ident = raw_ident.strip() if isinstance(raw_ident, str) and raw_ident.strip() else None
     if ident is not None:
@@ -505,14 +555,8 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
         await _advance(session, epic)
         return []
     envelope = parse_cards_envelope(msg.output or "")
+    last_run = await _last_card_generation_run(session, msg.job_id)
     if envelope is None:
-        last_run = await session.scalar(
-            select(AgentRun)
-            .options(selectinload(AgentRun.usages))
-            .where(AgentRun.job_id == msg.job_id)
-            .order_by(AgentRun.step_index.desc())
-            .limit(1)
-        )
         ident, model_id = await _card_generator_model(session, epic.project_id, last_run)
         envelope = await discover_envelope.normalize_cards_envelope(
             session,
@@ -523,7 +567,7 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
             agent_model_id=model_id,
         )
         if envelope is None:
-            _fail(epic, INVALID_CARDS)
+            await _fail_invalid_output(session, epic, last_run, INVALID_CARDS)
             return []
         if last_run is not None:
             last_run.warnings = [*(last_run.warnings or []), dict(ENVELOPE_NORMALIZED_WARNING)]
@@ -537,7 +581,7 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
     )
     repositories, error = resolve_card_repositories(envelope.cards, links, folders)
     if error is not None:
-        _fail(epic, error)
+        await _fail_invalid_output(session, epic, last_run, error)
         return []
     cards = await _create_cards(session, epic, envelope.cards, repositories)
     epic.cards_generated_revision = epic.approved_revision
