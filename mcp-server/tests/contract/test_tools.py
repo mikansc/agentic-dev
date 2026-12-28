@@ -35,6 +35,7 @@ READ_TOOLS = {
     "get_card_chain",
     "get_card_logs",
     "list_agents",
+    "list_agent_tags",
     "get_agent",
     "list_models",
     "get_pipeline",
@@ -81,6 +82,9 @@ CONFIG_TOOLS = {
     "create_agent",
     "update_agent",
     "delete_agent",
+    "create_agent_tag",
+    "update_agent_tag",
+    "delete_agent_tag",
     "set_pipeline",
     "set_column_auto_advance",
     "set_column_handoff",
@@ -109,6 +113,7 @@ NOTES_TOOLS = NOTES_READ_TOOLS | {"create_note", "update_note", "archive_note", 
 DESTRUCTIVE_TOOLS = {
     "archive_epic",
     "delete_agent",
+    "delete_agent_tag",
     "delete_card",
     "discard_idea",
     "delete_idea_file",
@@ -212,7 +217,24 @@ READ_CALLS = [
         params={"limit": "2000", "job_id": "j1"},
         response=[],
     ),
+    Call("list_agent_tags", {}, "GET", "/agent-tags", response=[]),
     Call("list_agents", {"project_id": P}, "GET", f"/projects/{P}/agents", response=[]),
+    Call(
+        "list_agents",
+        {"project_id": P, "scope": "global", "q": "dev", "tag_ids": ["t1"], "tag_mode": "or"},
+        "GET",
+        f"/projects/{P}/agents",
+        params={"scope": "global", "q": "dev", "tag_ids": "t1", "tag_mode": "or"},
+        response=[],
+    ),
+    Call(
+        "list_agents",
+        {"project_id": P, "untagged": True},
+        "GET",
+        f"/projects/{P}/agents",
+        params={"untagged": "true"},
+        response=[],
+    ),
     Call("get_agent", {"project_id": P, "agent_id": A}, "GET", f"/projects/{P}/agents/{A}"),
     Call("list_models", {}, "GET", "/models", response=[]),
     Call(
@@ -749,6 +771,53 @@ CONFIG_CALLS = [
         body={"fallback_model_id": "f2", "fallback_effort": None},
     ),
     Call("delete_agent", {"project_id": P, "agent_id": A, "confirm": True}, "DELETE", f"/projects/{P}/agents/{A}"),
+    Call("create_agent_tag", {"name": "Backend"}, "POST", "/agent-tags", body={"name": "Backend"}),
+    Call(
+        "create_agent_tag",
+        {"name": "Frontend", "color": "indigo"},
+        "POST",
+        "/agent-tags",
+        body={"name": "Frontend", "color": "indigo"},
+    ),
+    Call("update_agent_tag", {"tag_id": "t1", "name": "API"}, "PATCH", "/agent-tags/t1", body={"name": "API"}),
+    Call("update_agent_tag", {"tag_id": "t1", "color": "teal"}, "PATCH", "/agent-tags/t1", body={"color": "teal"}),
+    Call(
+        "delete_agent_tag",
+        {"tag_id": "t1"},
+        "DELETE",
+        "/agent-tags/t1",
+        params={"confirm": "false"},
+        response=None,
+    ),
+    Call(
+        "delete_agent_tag",
+        {"tag_id": "t1", "confirm": True},
+        "DELETE",
+        "/agent-tags/t1",
+        params={"confirm": "true"},
+        response=None,
+    ),
+    Call(
+        "create_agent",
+        {"project_id": P, "name": "Tagged", "prompt": "P.", "tag_ids": ["t1", "t2"]},
+        "POST",
+        f"/projects/{P}/agents",
+        body={"name": "Tagged", "prompt": "P.", "tag_ids": ["t1", "t2"], "can_write": False, "is_global": False},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "tag_ids": ["t1"]},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"tag_ids": ["t1"]},
+    ),
+    Call(
+        "update_agent",
+        {"project_id": P, "agent_id": A, "tag_ids": []},
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={"tag_ids": []},
+    ),
     Call(
         "set_pipeline",
         {"project_id": P, "columns": {"review": {"steps": [{"agent_id": A}], "auto_advance": True}}},
@@ -1331,8 +1400,8 @@ async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, 
     assert "handoff_produces" in description and "handoff_consumes" in description
 
 
-async def test_catalog_has_81_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 81
+async def test_catalog_has_85_operations(mcp: Client) -> None:
+    assert len(await tools(mcp)) == 85
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -2628,3 +2697,26 @@ async def test_consulta_group_has_only_read_only_tools(mcp: Client) -> None:
 async def test_list_agent_actions_takes_no_parameters(mcp: Client) -> None:
     tool = (await tools(mcp))["list_agent_actions"]
     assert tool.input_schema.get("properties", {}) == {}
+
+
+async def test_list_agents_refuses_untagged_with_tag_ids(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "list_agents", {"project_id": P, "untagged": True, "tag_ids": ["t1"]})
+    assert is_error and text.startswith("validacao: ")
+    assert mock_api.requests == []
+
+
+async def test_update_agent_tag_requires_at_least_one_field(mcp: Client, mock_api: MockApi) -> None:
+    is_error, text = await call(mcp, "update_agent_tag", {"tag_id": "t1"})
+    assert is_error and text.startswith("validacao: ")
+    assert mock_api.requests == []
+
+
+async def test_agent_tag_descriptions_and_instructions(mcp: Client) -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    catalog = await tools(mcp)
+    assert "tags" in (catalog["get_agent"].description or "")
+    assert "tag_ids" in (catalog["create_agent"].description or "")
+    assert "tag_ids" in (catalog["update_agent"].description or "")
+    for name in ("list_agent_tags", "create_agent_tag", "update_agent_tag", "delete_agent_tag"):
+        assert name in INSTRUCTIONS, name

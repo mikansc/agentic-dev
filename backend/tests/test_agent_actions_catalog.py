@@ -23,11 +23,11 @@ def test_the_catalog_lives_in_the_contracts_folder() -> None:
     assert CATALOG_PATH == REPO_ROOT / "contracts" / "agent-actions.json"
 
 
-def test_the_catalog_classifies_the_81_operations_of_d3() -> None:
+def test_the_catalog_classifies_the_85_operations_of_d3() -> None:
     catalog = get_catalog()
     sizes = {group.id: len(group.actions) for group in catalog.groups}
     assert sizes == {
-        "consulta": 22,
+        "consulta": 23,
         "cards": 3,
         "movimentacao": 2,
         "execucao": 7,
@@ -39,13 +39,25 @@ def test_the_catalog_classifies_the_81_operations_of_d3() -> None:
     for item in catalog.blocked:
         by_reason.setdefault(item.reason, set()).add(item.name)
     assert {reason: len(names) for reason, names in by_reason.items()} == {
-        "irreversivel": 3,
-        "configuracao": 12,
+        "irreversivel": 4,
+        "configuracao": 14,
         "aprovacao": 6,
     }
-    assert by_reason["irreversivel"] == {"delete_card", "delete_agent", "archive_epic"}
+    assert by_reason["irreversivel"] == {"delete_card", "delete_agent", "delete_agent_tag", "archive_epic"}
+    assert {"create_agent_tag", "update_agent_tag"} <= by_reason["configuracao"]
     assert catalog.selectable.isdisjoint(catalog.blocked_names)
-    assert len(catalog.selectable) + len(catalog.blocked_names) == 81
+    assert len(catalog.selectable) + len(catalog.blocked_names) == 85
+
+
+def test_agent_tag_actions_classification() -> None:
+    catalog = get_catalog()
+    consulta = next(group for group in catalog.groups if group.id == "consulta")
+    assert "list_agent_tags" in consulta.actions
+    assert "list_agent_tags" in catalog.selectable
+    blocked = {item.name: item.reason for item in catalog.blocked}
+    assert blocked["create_agent_tag"] == "configuracao"
+    assert blocked["update_agent_tag"] == "configuracao"
+    assert blocked["delete_agent_tag"] == "irreversivel"
 
 
 def test_update_idea_title_is_a_discover_action_outside_blocked() -> None:
@@ -120,9 +132,12 @@ def test_get_agent_actions_returns_groups_actions_and_blocked_with_reason(client
     assert groups["cards"] == {"id": "cards", "label": "Cards", "actions": ["create_card", "update_card", "update_card_handoff"]}
     assert "list_agent_actions" in groups["consulta"]["actions"]
     blocked = {item["name"]: item["reason"] for item in body["blocked"]}
-    assert len(blocked) == 21
+    assert len(blocked) == 24
     assert blocked["delete_card"] == "irreversivel"
+    assert blocked["delete_agent_tag"] == "irreversivel"
     assert blocked["update_agent"] == "configuracao"
+    assert blocked["create_agent_tag"] == "configuracao"
+    assert blocked["update_agent_tag"] == "configuracao"
     assert blocked["approve_epic"] == "aprovacao"
     assert {reason["id"] for reason in body["reasons"]} == {"irreversivel", "configuracao", "aprovacao"}
     listed = {name for group in body["groups"] for name in group["actions"]}

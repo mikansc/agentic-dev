@@ -1,11 +1,11 @@
 """Read operations (US1, FR-003): every one is readOnlyHint and works with a `read` token."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
-from agentic_mcp.client import ApiClient
+from agentic_mcp.client import ApiClient, ToolError
 from agentic_mcp.results import LOG_LIMITS, paginate, truncate_fields
 from agentic_mcp.tools.boards import resolve_board, resolve_card
 from agentic_mcp.tools._common import (
@@ -354,13 +354,63 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista o catálogo de agentes disponíveis para o projeto (locais do projeto e agentes globais com is_global=true e project_id nulo; project_id continua obrigatório na chamada): "
-            "nome, descrição, modelo (model_id e o objeto model, nulos no modelo padrão), modelo de fallback e esforço dele "
-            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), skills e actions (a seleção é regra: só o que está listado), se pode escrever, is_global, project_id e quantos usos tem no projeto."
+            "Lista o catálogo global de tags de agentes compartilhado por todos os projetos: id, name, color e "
+            "contagens reais de uso (agent_count, global_agent_count e project_count). Use para descobrir tag_id "
+            "ao filtrar list_agents ou vincular tags em create_agent e update_agent."
         ),
     )
-    async def list_agents(project_id: ProjectId, limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
-        return paginate(await client.get(f"/projects/{project_id}/agents"), limit, offset)
+    async def list_agent_tags(limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
+        return paginate(await client.get("/agent-tags"), limit, offset)
+
+    @tool(
+        mcp,
+        annotations=READ_ONLY,
+        description=(
+            "Lista o catálogo de agentes disponíveis para o projeto (locais do projeto e agentes globais com is_global=true e project_id nulo; project_id continua obrigatório na chamada): "
+            "nome, descrição, modelo (model_id e o objeto model, nulos no modelo padrão), modelo de fallback e esforço dele "
+            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), tags, skills e actions (a seleção é regra: só o que está listado), se pode escrever, is_global, project_id e quantos usos tem no projeto. "
+            "Aceita filtros opcionais: scope (all, project ou global), q (busca textual), tag_ids (UUIDs), tag_mode (and ou or) e untagged (somente agentes sem tags; não combina com tag_ids)."
+        ),
+    )
+    async def list_agents(
+        project_id: ProjectId,
+        scope: Annotated[
+            Literal["all", "project", "global"],
+            Field(description="Escopo dos agentes: all (padrão), project (locais) ou global (globais)."),
+        ] = "all",
+        q: Annotated[
+            str | None,
+            Field(description="Busca textual (sem diferenciar maiúsculas ou acentos) em nome, descrição, modelo e skills."),
+        ] = None,
+        tag_ids: Annotated[
+            list[str] | None,
+            Field(description="Filtra agentes pelas tags (IDs UUID de list_agent_tags). Não combina com untagged=true."),
+        ] = None,
+        tag_mode: Annotated[
+            Literal["and", "or"],
+            Field(description="Como combinar tag_ids: and (todas as tags, padrão) ou or (qualquer uma)."),
+        ] = "and",
+        untagged: Annotated[
+            bool,
+            Field(description="true para listar apenas agentes sem nenhuma tag. Não combina com tag_ids."),
+        ] = False,
+        limit: Limit = None,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        if untagged and tag_ids:
+            raise ToolError(
+                "validacao",
+                "não combine untagged=true com tag_ids",
+                detalhes={"campos": [{"campo": "untagged", "regra": "não combina com tag_ids"}]},
+            )
+        params: dict[str, Any] = {
+            "scope": scope if scope != "all" else None,
+            "q": q,
+            "tag_ids": tag_ids or None,
+            "tag_mode": tag_mode if tag_mode != "and" else None,
+            "untagged": "true" if untagged else None,
+        }
+        return paginate(await client.get(f"/projects/{project_id}/agents", params=params), limit, offset)
 
     @tool(
         mcp,
@@ -368,7 +418,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Detalhes de um agente (local ou global, com is_global e project_id nulo quando global; project_id continua obrigatório na chamada), "
             "com o prompt completo, o modelo (model_id e o objeto model, nulos no modelo padrão), o modelo de fallback e o esforço dele "
-            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), as skills e as actions selecionadas (a lista é regra) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
+            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), as tags vinculadas (tags), as skills e as actions selecionadas (a lista é regra) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
         ),
     )
     async def get_agent(project_id: ProjectId, agent_id: AgentId) -> dict[str, Any]:
