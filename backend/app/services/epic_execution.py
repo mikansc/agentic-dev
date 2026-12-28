@@ -30,6 +30,7 @@ from app.models import (
     CARD_GENERATION_TARGET,
     INITIAL_KEY,
     Agent,
+    AdrCommentStatus,
     AgentRun,
     CardType,
     Epic,
@@ -64,6 +65,22 @@ from app.services.errors import (
 )
 
 logger = logging.getLogger(__name__)
+
+# GitHub rejects an issue/PR comment above this many characters; the comment is published whole or not at all.
+MAX_GITHUB_COMMENT_CHARS = 65_536
+ADR_COMMENT_MARKER = "<!-- agentic-dev:epic-adrs epic_id={epic_id} -->"
+ADR_COMMENT_NOTICE = (
+    "> ℹ️ Este comentário é gerado e atualizado automaticamente pelo Agentic Dev com as decisões técnicas (ADRs) "
+    "do épico. Edições manuais serão sobrescritas na próxima atualização."
+)
+RUNNER_OUTDATED_ADR_COMMENT_ERROR = (
+    "O comentário de ADRs não foi publicado: o agentic-runner está desatualizado. Atualize o agentic-runner "
+    "(protocolo 21) e publique de novo."
+)
+COMMENT_TOO_LARGE_ADR_COMMENT_ERROR = (
+    "O comentário de ADRs excede o limite de {limit} caracteres do GitHub e não foi publicado. "
+    "Reduza o texto das ADRs do épico e publique de novo."
+)
 
 PREPARE = "prepare"
 UPDATE_ADRS = "update_adrs"
@@ -119,6 +136,28 @@ async def adr_files(session: AsyncSession, epic: Epic, repository: ProjectReposi
             name = f"{str(epic.id)[:8]}-{decision.key}-{_slug(version.title)}.md"
             files.append(EpicAdrFile(path=f"{repository.adr_dir.rstrip('/')}/{name}", content=version.adr))
     return files
+
+
+def writes_adrs(epic: Epic) -> bool:
+    """The epic writes ADR files (the default, and while its mode is not frozen); False only for the frozen off
+    mode, where the ADRs go in a single comment of the feature PR (epic 3d2480e6, D1)."""
+    return epic.write_adrs is not False
+
+
+async def adr_comment(session: AsyncSession, epic: Epic, repository: ProjectRepository) -> str | None:
+    """The single ADR comment of the repository's feature PR: the repository's and the project-level decisions
+    that have an ADR, by `position`, behind the hidden marker and an automatic-update notice. None when no ADR
+    applies (epic 3d2480e6, D4)."""
+    own, project_level = _split(await _decisions(session, epic.id), repository.id)
+    sections = []
+    for decision in sorted([*own, *project_level], key=lambda d: d.position):
+        version = _current(decision)
+        if version.adr:
+            sections.append(f"## {decision.key} — {version.title}\n\n{version.adr.strip()}")
+    if not sections:
+        return None
+    header = f"{ADR_COMMENT_MARKER.format(epic_id=epic.id)}\n{ADR_COMMENT_NOTICE}"
+    return header + "\n\n" + "\n\n---\n\n".join(sections) + "\n"
 
 
 async def _epic_issue_numbers(session: AsyncSession, epic_id: uuid.UUID, repository_id: uuid.UUID) -> list[int]:
@@ -301,9 +340,19 @@ async def build_dispatch(
         setup_command=repository.worktree_setup_command,
     )
     if action in PREPARE_ACTIONS:
-        message.adr_dir = repository.adr_dir
-        message.adrs = await adr_files(session, epic, repository)
-        message.commit_message = f"docs(adr): decisões técnicas de {epic.title}"
+        if writes_adrs(epic):
+            message.adr_dir = repository.adr_dir
+            message.adrs = await adr_files(session, epic, repository)
+            message.commit_message = f"docs(adr): decisões técnicas de {epic.title}"
+        else:
+            # No ADR file: the ADRs go in the PR's single comment, published by a runner at v21 (D3).
+            message.write_adrs = False
+            message.adr_dir = None
+            message.adrs = []
+            message.commit_message = f"chore(epic): inicia branch de {epic.title}"
+            message.adr_comment = await adr_comment(session, epic, repository)
+            row = await epic_repositories.row_of(session, epic.id, repository.id)
+            message.adr_comment_id = row.adr_comment_id if row is not None else None
         message.pr = EpicPullRequest(title=epic.title, body=await feature_pr_body(session, epic, repository))
         message.repositories = await repository_service.dispatch_repositories(session, project.id)
     else:
@@ -497,6 +546,8 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
                     "failures": row.failures,
                 },
             )
+        if not writes_adrs(epic):
+            await _apply_adr_comment_result(session, epic, row, msg)
         if action == PREPARE:
             epic.feature_branch = feature_branch_name(epic)
             row.feature_pr_url = msg.pr_url or row.feature_pr_url
@@ -545,6 +596,56 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
     return cards
 
 
+def _log_adr_comment(event: str, epic: Epic, row: EpicRepository, **fields: Any) -> None:
+    """`epic_adr_comment_published` / `epic_adr_comment_failed` (D8)."""
+    details = {
+        "event": event,
+        "epic_id": str(epic.id),
+        "project_id": str(epic.project_id),
+        "repository_id": str(row.repository_id),
+        **fields,
+    }
+    text = " ".join(f"{key}={value!r}" if isinstance(value, str) else f"{key}={value}" for key, value in details.items())
+    log = logger.info if event == "epic_adr_comment_published" else logger.warning
+    log("%s", text, extra=details)
+
+
+async def _apply_adr_comment_result(session: AsyncSession, epic: Epic, row: EpicRepository, msg: EpicFinished) -> None:
+    """Records how the single ADR comment went (epic 3d2480e6, D3). It never fails the repository: a missing
+    status with a comment to publish means a runner below v21, which ignored the comment (`runner_outdated`)."""
+    status = msg.adr_comment_status
+    comment = await adr_comment(session, epic, row.repository)
+    if status == "published":
+        row.adr_comment_status = AdrCommentStatus.PUBLISHED
+        row.adr_comment_error = None
+        row.adr_comment_id = msg.adr_comment_id if msg.adr_comment_id is not None else row.adr_comment_id
+        row.adr_comment_url = msg.adr_comment_url or row.adr_comment_url
+        _log_adr_comment("epic_adr_comment_published", epic, row, comment_id=row.adr_comment_id)
+    elif status in ("deleted", "skipped"):
+        row.adr_comment_status = None
+        row.adr_comment_error = None
+        row.adr_comment_id = None
+        row.adr_comment_url = None
+    elif status == "failed" or comment is not None or row.adr_comment_id is not None:
+        if status is None:
+            reason, error = "runner_outdated", RUNNER_OUTDATED_ADR_COMMENT_ERROR
+        else:
+            too_large = comment is not None and len(comment) > MAX_GITHUB_COMMENT_CHARS
+            reason = "comment_too_large" if too_large else "github_error"
+            error = (
+                COMMENT_TOO_LARGE_ADR_COMMENT_ERROR.format(limit=f"{MAX_GITHUB_COMMENT_CHARS:,}".replace(",", "."))
+                if too_large
+                else msg.adr_comment_error or "Não foi possível publicar o comentário de ADRs no PR."
+            )
+        row.adr_comment_status = AdrCommentStatus.FAILED
+        row.adr_comment_error = error
+        _log_adr_comment("epic_adr_comment_failed", epic, row, reason=reason)
+    else:
+        # Nothing to publish and nothing published before: no comment and no notice.
+        row.adr_comment_status = None
+        row.adr_comment_error = None
+
+
 async def _advance(session: AsyncSession, epic: Epic) -> None:
     """After a repository was prepared: the next pending one, inheriting the slot; with all of them done, the
     card generation, or the execution when the cards are up to date (D12)."""
@@ -580,6 +681,9 @@ async def _fail_job(session: AsyncSession, epic: Epic, error: str) -> None:
         row.prepare_error = error
         row.failures += 1
         row.finished_at = utcnow()
+        if row.adr_comment_status == AdrCommentStatus.RUNNING:
+            # The job died before reporting the comment: it is still to publish when the preparation is retried.
+            row.adr_comment_status = AdrCommentStatus.PENDING
         logger.warning(
             "epic_prepare_partial_failure epic_id=%s project_id=%s repository_id=%s label=%r failures=%d",
             epic.id,
@@ -612,8 +716,9 @@ async def fail_queued_job(session: AsyncSession, epic: Epic, error: str) -> None
     await _fail_job(session, epic, error)
 
 
-async def mark_dispatched(session: AsyncSession, epic: Epic) -> None:
-    """The epic's prepare/update_adrs job reached a runner: its repository is running (D11)."""
+async def mark_dispatched(session: AsyncSession, epic: Epic, *, adr_comment_work: bool = False) -> None:
+    """The epic's prepare/update_adrs job reached a runner: its repository is running (D11); with
+    `adr_comment_work` (a comment to publish or delete), so is its ADR comment (epic 3d2480e6, D3)."""
     row = await _job_row(session, epic)
     if row is not None:
         row.prepare_status = PrepareStatus.RUNNING
@@ -621,6 +726,8 @@ async def mark_dispatched(session: AsyncSession, epic: Epic) -> None:
         row.attempts += 1
         row.started_at = utcnow()
         row.finished_at = None
+        if adr_comment_work:
+            row.adr_comment_status = AdrCommentStatus.RUNNING
 
 
 async def mark_requeued(session: AsyncSession, epic: Epic) -> None:
@@ -628,6 +735,8 @@ async def mark_requeued(session: AsyncSession, epic: Epic) -> None:
     row = await _job_row(session, epic)
     if row is not None and row.prepare_status == PrepareStatus.RUNNING:
         row.prepare_status = PrepareStatus.PENDING
+    if row is not None and row.adr_comment_status == AdrCommentStatus.RUNNING:
+        row.adr_comment_status = AdrCommentStatus.PENDING
 
 
 def job_state(epic: Epic) -> str | None:

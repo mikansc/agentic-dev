@@ -1,5 +1,8 @@
 import json
+import re
 import shutil
+import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -101,3 +104,117 @@ async def merge_pull_request(repo: Path, branch: str, base: str, title: str = ""
             raise MergeConflictError(f"Pull request {url} cannot be merged into {base}: {out}")
         raise GitHubError(f"gh pr merge failed: {out}")
     return url
+
+
+# ---------- the epic's single ADR comment (epic 3d2480e6, D4) ----------
+
+# GitHub rejects a comment above this many characters; the comment is published whole or not at all.
+MAX_GITHUB_COMMENT_CHARS = 65_536
+_ADR_MARKER = re.compile(r"<!--\s*agentic-dev:epic-adrs\s+epic_id=\S+\s*-->")
+_PR_NUMBER = re.compile(r"/pull/(\d+)")
+
+
+class CommentTooLargeError(GitHubError):
+    """The comment exceeds GitHub's limit: nothing is published, and it is never truncated."""
+
+
+@dataclass(frozen=True)
+class PublishedComment:
+    id: int
+    url: str
+
+
+def _is_not_found(error: GitHubError) -> bool:
+    text = str(error).lower()
+    return "404" in text or "not found" in text
+
+
+def _comment_of(out: str) -> PublishedComment:
+    try:
+        data = json.loads(out)
+        return PublishedComment(id=int(data["id"]), url=str(data.get("html_url") or ""))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise GitHubError(f"gh api returned an unexpected answer: {out[:200]}") from exc
+
+
+async def _api(repo: Path, method: str, endpoint: str, payload: dict[str, str] | None = None) -> str:
+    """`gh api` with the payload in a temporary JSON file (`--input`), never in the command line."""
+    _require_gh()
+    command = ["gh", "api", "--method", method, endpoint]
+    if payload is None:
+        code, out = await run_capture(command, repo)
+    else:
+        with tempfile.TemporaryDirectory(prefix="agentic-gh-") as folder:
+            body_file = Path(folder) / "comment.json"
+            body_file.write_text(json.dumps(payload), encoding="utf-8")
+            code, out = await run_capture([*command, "--input", str(body_file)], repo)
+    if code != 0:
+        raise GitHubError(f"gh api {method} failed: {out}")
+    return out
+
+
+def _json_documents(out: str) -> list[Any]:
+    """The JSON values of `gh api --paginate`, one per page, written back to back."""
+    decoder, index, documents = json.JSONDecoder(), 0, []
+    while index < len(out):
+        if out[index].isspace():
+            index += 1
+            continue
+        value, index = decoder.raw_decode(out, index)
+        documents.append(value)
+    return documents
+
+
+async def _find_adr_comment(repo: Path, pr_number: int, marker: str) -> int | None:
+    _require_gh()
+    code, out = await run_capture(
+        ["gh", "api", f"repos/{{owner}}/{{repo}}/issues/{pr_number}/comments", "--paginate"], repo
+    )
+    if code != 0:
+        raise GitHubError(f"gh api GET failed: {out}")
+    try:
+        pages = _json_documents(out)
+    except ValueError as exc:
+        raise GitHubError(f"gh api returned an unexpected answer: {out[:200]}") from exc
+    for page in pages:
+        for comment in page if isinstance(page, list) else [page]:
+            if isinstance(comment, dict) and marker in str(comment.get("body") or ""):
+                return int(comment["id"])
+    return None
+
+
+async def upsert_adr_comment(repo: Path, pr_url: str, body: str, comment_id: int | None = None) -> PublishedComment:
+    """Publishes the epic's single ADR comment on the PR, idempotently (D4).
+
+    The comment `comment_id` is updated in place; when it is gone (404) or unknown, the comment carrying the
+    marker is looked for among the PR's comments and updated; only then a new one is posted. A body above
+    GitHub's limit is refused before any request (CommentTooLargeError).
+    """
+    if len(body) > MAX_GITHUB_COMMENT_CHARS:
+        raise CommentTooLargeError(
+            f"O comentário de ADRs tem {len(body)} caracteres; o GitHub aceita no máximo {MAX_GITHUB_COMMENT_CHARS}"
+        )
+    match = _PR_NUMBER.search(pr_url)
+    marker = _ADR_MARKER.search(body)
+    if match is None or marker is None:
+        raise GitHubError(f"Cannot publish the ADR comment: unexpected PR url or comment without marker ({pr_url})")
+    payload = {"body": body}
+    if comment_id is not None:
+        try:
+            return _comment_of(await _api(repo, "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/{comment_id}", payload))
+        except GitHubError as exc:
+            if not _is_not_found(exc):
+                raise
+    found = await _find_adr_comment(repo, int(match.group(1)), marker.group(0))
+    if found is not None:
+        return _comment_of(await _api(repo, "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/{found}", payload))
+    return _comment_of(await _api(repo, "POST", f"repos/{{owner}}/{{repo}}/issues/{match.group(1)}/comments", payload))
+
+
+async def delete_adr_comment(repo: Path, comment_id: int) -> None:
+    """Removes the epic's ADR comment; one that is already gone (404) counts as removed."""
+    try:
+        await _api(repo, "DELETE", f"repos/{{owner}}/{{repo}}/issues/comments/{comment_id}")
+    except GitHubError as exc:
+        if not _is_not_found(exc):
+            raise
