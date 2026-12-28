@@ -4,7 +4,7 @@
 - **ID:** US039
 - **Épico / Domínio:** Observabilidade de Consumo, Triagem e Servidor MCP
 - **Prioridade:** P1
-- **Superfícies:** Endpoint HTTP Remoto (`POST /mcp` e `POST /mcp/`), CLI Local (`agentic-mcp` via `stdio`), 80 Tools MCP (`read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `notes.py`, `config.py`, `templates.py`)
+- **Superfícies:** Endpoint HTTP Remoto (`POST /mcp` e `POST /mcp/`), CLI Local (`agentic-mcp` via `stdio`), 81 Tools MCP (`read.py`, `boards.py`, `discover.py`, `epics.py`, `kanban.py`, `notes.py`, `config.py`, `templates.py`)
 - **Casos de Uso Relacionados:** [UC037](../use-cases/UC037%20-%20Integrar%20Assistentes%20Externos%20via%20Servidor%20MCP%20Local%20ou%20Remoto.md)
 
 ## 2. História de Usuário
