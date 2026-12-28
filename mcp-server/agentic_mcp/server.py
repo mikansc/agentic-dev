@@ -57,7 +57,11 @@ Notas pessoais são privadas do usuário autenticado (opcionais por projeto, tex
 cria, `update_note` edita (`clear_project=true` desvincula do projeto), `archive_note` arquiva (reversível, sem \
 confirmação) e `reopen_note` reabre. Para levar uma nota ao Discover, leia o texto com `get_note` ou `list_notes` \
 e registre com `create_idea`; o agente só começa depois do passo de iniciar (`start_idea_refinement`, com a \
-confirmação do usuário). Tokens `read` executam apenas leitura; mutações exigem token `write`.
+confirmação do usuário). As tags de agentes vivem num catálogo global compartilhado por todos os projetos: \
+`list_agent_tags` lista as tags com uso real, `create_agent_tag` e `update_agent_tag` gerenciam o catálogo e \
+`delete_agent_tag` exclui diretamente tags sem uso (tags em uso retornam conflito até `confirm=true`). \
+`list_agents` aceita filtros (`scope`, `q`, `tag_ids`, `tag_mode`, `untagged`) e `create_agent`/`update_agent` \
+aceitam `tag_ids` (omitido mantém em `update_agent`; `[]` limpa). Tokens `read` executam apenas leitura; mutações exigem token `write`.
 
 Comece por `list_projects` para obter IDs e use `get_kanban_board` para os cards. As listas são paginadas \
 (`limit`, `offset`, `next_offset`). Erros vêm como "<categoria>: <mensagem>" (nao_encontrado, validacao, \

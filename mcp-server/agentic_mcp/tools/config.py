@@ -1,6 +1,6 @@
 """Configure projects, agents and pipelines (US4, FR-006)."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
@@ -94,6 +94,17 @@ Actions = Annotated[
             "regra: o agente chama só as listadas; lista vazia significa nenhuma operação. Nome desconhecido ou "
             "bloqueado retorna erro de validação no campo actions. Em update_agent, omitido mantém a seleção atual e "
             "[] a limpa."
+        )
+    ),
+]
+TagColor = Literal["slate", "violet", "indigo", "teal", "pink", "fuchsia", "coral", "lime"]
+TagId = Annotated[str, Field(description="ID (UUID) da tag. Use list_agent_tags para descobrir.")]
+TagIds = Annotated[
+    list[str] | None,
+    Field(
+        description=(
+            "Tags organizacionais do agente (IDs UUID de list_agent_tags, até 20 sem repetir). "
+            "Em update_agent, omitido mantém as atuais e [] remove todas."
         )
     ),
 ]
@@ -231,6 +242,75 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     async def unlink_project_repository(project_id: ProjectId, repository_id: RepositoryId) -> None:
         await client.delete(f"/projects/{project_id}/repositories/{repository_id}")
 
+    # ---------- agent tags ----------
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Cria uma tag no catálogo global de agentes (compartilhado por todos os projetos). "
+            "O nome é único sem diferenciar espaços nas pontas, maiúsculas ou acentos (1 a 40 caracteres); "
+            "se color for omitida, o servidor escolhe a cor menos usada da paleta."
+        ),
+    )
+    async def create_agent_tag(
+        name: Annotated[str, Field(description="Nome da tag (1 a 40 caracteres, único sem acentos/maiúsculas).")],
+        color: Annotated[
+            TagColor | None,
+            Field(description="Cor da paleta fixa (slate, violet, indigo, teal, pink, fuchsia, coral ou lime)."),
+        ] = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"name": name, "color": color}
+        result: dict[str, Any] = await client.post("/agent-tags", json=body)
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Atualiza o nome e/ou a cor de uma tag do catálogo global de agentes. "
+            "Informe ao menos um de name ou color; apenas os campos enviados mudam."
+        ),
+    )
+    async def update_agent_tag(
+        tag_id: TagId,
+        name: Annotated[
+            str | None, Field(description="Novo nome da tag (1 a 40 caracteres, único sem acentos/maiúsculas).")
+        ] = None,
+        color: Annotated[
+            TagColor | None,
+            Field(description="Nova cor da paleta fixa (slate, violet, indigo, teal, pink, fuchsia, coral ou lime)."),
+        ] = None,
+    ) -> dict[str, Any]:
+        if name is None and color is None:
+            raise ToolError(
+                "validacao",
+                "informe ao menos um de name ou color",
+                detalhes={"campos": [{"campo": "name", "regra": "name ou color é obrigatório"}]},
+            )
+        body: dict[str, Any] = {"name": name, "color": color}
+        result: dict[str, Any] = await client.patch(f"/agent-tags/{tag_id}", json=body)
+        return result
+
+    @tool(
+        mcp,
+        annotations=DESTRUCTIVE,
+        description=(
+            "Exclui uma tag do catálogo global de agentes (operação irreversível). "
+            "Se a tag não estiver vinculada a nenhum agente, exclui diretamente mesmo sem confirm=true. "
+            "Se estiver em uso e confirm=false, retorna conflito (tag_in_use) com agent_count, global_agent_count e project_count; "
+            "confirme com o usuário e então chame com confirm=true para excluir e desvincular."
+        ),
+    )
+    async def delete_agent_tag(
+        tag_id: TagId,
+        confirm: Annotated[
+            bool,
+            Field(description="true para confirmar a exclusão mesmo quando a tag está vinculada a agentes."),
+        ] = False,
+    ) -> None:
+        await client.delete(f"/agent-tags/{tag_id}", params={"confirm": "true" if confirm else "false"})
+
     # ---------- agents ----------
 
     @tool(
@@ -241,6 +321,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Depois, coloque-o num pipeline do projeto ou numa coluna com set_pipeline. "
             f"can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com {CLI_HARNESSES}. "
             "fallback_model_id e fallback_effort definem o modelo de fallback e o esforço dele, validados pela API como na interface web. "
+            "tag_ids vincula tags do catálogo global (list_agent_tags) sem afetar a execução. "
             "skills e actions são regra: o agente usa só o que está listado, e um agente novo nasce sem nenhuma ação nem skill."
         ),
     )
@@ -260,6 +341,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             bool,
             Field(description="true para criar agente global reutilizável em todos os projetos; omitido ou false, fica restrito ao projeto."),
         ] = False,
+        tag_ids: TagIds = None,
     ) -> dict[str, Any]:
         body = {
             "name": name,
@@ -273,6 +355,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "fallback_effort": fallback_effort,
             "can_write": can_write,
             "is_global": is_global,
+            "tag_ids": tag_ids,
         }
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/agents", json=body)
         return result
@@ -286,6 +369,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             f"Sem model_id, o modelo atual é mantido; model_id aceita apenas modelos com {CLI_HARNESSES}; clear_model=true volta ao padrão do runner. "
             "fallback_model_id/fallback_effort trocam o modelo de fallback e o esforço dele; clear_fallback_model=true e "
             "clear_fallback_effort=true os removem. As regras do fallback são validadas pela API como na interface web. "
+            "tag_ids substitui as tags vinculadas (omitido mantém as atuais e [] remove todas), sem criar nova versão do agente. "
             "skills e actions são regra e valem para todos os projetos em agente global; alterá-las cria nova versão do agente, e actions=[] limpa a seleção."
         ),
     )
@@ -316,6 +400,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             bool | None,
             Field(description="true promove o agente local a global (irreversível; false em agente global falha com 422); omitido, mantém o escopo atual."),
         ] = None,
+        tag_ids: TagIds = None,
     ) -> dict[str, Any]:
         if clear_model and model_id is not None:
             raise ToolError(
@@ -348,6 +433,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "fallback_effort": fallback_effort,
             "can_write": can_write,
             "is_global": is_global,
+            "tag_ids": tag_ids,
         }
         result: dict[str, Any] = await client.patch(
             f"/projects/{project_id}/agents/{agent_id}",
