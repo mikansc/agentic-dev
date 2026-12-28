@@ -116,4 +116,48 @@ describe('theme tokens', () => {
       expect(contrastRatio(pair.text, pair.background, theme.colors.surfaceRaised)).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  it('exposes the eight agent tag colors in the API palette order with pt-BR labels (D2)', () => {
+    const entries = Object.entries(theme.colors.agentTag);
+    expect(entries.map(([key]) => key)).toEqual([
+      'slate',
+      'violet',
+      'indigo',
+      'teal',
+      'pink',
+      'fuchsia',
+      'coral',
+      'lime',
+    ]);
+    expect(entries.map(([, color]) => color.label)).toEqual([
+      'Ardósia',
+      'Violeta',
+      'Índigo',
+      'Turquesa',
+      'Rosa',
+      'Fúcsia',
+      'Coral',
+      'Lima',
+    ]);
+  });
+
+  it('keeps agent tag colors distinct from each other, the reserved hues and the card types', () => {
+    const texts = Object.values(theme.colors.agentTag).map((color) => color.text);
+    expect(new Set(texts).size).toBe(8);
+    const taken = [
+      theme.colors.primary,
+      theme.colors.info,
+      theme.colors.success,
+      theme.colors.warning,
+      theme.colors.danger,
+      ...Object.values(theme.colors.cardType).map((pair) => pair.text),
+    ];
+    for (const text of texts) expect(taken).not.toContain(text);
+  });
+
+  it('keeps every agent tag text at a 7:1 contrast over its tinted background', () => {
+    for (const color of Object.values(theme.colors.agentTag)) {
+      expect(contrastRatio(color.text, color.background, theme.colors.surfaceRaised)).toBeGreaterThanOrEqual(7);
+    }
+  });
 });

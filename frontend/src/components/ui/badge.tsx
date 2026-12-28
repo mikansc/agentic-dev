@@ -266,3 +266,72 @@ export function Badge({
     </BadgeRoot>
   );
 }
+
+/** Chave de uma das 8 cores categóricas de `theme.colors.agentTag`, igual ao valor gravado pela API. */
+export type AgentTagColor = keyof DefaultTheme['colors']['agentTag'];
+
+/** Cor de uma tag; uma chave desconhecida cai em `slate` em vez de quebrar a renderização. */
+function agentTagPair(color: string, theme: DefaultTheme) {
+  const palette: Record<string, DefaultTheme['colors']['agentTag'][AgentTagColor]> = theme.colors.agentTag;
+  return palette[color] ?? theme.colors.agentTag.slate;
+}
+
+interface AgentTagStyleProps {
+  $color: string;
+  $dot: boolean;
+}
+
+const AgentTagRoot = styled(BadgeRoot)<AgentTagStyleProps>`
+  border-color: transparent;
+  background: ${({ $color, theme }) => agentTagPair($color, theme).background};
+  color: ${({ $color, theme }) => agentTagPair($color, theme).text};
+  font-family: ${({ theme }) => theme.font.body};
+`;
+
+export interface AgentTagBadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'onRemove' | 'color'> {
+  /** Cor categórica da tag, uma das chaves de `theme.colors.agentTag`. */
+  $color: AgentTagColor | (string & {});
+  /** Exibe o ponto colorido antes do nome. Padrão: `true`. */
+  $dot?: boolean;
+  /** Tamanho do selo: `sm` (11px, padrão) ou `md` (12px). */
+  $size?: BadgeSize;
+  /** Quando informado, exibe um botão acessível de remoção com ícone de fechar. */
+  onRemove?: () => void;
+  /** Nome acessível do botão de remoção. Padrão: `Remover`. */
+  removeLabel?: string;
+}
+
+/**
+ * Pílula categórica de tag de agente (D2).
+ *
+ * Usa as cores de `theme.colors.agentTag`, o ponto `$dot` em `currentColor` e a fonte `Inter` (nunca
+ * monoespaçada), o que a distingue dos selos operacionais de `Badge`, que carregam estado do sistema.
+ * `onRemove` acrescenta o mesmo botão de remoção de `Badge`.
+ */
+export function AgentTagBadge({
+  $color,
+  $dot = true,
+  $size = 'sm',
+  onRemove,
+  removeLabel = 'Remover',
+  children,
+  ...rest
+}: AgentTagBadgeProps) {
+  return (
+    <AgentTagRoot $color={$color} $dot={$dot} $size={$size} {...rest}>
+      {children}
+      {onRemove && (
+        <RemoveButton
+          type="button"
+          aria-label={removeLabel}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove();
+          }}
+        >
+          <X size={12} aria-hidden="true" />
+        </RemoveButton>
+      )}
+    </AgentTagRoot>
+  );
+}

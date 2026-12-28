@@ -3,7 +3,7 @@ import { renderToString } from 'react-dom/server';
 import { render, screen } from '@testing-library/react';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { theme } from '../../styles/theme';
-import { Badge, StatusDotBadge, type BadgeTone, type StatusTone } from './badge';
+import { AgentTagBadge, Badge, StatusDotBadge, type AgentTagColor, type BadgeTone, type StatusTone } from './badge';
 import { setupUser } from '../../test/utils';
 
 function cssOf(ui: ReactElement) {
@@ -238,5 +238,61 @@ describe('Badge', () => {
     expect(badge).not.toHaveAttribute('$dot');
     expect(badge).not.toHaveAttribute('$pulse');
     expect(badge).not.toHaveAttribute('onRemove');
+  });
+});
+
+describe('AgentTagBadge', () => {
+  it.each(Object.entries(theme.colors.agentTag))('paints the %s tag with its palette text color', (key, pair) => {
+    const css = cssOf(<AgentTagBadge $color={key as AgentTagColor}>Revisão</AgentTagBadge>);
+
+    expect(css).toContain(`color:${pair.text}`);
+    expect(css).toContain(`background:${pair.background}`);
+  });
+
+  it('draws the colored dot and uses the body font, never the monospaced one', () => {
+    const css = cssOf(<AgentTagBadge $color="teal">Revisão</AgentTagBadge>);
+
+    expect(css).toContain('content:');
+    expect(css).toContain('font-family:');
+    expect(css).toContain('Inter');
+    expect(css).not.toContain('JetBrains Mono');
+  });
+
+  it('omits the dot when $dot is false', () => {
+    const css = cssOf(<AgentTagBadge $color="teal" $dot={false}>Revisão</AgentTagBadge>);
+
+    expect(css).not.toContain('border-radius:50%');
+  });
+
+  it('falls back to slate for an unknown color', () => {
+    const css = cssOf(<AgentTagBadge $color="unknown">Revisão</AgentTagBadge>);
+
+    expect(css).toContain(`color:${theme.colors.agentTag.slate.text}`);
+  });
+
+  it('removes the tag from an accessible button without bubbling the click', async () => {
+    const user = setupUser();
+    const onRemove = vi.fn();
+    const onParent = vi.fn();
+    render(
+      themed(
+        <div onClick={onParent} role="presentation">
+          <AgentTagBadge $color="pink" onRemove={onRemove} removeLabel="Remover tag Revisão">
+            Revisão
+          </AgentTagBadge>
+        </div>,
+      ),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Remover tag Revisão' }));
+
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(onParent).not.toHaveBeenCalled();
+  });
+
+  it('has no remove button without onRemove', () => {
+    render(themed(<AgentTagBadge $color="lime">Revisão</AgentTagBadge>));
+
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });
