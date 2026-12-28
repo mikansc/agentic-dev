@@ -6,6 +6,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { epicBoardPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
+import { FallbackNotice, PrimaryAttemptSection } from '../runs/FallbackPresentation';
 import {
   Button,
   ErrorText,
@@ -128,6 +129,35 @@ function EpicJobLog({ epicId }: { epicId: string }) {
 }
 
 /**
+ * Persistent notice of the epic's most recent card generation when it fell back to another model (epic 3d2a411e,
+ * D7): the notice, plus the primary attempt (consumption, original error and logs on demand). It only follows
+ * the latest run, so a newer generation without fallback makes it disappear.
+ */
+function CardGenerationFallback({ epic }: { epic: Epic }) {
+  const run = useQuery({
+    queryKey: queryKeys.epicCardGenerationRun(epic.project_id, epic.id),
+    queryFn: () => api.getEpicCardGenerationRun(epic.project_id, epic.id),
+  });
+  const fallback = run.data?.fallback;
+  if (!run.data || !fallback) return null;
+  const runId = run.data.id;
+  return (
+    <Stack as="section" $gap={2} aria-label="Fallback na geração de cards">
+      <FallbackNotice fallback={fallback} />
+      <PrimaryAttemptSection
+        fallback={fallback}
+        showUsage
+        projectId={epic.project_id}
+        logs={{
+          queryKey: queryKeys.epicRunFallbackLogs(epic.project_id, epic.id, runId),
+          load: () => api.getEpicRunFallbackLogs(epic.project_id, epic.id, runId),
+        }}
+      />
+    </Stack>
+  );
+}
+
+/**
  * From the approval to the cards (feature 029, US4): the preparation steps while `preparing`, the reason and
  * "Tentar de novo" when it failed, and "Gerar cards para as mudanças" after a re-approval changed decisions.
  */
@@ -213,6 +243,7 @@ export function TasksTab({ epic }: { epic: Epic }) {
   return (
     <Panel $gap={4}>
       <Preparation epic={epic} />
+      <CardGenerationFallback epic={epic} />
       <FeaturePrs epic={epic} />
       <Row>
         <Text $weight={700}>Progresso</Text>
