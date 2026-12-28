@@ -1451,3 +1451,65 @@ def test_the_row_follows_the_call_under_foreign_keys(client: TestClient) -> None
 
     run_db(delete_call)
     assert prompt_parts_of() == {}
+
+
+def test_discover_turn_records_usage_per_attempt_and_is_idempotent(client: TestClient) -> None:
+    """Epic 3d2a411e (D5): a discover turn accepts attempt_index 1 and 2 independently, deduplicating each pair."""
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    run_in_app(client, lambda s: _start_chat(s, idea["id"]))
+
+    async def work(session: AsyncSession) -> tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None, uuid.UUID]:
+        row = await session.scalar(select(DiscoverTurn).where(DiscoverTurn.idea_id == uuid.UUID(idea["id"])))
+        assert row is not None
+        usage = RunUsage.model_validate(COMPLETE)
+        first = await usage_service.record_usage(
+            session,
+            run_status="failed",
+            usage=usage,
+            turn=row,
+            project_id=uuid.UUID(project["id"]),
+            idea_kind=IdeaKind.PRODUCT,
+            attempt_index=1,
+            harness_override="claude",
+        )
+        dup_first = await usage_service.record_usage(
+            session,
+            run_status="failed",
+            usage=usage,
+            turn=row,
+            project_id=uuid.UUID(project["id"]),
+            idea_kind=IdeaKind.PRODUCT,
+            attempt_index=1,
+            harness_override="claude",
+        )
+        second = await usage_service.record_usage(
+            session,
+            run_status="success",
+            usage=usage,
+            turn=row,
+            project_id=uuid.UUID(project["id"]),
+            idea_kind=IdeaKind.PRODUCT,
+            attempt_index=2,
+            harness_override="agy",
+        )
+        await session.commit()
+        return (
+            first.id if first else None,
+            dup_first.id if dup_first else None,
+            second.id if second else None,
+            row.id,
+        )
+
+    first_id, dup_id, second_id, turn_id = run_db(work)
+    assert first_id is not None
+    assert dup_id is None
+    assert second_id is not None
+    assert first_id != second_id
+
+    saved = sorted(records(), key=lambda r: r.attempt_index)
+    assert [(r.discover_turn_id, r.attempt_index, r.run_status) for r in saved] == [
+        (turn_id, 1, "failed"),
+        (turn_id, 2, "success"),
+    ]
+

@@ -240,7 +240,9 @@ async def record_usage(
         stage = await run_stage(session, run)
     else:
         assert turn is not None and project_id is not None
-        existing = select(UsageRecord.id).where(UsageRecord.discover_turn_id == turn.id)
+        existing = select(UsageRecord.id).where(
+            UsageRecord.discover_turn_id == turn.id, UsageRecord.attempt_index == attempt_index
+        )
         source = UsageSource.DISCOVER
         owner_project, agent_id, snapshot = project_id, turn.agent_id, turn.agent_snapshot
         started = turn.started_at or turn.finished_at
