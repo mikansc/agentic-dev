@@ -2359,8 +2359,11 @@ def test_discover_fallback_invalid_chat_json_fails_with_composed_error(
     assert turn.status == DiscoverTurnStatus.FAILED
     assert turn.fallback_info is not None
     assert turn.fallback_info["status"] == "failed"
+    assert turn.fallback_info["error"] == "Resposta inválida do agente"
     assert turn.error is not None
     assert "429" in turn.error
     assert "Backup Model" in turn.error
+    assert "Resposta inválida do agente" in turn.error
+    assert "fechamento" not in turn.error.lower()
 
 

@@ -126,6 +126,7 @@ TECH_STATUS_TEXT = {
 RUNNER_LOST = "Runner desconectado"
 NO_RUNNER = "Nenhum Local Runner online para este projeto"
 INVALID_CLOSE_REPLY = "Resposta de fechamento inválida"
+INVALID_CHAT_REPLY = "Resposta inválida do agente"
 EMPTY_REPLY = "O agente terminou sem resposta"
 INTERRUPTED = "Interrompido"
 
@@ -642,7 +643,7 @@ async def _add_agent_reply(
         if envelope is not None:
             turn.envelope_normalized = True
         elif fail_on_invalid_json:
-            return INVALID_CLOSE_REPLY
+            return INVALID_CHAT_REPLY
     if isinstance(envelope, QuestionsEnvelope):
         await add_message(
             session,
