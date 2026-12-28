@@ -24,6 +24,7 @@ import {
   Tooltip,
 } from '../ui';
 import { AgentForm } from './AgentForm';
+import { AgentTagQuickEdit } from './AgentTagQuickEdit';
 import { AgentTagsModal } from './AgentTagsModal';
 import { agentNoticeMessages } from './AgentNotices';
 import { filterAgents, type AgentScopeFilter } from './agentSearch';
@@ -173,6 +174,7 @@ function AgentItem({
         )}
       </AgentInfoStack>
       <Row $gap={1} $wrap={false} $justify="flex-end">
+        <AgentTagQuickEdit agent={agent} projectId={projectId} />
         <Button $variant="ghost" onClick={onEdit} aria-label={`Editar ${agent.name}`}>
           <Pencil size={14} />
         </Button>
