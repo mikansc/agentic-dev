@@ -183,6 +183,13 @@ Dev selecionadas para o agente e as que o harness deve negar. O servidor só env
 ou superior; com um Runner 19, o card fica na fila com o aviso de runner desatualizado, e Discover e jobs de épico seguem
 rodando. Atualize o runner antes de implantar o backend desta versão.
 
+O protocolo 21 acrescenta a publicação do comentário único de ADRs no PR de feature quando `write_adrs` do épico está
+desligado: `write_adrs`, `adr_comment`, `adr_comment_id` e `pr_url` (em `comment_adrs`) em `EPIC_DISPATCH`, `adr_comment_status`,
+`adr_comment_error`, `adr_comment_id` e `adr_comment_url` em `EPIC_FINISHED`, e a ação `comment_adrs` em
+`EpicAction` (**Publicar de novo**). A mudança é aditiva (o mínimo continua 19): projetos com `write_adrs = true` não
+precisam atualizar o runner; em projetos com `write_adrs = false`, um runner v19/v20 ainda cria a branch e o PR sem
+arquivos de ADR e o backend registra `adr_comment_status = "failed"` orientando a atualizar para o protocolo 21.
+
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,
 falta de acesso ao modelo ou credencial inválida. Runners 14 a 16 rodam o card normalmente, mas o passo

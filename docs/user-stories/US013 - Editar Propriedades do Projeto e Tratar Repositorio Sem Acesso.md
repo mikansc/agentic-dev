@@ -20,8 +20,8 @@
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Edição das propriedades gerais na aba Geral
 - **Dado** um usuário autenticado em **Propriedades → Geral** (`/projects/:id/settings`),
-- **Quando** altera nome (1–200 chars) ou descrição e clica em **Salvar**,
-- **Então** `PATCH /api/v1/projects/{project_id}` valida e persiste apenas `name` e `description` em `projects`, refletindo no cabeçalho; campos de repositório são rejeitados nesse endpoint.
+- **Quando** altera nome (1–200 chars), descrição ou o switch **Gravar ADRs nos repositórios** (`write_adrs`) e clica em **Salvar**,
+- **Então** `PATCH /api/v1/projects/{project_id}` valida e persiste `name`, `description` e `write_adrs` em `projects` (emitindo `project_write_adrs_changed` e `PROJECT_UPDATED` quando `write_adrs` muda), refletindo no cabeçalho e sem alterar épicos já aprovados; campos de repositório são rejeitados nesse endpoint.
 
 ### CA02 - Gestão de vínculos na seção Repositórios
 - **Dado** um projeto com um ou mais vínculos ativos,
@@ -48,7 +48,7 @@
 - **Então** recebe `409 repository_unlinked`, mantendo o registro somente leitura; incluindo de novo o mesmo repositório (`POST /projects/{id}/repositories`, ou `add_project_repository` no MCP) com rótulo compatível, o vínculo é reativado preservando id, posição e histórico, com os campos editáveis atualizados.
 
 ## 5. Regras e Restrições de Negócio
-- **RN01:** `adr_dir` deve ser estritamente um caminho relativo do repositório, proibindo caminho absoluto, `..`, `\` ou `~` (padrão `docs/adr`).
+- **RN01:** `adr_dir` deve ser estritamente um caminho relativo do repositório, proibindo caminho absoluto, `..`, `\` ou `~` (padrão `docs/adr`), e permanece obrigatório e preservado mesmo quando `projects.write_adrs` está desligado.
 - **RN02:** Alterar `worktree_setup_command` de um vínculo sinaliza reexecução do comando de setup (timeout 30 min, com `AGENTIC_WORKTREE` e `AGENTIC_ORIGIN_REPO`) nas worktrees no próximo job; enquanto a execução por repositório não existe, o runner usa o primeiro vínculo ativo para branch base, setup e ADRs.
 - **RN03:** Na UI, a URL do repositório é imutável e exibida somente leitura com atalho para abrir no GitHub; para trocar de repositório é preciso desvincular e incluir outro.
 - **RN04:** Rótulos ativos são únicos por projeto sem diferenciar maiúsculas; em branco, o vínculo usa `owner/repo` como `label`. O índice único parcial cobre `(project_id, lower(alias))` apenas quando `unlinked_at IS NULL AND alias IS NOT NULL`.
