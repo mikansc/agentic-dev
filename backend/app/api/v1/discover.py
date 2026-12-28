@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query, status
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.models import IdeaStatus
+from app.schemas.agents import FallbackLogsRead
 from app.schemas.discover import (
     IdeaAnswersCreate,
     IdeaConfirm,
@@ -23,6 +24,7 @@ from app.schemas.discover import (
     IdeaStart,
     IdeaTextUpdate,
     IdeaTitleUpdate,
+    IdeaTurnFallbackItem,
     RestartPreview,
 )
 from app.services import discover as service
@@ -65,6 +67,18 @@ async def create_idea(project_id: uuid.UUID, data: IdeaCreate, session: SessionD
 @router.get("/ideas/{idea_id}", response_model=IdeaRead)
 async def get_idea(idea_id: uuid.UUID, session: SessionDep) -> IdeaRead:
     return await service.get_idea_read(session, idea_id)
+
+
+@router.get("/ideas/{idea_id}/turn-fallbacks", response_model=list[IdeaTurnFallbackItem])
+async def list_turn_fallbacks(idea_id: uuid.UUID, session: SessionDep) -> list[IdeaTurnFallbackItem]:
+    """Fallback metadata of the idea's turns that triggered fallback, without usage, cost or logs (D6)."""
+    return await service.list_turn_fallbacks(session, idea_id)
+
+
+@router.get("/ideas/{idea_id}/turns/{turn_id}/fallback-logs", response_model=FallbackLogsRead)
+async def get_turn_fallback_logs(idea_id: uuid.UUID, turn_id: uuid.UUID, session: SessionDep) -> FallbackLogsRead:
+    """Redacted tail logs (up to 256 KB) of a turn's failed primary attempt, loaded on demand (D6)."""
+    return await service.get_turn_fallback_logs(session, idea_id, turn_id)
 
 
 @router.patch("/ideas/{idea_id}", response_model=IdeaRead)

@@ -15,6 +15,7 @@ from app.models.enums import (
     DiscoverTurnStatus,
     IdeaStatus,
 )
+from app.schemas.agents import FallbackReasonCode, FallbackStatus
 from app.schemas.user import UserRef
 
 
@@ -305,6 +306,32 @@ class IdeaConfirm(BaseModel):
     objective: str = ""
     prd: NonBlank
     board_id: uuid.UUID | None = None
+
+
+class IdeaTurnFallbackItem(BaseModel):
+    """Fallback metadata of a Discover/technical turn (epic 3d2a411e, D6/D7).
+
+    Omits `primary_usage`, `primary_usage_record_id`, tokens and cost: conversations only show the compact notice
+    and load redacted primary-attempt logs on demand from `/ideas/{idea_id}/turns/{turn_id}/fallback-logs`.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    turn_id: uuid.UUID
+    status: FallbackStatus
+    reason_code: FallbackReasonCode | None = None
+    reason_summary: str | None = None
+    model: str | None = None
+    title: str | None = None
+    harness: str | None = None
+    effort: str | None = None
+    error: str | None = None
+    primary_model: str | None = None
+    primary_harness: str | None = None
+    primary_effort: str | None = None
+    primary_error: str | None = None
+    primary_logs_available: bool = False
+    primary_logs_truncated: bool = False
 
 
 class IdeaConfirmed(BaseModel):
