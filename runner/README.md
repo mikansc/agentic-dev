@@ -184,7 +184,7 @@ ou superior; com um Runner 19, o card fica na fila com o aviso de runner desatua
 rodando. Atualize o runner antes de implantar o backend desta versão.
 
 O protocolo 21 acrescenta a publicação do comentário único de ADRs no PR de feature quando `write_adrs` do épico está
-desligado: `write_adrs`, `adr_comment` e `adr_comment_id` em `EPIC_DISPATCH`, `adr_comment_status`,
+desligado: `write_adrs`, `adr_comment`, `adr_comment_id` e `pr_url` (em `comment_adrs`) em `EPIC_DISPATCH`, `adr_comment_status`,
 `adr_comment_error`, `adr_comment_id` e `adr_comment_url` em `EPIC_FINISHED`, e a ação `comment_adrs` em
 `EpicAction` (**Publicar de novo**). A mudança é aditiva (o mínimo continua 19): projetos com `write_adrs = true` não
 precisam atualizar o runner; em projetos com `write_adrs = false`, um runner v19/v20 ainda cria a branch e o PR sem
