@@ -43,6 +43,7 @@ from app.services import projects as project_service
 from app.services.discover_defaults import tech_start_message
 from app.services.discover_envelope import DecisionsEnvelope, EnvelopeDecision
 from app.services.epic_archive import ensure_active, ensure_product_not_in_review
+from app.services.epic_execution import COMMENT_ADRS
 from app.services.errors import (
     DiscoverAgentMissingError,
     EpicStateError,
@@ -426,6 +427,8 @@ async def submit_review(
     ensure_active(epic)
     if epic.status not in REVIEWABLE:
         raise EpicStateError("O épico não pode ser revisado neste estado")
+    if epic.job_action == COMMENT_ADRS:
+        raise EpicStateError("O comentário de ADRs está sendo publicado; aguarde a conclusão")
     ensure_product_not_in_review(epic)
     if revision != epic.technical_revision:
         raise TechnicalChangedError("O épico técnico mudou; recarregue")

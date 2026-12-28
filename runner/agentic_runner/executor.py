@@ -2370,6 +2370,16 @@ class Executor:
                             force_read_only=True,
                         )
                         result["output"] = output
+            elif action == "comment_adrs":
+                # "Publicar de novo" (epic 3d2480e6, D5): only upserts the PR comment through `gh`; no worktree is
+                # created and no setup command runs. The epic's worktree lock still serialises it with the epic's
+                # other jobs.
+                async with self.slots:
+                    worktrees = await self._project_worktrees(job)
+                    clone = worktrees.origin
+                    await self._note_partial_clone(clone, log)
+                    async with worktrees.lock(worktrees.epic_path(str(epic_id))):
+                        result.update(await self._sync_adr_comment(job, clone, job.get("pr_url"), log))
             else:
                 handler = handlers.get(str(action))
                 if handler is None:

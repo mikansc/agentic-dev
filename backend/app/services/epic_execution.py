@@ -62,6 +62,7 @@ from app.services.errors import (
     EpicArchivedError,
     EpicCompletionBlockedError,
     EpicStateError,
+    NotFoundError,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,16 +86,36 @@ COMMENT_TOO_LARGE_ADR_COMMENT_ERROR = (
 PREPARE = "prepare"
 UPDATE_ADRS = "update_adrs"
 GENERATE_CARDS = "generate_cards"
+# "Publicar de novo": republishes the single ADR comment of one repository's feature PR (epic 3d2480e6, D5).
+COMMENT_ADRS = "comment_adrs"
 # Actions that take a slot and wait in the project's queue.
-SLOT_ACTIONS = (PREPARE, UPDATE_ADRS, GENERATE_CARDS)
+SLOT_ACTIONS = (PREPARE, UPDATE_ADRS, GENERATE_CARDS, COMMENT_ADRS)
 # Actions that prepare one affected repository (D12).
 PREPARE_ACTIONS = (PREPARE, UPDATE_ADRS)
+# Actions that run on one repository, which the epic's `job_repository_id` records.
+REPOSITORY_ACTIONS = (*PREPARE_ACTIONS, COMMENT_ADRS)
 INVALID_CARDS = "Resposta do gerador de cards inválida"
 CANCELLED = "Job cancelado"
 ENVELOPE_NORMALIZED_WARNING: dict[str, str] = {
     "code": "envelope_normalized",
     "detail": "Envelope de cards normalizado automaticamente pela plataforma.",
 }
+
+
+def job_in_flight(epic: Epic) -> bool:
+    """The epic has a job queued, waiting for a clone or running. `job_action` alone is not enough: it stays
+    recorded after a failed preparation so that "Tentar de novo" repeats it (D12)."""
+    return (
+        epic.job_action == COMMENT_ADRS
+        or epic.job_id is not None
+        or epic.job_queued_at is not None
+        or epic.waiting_clone_at is not None
+    )
+
+
+def ensure_no_job_in_flight(epic: Epic) -> None:
+    if job_in_flight(epic):
+        raise EpicStateError("Já existe um job do épico em andamento; aguarde a conclusão")
 
 
 def ensure_active(epic: Epic) -> None:
@@ -303,7 +324,7 @@ async def job_repository(session: AsyncSession, epic: Epic) -> ProjectRepository
     """The repository the epic's job runs in: the one being prepared (D12); for the card generation, the first
     affected repository (D8), else the first repository with the feature branch, else the project's first
     active link."""
-    if epic.job_action in PREPARE_ACTIONS and epic.job_repository_id is not None:
+    if epic.job_action in REPOSITORY_ACTIONS and epic.job_repository_id is not None:
         link = await session.get(ProjectRepository, epic.job_repository_id)
         if link is not None:
             return link
@@ -339,7 +360,13 @@ async def build_dispatch(
         feature_branch=epic.feature_branch or feature_branch_name(epic),
         setup_command=repository.worktree_setup_command,
     )
-    if action in PREPARE_ACTIONS:
+    if action == COMMENT_ADRS:
+        row = await epic_repositories.row_of(session, epic.id, repository.id)
+        message.write_adrs = False
+        message.adr_comment = await adr_comment(session, epic, repository)
+        message.adr_comment_id = row.adr_comment_id if row is not None else None
+        message.pr_url = row.feature_pr_url if row is not None else None
+    elif action in PREPARE_ACTIONS:
         if writes_adrs(epic):
             message.adr_dir = repository.adr_dir
             message.adrs = await adr_files(session, epic, repository)
@@ -388,7 +415,7 @@ async def generation_dispatch_repositories(
 def _set_job(epic: Epic, action: str, scope: str | None, repository_id: uuid.UUID | None) -> None:
     epic.job_action = action
     epic.job_scope = scope
-    epic.job_repository_id = repository_id if action in PREPARE_ACTIONS else None
+    epic.job_repository_id = repository_id if action in REPOSITORY_ACTIONS else None
     epic.job_id = None
     epic.job_queued_at = utcnow()
     # A new dispatch decides again whether the job waits for the clone.
@@ -463,6 +490,7 @@ async def retry_preparation(session: AsyncSession, epic: Epic, requested_by: uui
     ensure_active(epic)
     if epic.status != EpicStatus.PREPARE_FAILED:
         raise EpicStateError("Só uma preparação que falhou pode ser repetida")
+    ensure_no_job_in_flight(epic)
     row = await _next_repository(session, epic)
     if row is not None:
         await queue(session, epic, row.prepare_action, requested_by=requested_by, repository_id=row.repository_id)
@@ -477,6 +505,7 @@ async def retry_preparation(session: AsyncSession, epic: Epic, requested_by: uui
 async def generate_for_changes(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
     """"Gerar cards para as mudanças": cards for the decisions changed since the last generation (FR-024)."""
     ensure_active(epic)
+    ensure_no_job_in_flight(epic)
     if (
         epic.status != EpicStatus.EXECUTING
         or epic.cards_generated_revision is None
@@ -485,6 +514,39 @@ async def generate_for_changes(session: AsyncSession, epic: Epic, requested_by: 
     ):
         raise EpicStateError("Não há decisões alteradas desde a última geração de cards")
     await queue(session, epic, GENERATE_CARDS, "changed", requested_by=requested_by)
+
+
+async def publish_adr_comment(
+    session: AsyncSession, epic: Epic, repository_id: uuid.UUID, requested_by: uuid.UUID | None = None
+) -> None:
+    """"Publicar de novo": queues the `comment_adrs` job that republishes the repository's ADR comment (epic
+    3d2480e6, D5). The epic keeps its status: only the comment's state changes, and a failure of the job never
+    regresses the epic or the repository's preparation (RF-21, RNF-05)."""
+    from app.services.orchestrator import orchestrator  # deferred: the orchestrator imports this module
+
+    ensure_active(epic)
+    if epic.write_adrs is not False:
+        raise EpicStateError("O épico grava as ADRs em arquivos; não há comentário a publicar")
+    if epic.status not in (EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED):
+        raise EpicStateError("O comentário de ADRs só pode ser publicado com o épico aprovado")
+    ensure_no_job_in_flight(epic)
+    row = await epic_repositories.row_of(session, epic.id, repository_id)
+    if row is None:
+        raise NotFoundError("Repository not found in the epic")
+    if row.repository.unlinked_at is not None:
+        raise EpicStateError("O repositório foi desvinculado do projeto")
+    if not row.has_branch or not row.feature_pr_url:
+        raise EpicStateError("O repositório ainda não tem branch e PR de feature para receber o comentário")
+    if await adr_comment(session, epic, row.repository) is None:
+        raise EpicStateError("Nenhuma ADR se aplica a este repositório; não há comentário a publicar")
+    row.adr_comment_status = AdrCommentStatus.PENDING
+    row.adr_comment_error = None
+    if requested_by is not None:
+        epic.requested_by_id = requested_by
+    # Not `queue()`: the epic's status stays as it is (D18).
+    _set_job(epic, COMMENT_ADRS, None, repository_id)
+    await session.commit()
+    await orchestrator.dispatch_epic_job(session, epic)
 
 
 async def _card_generator_model(
@@ -512,6 +574,9 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
     The caller checked the message is the epic's running job, and commits.
     """
     action = epic.job_action
+    if action == COMMENT_ADRS:
+        await _finish_comment_job(session, epic, msg)
+        return []
     row = await _job_row(session, epic)
     epic.job_id = None
     epic.job_queued_at = None
@@ -606,14 +671,23 @@ def _log_adr_comment(event: str, epic: Epic, row: EpicRepository, **fields: Any)
         **fields,
     }
     text = " ".join(f"{key}={value!r}" if isinstance(value, str) else f"{key}={value}" for key, value in details.items())
-    log = logger.info if event == "epic_adr_comment_published" else logger.warning
+    log = logger.warning if event == "epic_adr_comment_failed" else logger.info
     log("%s", text, extra=details)
 
 
-async def _apply_adr_comment_result(session: AsyncSession, epic: Epic, row: EpicRepository, msg: EpicFinished) -> None:
+def _log_adr_comment_recovered(epic: Epic, row: EpicRepository) -> None:
+    """`epic_adr_comment_recovered`: the comment was published after a failure (epic 3d2480e6, D8)."""
+    _log_adr_comment("epic_adr_comment_recovered", epic, row, comment_id=row.adr_comment_id)
+
+
+async def _apply_adr_comment_result(
+    session: AsyncSession, epic: Epic, row: EpicRepository, msg: EpicFinished, *, after_failure: bool = False
+) -> None:
     """Records how the single ADR comment went (epic 3d2480e6, D3). It never fails the repository: a missing
-    status with a comment to publish means a runner below v21, which ignored the comment (`runner_outdated`)."""
+    status with a comment to publish means a runner below v21, which ignored the comment (`runner_outdated`).
+    `after_failure`: the comment had failed before this attempt (a "Publicar de novo" clears the error first)."""
     status = msg.adr_comment_status
+    was_failed = after_failure or row.adr_comment_error is not None or row.adr_comment_status == AdrCommentStatus.FAILED
     comment = await adr_comment(session, epic, row.repository)
     if status == "published":
         row.adr_comment_status = AdrCommentStatus.PUBLISHED
@@ -621,6 +695,8 @@ async def _apply_adr_comment_result(session: AsyncSession, epic: Epic, row: Epic
         row.adr_comment_id = msg.adr_comment_id if msg.adr_comment_id is not None else row.adr_comment_id
         row.adr_comment_url = msg.adr_comment_url or row.adr_comment_url
         _log_adr_comment("epic_adr_comment_published", epic, row, comment_id=row.adr_comment_id)
+        if was_failed:
+            _log_adr_comment_recovered(epic, row)
     elif status in ("deleted", "skipped"):
         row.adr_comment_status = None
         row.adr_comment_error = None
@@ -667,6 +743,44 @@ async def _job_row(session: AsyncSession, epic: Epic) -> EpicRepository | None:
     return await epic_repositories.row_of(session, epic.id, epic.job_repository_id)
 
 
+def _clear_job(epic: Epic) -> None:
+    epic.job_action = None
+    epic.job_scope = None
+    epic.job_repository_id = None
+    epic.job_id = None
+    epic.job_queued_at = None
+    epic.waiting_clone_at = None
+
+
+async def _finish_comment_job(session: AsyncSession, epic: Epic, msg: EpicFinished) -> None:
+    """A `comment_adrs` job ended: only the comment's state changes, never the epic's status nor the
+    repository's preparation (RF-21, RNF-05)."""
+    row = await epic_repositories.row_of(session, epic.id, epic.job_repository_id)
+    _clear_job(epic)
+    if row is None:
+        return
+    if msg.status != "success":
+        error = msg.error or (CANCELLED if msg.status == "cancelled" else "A publicação do comentário de ADRs falhou")
+        _mark_comment_failed(epic, row, error, reason="job_failed")
+        return
+    await _apply_adr_comment_result(session, epic, row, msg, after_failure=True)
+
+
+def _mark_comment_failed(epic: Epic, row: EpicRepository, error: str, *, reason: str) -> None:
+    row.adr_comment_status = AdrCommentStatus.FAILED
+    row.adr_comment_error = error
+    _log_adr_comment("epic_adr_comment_failed", epic, row, reason=reason)
+
+
+async def _fail_comment_job(session: AsyncSession, epic: Epic, error: str, *, reason: str) -> None:
+    """A `comment_adrs` job that cannot run or was lost: it leaves the queue and the comment is marked failed;
+    `epic.status` and the repository's `prepare_status` stay as they were."""
+    row = await epic_repositories.row_of(session, epic.id, epic.job_repository_id)
+    _clear_job(epic)
+    if row is not None:
+        _mark_comment_failed(epic, row, error, reason=reason)
+
+
 def preparation_error(label: str, error: str) -> str:
     """The epic's error when a repository's preparation failed, naming it (D21)."""
     return f"Falha ao preparar {label}: {error}"
@@ -711,14 +825,26 @@ def _fail(epic: Epic, error: str) -> None:
 async def fail_queued_job(session: AsyncSession, epic: Epic, error: str) -> None:
     """A queued job that cannot be dispatched (no compatible card generator, a refused clone): it leaves
     the queue and the preparation fails, so "Tentar de novo" queues it again once the pipeline is fixed."""
+    if epic.job_action == COMMENT_ADRS:
+        await _fail_comment_job(session, epic, error, reason=_comment_failure_reason(error))
+        return
     epic.job_queued_at = None
     epic.waiting_clone_at = None
     await _fail_job(session, epic, error)
 
 
+def _comment_failure_reason(error: str) -> str:
+    return "runner_outdated" if error == RUNNER_OUTDATED_ADR_COMMENT_ERROR else "not_dispatched"
+
+
 async def mark_dispatched(session: AsyncSession, epic: Epic, *, adr_comment_work: bool = False) -> None:
     """The epic's prepare/update_adrs job reached a runner: its repository is running (D11); with
     `adr_comment_work` (a comment to publish or delete), so is its ADR comment (epic 3d2480e6, D3)."""
+    if epic.job_action == COMMENT_ADRS:
+        comment_row = await epic_repositories.row_of(session, epic.id, epic.job_repository_id)
+        if comment_row is not None:
+            comment_row.adr_comment_status = AdrCommentStatus.RUNNING
+        return
     row = await _job_row(session, epic)
     if row is not None:
         row.prepare_status = PrepareStatus.RUNNING
@@ -732,6 +858,11 @@ async def mark_dispatched(session: AsyncSession, epic: Epic, *, adr_comment_work
 
 async def mark_requeued(session: AsyncSession, epic: Epic) -> None:
     """The job went back to the queue before running (unreachable runner, clone gone): its repository waits again."""
+    if epic.job_action == COMMENT_ADRS:
+        comment_row = await epic_repositories.row_of(session, epic.id, epic.job_repository_id)
+        if comment_row is not None and comment_row.adr_comment_status == AdrCommentStatus.RUNNING:
+            comment_row.adr_comment_status = AdrCommentStatus.PENDING
+        return
     row = await _job_row(session, epic)
     if row is not None and row.prepare_status == PrepareStatus.RUNNING:
         row.prepare_status = PrepareStatus.PENDING
@@ -830,6 +961,9 @@ async def fail_running_job(session: AsyncSession, job_id: uuid.UUID, error: str)
     epic = await session.scalar(select(Epic).where(Epic.job_id == job_id))
     if epic is None:
         return None
+    if epic.job_action == COMMENT_ADRS:
+        await _fail_comment_job(session, epic, error, reason="runner_lost")
+        return epic
     epic.job_id = None
     epic.job_queued_at = None
     await _fail_job(session, epic, error)

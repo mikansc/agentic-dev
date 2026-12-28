@@ -324,6 +324,70 @@ async def test_github_errors_on_the_comment_report_failed_and_keep_the_job_succe
     assert fake_gh.comments == {}
 
 
+def comment_job(pr_url: str | None, **extra: Any) -> dict[str, Any]:
+    """The `comment_adrs` dispatch ("Publicar de novo", epic 3d2480e6, D5)."""
+    fields: dict[str, Any] = {
+        "write_adrs": False,
+        "adr_comment": comment_body(),
+        "adr_comment_id": None,
+        "pr_url": pr_url,
+        "setup_command": "touch setup-ran",
+    }
+    return epic_job("comment_adrs", job_id="e-job-3", feature_branch=BRANCH, **{**fields, **extra})
+
+
+async def test_comment_adrs_republishes_the_same_comment_without_worktree_or_setup(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.run_epic_job(off_job())
+    [first] = fake_gh.comments.values()
+    worktrees = git(repo, "worktree", "list")
+    head = git(remote, "rev-parse", BRANCH).strip()
+    url = fake_gh.prs[BRANCH]["url"]
+
+    # The stored id is lost: the marker finds the comment, nothing is duplicated.
+    await runner.run_epic_job(comment_job(url, adr_comment=comment_body("OAuth v2")))
+
+    done = rec.of("EPIC_FINISHED")[-1]
+    assert (done["action"], done["status"], done["adr_comment_status"]) == ("comment_adrs", "success", "published")
+    assert done["adr_comment_id"] == first["id"]
+    [only] = fake_gh.comments.values()
+    assert only["body"] == comment_body("OAuth v2")
+    assert git(repo, "worktree", "list") == worktrees
+    assert git(remote, "rev-parse", BRANCH).strip() == head
+    assert not list(tmp_path.rglob("setup-ran"))
+
+
+async def test_comment_adrs_reports_a_github_failure_without_failing_the_job(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    runner = executor(repo, tmp_path, Recorder())
+    await runner.run_epic_job(off_job())
+    url = fake_gh.prs[BRANCH]["url"]
+    fake_gh.update(comments={}, fail={"api POST": "HTTP 500"})
+    rec = Recorder()
+
+    await executor(repo, tmp_path, rec).run_epic_job(comment_job(url))
+
+    done = finished(rec)
+    assert (done["status"], done["adr_comment_status"]) == ("success", "failed")
+    assert "HTTP 500" in done["adr_comment_error"]
+
+
+async def test_comment_adrs_without_the_pr_url_reports_failed(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(comment_job(None))
+
+    done = finished(rec)
+    assert (done["status"], done["adr_comment_status"]) == ("success", "failed")
+    assert "PR da branch" in done["adr_comment_error"]
+    assert fake_gh.comments == {}
+
+
 EPIC_ID = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d"
 
 

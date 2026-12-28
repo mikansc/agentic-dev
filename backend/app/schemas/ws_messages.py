@@ -66,7 +66,7 @@ CARD_ACTIONS_PROTOCOL_VERSION = 20
 ADR_COMMENT_PROTOCOL_VERSION = 21
 RUNNER_PROTOCOL_VERSION = 21
 
-EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
+EpicAction = Literal["prepare", "update_adrs", "generate_cards", "comment_adrs"]
 
 
 class _Msg(BaseModel):
@@ -676,6 +676,8 @@ class EpicDispatch(_Msg):
     write_adrs: bool = True
     adr_comment: str | None = None
     adr_comment_id: int | None = None
+    # v21, `comment_adrs` (epic 3d2480e6, D5): the repository's feature PR that receives the comment.
+    pr_url: str | None = None
     steps: list[StepSpec] = Field(default_factory=list)
     context: dict[str, Any] = Field(default_factory=dict)
     # v16 (D4): the project's planning workspace. For a card generation, only the affected repositories, each
