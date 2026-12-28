@@ -350,12 +350,16 @@ export interface ProjectCreate {
   name: string;
   repositories: ProjectRepositoryInput[];
   description?: string | null;
+  /** Whether approved epics write ADR files into the repositories (default: true). */
+  write_adrs?: boolean;
 }
 
 export interface Project {
   id: string;
   name: string;
   description: string | null;
+  /** Whether approved epics write ADR files into the repositories (instead of a single PR comment). */
+  write_adrs: boolean;
   /** Active repository links in display order; the first one is the legacy primary repository. */
   repositories: ProjectRepository[];
   created_at: string;
@@ -366,6 +370,7 @@ export interface Project {
 export interface ProjectUpdate {
   name?: string;
   description?: string | null;
+  write_adrs?: boolean;
 }
 
 /** One item waiting for a free runner slot (feature 028); `position` starts at 1 and is project-wide. */
@@ -530,12 +535,14 @@ export interface CardInput {
 export type EpicStatus = 'planning' | 'preparing' | 'prepare_failed' | 'executing' | 'completed';
 export type FeaturePrState = 'open' | 'closed' | 'merged';
 /** The epic job pending or in flight on a runner (feature 029, US4). */
-export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards';
+export type EpicJobAction = 'prepare' | 'update_adrs' | 'generate_cards' | 'comment_adrs';
 export type EpicJobState = 'queued' | 'waiting_clone' | 'running';
 /** Where an affected repository's preparation is (epic 1e9a218d, D11). */
 export type RepositoryPrepareStatus = 'pending' | 'running' | 'done' | 'failed';
 /** `prepare` creates the feature branch; `update_adrs` updates the ADRs of a branch that already exists. */
 export type RepositoryPrepareAction = 'prepare' | 'update_adrs';
+/** Lifecycle of the single PR ADR comment when `write_adrs` is disabled (epic 3d2480e6, D1). */
+export type AdrCommentStatus = 'pending' | 'running' | 'published' | 'failed';
 
 /** The epic's feature PR in one affected repository (D11, D13). */
 export interface FeaturePr {
@@ -568,6 +575,11 @@ export interface EpicRepository {
   failures: number;
   cards_total: number;
   cards_done: number;
+  /** Active decisions (matching this repository or project-level) with non-empty ADR text (epic 3d2480e6, D2). */
+  adr_count: number;
+  adr_comment_status?: AdrCommentStatus | null;
+  adr_comment_error?: string | null;
+  adr_comment_url?: string | null;
 }
 
 export interface EpicSummary {
@@ -648,6 +660,8 @@ export interface Epic extends EpicSummary {
   approved_by_id: string | null;
   approved_by: string | null;
   approved_revision: number | null;
+  /** Effective mode: frozen on approval when approved, otherwise the project's current `write_adrs`. */
+  write_adrs: boolean;
   target_board_id: string | null;
   feature_branch: string | null;
   cards_generated_revision: number | null;
@@ -805,6 +819,8 @@ export interface ProjectFromTemplateCreate {
   gitignore_template?: string;
   license_template?: string;
   parameters?: Record<string, string | boolean>;
+  /** Whether approved epics write ADR files into the repository (default: true). */
+  write_adrs?: boolean;
 }
 
 export interface ProjectFromTemplateResult {
@@ -825,6 +841,8 @@ export interface ProjectRepositoryFromTemplateCreate {
   gitignore_template?: string;
   license_template?: string;
   parameters?: Record<string, string | boolean>;
+  /** Whether approved epics write ADR files into the repository (default: true). */
+  write_adrs?: boolean;
 }
 
 export interface ProjectRepositoryFromTemplateResult {
