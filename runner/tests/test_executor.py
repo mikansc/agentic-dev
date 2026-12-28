@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 
 from agentic_runner.executor import (
+    AgentFailed,
+    SessionNotFound,
     build_fallback_step,
     redact,
     AGENTIC_MCP_DENIED,
@@ -2773,3 +2775,287 @@ async def test_epic_job_failure_redacts_primary_and_fallback_secrets(tmp_path: P
     streamed = "".join(str(e.get("chunk", "")) for e in rec.of("LOG_STREAM"))
     assert secret not in finished["error"]
     assert secret not in streamed
+
+
+# ---------- discover/technical fallback (epic 3d2a411e, D2) ----------
+
+
+def _discover_fallback_job(
+    *,
+    session_id: str | None = "sess-prev",
+    fallback: dict[str, Any] | None = None,
+    primary_env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    job = discover_job(session_id=session_id)
+    job["step"] = {
+        **job["step"],
+        "model": "primary-model",
+        "harness": "claude",
+        "agent_env": primary_env or {},
+        "fallback": fallback
+        if fallback is not None
+        else {
+            "model": "backup-model",
+            "title": "Backup Model",
+            "harness": "claude",
+            "effort": "high",
+            "agent_env": {},
+        },
+    }
+    return job
+
+
+def _make_fake_parser(
+    cwd: Path, output: str, session_id: str, input_tokens: int, cost: float | None = 0.5, *, error_text: str | None = None
+) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        cwd=cwd,
+        output=output,
+        session_id=session_id,
+        permission_denials=[],
+        error_subtype=None,
+        error_details=(),
+        error_text=error_text,
+        stderr_text="",
+        usage={
+            "state": "complete" if cost is not None else "partial",
+            "input_tokens": input_tokens,
+            "output_tokens": 5,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "cost_usd": cost,
+            "models": [],
+            "steps": [],
+        },
+    )
+
+
+async def test_discover_fallback_runs_once_in_fresh_session_and_separates_usage_and_logs(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary_secret = "tok-primary-discover-secret"
+    fallback_secret = "tok-fallback-discover-secret"
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    calls: list[tuple[str | None, str | None]] = []
+
+    async def fake_attempt(
+        self: Executor,
+        job: dict[str, Any],
+        workspace: Any,
+        session_id: str | None,
+        log: Any,
+        parsers: list[Any],
+        *,
+        step_override: dict[str, Any] | None = None,
+        extra_secrets: Any = (),
+    ) -> Any:
+        step = step_override if step_override is not None else job["step"]
+        calls.append((session_id, step.get("model")))
+        if step_override is None:
+            await log("stdout", f"primary log leaking {primary_secret} and {fallback_secret}\n")
+            p = _make_fake_parser(
+                workspace.path,
+                "partial",
+                "sess-primary",
+                input_tokens=111,
+                cost=None,
+                error_text=f"429 rate limit exceeded ({primary_secret})",
+            )
+            parsers.append(p)
+            raise AgentFailed(f"429 rate limit exceeded ({primary_secret})", p)
+        p = _make_fake_parser(workspace.path, "fallback reply", "sess-fallback", input_tokens=222, cost=0.75)
+        parsers.append(p)
+        return p
+
+    monkeypatch.setattr(Executor, "_discover_attempt", fake_attempt)
+    job = _discover_fallback_job(
+        session_id="sess-old",
+        primary_env={"ANTHROPIC_AUTH_TOKEN": primary_secret},
+        fallback={
+            "model": "backup-model",
+            "title": "Backup Model",
+            "harness": "claude",
+            "effort": "high",
+            "agent_env": {"ANTHROPIC_AUTH_TOKEN": fallback_secret},
+        },
+    )
+    await executor.run_discover_job(job)
+
+    assert calls == [("sess-old", "primary-model"), (None, "backup-model")]
+    [finished] = rec.of("DISCOVER_FINISHED")
+    assert finished["status"] == "success"
+    assert finished["output"] == "fallback reply"
+    assert finished["session_id"] == "sess-fallback"
+    assert finished["fallback"]["status"] == "success"
+    assert finished["fallback"]["model"] == "backup-model"
+    assert finished["usage"]["input_tokens"] == 222
+    assert finished["usage"]["cost_usd"] == 0.75
+    primary = finished["primary_attempt"]
+    assert primary["model"] == "primary-model"
+    assert primary["harness"] == "claude"
+    assert primary["usage"]["input_tokens"] == 111
+    assert primary_secret not in primary["error"]
+    assert primary_secret not in primary["logs"]
+    assert fallback_secret not in primary["logs"]
+    assert "***" in primary["logs"]
+    streamed = "".join(str(e.get("chunk", "")) for e in rec.of("LOG_STREAM"))
+    assert "↻ Primary model failed" in streamed
+    assert "trying fallback model Backup Model once" in streamed
+    assert primary_secret not in streamed
+    assert fallback_secret not in streamed
+
+
+async def test_discover_session_not_found_retries_primary_before_fallback(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    calls: list[tuple[str | None, str | None]] = []
+
+    async def fake_attempt(
+        self: Executor,
+        job: dict[str, Any],
+        workspace: Any,
+        session_id: str | None,
+        log: Any,
+        parsers: list[Any],
+        *,
+        step_override: dict[str, Any] | None = None,
+        extra_secrets: Any = (),
+    ) -> Any:
+        step = step_override if step_override is not None else job["step"]
+        calls.append((session_id, step.get("model")))
+        if len(calls) == 1:
+            raise SessionNotFound("gone")
+        if len(calls) == 2:
+            p = _make_fake_parser(
+                workspace.path,
+                "",
+                "sess-primary-new",
+                input_tokens=10,
+                cost=None,
+                error_text="429 rate limit exceeded",
+            )
+            parsers.append(p)
+            raise AgentFailed("429 rate limit exceeded", p)
+        p = _make_fake_parser(workspace.path, "ok from backup", "sess-backup", input_tokens=20, cost=0.2)
+        parsers.append(p)
+        return p
+
+    monkeypatch.setattr(Executor, "_discover_attempt", fake_attempt)
+    await executor.run_discover_job(_discover_fallback_job(session_id="sess-gone"))
+
+    assert calls == [
+        ("sess-gone", "primary-model"),
+        (None, "primary-model"),
+        (None, "backup-model"),
+    ]
+    [finished] = rec.of("DISCOVER_FINISHED")
+    assert finished["status"] == "success"
+    assert finished["session_reset"] is True
+    assert finished["fallback"]["status"] == "success"
+
+
+async def test_discover_cancelled_during_primary_does_not_trigger_fallback(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    calls: list[str | None] = []
+
+    async def fake_attempt(
+        self: Executor,
+        job: dict[str, Any],
+        workspace: Any,
+        session_id: str | None,
+        log: Any,
+        parsers: list[Any],
+        *,
+        step_override: dict[str, Any] | None = None,
+        extra_secrets: Any = (),
+    ) -> Any:
+        step = step_override if step_override is not None else job["step"]
+        calls.append(step.get("model"))
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(Executor, "_discover_attempt", fake_attempt)
+    await executor.run_discover_job(_discover_fallback_job())
+
+    assert calls == ["primary-model"]
+    [finished] = rec.of("DISCOVER_FINISHED")
+    assert finished["status"] == "cancelled"
+    assert "fallback" not in finished
+
+
+async def test_discover_cancelled_during_fallback_marks_fallback_cancelled(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+
+    async def fake_attempt(
+        self: Executor,
+        job: dict[str, Any],
+        workspace: Any,
+        session_id: str | None,
+        log: Any,
+        parsers: list[Any],
+        *,
+        step_override: dict[str, Any] | None = None,
+        extra_secrets: Any = (),
+    ) -> Any:
+        if step_override is None:
+            raise AgentFailed("429 rate limit exceeded")
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(Executor, "_discover_attempt", fake_attempt)
+    await executor.run_discover_job(_discover_fallback_job())
+
+    [finished] = rec.of("DISCOVER_FINISHED")
+    assert finished["status"] == "cancelled"
+    assert finished["fallback"]["status"] == "cancelled"
+
+
+async def test_discover_fallback_profile_unavailable_reports_composed_error_without_running(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rec, fake = Recorder(), FakeClaude(tmp_path, monkeypatch)
+    executor = discover_executor(repo, tmp_path, rec, fake)
+    calls: list[str | None] = []
+
+    async def fake_attempt(
+        self: Executor,
+        job: dict[str, Any],
+        workspace: Any,
+        session_id: str | None,
+        log: Any,
+        parsers: list[Any],
+        *,
+        step_override: dict[str, Any] | None = None,
+        extra_secrets: Any = (),
+    ) -> Any:
+        step = step_override if step_override is not None else job["step"]
+        calls.append(step.get("model"))
+        raise AgentFailed("429 rate limit exceeded")
+
+    monkeypatch.setattr(Executor, "_discover_attempt", fake_attempt)
+    job = _discover_fallback_job(
+        fallback={
+            "model": "backup-model",
+            "title": "Backup Model",
+            "harness": "claude",
+            "profile_unavailable": True,
+        }
+    )
+    await executor.run_discover_job(job)
+
+    assert calls == ["primary-model"]
+    [finished] = rec.of("DISCOVER_FINISHED")
+    assert finished["status"] == "failed"
+    assert finished["fallback"]["status"] == "profile_unavailable"
+    assert "429" in finished["error"]
+    assert "Backup Model" in finished["error"]
+
