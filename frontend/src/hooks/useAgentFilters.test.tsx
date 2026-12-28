@@ -79,7 +79,7 @@ describe('parseAgentFilters', () => {
 
 describe('useAgentFilters', () => {
   it('debounces writing q to the URL by 300ms while updating in-memory search immediately', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const { Wrapper, getSearch } = createWrapper('/projects/p1/settings/agents');
     const { result } = renderHook(() => useAgentFilters(), { wrapper: Wrapper });
 
@@ -90,35 +90,35 @@ describe('useAgentFilters', () => {
     expect(result.current.filters.q).toBe('revisor');
     expect(getSearch()).toBe('');
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(AGENT_SEARCH_DEBOUNCE_MS - 1);
+    act(() => {
+      vi.advanceTimersByTime(AGENT_SEARCH_DEBOUNCE_MS - 1);
     });
     expect(getSearch()).toBe('');
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     expect(getSearch()).toBe('?q=revisor');
   });
 
   it('does not reset the q debounce timer when another filter changes', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const { Wrapper, getSearch } = createWrapper('/projects/p1/settings/agents');
     const { result } = renderHook(() => useAgentFilters(), { wrapper: Wrapper });
 
     act(() => {
       result.current.setSearch('rev');
     });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(150);
+    act(() => {
+      vi.advanceTimersByTime(150);
     });
     act(() => {
       result.current.setScope('global');
     });
     expect(getSearch()).toBe('?scope=global');
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(150);
+    act(() => {
+      vi.advanceTimersByTime(150);
     });
     expect(new URLSearchParams(getSearch()).get('q')).toBe('rev');
     expect(new URLSearchParams(getSearch()).get('scope')).toBe('global');
