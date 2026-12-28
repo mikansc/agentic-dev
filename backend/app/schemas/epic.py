@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from app.models.enums import EpicStatus, FeaturePrState, PrepareAction, PrepareStatus
+from app.models.enums import AdrCommentStatus, EpicStatus, FeaturePrState, PrepareAction, PrepareStatus
 from app.schemas.task_card import TaskCardRead, _clean_title
 from app.schemas.tech_decision import TechDecisionRead, TechRoundRead
 
@@ -122,6 +122,11 @@ class EpicRepositoryRead(BaseModel):
     failures: int = 0
     cards_total: int = 0
     cards_done: int = 0
+    # Active decisions (matching this repository or project-level) with non-empty ADR text (epic 3d2480e6, D2).
+    adr_count: int = 0
+    adr_comment_status: AdrCommentStatus | None = None
+    adr_comment_error: str | None = None
+    adr_comment_url: str | None = None
 
 
 class EpicRead(EpicSummary):
@@ -135,6 +140,8 @@ class EpicRead(EpicSummary):
     approved_by_id: uuid.UUID | None
     approved_by: str | None = None
     approved_revision: int | None
+    # Effective mode: frozen `epics.write_adrs` when approved, otherwise current `projects.write_adrs`.
+    write_adrs: bool
     target_board_id: uuid.UUID | None
     feature_branch: str | None
     cards_generated_revision: int | None

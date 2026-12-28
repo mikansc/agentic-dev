@@ -68,6 +68,15 @@ class PrepareAction(StrEnum):
     UPDATE_ADRS = "update_adrs"
 
 
+class AdrCommentStatus(StrEnum):
+    """Lifecycle of the single PR ADR comment for a repository when `write_adrs` is disabled (epic 3d2480e6, D1)."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    PUBLISHED = "published"
+    FAILED = "failed"
+
+
 class TechRoundKind(StrEnum):
     INITIAL = "initial"
     REVIEW = "review"

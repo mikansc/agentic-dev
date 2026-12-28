@@ -175,8 +175,33 @@ async def card_counts(session: AsyncSession, epic_id: uuid.UUID) -> dict[uuid.UU
     return {repository_id: (total, done) for repository_id, total, done in rows.all() if repository_id is not None}
 
 
+def adr_counts(decisions: Iterable[TechDecision], repository_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Number of active decisions with non-empty current ADR text applying to each repository
+    (decisions citing the repository plus project-level decisions with no repository filter)."""
+    repo_ids = list(repository_ids)
+    counts = {repo_id: 0 for repo_id in repo_ids}
+    if not repo_ids:
+        return counts
+    for decision in decisions:
+        version = current_version(decision)
+        if not (version.adr and version.adr.strip()):
+            continue
+        cited = repository_ids_of(version)
+        if not cited:
+            for repo_id in repo_ids:
+                counts[repo_id] += 1
+        else:
+            for repo_id in repo_ids:
+                if repo_id in cited:
+                    counts[repo_id] += 1
+    return counts
+
+
 def _read(
-    link: ProjectRepository, row: EpicRepository | None, counts: dict[uuid.UUID, tuple[int, int]]
+    link: ProjectRepository,
+    row: EpicRepository | None,
+    counts: dict[uuid.UUID, tuple[int, int]],
+    adr_count: int = 0,
 ) -> EpicRepositoryRead:
     total, done = counts.get(link.id, (0, 0))
     return EpicRepositoryRead(
@@ -196,6 +221,10 @@ def _read(
         failures=row.failures if row is not None else 0,
         cards_total=total,
         cards_done=done,
+        adr_count=adr_count,
+        adr_comment_status=row.adr_comment_status if row is not None else None,
+        adr_comment_error=row.adr_comment_error if row is not None else None,
+        adr_comment_url=row.adr_comment_url if row is not None else None,
     )
 
 
@@ -204,12 +233,15 @@ async def read(session: AsyncSession, epic: Epic) -> list[EpicRepositoryRead]:
     an ADR update, no state); afterwards, every repository the epic prepared, with its state (D11)."""
     rows = await rows_of(session, epic.id)
     counts = await card_counts(session, epic.id)
+    decisions = await active_decisions(session, epic.id)
     if epic.status == EpicStatus.PLANNING:
         by_link = {row.repository_id: row for row in rows}
+        links = await affected_links(session, epic)
+        adrs = adr_counts(decisions, (link.id for link in links))
         preview = []
-        for link in await affected_links(session, epic):
+        for link in links:
             row = by_link.get(link.id)
-            item = _read(link, None, counts)
+            item = _read(link, None, counts, adr_count=adrs.get(link.id, 0))
             if row is not None and row.has_branch:
                 item = item.model_copy(
                     update={
@@ -221,4 +253,5 @@ async def read(session: AsyncSession, epic: Epic) -> list[EpicRepositoryRead]:
                 )
             preview.append(item)
         return preview
-    return [_read(row.repository, row, counts) for row in rows]
+    adrs = adr_counts(decisions, (row.repository_id for row in rows))
+    return [_read(row.repository, row, counts, adr_count=adrs.get(row.repository_id, 0)) for row in rows]

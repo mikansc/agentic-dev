@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -58,6 +58,8 @@ class Epic(UUIDPrimaryKey, Timestamps, Base):
         ForeignKey("users.id", ondelete="SET NULL"), default=None
     )
     approved_revision: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Frozen from `project.write_adrs` on the first approval; NULL until then and never cleared (epic 3d2480e6, D1).
+    write_adrs: Mapped[bool | None] = mapped_column(Boolean, default=None)
     target_board_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("kanban_boards.id", ondelete="SET NULL"), default=None
     )
