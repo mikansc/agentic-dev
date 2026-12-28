@@ -169,7 +169,8 @@ def test_tag_operations_do_not_change_agent_execution_or_version(client: TestCli
     after = client.get(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").json()
     assert after["version"] == before["version"] == 1
     assert {f: after[f] for f in EXECUTION_FIELDS if f in after} == {f: before[f] for f in EXECUTION_FIELDS if f in before}
-    assert "tags" not in before
+    assert [t["name"] for t in before["tags"]] == ["label"]
+    assert after["tags"] == []
 
 
 def test_agents_and_presets_are_born_without_tags(client: TestClient) -> None:

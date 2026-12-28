@@ -220,6 +220,15 @@ export interface AgentInput {
   /** One of the fallback model's `available_efforts`; `null` runs with the CLI default (epic f80aaa16, D1). */
   fallback_effort: EffortLevel | null;
   is_global?: boolean;
+  /** Organizational tags of the global catalog; they never restrict execution nor change the version (epic b88e5fc2, D4). */
+  tag_ids: string[];
+}
+
+/** A tag as carried by an agent (`AgentTagRef`): the catalog entry without the usage counts. */
+export interface AgentTagRef {
+  id: string;
+  name: string;
+  color: AgentTagColor;
 }
 
 /** A selectable group of MCP operations in the agent form (GET /agent-actions, epic 1cc2aba3, D4). */
@@ -260,7 +269,7 @@ export interface RolloutSummary {
   no_history: boolean;
 }
 
-export interface Agent extends AgentInput {
+export interface Agent extends Omit<AgentInput, 'tag_ids'> {
   id: string;
   project_id: string | null;
   is_global: boolean;
@@ -268,6 +277,8 @@ export interface Agent extends AgentInput {
   fallback_model: ModelRef | null;
   /** Read only: written by the rollout, never by the API. */
   rollout_summary?: RolloutSummary | null;
+  /** Alphabetical by name. */
+  tags: AgentTagRef[];
   version: number;
   usage_count: number;
   created_at: string;

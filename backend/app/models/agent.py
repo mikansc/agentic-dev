@@ -99,6 +99,12 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     project: Mapped["Project | None"] = relationship(back_populates="agents")
     model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined", foreign_keys=[model_id])
     fallback_model: Mapped[ModelCatalogEntry | None] = relationship(lazy="joined", foreign_keys=[fallback_model_id])
+    # Organizational tags (epic b88e5fc2, D1): alphabetical, never part of EXECUTION_FIELDS or the snapshot.
+    tags: Mapped[list["AgentTag"]] = relationship(
+        secondary="agent_tag_links",
+        lazy="selectin",
+        order_by="[AgentTag.name_key, AgentTag.name, AgentTag.id]",
+    )
 
     @property
     def is_global(self) -> bool:

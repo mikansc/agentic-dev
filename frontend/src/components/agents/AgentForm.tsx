@@ -29,6 +29,7 @@ import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
 import { AgentActionsField } from './AgentActionsField';
 import { AgentNotices } from './AgentNotices';
+import { AgentTagPicker } from './AgentTagPicker';
 import { RolloutNote } from './RolloutNote';
 import { duplicateEffort, duplicateFallback, duplicateName, duplicateSelection } from './agentDuplicate';
 
@@ -49,6 +50,7 @@ const empty: AgentInput = {
   fallback_model_id: null,
   fallback_effort: null,
   is_global: false,
+  tag_ids: [],
 };
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
@@ -324,6 +326,13 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             Skills (separadas por vírgula)
             <Input value={skillsText} onChange={(e) => setSkillsText(e.target.value)} placeholder="review, git, pytest" />
           </Label>
+          <Stack $gap={1}>
+            <AgentTagPicker value={form.tag_ids} onChange={(tagIds) => set('tag_ids', tagIds)} knownTags={agent?.tags} />
+            <Muted>
+              Tags são puramente organizacionais: não restringem a execução do agente nem alteram a versão dele.
+              Uma tag nova é salva no catálogo na hora, mas só é vinculada ao agente ao salvar o agente.
+            </Muted>
+          </Stack>
           {agent && !duplicate && <RolloutNote agent={agent} />}
           <AgentActionsField actions={form.actions} onChange={(actions) => set('actions', actions)} />
           <ChoiceCard

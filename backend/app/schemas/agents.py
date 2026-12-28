@@ -42,6 +42,17 @@ def _unique_skills(skills: list[str]) -> list[str]:
     return cleaned
 
 
+TAG_IDS_MAX = 20
+
+
+def _unique_tag_ids(tag_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    if len(set(tag_ids)) != len(tag_ids):
+        raise ValueError("tag_ids must not repeat")
+    if len(tag_ids) > TAG_IDS_MAX:
+        raise ValueError(f"at most {TAG_IDS_MAX} tags per agent")
+    return tag_ids
+
+
 def _unique_actions(actions: list[str]) -> list[str]:
     """The selection as stored: trimmed, without repeats and in alphabetical order (epic 1cc2aba3, D9)."""
     return sorted({a.strip() for a in actions if a.strip()})
@@ -68,10 +79,13 @@ class AgentCreate(BaseModel):
     fallback_model_id: uuid.UUID | None = None
     fallback_effort: str | None = None
     is_global: bool = False
+    # Organizational tags of the global catalog; existence is checked by the service (epic b88e5fc2, D4).
+    tag_ids: list[uuid.UUID] = Field(default_factory=list)
 
     strip_text = field_validator("name", "prompt")(_strip_required)
     clean_skills = field_validator("skills")(_unique_skills)
     clean_actions = field_validator("actions")(_unique_actions)
+    check_tag_ids = field_validator("tag_ids")(_unique_tag_ids)
     normalize_command = field_validator("command")(_blank_to_none)
 
 
@@ -94,6 +108,15 @@ class AgentUpdate(BaseModel):
     fallback_model_id: uuid.UUID | None = None
     fallback_effort: str | None = None
     is_global: bool | None = None
+    # Omitted keeps the current tags; a list replaces them (`[]` clears); null is rejected.
+    tag_ids: list[uuid.UUID] | None = None
+
+    @field_validator("tag_ids")
+    @classmethod
+    def _tag_ids(cls, value: list[uuid.UUID] | None) -> list[uuid.UUID]:
+        if value is None:
+            raise ValueError("must not be null")
+        return _unique_tag_ids(value)
 
     @field_validator("name", "prompt")
     @classmethod
@@ -127,6 +150,14 @@ class Usage(BaseModel):
     board_name: str | None = None
 
 
+class AgentTagRef(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    color: str
+
+
 class AgentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -148,6 +179,7 @@ class AgentRead(BaseModel):
     fallback_effort: str | None
     # Read only: written by the rollout, never by the API (epic 1cc2aba3, D12).
     rollout_summary: dict[str, Any] | None = None
+    tags: list[AgentTagRef] = Field(default_factory=list)
     version: int
     usage_count: int = 0
     created_at: datetime
