@@ -1258,6 +1258,9 @@ describe('IdeaChatPage title edit', () => {
 
       const notices = await screen.findAllByTestId('compact-fallback-notice');
       expect(notices).toHaveLength(1);
+      const agentBubble = screen.getByText('Resposta final com fallback').closest('[data-testid="message-text"]');
+      expect(agentBubble).not.toBeNull();
+      expect(agentBubble!.compareDocumentPosition(notices[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(notices[0]).toHaveTextContent(
         'Modelo principal (claude-opus-4-6) falhou (Limite de uso atingido). Executado com fallback para Haiku.',
       );
