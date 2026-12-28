@@ -206,6 +206,12 @@ describe('queryKeys invalidation contract (issue #431)', () => {
 
     const unmatched = prefixes.filter(({ value, key }) => JSON.stringify(key.slice(0, value.length)) !== JSON.stringify(value));
     expect(unmatched.map(({ name }) => name)).toEqual([]);
-    expect(prefixes.map(({ name }) => name).sort()).toEqual(['agentCallGroups', 'auditEvents', 'board', 'cardByKey']);
+    expect(prefixes.map(({ name }) => name).sort()).toEqual([
+      'agentCallGroups',
+      'auditEvents',
+      'board',
+      'cardByKey',
+      'epic',
+    ]);
   });
 });

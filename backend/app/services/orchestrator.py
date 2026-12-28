@@ -66,6 +66,7 @@ from app.schemas.handoff import AgentHandoffRefs, HandoffContent
 from app.schemas.slot_queue import SlotQueueItem, SlotQueueRead
 from app.schemas.task_card import TaskCardRead
 from app.schemas.ws_messages import (
+    ADR_COMMENT_PROTOCOL_VERSION,
     CARD_ACTIONS_PROTOCOL_VERSION,
     AgentRunFinished,
     AgentRunStarted,
@@ -3129,8 +3130,21 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
+            is_comment = epic.job_action == epic_execution.COMMENT_ADRS
+            if is_comment and self.connections.has_outdated_only(
+                owner_id, harnesses, min_protocol=ADR_COMMENT_PROTOCOL_VERSION
+            ):
+                # Only runners below v21 are online: ends now with guidance, without holding the queue (D5).
+                await epic_execution.fail_queued_job(session, epic, epic_execution.RUNNER_OUTDATED_ADR_COMMENT_ERROR)
+                await session.commit()
+                await self.broadcast_epic(epic)
+                return
             repo_ids, is_multi_repo_gen = await self._epic_target(session, epic)
-            min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
+            min_protocol = (
+                ADR_COMMENT_PROTOCOL_VERSION
+                if is_comment
+                else MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
+            )
             if is_multi_repo_gen and self.connections.has_outdated_only(
                 owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
             ):
@@ -3167,9 +3181,26 @@ class Orchestrator:
                 # Nobody who asked for it has a machine online: the job waits for one (D17).
                 await self.broadcast_epic(epic)
                 return
-            runner = self.connections.pick_runner(
-                owner_id, target, any_machine=True, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
-            )
+            runner = None
+            if epic.write_adrs is False and epic.job_action in epic_execution.PREPARE_ACTIONS:
+                # ADR writing off: a runner at v21 publishes the ADR comment; older ones still prepare the epic (D3).
+                runner = self.connections.pick_runner(
+                    owner_id,
+                    target,
+                    any_machine=True,
+                    harnesses=harnesses,
+                    min_protocol=ADR_COMMENT_PROTOCOL_VERSION,
+                    repository=by_repo,
+                )
+            if runner is None:
+                runner = self.connections.pick_runner(
+                    owner_id,
+                    target,
+                    any_machine=True,
+                    harnesses=harnesses,
+                    min_protocol=min_protocol,
+                    repository=by_repo,
+                )
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
             ):
@@ -3194,7 +3225,9 @@ class Orchestrator:
             epic.job_id = job_id
             epic.job_queued_at = None
             epic.waiting_clone_at = None
-            await epic_execution.mark_dispatched(session, epic)
+            await epic_execution.mark_dispatched(
+                session, epic, adr_comment_work=message.adr_comment is not None or message.adr_comment_id is not None
+            )
             session.add_all(runs)
             await session.commit()
             await self._broadcast_runs(epic.project_id, runs)
@@ -3279,7 +3312,11 @@ class Orchestrator:
         target: uuid.UUID | list[uuid.UUID] = (
             repo_ids if multi_repo_gen else repo_ids[0] if repo_ids else epic.project_id
         )
-        min_protocol = MULTI_REPO_PROTOCOL_VERSION if multi_repo_gen else None
+        min_protocol = (
+            ADR_COMMENT_PROTOCOL_VERSION
+            if epic.job_action == epic_execution.COMMENT_ADRS
+            else MULTI_REPO_PROTOCOL_VERSION if multi_repo_gen else None
+        )
         if owner_id is not None and self.connections.needs_clone(
             owner_id,
             target,

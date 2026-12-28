@@ -115,6 +115,8 @@ export const queryKeyPrefixes = {
   board: (projectId: string) => ['board', projectId] as const,
   /** Every card looked up by key in the project (`queryKeys.cardByKey`). */
   cardByKey: (projectId: string) => ['cardByKey', projectId] as const,
+  /** Every cached epic of the project (`queryKeys.epic`). */
+  epic: (projectId: string) => ['epic', projectId] as const,
   /** Every usage triage list of the project, whatever the query (`queryKeys.agentCallGroups`). */
   agentCallGroups: (projectId: string) => ['usage', 'call-groups', projectId] as const,
   /** Every page of the audit trail (`queryKeys.auditEvents`). */
@@ -190,8 +192,14 @@ export const queryKeyInvalidationMatrix = {
   },
   archivedEpics: { sources: ['epic'], events: { EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'invalidate' } },
   epic: {
-    sources: ['epic', 'card'],
-    events: { CARD_UPDATED: 'set', CARD_DELETED: 'set', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
+    sources: ['epic', 'card', 'project', 'projectRepository'],
+    events: {
+      CARD_UPDATED: 'set',
+      CARD_DELETED: 'set',
+      EPIC_UPDATED: 'invalidate',
+      EPIC_DELETED: 'remove',
+      PROJECT_UPDATED: 'invalidate',
+    },
   },
   epicProgress: {
     sources: ['epic', 'card'],
@@ -511,6 +519,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       void client.invalidateQueries({ queryKey: queryKeys.projects });
       void client.invalidateQueries({ queryKey: queryKeys.projectRepositories(event.project_id) });
       void client.invalidateQueries({ queryKey: queryKeys.repositoryAccess(event.project_id) });
+      void client.invalidateQueries({ queryKey: queryKeyPrefixes.epic(event.project_id) });
       break;
     case 'PONG':
       break;

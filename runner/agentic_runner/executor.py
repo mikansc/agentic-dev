@@ -2370,6 +2370,16 @@ class Executor:
                             force_read_only=True,
                         )
                         result["output"] = output
+            elif action == "comment_adrs":
+                # "Publicar de novo" (epic 3d2480e6, D5): only upserts the PR comment through `gh`; no worktree is
+                # created and no setup command runs. The epic's worktree lock still serialises it with the epic's
+                # other jobs.
+                async with self.slots:
+                    worktrees = await self._project_worktrees(job)
+                    clone = worktrees.origin
+                    await self._note_partial_clone(clone, log)
+                    async with worktrees.lock(worktrees.epic_path(str(epic_id))):
+                        result.update(await self._sync_adr_comment(job, clone, job.get("pr_url"), log))
             else:
                 handler = handlers.get(str(action))
                 if handler is None:
@@ -2426,10 +2436,14 @@ class Executor:
             await log("stderr", f"Aviso: não foi possível atualizar o corpo do PR de {branch}: {exc}\n")
 
     async def _epic_prepare(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
-        """Feature branch with the approved ADRs, pushed, and a draft PR to the base branch."""
+        """Feature branch with the approved ADRs, pushed, and a draft PR to the base branch.
+
+        With ADR writing off (epic 3d2480e6, D3) no ADR file is written: the branch starts with an empty commit
+        and the ADRs go in the PR's single comment."""
         branch, base = job["feature_branch"], job["base_branch"]
+        writes = job.get("write_adrs", True) is not False
         message = job.get("commit_message") or "docs(adr): decisões técnicas do épico"
-        if await git.write_files_and_commit(path, self._adr_files(job), message):
+        if writes and await git.write_files_and_commit(path, self._adr_files(job), message):
             await log("system", f"ADRs gravadas e commitadas: {len(job.get('adrs') or [])}\n")
         elif await git.branch_exists(path, f"origin/{base}") and await git.commits_ahead(path, f"origin/{base}") == 0:
             # A PR needs a commit beyond the base: an epic without ADRs starts with an empty one.
@@ -2443,21 +2457,57 @@ class Executor:
         )
         await self._sync_feature_pr_body(path, branch, pr.get("body"), log)
         await log("system", f"Pull request: {url}\n")
-        return {"pr_url": url, "pr_state": "open"}
+        return {"pr_url": url, "pr_state": "open", **await self._sync_adr_comment(job, path, url, log)}
 
     async def _epic_update_adrs(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
-        """The re-approved ADRs on the feature branch: committed and pushed only when something changed."""
+        """The re-approved ADRs on the feature branch: committed and pushed only when something changed. With ADR
+        writing off, nothing is committed: the PR's single ADR comment is updated instead."""
         branch = job["feature_branch"]
         await git.pull_ff_only(path, branch)
         message = job.get("commit_message") or "docs(adr): atualiza decisões técnicas do épico"
-        if await git.write_files_and_commit(path, self._adr_files(job), message):
+        comment_only = job.get("write_adrs", True) is False
+        if comment_only:
+            await log("system", "ADRs sem arquivos: nada a commitar\n")
+        elif await git.write_files_and_commit(path, self._adr_files(job), message):
             await git.push(path, branch)
             await log("system", "ADRs atualizadas e enviadas\n")
         else:
             await log("system", "ADRs sem mudanças; nada a commitar\n")
         pr = job.get("pr") or {}
         await self._sync_feature_pr_body(path, branch, pr.get("body"), log)
+        if comment_only:
+            return await self._sync_adr_comment(job, path, await github.pull_request_url(path, branch), log)
         return {}
+
+    async def _sync_adr_comment(self, job: dict[str, Any], path: Path, pr_url: str | None, log: Log) -> dict[str, Any]:
+        """Publishes, updates or removes the PR's single ADR comment (ADR writing off, epic 3d2480e6, D3, D4).
+
+        Never fails the job: an error becomes `adr_comment_status = "failed"` with a message in pt-BR, and the
+        epic goes on. Nothing is published partially."""
+        if job.get("write_adrs", True) is not False:
+            return {}
+        body, comment_id = job.get("adr_comment"), job.get("adr_comment_id")
+        try:
+            if body:
+                if not pr_url:
+                    raise github.GitHubError("o PR da branch não foi encontrado")
+                comment = await github.upsert_adr_comment(path, pr_url, body, comment_id)
+                await log("system", f"Comentário de ADRs publicado: {comment.url}\n")
+                return {"adr_comment_status": "published", "adr_comment_id": comment.id, "adr_comment_url": comment.url}
+            if comment_id is not None:
+                await github.delete_adr_comment(path, int(comment_id))
+                await log("system", "Comentário de ADRs removido: não há mais ADRs aplicáveis\n")
+                return {"adr_comment_status": "deleted"}
+            return {"adr_comment_status": "skipped"}
+        except github.CommentTooLargeError as exc:
+            error = (
+                f"O comentário de ADRs excede o limite de {github.MAX_GITHUB_COMMENT_CHARS:,} caracteres do GitHub "
+                f"e não foi publicado ({exc})"
+            ).replace(",", ".")
+        except (github.GitHubError, OSError) as exc:
+            error = f"Não foi possível publicar o comentário de ADRs no PR: {exc}"
+        await log("stderr", f"Aviso: {error}\n")
+        return {"adr_comment_status": "failed", "adr_comment_error": error[:2000]}
 
     # ---------- discover turns ----------
 

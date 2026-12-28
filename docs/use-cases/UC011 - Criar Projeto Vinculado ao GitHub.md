@@ -16,7 +16,7 @@
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
-  - Projeto criado em `projects` (nome e descrição) e um vínculo ativo por repositório em `project_repositories`, com `repo_url` canônica (`repo.html_url`), `repo_slug`, `alias` opcional, `default_branch` (padrão `main`, ou o informado por vínculo), `worktree_setup_command` opcional e `adr_dir = "docs/adr"` (padrão).
+  - Projeto criado em `projects` (nome, descrição e `write_adrs`, padrão `true`) e um vínculo ativo por repositório em `project_repositories`, com `repo_url` canônica (`repo.html_url`), `repo_slug`, `alias` opcional, `default_branch` (padrão `main`, ou o informado por vínculo), `worktree_setup_command` opcional e `adr_dir = "docs/adr"` (padrão; continua obrigatório e preservado mesmo se `write_adrs = false`).
   - Quadro Kanban inicial criado (`is_default = true`, prefixo derivado do nome, 6 colunas padrão e `auto_advance` copiado de `app_settings.new_project_auto_advance`).
   - Agentes padrão (`Discover`, `Arquiteto técnico`, `Gerador de cards`) criados e vinculados aos respectivos pipelines de projeto (`discover`, `technical`, `card_generation`).
   - Na criação a partir de template: repositório privado criado no GitHub no dono escolhido, arquivos do template aplicados em commit atômico, `worktree_setup_command`, `adr_dir` e branch derivados dos `project_defaults` do template gravados no vínculo criado, com avisos parciais devolvidos sem rollback (UC039).
@@ -26,8 +26,8 @@
 ## 5. Fluxo Principal
 1. O usuário aciona **Novo projeto** na página inicial, navbar ou `CommandPalette`, abrindo o modal `ProjectForm`.
 2. O componente `RepoPicker` consulta `GET /api/v1/github/repositories` (sem cache no backend, com até 1000 repositórios das instalações acessíveis ao usuário e link de instalação do GitHub App caso necessário) e permite selecionar **um ou mais** repositórios; os selecionados viram chips removíveis, na ordem de escolha.
-3. Para cada repositório selecionado, o formulário mostra um cartão com **Rótulo** (opcional; em branco, usa `owner/repo`) e **Branch base** (padrão a `default_branch` do repositório). O usuário preenche nome, descrição opcional e submete; o botão **Criar projeto** fica desabilitado com a lista vazia ou com branch em branco.
-4. O frontend envia `POST /api/v1/projects` com `{ name, description?, repositories: [{ repo_url, alias?, default_branch }] }`, espelhando rascunho preservado no navegador.
+3. Para cada repositório selecionado, o formulário mostra um cartão com **Rótulo** (opcional; em branco, usa `owner/repo`) e **Branch base** (padrão a `default_branch` do repositório). O usuário preenche nome, descrição opcional, o switch **Gravar ADRs nos repositórios** (`write_adrs`, ligado por padrão) e submete; o botão **Criar projeto** fica desabilitado com a lista vazia ou com branch em branco.
+4. O frontend envia `POST /api/v1/projects` com `{ name, description?, write_adrs, repositories: [{ repo_url, alias?, default_branch }] }`, espelhando rascunho preservado no navegador.
 5. O backend valida o schema (`repositories` com ao menos um item, `repo_url` HTTPS/SSH GitHub, `alias`, `default_branch`, `worktree_setup_command`, `adr_dir`), rejeita slugs ou rótulos repetidos no mesmo payload (`409 duplicate_repository` / `409 duplicate_alias`, alias sem diferenciar maiúsculas) antes de consultar o GitHub e chama `repo_access.require_access` para cada repositório, em sequência, normalizando cada `repo_url` para a URL canônica `repo.html_url`. Se algum repositório estiver sem acesso, responde `403 repo_access_denied` com a lista em `repositories` (`repo_url`, `label`).
 6. O serviço `projects.create_project` insere o projeto em `projects`, cria os vínculos ativos em `project_repositories` via `project_repositories`, cria o quadro Kanban padrão (`kanban_boards` + `board_columns`) herdando `new_project_auto_advance` de `app_settings`, executa `default_agents.ensure_default_agents` para criar e ligar `Discover`, `Arquiteto técnico` e `Gerador de cards`, comita e retorna `201 Created` (`ProjectRead` com `repositories`).
 7. O frontend atualiza a lista de projetos e navega para o quadro Kanban do novo projeto.
@@ -36,7 +36,7 @@
 - **FA01 - Atualizar lista de repositórios no seletor:**
   1. Caso o usuário tenha acabado de instalar o GitHub App em um repositório no GitHub, aciona o botão de atualizar em `RepoPicker` para refazer `GET /api/v1/github/repositories` em tempo real.
 - **FA02 - Criação via API REST ou MCP (`create_project`):**
-  1. Clientes externos enviam `name`, `repositories` (cada item com `repo_url`, `alias` opcional, `default_branch`, `worktree_setup_command` e `adr_dir`) e `description` a `POST /api/v1/projects` (ou tool `create_project`), passando pelas mesmas validações de unicidade, acesso a cada repositório e canonicalização.
+  1. Clientes externos enviam `name`, `repositories` (cada item com `repo_url`, `alias` opcional, `default_branch`, `worktree_setup_command` e `adr_dir`), `write_adrs` opcional (padrão `true`) e `description` a `POST /api/v1/projects` (ou tool `create_project`), passando pelas mesmas validações de unicidade, acesso a cada repositório e canonicalização.
 - **FA03 - Criação a partir de um template (UC039):**
   1. O usuário aciona **Criar a partir de um template** no `ProjectForm` (rascunho preservado) ou a entrada **Templates** na navegação, abre `/templates` e escolhe o dono no `OwnerSelector`, alimentado por `GET /api/v1/github/owners` (conta pessoal com status do PAT + organizações do App).
   2. O frontend envia `POST /api/v1/projects/from-template` (ou `POST /api/v1/projects/{project_id}/repositories/from-template` quando o destino escolhido em `/templates` for um projeto existente, conforme UC039); o backend cria o repositório privado (PAT para a conta pessoal, token do App para organizações), aplica os arquivos do template em um commit atômico e cria o projeto com um vínculo ativo, quadro Kanban e agentes padrão (ou apenas o novo vínculo no projeto existente).
@@ -64,7 +64,7 @@
 - **RN06:** O rótulo de um vínculo (`alias`) é opcional; quando ausente, `label` é `owner/repo` (slug). Rótulos ativos são únicos por projeto sem diferenciar maiúsculas (caso-insensível), garantido também por índice único parcial no banco.
 - **RN07:** A criação é atômica: projeto, todos os vínculos, quadro padrão e agentes/pipelines padrão são gravados na mesma transação.
 - **RN08:** A validação de duplicidade acontece antes da chamada ao GitHub; a verificação de acesso é sequencial por repositório e qualquer negativa aborta sem persistir nada.
-- **RN09:** `ProjectRead` expõe apenas `id`, `name`, `description`, `repositories`, `created_at` e `updated_at`; os campos antigos de repositório não existem mais em `projects` (migração `0049`). Leitores legados usam o primeiro vínculo ativo.
+- **RN09:** `ProjectRead` expõe `id`, `name`, `description`, `write_adrs`, `repositories`, `created_at` e `updated_at`; os campos antigos de repositório não existem mais em `projects` (migração `0049`). Leitores legados usam o primeiro vínculo ativo.
 
 ## 9. Contratos e Referências Técnicas
 - **Endpoints / Tools / Comandos / Mensagens WS:** `GET /api/v1/github/repositories`, `GET /api/v1/github/owners`, `POST /api/v1/projects`, `POST /api/v1/projects/from-template`, MCP `create_project`, MCP `create_project_from_template`, WS `PROJECT_UPDATED` (mutação de vínculos).

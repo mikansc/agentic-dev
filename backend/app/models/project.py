@@ -1,7 +1,7 @@
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import String, Text
+from sqlalchemy import Boolean, String, Text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -19,6 +19,8 @@ class Project(UUIDPrimaryKey, Timestamps, Base):
 
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text, default=None)
+    # Whether approved epics write ADR files into repositories (epic 3d2480e6, D1).
+    write_adrs: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     # `delete-orphan` is omitted so promoting an agent to global (`project_id = None`) does not delete it (D12).
     agents: Mapped[list["Agent"]] = relationship(back_populates="project", cascade="all")

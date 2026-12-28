@@ -40,7 +40,7 @@
 
 ### CA05 - Criar por template via MCP
 - **Dado** um assistente conectado com token `write`,
-- **Quando** chama `list_repo_templates` e depois `create_project_from_template` com `repo_name`, `template` (nome ou UUID) e parâmetros (opcionalmente informando `project_id` e `alias` para um projeto existente),
+- **Quando** chama `list_repo_templates` e depois `create_project_from_template` com `repo_name`, `template` (nome ou UUID), `write_adrs` opcional (somente para projeto novo; recusado se combinado com `project_id`) e parâmetros (opcionalmente informando `project_id` e `alias` para um projeto existente),
 - **Então** sem `project_id` a tool reutiliza `POST /api/v1/projects/from-template` e devolve `{project, repository, warnings, runner_setup}`; com `project_id`, reutiliza `POST /api/v1/projects/{project_id}/repositories/from-template` e devolve `{repository, github, warnings}`, sem expor o PAT pessoal do GitHub.
 
 ### CA06 - Criar e vincular repositório por template em projeto existente
@@ -52,7 +52,7 @@
 - **RN01:** O repositório é sempre privado e o template é resolvido por `template_id` **ou** `template_name` (nunca ambos); omitido, usa o embutido `"em branco"`.
 - **RN02:** Dono pessoal (owner omitido ou igual ao login) usa PAT e exige `409 github_pat_required` quando ausente; organização usa o token do GitHub App e exige as permissões de Administração e Conteúdo (`403 github_app_permission_missing`).
 - **RN03:** Os arquivos do template são gravados em um único commit atômico; nome de repositório, owner, parâmetros, projeto alvo (`404 not_found`), rótulo (`409 duplicate_alias`) e slug ativo (`409 duplicate_repository`) são pré-validados antes de chamar o GitHub.
-- **RN04:** O novo vínculo em `project_repositories` herda `default_branch`, `worktree_setup_command` e `adr_dir` dos `project_defaults` do template, com override opcional no payload; `default_branch` e `adr_dir` não aceitam `null` explícito, enquanto `worktree_setup_command` aceita `null`. No destino a projeto existente, os padrões valem apenas para o novo vínculo.
+- **RN04:** O novo vínculo em `project_repositories` herda `default_branch`, `worktree_setup_command` e `adr_dir` dos `project_defaults` do template, com override opcional no payload; `default_branch` e `adr_dir` não aceitam `null` explícito, enquanto `worktree_setup_command` aceita `null`. No destino a projeto existente, os padrões valem apenas para o novo vínculo e `write_adrs` não se aplica (a escolha pertence ao projeto existente).
 - **RN05:** O projeto e o vínculo são persistidos quando a falha após a criação do repositório vira `warning` (`template_files_commit_failed`, `branch_rename_failed` ou `github_app_access_missing`), sem rollback do repositório remoto; exceção: `403 github_app_permission_missing` no commit dos arquivos ou qualquer falha antes do commit do vínculo desfaz a transação, mantém o projeto existente intacto e remove o repositório em best-effort (reportando `repository_leftover` se o `DELETE` falhar).
 
 ## 6. Cenários de Borda e Segurança

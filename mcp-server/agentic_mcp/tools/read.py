@@ -22,7 +22,7 @@ from agentic_mcp.tools._common import (
     tool,
 )
 
-PROJECT_FIELDS = ("id", "name", "description", "repositories")
+PROJECT_FIELDS = ("id", "name", "description", "write_adrs", "repositories")
 MODEL_FIELDS = ("id", "title", "identifier", "harness", "instructor_mode", "available_efforts")
 # Scalar fields of a run's fallback (backend FallbackInfo, epic f80aaa16 D5/D10): no usage and no primary logs,
 # which stay in the UI (GET /cards/{card_id}/runs/{run_id}/fallback-logs).
@@ -116,8 +116,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lista os projetos do Agentic Dev com id, nome, descrição e repositórios vinculados (cada um com URL, "
-            "rótulo, branch base, comando de preparo das worktrees e diretório de ADRs). Comece por aqui para descobrir "
+            "Lista os projetos do Agentic Dev com id, nome, descrição, write_adrs (se as ADRs dos épicos aprovados "
+            "são gravadas nos repositórios) e repositórios vinculados (cada um com URL, rótulo, branch base, comando "
+            "de preparo das worktrees e diretório de ADRs, usado só quando write_adrs é true). Comece por aqui para descobrir "
             "o project_id usado nas outras operações."
         ),
     )
@@ -129,8 +130,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Detalhes de um projeto: nome, descrição e a lista de repositórios vinculados, cada um com URL, rótulo, "
-            "branch base, comando de preparo das worktrees e diretório de ADRs."
+            "Detalhes de um projeto: nome, descrição, write_adrs (se as ADRs dos épicos aprovados são gravadas nos "
+            "repositórios) e a lista de repositórios vinculados, cada um com URL, rótulo, branch base, comando de "
+            "preparo das worktrees e diretório de ADRs (usado só quando write_adrs é true)."
         ),
     )
     async def get_project(project_id: ProjectId) -> dict[str, Any]:
@@ -142,7 +144,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Lista os repositórios ativos vinculados ao projeto, em ordem de exibição: URL, slug, rótulo (alias ou "
-            "dono/repositório), branch base, comando de preparo das worktrees e diretório de ADRs."
+            "dono/repositório), branch base, comando de preparo das worktrees e diretório de ADRs (usado só quando "
+            "o write_adrs do projeto é true)."
         ),
     )
     async def list_project_repositories(
@@ -188,7 +191,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Abre um épico: objetivo, PRD, épico técnico (resumo e decisões, cada uma com os requisitos que "
-            "atende), aprovações e os cards do Kanban. Textos muito longos vêm cortados (truncated: true)."
+            "atende), aprovações, os cards do Kanban, write_adrs (modo de ADRs congelado no épico) e o estado do "
+            "comentário de ADRs de cada repositório (adr_comment_*). Textos muito longos vêm cortados (truncated: true)."
         ),
     )
     async def get_epic(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:

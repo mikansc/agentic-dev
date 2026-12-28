@@ -19,12 +19,12 @@
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Seleção múltipla em tempo real no `RepoPicker` e criação atômica
 - **Dado** um usuário autenticado com autorização GitHub App instalada em repositórios,
-- **Quando** abre **Novo projeto**, escolhe um ou mais repositórios em `RepoPicker` (com chips removíveis, busca e botão para atualizar após nova instalação do GitHub App), informa nome (1–200 chars), descrição opcional e, para cada repositório, rótulo opcional e branch base (padrão a do repositório) e envia,
-- **Então** o frontend envia `POST /api/v1/projects` com `repositories: [{ repo_url, alias?, default_branch }]`, o backend recusa duplicidades, confirma acesso via `repo_access.require_access` para cada repositório, normaliza cada `repo_url` para `repo.html_url`, cria o projeto, um vínculo ativo por repositório (`adr_dir = "docs/adr"` por padrão), o quadro Kanban padrão (`is_default = true`, `auto_advance` herdado de `app_settings`) e os 3 agentes padrão (`Discover`, `Arquiteto técnico`, `Gerador de cards`), redirecionando para o quadro do projeto.
+- **Quando** abre **Novo projeto**, escolhe um ou mais repositórios em `RepoPicker` (com chips removíveis, busca e botão para atualizar após nova instalação do GitHub App), informa nome (1–200 chars), descrição opcional, o switch **Gravar ADRs nos repositórios** (`write_adrs`, ligado por padrão) e, para cada repositório, rótulo opcional e branch base (padrão a do repositório) e envia,
+- **Então** o frontend envia `POST /api/v1/projects` com `write_adrs` e `repositories: [{ repo_url, alias?, default_branch }]`, o backend recusa duplicidades, confirma acesso via `repo_access.require_access` para cada repositório, normaliza cada `repo_url` para `repo.html_url`, cria o projeto, um vínculo ativo por repositório (`adr_dir = "docs/adr"` por padrão), o quadro Kanban padrão (`is_default = true`, `auto_advance` herdado de `app_settings`) e os 3 agentes padrão (`Discover`, `Arquiteto técnico`, `Gerador de cards`), redirecionando para o quadro do projeto.
 
 ### CA02 - Criação via API ou MCP (`create_project`)
 - **Dado** um cliente autenticado com token `write` ou sessão web,
-- **Quando** envia `POST /api/v1/projects` ou chama `create_project` informando `name`, `repositories` (ao menos um item com URL HTTPS ou SSH do GitHub, `alias`, `default_branch`, `worktree_setup_command` e `adr_dir`) e `description` opcional,
+- **Quando** envia `POST /api/v1/projects` ou chama `create_project` informando `name`, `repositories` (ao menos um item com URL HTTPS ou SSH do GitHub, `alias`, `default_branch`, `worktree_setup_command` e `adr_dir`), `write_adrs` opcional (padrão `true`) e `description` opcional,
 - **Então** passam pelas mesmas validações de duplicidade, acesso no GitHub App por repositório e canonicidade da URL antes de persistir atomicamente; o retorno `ProjectRead` traz `repositories` com os vínculos criados.
 
 ### CA03 - Bloqueio de repositório sem acesso ou sem autorização OAuth
@@ -54,7 +54,7 @@
 - **RN04:** Na criação por template, o dono decide a credencial (PAT para a conta pessoal; token do GitHub App para organizações), o repositório nasce privado e o vínculo herda `default_branch`, `worktree_setup_command` e `adr_dir` dos `project_defaults` do template, com override opcional.
 - **RN05:** O endpoint unificado de donos retorna a conta pessoal (com status `pat_configured`) e as organizações onde o App está instalado, incluindo `install_url` e `github_authorization_required` para a UI.
 - **RN06:** Rótulo (`alias`) é opcional; em branco, `label` é o slug `owner/repo`. Rótulos ativos são únicos por projeto sem diferenciar maiúsculas. A borda REST exige ao menos um item em `repositories` (`422 validation_error`); chamadas diretas ao serviço sem repositório recebem `repository_required`.
-- **RN07:** `ProjectRead` expõe `repositories` e não expõe mais `repo_url`, `default_branch`, `worktree_setup_command` ou `adr_dir` no nível do projeto.
+- **RN07:** `ProjectRead` expõe `write_adrs` e `repositories`, e não expõe mais `repo_url`, `default_branch`, `worktree_setup_command` ou `adr_dir` no nível do projeto.
 
 ## 6. Cenários de Borda e Segurança
 - **CB01 - Indisponibilidade ou rate limit do GitHub:** `503 github_unavailable` informa indisponibilidade temporária sem corromper o formulário.

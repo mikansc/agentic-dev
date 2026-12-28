@@ -1,5 +1,6 @@
 """Epics: the work of one idea, from the approved PRD to the merge of its feature branch (feature 029)."""
 
+import logging
 import uuid
 from collections.abc import Iterable
 
@@ -19,6 +20,7 @@ from app.models import (
     EpicStatus,
     IdeaKind,
     KanbanBoard,
+    Project,
     TaskCard,
     TechDecision,
     TechRound,
@@ -46,6 +48,8 @@ from app.services.errors import (
     RoundOpenError,
     TechnicalChangedError,
 )
+
+logger = logging.getLogger(__name__)
 
 
 async def get_epic(session: AsyncSession, epic_id: uuid.UUID, *, with_cards: bool = False) -> Epic:
@@ -173,6 +177,11 @@ async def approve_epic(
     if not affected:
         raise NoAffectedRepositoriesError(epic_repositories.NO_AFFECTED)
     await epic_repositories.apply_approval(session, epic, affected)
+    first_approval = epic.write_adrs is None
+    if first_approval:
+        project = await session.get(Project, epic.project_id)
+        assert project is not None
+        epic.write_adrs = project.write_adrs
     epic.approved_at = utcnow()
     epic.approved_by_id = user.id
     epic.approved_revision = revision
@@ -180,6 +189,20 @@ async def approve_epic(
     epic.status = EpicStatus.PREPARING
     epic.prepare_error = None
     await session.commit()
+    logger.info(
+        "epic_approved epic_id=%s project_id=%s write_adrs=%s first_approval=%s",
+        epic.id,
+        epic.project_id,
+        epic.write_adrs,
+        first_approval,
+        extra={
+            "event": "epic_approved",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "write_adrs": epic.write_adrs,
+            "first_approval": first_approval,
+        },
+    )
     await on_approved(session, epic, user.id)
     await broadcast_epic(epic)
 
@@ -267,6 +290,7 @@ _COMPUTED = {
     "technical_conversation_id",
     "prd_approved_by",
     "approved_by",
+    "write_adrs",
     "cards",
     "job_state",
     "product_in_review",
@@ -300,9 +324,16 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
         ).all()
     )
     fields = {name: getattr(epic, name) for name in EpicRead.model_fields if name not in _COMPUTED and hasattr(epic, name)}
+    if epic.write_adrs is not None:
+        effective_write_adrs = epic.write_adrs
+    else:
+        effective_write_adrs = bool(
+            await session.scalar(select(Project.write_adrs).where(Project.id == epic.project_id))
+        )
     return EpicRead.model_validate(
         {
             **fields,
+            "write_adrs": effective_write_adrs,
             "cards_total": total,
             "cards_done": done,
             "feature_prs": (await epic_repositories.feature_prs(session, [epic.id])).get(epic.id, []),

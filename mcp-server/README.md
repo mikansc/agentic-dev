@@ -32,6 +32,22 @@ Cada card tem um tipo entre quatro chaves estáveis (os rótulos da interface es
   a omitir o campo; um payload de `update_card` só com `type` nulo é recusado pela validação de ao menos um
   campo.
 
+## Gravação opcional de ADRs (`write_adrs`)
+
+Projetos escolhem se as ADRs dos épicos aprovados são gravadas no repositório (`write_adrs`, padrão `true`) ou
+publicadas em um único comentário no PR de feature (modo desligado, que exige Runner no protocolo 21 para publicar o
+comentário):
+
+- `create_project` e `update_project` aceitam `write_adrs` opcional (em `create_project`, omitido vira `true`).
+- `create_project_from_template` aceita `write_adrs` apenas ao criar projeto novo; se informado junto com `project_id`,
+  a tool recusa antes de chamar a API porque a escolha pertence ao projeto existente.
+- `list_projects`, `get_project` e `get_epic` devolvem `write_adrs` (no épico, o valor efetivo booleano: `epics.write_adrs`
+  congelado após a primeira aprovação, ou o `projects.write_adrs` atual enquanto nunca foi aprovado — nunca `null`);
+  `adr_dir` continua obrigatório nos vínculos e só é usado quando `write_adrs` é `true`.
+- A republicação manual do comentário no PR (**Publicar de novo**, job `comment_adrs`) é exclusiva da interface web e
+  da API REST (`POST /api/v1/projects/{project_id}/epics/{epic_id}/repositories/{repository_id}/adr-comment/publish`);
+  não há tool MCP correspondente.
+
 ## Execuções: `outcome` e `outcome_reason`
 
 As execuções devolvidas por `list_card_runs` e por `get_card_chain` (cada passo em `latest_run`) reutilizam o
