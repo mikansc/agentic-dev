@@ -147,7 +147,7 @@ class EpicRead(EpicSummary):
     cards_generated_revision: int | None
     prepare_error: str | None
     # The epic job queued (waiting for a runner, a slot or the project's clone) or running (US4, D2).
-    job_action: Literal["prepare", "update_adrs", "generate_cards"] | None = None
+    job_action: Literal["prepare", "update_adrs", "generate_cards", "comment_adrs"] | None = None
     job_state: Literal["queued", "waiting_clone", "running"] | None = None
     # The repository the queued or running prepare/update_adrs job works on (D12).
     job_repository_id: uuid.UUID | None = None
