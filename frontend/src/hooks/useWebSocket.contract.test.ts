@@ -32,6 +32,7 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   githubPat: null,
   myRunners: null,
   repoTemplates: null,
+  agentTags: null,
   githubOwners: null,
   githubRepoOptions: null,
   operationsSummary: [PROJECT],

@@ -1,3 +1,5 @@
+import type { AgentTagColor } from '../components/ui/badge';
+
 /** Key of a column of a board: a default key below, or `c_<8 hex>` for columns added later (feature 026). */
 export type ColumnKey = string;
 
@@ -882,6 +884,38 @@ export interface RepoTemplateUpdate {
   name?: string;
   description?: string | null;
   definition?: TemplateDefinition;
+}
+
+/** A tag of the global agent catalog, shared by every project (epic b88e5fc2, D1, D3). */
+export interface AgentTag {
+  id: string;
+  name: string;
+  color: AgentTagColor;
+  /** Agents linked to the tag, how many are global, and the projects where it shows up (all of them if global). */
+  agent_count: number;
+  global_agent_count: number;
+  project_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Body of POST /agent-tags: an omitted `color` lets the API pick the least used one. */
+export interface AgentTagCreate {
+  name: string;
+  color?: AgentTagColor;
+}
+
+/** Body of PATCH /agent-tags/{id}: omitted fields keep their value. */
+export interface AgentTagUpdate {
+  name?: string;
+  color?: AgentTagColor;
+}
+
+/** Impact reported by the `409 tag_in_use` of DELETE /agent-tags/{id} (D3). */
+export interface AgentTagUsage {
+  agent_count: number;
+  global_agent_count: number;
+  project_count: number;
 }
 
 export type RepositoryAccess = 'granted' | 'denied' | 'unknown';
