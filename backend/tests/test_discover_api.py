@@ -1250,11 +1250,14 @@ def test_a_second_start_is_refused_and_only_one_turn_ever_runs(client: TestClien
         first = start(client, idea)
         second = start(client, idea)
         sent = dispatches(runner)
+        # Read while the runner is online: exiting `runner_online` fails the active turn in the background.
+        turns = stored_turns(project["id"])
+        messages = client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"]
 
     assert first.status_code == 202, first.text
     assert second.status_code == 409 and error_code(second) == "idea_already_started"
-    assert len(sent) == 1 and stored_turns(project["id"]) == 1
-    assert len(client.get(f"/api/v1/ideas/{idea['id']}").json()["messages"]) == 1
+    assert len(sent) == 1 and turns == 1
+    assert len(messages) == 1
 
 
 def test_a_start_with_a_stale_revision_is_refused_and_the_current_idea_is_there_to_read(
