@@ -25,6 +25,27 @@ function renderSelect(props: { epics?: EpicSummary[]; epicId?: string; title?: s
 describe('EpicFilterSelect', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('lists completed epics last, inside the "Concluídos" group', async () => {
+    const done = makeEpicSummary({ id: 'e3', title: 'Onboarding', status: 'completed' });
+    renderSelect({ epics: [done, billing, auth] });
+    await user.click(screen.getByRole('button', { name: 'Épico: Todos os épicos' }));
+    const list = screen.getByRole('listbox');
+    expect(within(list).getAllByRole('option').map((item) => item.textContent?.trim())).toEqual([
+      'Todos os épicos',
+      'Cobrança recorrente',
+      'Autenticação via GitHub',
+      'Onboarding',
+    ]);
+    const group = within(list).getByRole('group', { name: 'Concluídos' });
+    expect(within(group).getAllByRole('option').map((item) => item.textContent?.trim())).toEqual(['Onboarding']);
+  });
+
+  it('shows no "Concluídos" group when no epic is completed', async () => {
+    renderSelect();
+    await user.click(screen.getByRole('button', { name: 'Épico: Todos os épicos' }));
+    expect(screen.queryByRole('group', { name: 'Concluídos' })).not.toBeInTheDocument();
+  });
+
   it('shows the full label and opens "Todos os épicos" first, followed by the active epics', async () => {
     renderSelect();
     const trigger = screen.getByRole('button', { name: 'Épico: Todos os épicos' });
