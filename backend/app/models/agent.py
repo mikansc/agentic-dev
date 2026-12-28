@@ -2,7 +2,22 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, false, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    false,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -234,3 +249,25 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     consumed_handoff: Mapped["CardHandoff | None"] = relationship(
         viewonly=True, lazy="raise", primaryjoin="foreign(AgentRun.consumed_handoff_id) == CardHandoff.id"
     )
+
+
+# Link between agents and the global tag catalog (epic b88e5fc2, D1). Not part of EXECUTION_FIELDS or the snapshot.
+agent_tag_links = Table(
+    "agent_tag_links",
+    Base.metadata,
+    Column("agent_id", Uuid, ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", Uuid, ForeignKey("agent_tags.id", ondelete="CASCADE"), primary_key=True),
+    Index("ix_agent_tag_links_tag_id", "tag_id"),
+)
+
+
+class AgentTag(UUIDPrimaryKey, Timestamps, Base):
+    """Instance-wide tag shared by every project (no `project_id`). `name_key` is the normalized name (strip, NFD
+    without combining marks, casefold) and is unique, so equivalent spellings are the same tag."""
+
+    __tablename__ = "agent_tags"
+    __table_args__ = (UniqueConstraint("name_key", name="uq_agent_tags_name_key"),)
+
+    name: Mapped[str] = mapped_column(String(40))
+    name_key: Mapped[str] = mapped_column(String(40))
+    color: Mapped[str] = mapped_column(String(20))

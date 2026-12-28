@@ -33,6 +33,8 @@ export const queryKeys = {
   myRunners: ['myRunners'] as const,
   /** Global repository template catalog (/templates, RF-01). */
   repoTemplates: ['repoTemplates'] as const,
+  /** The global agent tag catalog (epic b88e5fc2, D1). */
+  agentTags: ['agentTags'] as const,
   /** Unified GitHub owner selector (/templates, D3). */
   githubOwners: ['githubOwners'] as const,
   /** `.gitignore` templates and licenses for a new repository (/templates, D5). */
@@ -151,6 +153,7 @@ export const queryKeyInvalidationMatrix = {
   githubPat: { sources: ['githubPat'], events: {}, reason: OWN_MUTATIONS },
   myRunners: { sources: ['runner', 'clone'], events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'invalidate' } },
   repoTemplates: { sources: ['repoTemplate'], events: {}, reason: OWN_MUTATIONS },
+  agentTags: { sources: ['agentTag'], events: {}, reason: OWN_MUTATIONS },
   githubOwners: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
   githubRepoOptions: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
   operationsSummary: {
