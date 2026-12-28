@@ -841,8 +841,6 @@ export interface ProjectRepositoryFromTemplateCreate {
   gitignore_template?: string;
   license_template?: string;
   parameters?: Record<string, string | boolean>;
-  /** Whether approved epics write ADR files into the repository (default: true). */
-  write_adrs?: boolean;
 }
 
 export interface ProjectRepositoryFromTemplateResult {
