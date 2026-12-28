@@ -517,6 +517,24 @@ def _fallback_secrets(fallback_step: Mapping[str, Any]) -> list[str]:
     return _step_secrets(fallback_step, adapter)
 
 
+def _job_secrets(job: Mapping[str, Any]) -> list[str]:
+    """Secrets of every step of an epic job and of its fallbacks, so a failure that quotes either attempt's
+    credential never reaches the log or `EPIC_FINISHED.error` (RNF-01)."""
+    secrets: list[str] = []
+    for step in job.get("steps") or []:
+        if not isinstance(step, Mapping):
+            continue
+        try:
+            adapter = _resolve_step_adapter(step)
+        except ValueError:
+            adapter = None
+        secrets.extend(_step_secrets(step, adapter))
+        fallback = step.get("fallback")
+        if isinstance(fallback, Mapping):
+            secrets.extend(_fallback_secrets(build_fallback_step(step, fallback)))
+    return secrets
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -2345,6 +2363,9 @@ class Executor:
         epic_id, job_id, action = job["epic_id"], job["job_id"], job.get("action")
 
         log = LogCoalescer(self.emit, {"epic_id": epic_id, "job_id": job_id})
+        # Principal and fallback credentials, redacted from the final error handling too (RNF-01).
+        job_secrets = _job_secrets(job)
+        log.set_secrets(job_secrets)
 
         handlers: dict[str, Callable[[dict[str, Any], Path, Log], Awaitable[dict[str, Any]]]] = {
             "prepare": self._epic_prepare,
@@ -2393,15 +2414,15 @@ class Executor:
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
         except RepositoryError as exc:
-            await log("stderr", f"✖ {exc}\n")
+            await log("stderr", f"✖ {redact_secrets(str(exc), job_secrets)}\n")
             missing = exc.reason is not None if exc.reported else await self._clone_missing(job, exc)
             if missing:
                 result["error_code"] = "clone_missing"
-            result.update(status="failed", error=str(exc))
+            result.update(status="failed", error=redact_secrets(str(exc), job_secrets))
         except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
             logger.exception("Epic job %s (%s) failed", job_id, action)
-            await log("stderr", f"✖ {exc}\n")
-            result.update(status="failed", error=str(exc))
+            await log("stderr", f"✖ {redact_secrets(str(exc), job_secrets)}\n")
+            result.update(status="failed", error=redact_secrets(str(exc), job_secrets))
         await log.flush()
         self._log_finished(result, job_target(job))
         await self._report(result)

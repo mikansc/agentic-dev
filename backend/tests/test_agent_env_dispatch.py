@@ -403,8 +403,9 @@ def test_undecryptable_fallback_profile_marks_it_unavailable_and_still_starts_th
     assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "running"
 
 
-def test_discover_and_card_generation_never_carry_the_fallback(client: TestClient) -> None:
-    """RF-08: only card jobs carry `fallback`, even when every agent of the project has one."""
+def test_discover_and_prepare_never_carry_the_fallback_but_card_generation_does(client: TestClient) -> None:
+    """RF-08 / epic 3d2a411e D4: discover and the deterministic epic actions never carry `fallback`; card jobs and
+    the epic's card generation do, with the fallback profile's token, even if the agents all have one."""
     project = make_project(client)
     model_id = make_model()
     fallback_id = make_fallback_model()
@@ -436,10 +437,12 @@ def test_discover_and_card_generation_never_carry_the_fallback(client: TestClien
     run_db(other_work)
     with runner_online(client, other) as runner:
         _, _, prepare = refine_and_approve(client, other, runner)
+        assert FALLBACK_SENTINEL not in json.dumps(prepare)
         [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
     assert generate["action"] == "generate_cards"
-    assert all("fallback" not in step for step in generate["steps"])
-    assert FALLBACK_SENTINEL not in json.dumps(generate)
+    [step] = generate["steps"]
+    assert step["fallback"]["model"] == "glm-4.5-air"
+    assert step["fallback"]["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == FALLBACK_SENTINEL
 
 
 def test_step_spec_omits_the_fallback_from_the_wire_when_unset_and_hides_its_token() -> None:

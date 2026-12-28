@@ -402,6 +402,12 @@ export const api = {
     data<Epic>(http.patch(`/projects/${projectId}/epics/${epicId}`, body)),
   getEpicProgress: (projectId: string, epicId: string) =>
     data<EpicProgress>(http.get(`/projects/${projectId}/epics/${epicId}/progress`)),
+  /** The epic's most recent card generation run, or null before the first one (epic 3d2a411e, D6). */
+  getEpicCardGenerationRun: (projectId: string, epicId: string) =>
+    data<AgentRun | null>(http.get(`/projects/${projectId}/epics/${epicId}/card-generation-run`)),
+  /** Redacted tail of the failed primary attempt of a card generation run, on demand. */
+  getEpicRunFallbackLogs: (projectId: string, epicId: string, runId: string) =>
+    data<FallbackLogs>(http.get(`/projects/${projectId}/epics/${epicId}/runs/${runId}/fallback-logs`)),
   getEpicUsage: (projectId: string, epicId: string) =>
     data<EpicUsage>(http.get(`/projects/${projectId}/epics/${epicId}/usage`)),
   /** Starts the technical refinement: the conversation (a technical idea) and its initial round (feature 029). */
