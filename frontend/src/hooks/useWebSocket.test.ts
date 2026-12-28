@@ -1,10 +1,12 @@
-import { QueryClient } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeCard, makeRun } from '../test/factories';
 import type { Epic, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { discoverLogStore, MAX_DISCOVER_LOG_LINES } from './useDiscoverLog';
-import { applyRunnerEvent, applyServerEvent, queryKeys } from './useWebSocket';
+import { applyRunnerEvent, applyServerEvent, queryKeys, useWebSocket } from './useWebSocket';
 import type { MachineClone, ProjectClones } from '../types/api';
 
 function machine(overrides: Partial<MachineClone> = {}): MachineClone {
@@ -418,5 +420,74 @@ describe('applyServerEvent', () => {
     expect(lines).toHaveLength(MAX_DISCOVER_LOG_LINES);
     expect(lines.at(-1)?.chunk).toBe(`${MAX_DISCOVER_LOG_LINES + 4}`);
     expect(discoverLogStore.get('other-idea')).toEqual([]);
+  });
+
+  it('invalidates agentTags, agents and agent on AGENT_TAGS_CHANGED without touching pipelines or cardChain', () => {
+    const client = new QueryClient();
+    const affected = [queryKeys.agentTags, queryKeys.agents('p1'), queryKeys.agent('p1', 'a1')];
+    const untouched = [queryKeys.pipeline('p1'), queryKeys.boardPipeline('b1'), queryKeys.cardChain('card-1')];
+    for (const key of [...affected, ...untouched]) client.setQueryData(key, {});
+
+    applyServerEvent(client, 'p1', { type: 'AGENT_TAGS_CHANGED', project_id: 'p1' });
+
+    const stale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
+    expect(affected.map(stale)).toEqual([true, true, true]);
+    expect(untouched.map(stale)).toEqual([false, false, false]);
+  });
+
+  it('invalidates agentTags when AGENTS_CHANGED arrives', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.agentTags, []);
+
+    applyServerEvent(client, 'p1', { type: 'AGENTS_CHANGED', project_id: 'p1' });
+
+    expect(client.getQueryState(queryKeys.agentTags)?.isInvalidated).toBe(true);
+  });
+});
+
+describe('useWebSocket reconnection', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('invalidates agentTags and agents when the socket opens', () => {
+    const sockets: { onopen: (() => void) | null; onclose: (() => void) | null; close: () => void; send: () => void }[] = [];
+    class FakeWebSocket {
+      static OPEN = 1;
+      readyState = FakeWebSocket.OPEN;
+      onopen: (() => void) | null = null;
+      onmessage: ((msg: MessageEvent<string>) => void) | null = null;
+      onclose: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+      constructor() {
+        sockets.push(this);
+      }
+    }
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.agentTags, []);
+    client.setQueryData(queryKeys.agents('p1'), []);
+    client.setQueryData(queryKeys.pipeline('p1'), {});
+
+    function Probe() {
+      useWebSocket('p1');
+      return null;
+    }
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+
+    const { unmount } = render(createElement(Probe), { wrapper });
+    expect(sockets).toHaveLength(1);
+    act(() => {
+      sockets[0]?.onopen?.();
+    });
+
+    expect(client.getQueryState(queryKeys.agentTags)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(queryKeys.agents('p1'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(queryKeys.pipeline('p1'))?.isInvalidated).toBe(false);
+
+    unmount();
   });
 });

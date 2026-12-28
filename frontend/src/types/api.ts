@@ -1662,6 +1662,7 @@ export type ServerEvent =
   | { type: 'CARD_DELETED'; card_id: string; epic_id: string | null }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
+  | { type: 'AGENT_TAGS_CHANGED'; project_id: string }
   | { type: 'BOARDS_UPDATED'; project_id: string }
   | { type: 'CARD_HANDOFF'; card_id: string; column_key: ColumnKey; version: number }
   | SlotQueueEvent

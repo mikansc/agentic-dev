@@ -202,3 +202,34 @@ def test_access_members_read_and_write_anonymous_refused(
     assert (denied.status_code, denied.json()["code"]) == (403, "token_read_only")
     allowed = anonymous_client.post(URL, json={"name": "y"}, headers={"Authorization": f"Bearer {write_tok}"})
     assert allowed.status_code == 201
+
+
+def test_tag_mutations_broadcast_agent_tags_changed_to_all_projects(client: TestClient) -> None:
+    proj_a = make_project(client, name="WS A")
+    proj_b = make_project(client, name="WS B")
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={proj_a['id']}") as ws_a,
+        client.websocket_connect(f"/ws/clients?project_id={proj_b['id']}") as ws_b,
+    ):
+        ws_a.receive_json()  # RUNNER_STATUS
+        ws_b.receive_json()  # RUNNER_STATUS
+
+        # Create emits AGENT_TAGS_CHANGED to all connected projects (no AGENTS_CHANGED).
+        tag = make_tag(client, "backend", color="slate")
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Rename emits AGENT_TAGS_CHANGED.
+        assert client.patch(f"{URL}/{tag['id']}", json={"name": "Back-end"}).status_code == 200
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Recolor emits AGENT_TAGS_CHANGED.
+        assert client.patch(f"{URL}/{tag['id']}", json={"color": "teal"}).status_code == 200
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Delete emits AGENT_TAGS_CHANGED.
+        assert client.delete(f"{URL}/{tag['id']}").status_code == 204
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}

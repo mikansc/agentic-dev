@@ -5,7 +5,7 @@ from fastapi import APIRouter, Query, Response, status
 
 from app.api.deps import SessionDep
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate
-from app.schemas.ws_messages import AgentsChanged
+from app.schemas.ws_messages import AgentsChanged, AgentTagsChanged
 from app.services import agent_presets
 from app.services import agents as service
 from app.services import projects as project_service
@@ -19,6 +19,10 @@ async def _notify(project_id: uuid.UUID, *, is_global: bool = False) -> None:
         await manager.broadcast_all_projects(lambda pid: AgentsChanged(project_id=pid))
         return
     await manager.broadcast(project_id, AgentsChanged(project_id=project_id))
+
+
+async def _notify_tags_changed() -> None:
+    await manager.broadcast_all_projects(lambda pid: AgentTagsChanged(project_id=pid))
 
 
 @router.get("", response_model=list[AgentRead])
@@ -47,7 +51,10 @@ async def list_agents(
 async def create_agent(project_id: uuid.UUID, data: AgentCreate, session: SessionDep) -> AgentDetail:
     await project_service.get_project(session, project_id)
     agent = await service.create_agent(session, project_id, data)
+    has_tags = bool(agent.tags)
     await _notify(project_id, is_global=agent.is_global)
+    if has_tags:
+        await _notify_tags_changed()
     return await service.to_detail(session, agent, project_id)
 
 
@@ -71,8 +78,15 @@ async def update_agent(
     project_id: uuid.UUID, agent_id: uuid.UUID, data: AgentUpdate, session: SessionDep
 ) -> AgentDetail:
     await project_service.get_project(session, project_id)
-    agent = await service.update_agent(session, await service.get_agent(session, project_id, agent_id), data)
+    existing = await service.get_agent(session, project_id, agent_id)
+    was_global = existing.is_global
+    prev_tag_ids = {t.id for t in existing.tags}
+    agent = await service.update_agent(session, existing, data)
+    new_tag_ids = {t.id for t in agent.tags}
+    tags_changed = new_tag_ids != prev_tag_ids or (agent.is_global != was_global and bool(new_tag_ids))
     await _notify(project_id, is_global=agent.is_global)
+    if tags_changed:
+        await _notify_tags_changed()
     return await service.to_detail(session, agent, project_id)
 
 
@@ -81,6 +95,9 @@ async def delete_agent(project_id: uuid.UUID, agent_id: uuid.UUID, session: Sess
     await project_service.get_project(session, project_id)
     agent = await service.get_agent(session, project_id, agent_id)
     was_global = agent.is_global
+    had_tags = bool(agent.tags)
     await service.delete_agent(session, agent)
     await _notify(project_id, is_global=was_global)
+    if had_tags:
+        await _notify_tags_changed()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -818,6 +818,13 @@ class AgentsChanged(_Msg):
     project_id: uuid.UUID
 
 
+class AgentTagsChanged(_Msg):
+    """The global agent tag catalog or agent-tag links changed (epic b88e5fc2, D5)."""
+
+    type: Literal["AGENT_TAGS_CHANGED"] = "AGENT_TAGS_CHANGED"
+    project_id: uuid.UUID
+
+
 class BoardsUpdatedEvent(_Msg):
     """A board of the project was created, edited, made default or deleted, or its columns changed."""
 
