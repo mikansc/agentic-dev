@@ -88,6 +88,7 @@ async def instantiate_project(
             ProjectCreate(
                 name=project_name,
                 description=data.description,
+                write_adrs=data.write_adrs,
                 repositories=[
                     ProjectRepositoryCreate(
                         repo_url=repository.html_url,
@@ -97,6 +98,7 @@ async def instantiate_project(
             ),
             worktree_setup_command=rendered.project_defaults.worktree_setup_command,
             adr_dir=rendered.project_defaults.adr_dir,
+            from_template=True,
         )
 
     result = await repo_provisioning.provision_repository(
@@ -111,6 +113,7 @@ async def instantiate_project(
             project_defaults=rendered.project_defaults,
             gitignore_template=data.gitignore_template,
             license_template=data.license_template,
+            write_adrs=data.write_adrs,
         ),
         register=register_project,
     )

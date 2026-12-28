@@ -142,6 +142,7 @@ class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=MAX_PROJECT_NAME)
     repositories: list[ProjectRepositoryCreate] = Field(min_length=1)
     description: str | None = None
+    write_adrs: bool = True
 
     _check_name = field_validator("name")(normalize_name)
     _check_description = field_validator("description", mode="before")(_normalize_description)
@@ -152,6 +153,7 @@ class ProjectUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=MAX_PROJECT_NAME)
     description: str | None = None
+    write_adrs: bool | None = None
 
     _check_description = field_validator("description", mode="before")(_normalize_description)
 
@@ -163,6 +165,14 @@ class ProjectUpdate(BaseModel):
             raise ValueError("name must not be null")
         return normalize_name(value)
 
+    @field_validator("write_adrs")
+    @classmethod
+    def _check_write_adrs(cls, value: bool | None) -> bool:
+        # The field may be omitted, but an explicit null would violate NOT NULL.
+        if value is None:
+            raise ValueError("write_adrs must not be null")
+        return value
+
 
 class ProjectRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -170,6 +180,7 @@ class ProjectRead(BaseModel):
     id: uuid.UUID
     name: str
     description: str | None
+    write_adrs: bool
     repositories: list[ProjectRepositoryRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
