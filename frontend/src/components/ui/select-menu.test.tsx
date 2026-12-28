@@ -37,6 +37,50 @@ function cssOf(ui: ReactElement) {
 const themed = (ui: ReactNode) => <ThemeProvider theme={theme}>{ui}</ThemeProvider>;
 
 describe('SelectMenu', () => {
+  it('renders consecutive options sharing a group inside a named group, after the loose ones', async () => {
+    const grouped = [
+      { value: 'a', label: 'Kanban' },
+      { value: 'b', label: 'Speckit', group: 'Concluídos' },
+      { value: 'c', label: 'Legado', group: 'Concluídos' },
+    ];
+    renderWithProviders(<SelectMenu value="a" options={grouped} onChange={() => {}} ariaLabel="Quadro" />);
+    await user.click(screen.getByRole('button', { name: 'Quadro' }));
+    const group = screen.getByRole('group', { name: 'Concluídos' });
+    expect(within(group).getAllByRole('option').map((item) => item.textContent?.trim())).toEqual(['Speckit', 'Legado']);
+    expect(within(group).getByText('Concluídos')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(3);
+    expect(screen.getAllByRole('group')).toHaveLength(1);
+  });
+
+  it('renders no group when no option declares one', async () => {
+    renderWithProviders(<SelectMenu value="a" options={options} onChange={() => {}} ariaLabel="Quadro" />);
+    await user.click(screen.getByRole('button', { name: 'Quadro' }));
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+  });
+
+  it('keeps arrow navigation across the group boundary', async () => {
+    const grouped = [
+      { value: 'a', label: 'Kanban' },
+      { value: 'b', label: 'Speckit', group: 'Concluídos' },
+    ];
+    renderWithProviders(<SelectMenu value="a" options={grouped} onChange={() => {}} ariaLabel="Quadro" />);
+    await user.click(screen.getByRole('button', { name: 'Quadro' }));
+    expect(screen.getByRole('option', { name: 'Kanban' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('option', { name: 'Speckit' })).toHaveFocus();
+  });
+
+  it('hides a group once the search leaves it without options', async () => {
+    const grouped = [
+      { value: 'a', label: 'Kanban' },
+      { value: 'b', label: 'Speckit', group: 'Concluídos' },
+    ];
+    renderWithProviders(<SelectMenu value="a" options={grouped} onChange={() => {}} ariaLabel="Quadro" searchable />);
+    await user.click(screen.getByRole('button', { name: 'Quadro' }));
+    await user.type(screen.getByRole('searchbox'), 'kanb');
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
+  });
+
   it('shows the selected label and opens a listbox on click', async () => {
     renderWithProviders(<SelectMenu value="a" options={options} onChange={() => {}} ariaLabel="Quadro" />);
     const trigger = screen.getByRole('button', { name: 'Quadro' });

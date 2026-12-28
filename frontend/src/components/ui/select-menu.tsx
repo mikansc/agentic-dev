@@ -10,6 +10,11 @@ export interface SelectMenuOption {
   description?: string | null;
   /** Stays visible while searching, so an "all"/default option never disappears (D5). */
   pinned?: boolean;
+  /**
+   * Título do grupo visual da opção. Opções consecutivas com o mesmo `group` formam um grupo
+   * (`role="group"` nomeado) com separador e título; sem `group`, a opção fica solta.
+   */
+  group?: string;
 }
 
 interface Props {
@@ -96,6 +101,19 @@ const Menu = styled.div`
   border-radius: ${({ theme }) => theme.radii.sm};
   background: ${({ theme }) => theme.colors.surface};
   box-shadow: ${({ theme }) => theme.shadow};
+`;
+
+const OptionGroup = styled.div`
+  margin-top: ${({ theme }) => theme.space(1)};
+  padding-top: ${({ theme }) => theme.space(1)};
+  border-top: 1px solid ${({ theme }) => theme.colors.border};
+`;
+
+const GroupTitle = styled.span`
+  display: block;
+  padding: ${({ theme }) => `${theme.space(1)} ${theme.space(2.5)}`};
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-size: ${({ theme }) => theme.fontSize.sm};
 `;
 
 const Empty = styled.span`
@@ -218,6 +236,18 @@ export function SelectMenu({
   const matched = options.filter((option) => !option.pinned && normalize(option.label).includes(term));
   const empty = filtered.length === 0 || (term !== '' && matched.length === 0);
 
+  // Opções consecutivas com o mesmo `group` viram um segmento; o índice segue a ordem renderizada.
+  const segments = filtered.reduce<{ group?: string; options: { option: SelectMenuOption; index: number }[] }[]>(
+    (acc, option, index) => {
+      const last = acc[acc.length - 1];
+      if (last && last.group === option.group && option.group !== undefined) last.options.push({ option, index });
+      else if (last && last.group === undefined && option.group === undefined) last.options.push({ option, index });
+      else acc.push({ group: option.group, options: [{ option, index }] });
+      return acc;
+    },
+    [],
+  );
+
   useEffect(() => {
     if (!open) return;
     if (searchable) searchRef.current?.focus();
@@ -309,22 +339,32 @@ export function SelectMenu({
               }}
             />
           )}
-          {filtered.map((option, index) => (
-            <ListboxOption
-              key={option.value}
-              type="button"
-              role="option"
-              data-option
-              aria-selected={option.value === value}
-              $active={index === active}
-              onMouseEnter={() => setActive(index)}
-              onClick={() => choose(option.value)}
-            >
-              <Check size={14} aria-hidden style={{ visibility: option.value === value ? 'visible' : 'hidden' }} />
-              <Label>{option.label}</Label>
-              {option.description && <Description>{option.description}</Description>}
-            </ListboxOption>
-          ))}
+          {segments.map((segment) => {
+            const items = segment.options.map(({ option, index }) => (
+              <ListboxOption
+                key={option.value}
+                type="button"
+                role="option"
+                data-option
+                aria-selected={option.value === value}
+                $active={index === active}
+                onMouseEnter={() => setActive(index)}
+                onClick={() => choose(option.value)}
+              >
+                <Check size={14} aria-hidden style={{ visibility: option.value === value ? 'visible' : 'hidden' }} />
+                <Label>{option.label}</Label>
+                {option.description && <Description>{option.description}</Description>}
+              </ListboxOption>
+            ));
+            return segment.group === undefined ? (
+              items
+            ) : (
+              <OptionGroup key={`group:${segment.group}`} role="group" aria-label={segment.group}>
+                <GroupTitle aria-hidden>{segment.group}</GroupTitle>
+                {items}
+              </OptionGroup>
+            );
+          })}
           {empty && (
             <Empty role="status">
               {emptyMessage}
