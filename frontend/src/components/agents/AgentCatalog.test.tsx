@@ -3,7 +3,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import type { RolloutSummary } from '../../types/api';
+import type { AgentTag, AgentTagRef, RolloutSummary } from '../../types/api';
 import { readAgentCatalogView, writeAgentCatalogView } from '../../services/preferences';
 import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeMe, makeModel } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
@@ -533,6 +533,227 @@ describe('AgentCatalog', () => {
       await user.type(search, 'xyz');
       await user.click(screen.getByRole('button', { name: /novo agente/i }));
       expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+  });
+
+  describe('tags', () => {
+    const tagNames = ['Alfa', 'Beta', 'Gama', 'Delta', 'Épsilon', 'Zeta'];
+    const tags = tagNames.map((name, index) => ({ id: `t${index}`, name, color: 'teal' as const }));
+
+    it('lists every tag of the agent in the list view', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      const list = within(item).getByRole('list', { name: 'Tags de Dev' });
+      expect(within(list).getAllByRole('listitem').map((entry) => entry.textContent)).toEqual(tagNames);
+      expect(within(item).queryByText(/^\+\d+$/)).toBeNull();
+    });
+
+    it('shows up to four tags in the grid and collapses the rest into a +N badge with a tooltip', async () => {
+      writeAgentCatalogView('anonymous', 'grid');
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      const list = within(item).getByRole('list', { name: 'Tags de Dev' });
+      expect(within(list).getByText('Delta')).toBeInTheDocument();
+      expect(within(list).queryByText('Épsilon')).toBeNull();
+      expect(within(list).queryByText('Zeta')).toBeNull();
+
+      await user.hover(within(list).getByText('+2'));
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Épsilon, Zeta');
+    });
+
+    it('shows no +N badge in the grid with four tags or fewer', async () => {
+      writeAgentCatalogView('anonymous', 'grid');
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: tags.slice(0, 4) })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      expect(within(item).getAllByRole('listitem')).toHaveLength(4);
+      expect(within(item).queryByText(/^\+\d+$/)).toBeNull();
+    });
+
+    it('renders no tag list for an agent without tags', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      expect(within(await screen.findByTestId('agent-Dev')).queryByRole('list', { name: 'Tags de Dev' })).toBeNull();
+    });
+
+    describe('atalho rápido de tags', () => {
+      const alfa: AgentTagRef = { id: 't0', name: 'Alfa', color: 'teal' };
+      const beta: AgentTagRef = { id: 't1', name: 'Beta', color: 'violet' };
+      const catalog = [alfa, beta];
+      const asCatalog = (items: AgentTagRef[]): AgentTag[] =>
+        items.map((tag) => ({ ...tag, agent_count: 0, global_agent_count: 0, project_count: 0, created_at: '', updated_at: '' }));
+
+      async function openShortcut(view: 'list' | 'grid') {
+        writeAgentCatalogView('anonymous', view);
+        vi.spyOn(api, 'listAgentTags').mockResolvedValue(asCatalog(catalog));
+        renderWithProviders(<AgentCatalog projectId="p1" />);
+        const item = await screen.findByTestId('agent-Dev');
+        await user.click(within(item).getByRole('button', { name: 'Editar tags de Dev' }));
+        return { item, dialog: await screen.findByRole('dialog', { name: 'Tags de Dev' }) };
+      }
+
+      it.each(['list', 'grid'] as const)('adds an existing tag at once and keeps the popover open (%s)', async (view) => {
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: [alfa] })]);
+        const update = vi
+          .spyOn(api, 'updateAgent')
+          .mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Dev', tags: catalog }), usages: [] });
+        const { dialog } = await openShortcut(view);
+
+        await user.click(within(dialog).getByRole('combobox'));
+        await user.click(await within(dialog).findByRole('option', { name: /Beta/ }));
+
+        await waitFor(() => expect(update).toHaveBeenCalledWith('p1', 'a', { tag_ids: ['t0', 't1'] }));
+        expect(update).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('dialog', { name: 'Tags de Dev' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Salvar' })).toBeNull();
+        const list = await screen.findByRole('list', { name: 'Tags de Dev' });
+        await waitFor(() => expect(within(list).getByText('Beta')).toBeInTheDocument());
+      });
+
+      it('removes a tag at once without bumping the agent version shown', async () => {
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', version: 3, tags: catalog })]);
+        const update = vi
+          .spyOn(api, 'updateAgent')
+          .mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Dev', version: 3, tags: [beta] }), usages: [] });
+        const { item, dialog } = await openShortcut('list');
+
+        await user.click(within(dialog).getByRole('button', { name: 'Remover tag Alfa' }));
+
+        await waitFor(() => expect(update).toHaveBeenCalledWith('p1', 'a', { tag_ids: ['t1'] }));
+        await waitFor(() => expect(within(item).queryByRole('list', { name: 'Tags de Dev' })?.textContent).toBe('Beta'));
+        expect(within(item).getByText('· v3')).toBeInTheDocument();
+        expect(screen.getByRole('dialog', { name: 'Tags de Dev' })).toBeInTheDocument();
+      });
+
+      it('creates a tag quickly and links it with a single PATCH', async () => {
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: [] })]);
+        const created: AgentTag = { id: 't9', name: 'Nova', color: 'teal', agent_count: 0, global_agent_count: 0, project_count: 0, created_at: '', updated_at: '' };
+        vi.spyOn(api, 'createAgentTag').mockResolvedValue(created);
+        const update = vi
+          .spyOn(api, 'updateAgent')
+          .mockResolvedValue({
+            ...makeAgent({ id: 'a', name: 'Dev', tags: [{ id: created.id, name: created.name, color: created.color }] }),
+            usages: [],
+          });
+        const { dialog } = await openShortcut('list');
+
+        await user.type(within(dialog).getByRole('combobox'), 'Nova');
+        await user.click(await within(dialog).findByRole('option', { name: /Criar tag/ }));
+
+        await waitFor(() => expect(update).toHaveBeenCalledWith('p1', 'a', { tag_ids: ['t9'] }));
+        expect(screen.getByRole('dialog', { name: 'Tags de Dev' })).toBeInTheDocument();
+        const list = await screen.findByRole('list', { name: 'Tags de Dev' });
+        await waitFor(() => expect(within(list).getByText('Nova')).toBeInTheDocument());
+      });
+
+      it('queues the requests of a batch triage in the order of the clicks', async () => {
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: [] })]);
+        const releases: Array<() => void> = [];
+        const update = vi.spyOn(api, 'updateAgent').mockImplementation(
+          (_p, _a, body) =>
+            new Promise((resolve) =>
+              releases.push(() =>
+                resolve({
+                  ...makeAgent({ id: 'a', name: 'Dev', tags: catalog.filter((tag) => body.tag_ids?.includes(tag.id)) }),
+                  usages: [],
+                }),
+              ),
+            ),
+        );
+        const { dialog } = await openShortcut('list');
+
+        await user.click(within(dialog).getByRole('combobox'));
+        await user.click(await within(dialog).findByRole('option', { name: /Alfa/ }));
+        expect(await within(dialog).findByRole('status')).toHaveTextContent('Salvando…');
+        await user.click(within(dialog).getByRole('combobox'));
+        await user.click(await within(dialog).findByRole('option', { name: /Beta/ }));
+
+        // The second request only goes out when the first settles.
+        expect(update).toHaveBeenCalledTimes(1);
+        releases[0]?.();
+        await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+        expect(update.mock.calls[1]?.[2]).toEqual({ tag_ids: ['t0', 't1'] });
+        releases[1]?.();
+        await waitFor(() => expect(within(dialog).queryByText('Salvando…')).toBeNull());
+      });
+
+      it('reverts to the confirmed tags and explains the failure in pt-BR', async () => {
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: [alfa] })]);
+        vi.spyOn(api, 'updateAgent').mockRejectedValue(apiError(500, { detail: 'boom' }));
+        const { item, dialog } = await openShortcut('list');
+
+        await user.click(within(dialog).getByRole('button', { name: 'Remover tag Alfa' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('Não foi possível salvar as tags de Dev. Tente novamente.');
+        // The draft is gone: the tag is back in the picker and in the list.
+        await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Remover tag Alfa' })).toBeInTheDocument());
+        expect(within(item).getByRole('list', { name: 'Tags de Dev' })).toHaveTextContent('Alfa');
+        expect(screen.getByRole('dialog', { name: 'Tags de Dev' })).toBeInTheDocument();
+      });
+
+      it('is reachable by keyboard and closes with Escape returning focus to the trigger', async () => {
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
+        vi.spyOn(api, 'listAgentTags').mockResolvedValue(asCatalog(catalog));
+        renderWithProviders(<AgentCatalog projectId="p1" />);
+        const trigger = within(await screen.findByTestId('agent-Dev')).getByRole('button', { name: 'Editar tags de Dev' });
+
+        trigger.focus();
+        await user.keyboard('{Enter}');
+        const dialog = await screen.findByRole('dialog', { name: 'Tags de Dev' });
+        await waitFor(() => expect(within(dialog).getByRole('combobox')).toHaveFocus());
+        // The first Escape closes the suggestions of the combobox, the second closes the popover.
+        await user.keyboard('{Escape}');
+        expect(screen.getByRole('dialog', { name: 'Tags de Dev' })).toBeInTheDocument();
+        await user.keyboard('{Escape}');
+
+        expect(screen.queryByRole('dialog', { name: 'Tags de Dev' })).toBeNull();
+        expect(trigger).toHaveFocus();
+      });
+
+      it('moves focus to the first enabled control and closes with Escape when at the 20-tag limit', async () => {
+        const twentyTags: AgentTagRef[] = Array.from({ length: 20 }, (_, i) => ({
+          id: `t${i}`,
+          name: `Tag ${i}`,
+          color: 'teal',
+        }));
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: twentyTags })]);
+        vi.spyOn(api, 'listAgentTags').mockResolvedValue(asCatalog(twentyTags));
+        renderWithProviders(<AgentCatalog projectId="p1" />);
+        const trigger = within(await screen.findByTestId('agent-Dev')).getByRole('button', { name: 'Editar tags de Dev' });
+
+        trigger.focus();
+        await user.keyboard('{Enter}');
+        const dialog = await screen.findByRole('dialog', { name: 'Tags de Dev' });
+        expect(within(dialog).getByRole('combobox')).toBeDisabled();
+        await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Remover tag Tag 0' })).toHaveFocus());
+
+        await user.keyboard('{Escape}');
+        expect(screen.queryByRole('dialog', { name: 'Tags de Dev' })).toBeNull();
+        expect(trigger).toHaveFocus();
+      });
+
+      it('clears the error when closing and reopening the popover', async () => {
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: [alfa] })]);
+        vi.spyOn(api, 'updateAgent').mockRejectedValue(apiError(500, { detail: 'boom' }));
+        const { item, dialog } = await openShortcut('list');
+
+        await user.click(within(dialog).getByRole('button', { name: 'Remover tag Alfa' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('Não foi possível salvar as tags de Dev. Tente novamente.');
+
+        const trigger = within(item).getByRole('button', { name: 'Editar tags de Dev' });
+        await user.click(trigger);
+        expect(screen.queryByRole('dialog', { name: 'Tags de Dev' })).toBeNull();
+
+        await user.click(trigger);
+        const reopened = await screen.findByRole('dialog', { name: 'Tags de Dev' });
+        expect(within(reopened).queryByRole('alert')).toBeNull();
+      });
     });
   });
 

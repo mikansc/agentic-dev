@@ -140,7 +140,7 @@ export function AgentTagPicker({ value, onChange, knownTags = [] }: Props) {
       const highlighted = options[activeIndex];
       if (showList && highlighted) choose(highlighted.value);
       else if (equivalent && !selected.has(equivalent.id)) add(equivalent.id);
-    } else if (event.key === 'Escape' && open) {
+    } else if (event.key === 'Escape' && showList) {
       event.stopPropagation();
       setOpen(false);
     }
