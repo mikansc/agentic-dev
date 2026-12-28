@@ -9,6 +9,7 @@ import { readAgentCatalogView, writeAgentCatalogView, type AgentCatalogView } fr
 import { down } from '../../styles/theme';
 import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types/api';
 import {
+  AgentTagBadge,
   Badge,
   Button,
   ErrorText,
@@ -73,6 +74,32 @@ export function HarnessBadge({ children, ...rest }: { children: ReactNode } & Re
  */
 const NOTICES_TOOLTIP_SUFFIX = ' Abra a edição para ver todos os avisos, inclusive de skills não encontradas.';
 
+/** Most tags a Grid card shows; the rest collapse into a neutral `+N` badge (epic b88e5fc2, D2). */
+export const GRID_TAGS_MAX = 4;
+
+/** Tags of an agent below its description: all of them in the List, up to four plus `+N` in the Grid. */
+function AgentTagList({ agent, view }: { agent: Agent; view: ViewMode }) {
+  const limit = view === 'grid' ? GRID_TAGS_MAX : agent.tags.length;
+  const shown = agent.tags.slice(0, limit);
+  const hidden = agent.tags.slice(limit);
+  return (
+    <Row $gap={1} role="list" aria-label={`Tags de ${agent.name}`}>
+      {shown.map((tag) => (
+        <span key={tag.id} role="listitem">
+          <AgentTagBadge $color={tag.color}>{tag.name}</AgentTagBadge>
+        </span>
+      ))}
+      {hidden.length > 0 && (
+        <span role="listitem">
+          <Tooltip content={hidden.map((tag) => tag.name).join(', ')}>
+            <Badge $size="sm">+{hidden.length}</Badge>
+          </Tooltip>
+        </span>
+      )}
+    </Row>
+  );
+}
+
 const AgentInfoStack = styled(Stack)`
   flex: 1;
   min-width: 0;
@@ -131,6 +158,7 @@ function AgentItem({
           )}
         </Row>
         {agent.description && <span>{agent.description}</span>}
+        {agent.tags.length > 0 && <AgentTagList agent={agent} view={view} />}
         <Muted>
           {agent.skills.length > 0 ? `Skills: ${agent.skills.join(', ')}` : 'Sem skills'} ·{' '}
           {agent.usage_count === 0

@@ -536,6 +536,53 @@ describe('AgentCatalog', () => {
     });
   });
 
+  describe('tags', () => {
+    const tagNames = ['Alfa', 'Beta', 'Gama', 'Delta', 'Épsilon', 'Zeta'];
+    const tags = tagNames.map((name, index) => ({ id: `t${index}`, name, color: 'teal' as const }));
+
+    it('lists every tag of the agent in the list view', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      const list = within(item).getByRole('list', { name: 'Tags de Dev' });
+      expect(within(list).getAllByRole('listitem').map((entry) => entry.textContent)).toEqual(tagNames);
+      expect(within(item).queryByText(/^\+\d+$/)).toBeNull();
+    });
+
+    it('shows up to four tags in the grid and collapses the rest into a +N badge with a tooltip', async () => {
+      writeAgentCatalogView('anonymous', 'grid');
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      const list = within(item).getByRole('list', { name: 'Tags de Dev' });
+      expect(within(list).getByText('Delta')).toBeInTheDocument();
+      expect(within(list).queryByText('Épsilon')).toBeNull();
+      expect(within(list).queryByText('Zeta')).toBeNull();
+
+      await user.hover(within(list).getByText('+2'));
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('Épsilon, Zeta');
+    });
+
+    it('shows no +N badge in the grid with four tags or fewer', async () => {
+      writeAgentCatalogView('anonymous', 'grid');
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: tags.slice(0, 4) })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      const item = await screen.findByTestId('agent-Dev');
+      expect(within(item).getAllByRole('listitem')).toHaveLength(4);
+      expect(within(item).queryByText(/^\+\d+$/)).toBeNull();
+    });
+
+    it('renders no tag list for an agent without tags', async () => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      expect(within(await screen.findByTestId('agent-Dev')).queryByRole('list', { name: 'Tags de Dev' })).toBeNull();
+    });
+  });
+
   describe('view mode', () => {
     it('renders every agent as a list item of the catalog list', async () => {
       vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev' })]);
