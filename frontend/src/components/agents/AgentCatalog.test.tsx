@@ -6,7 +6,14 @@ import { api } from '../../services/api';
 import type { AgentTag, AgentTagRef, RolloutSummary } from '../../types/api';
 import { readAgentCatalogView, writeAgentCatalogView } from '../../services/preferences';
 import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeMe, makeModel } from '../../test/factories';
-import { renderWithProviders, setupUser } from '../../test/utils';
+import { renderWithProviders as renderBase, setupUser } from '../../test/utils';
+import { MemoryRouter } from 'react-router';
+import type { ReactElement } from 'react';
+
+function renderWithProviders(ui: ReactElement, options?: { route?: string }) {
+  const entry = options?.route ?? '/projects/p1/settings/agents';
+  return renderBase(<MemoryRouter initialEntries={[entry]}>{ui}</MemoryRouter>);
+}
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
 import { AgentCatalog } from './AgentCatalog';
@@ -954,5 +961,109 @@ describe('AgentCatalog', () => {
     );
     expect(within(screen.getByTestId('agent-Edited')).queryByTestId('rollout-note')).not.toBeInTheDocument();
     expect(within(screen.getByTestId('agent-Never')).queryByTestId('rollout-note')).not.toBeInTheDocument();
+  });
+
+  describe('filtro combinável por tags e URL', () => {
+    const TAG_A = '11111111-1111-4111-8111-111111111111';
+    const TAG_B = '22222222-2222-4222-8222-222222222222';
+    const TAG_MISSING = '33333333-3333-4333-8333-333333333333';
+    const refA: AgentTagRef = { id: TAG_A, name: 'Backend', color: 'teal' };
+    const refB: AgentTagRef = { id: TAG_B, name: 'Revisão', color: 'violet' };
+    const catalog: AgentTag[] = [
+      { ...refA, agent_count: 2, global_agent_count: 0, project_count: 1, created_at: '', updated_at: '' },
+      { ...refB, agent_count: 1, global_agent_count: 0, project_count: 1, created_at: '', updated_at: '' },
+    ];
+    const visible = () => screen.queryAllByTestId(/^agent-/).map((el) => el.dataset.testid!.slice('agent-'.length));
+
+    it('inicia em Todas as tags (E), alterna para Qualquer uma (OU) e mantém Sem tag exclusiva', async () => {
+      vi.spyOn(api, 'listAgentTags').mockResolvedValue(catalog);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([
+        makeAgent({ id: '1', name: 'AB', tags: [refA, refB] }),
+        makeAgent({ id: '2', name: 'OnlyA', tags: [refA] }),
+        makeAgent({ id: '3', name: 'NoTag', tags: [] }),
+      ]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await screen.findByTestId('agent-AB');
+      const modeGroup = await screen.findByRole('radiogroup', { name: 'Combinação das tags' });
+      expect(within(modeGroup).getByRole('radio', { name: 'Todas as tags (E)' })).toBeChecked();
+
+      const tagGroup = screen.getByRole('group', { name: 'Filtrar agentes por tags' });
+      await user.click(within(tagGroup).getByRole('button', { name: 'Backend' }));
+      await user.click(within(tagGroup).getByRole('button', { name: 'Revisão' }));
+      expect(visible()).toEqual(['AB']);
+
+      await user.click(within(modeGroup).getByRole('radio', { name: 'Qualquer uma (OU)' }));
+      expect(visible()).toEqual(['AB', 'OnlyA']);
+
+      // Sem tag é mutuamente exclusiva com tags específicas
+      await user.click(within(tagGroup).getByRole('button', { name: 'Sem tag' }));
+      expect(visible()).toEqual(['NoTag']);
+      expect(within(tagGroup).getByRole('button', { name: 'Backend' })).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('orienta a criar tags quando o catálogo está vazio e mantém Sem tag funcional', async () => {
+      vi.spyOn(api, 'listAgentTags').mockResolvedValue([]);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: '1', name: 'Solo', tags: [] })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      expect(await screen.findByText(/Nenhuma tag criada ainda/)).toBeInTheDocument();
+      const untaggedBtn = screen.getByRole('button', { name: 'Sem tag' });
+      await user.click(untaggedBtn);
+      expect(untaggedBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(visible()).toEqual(['Solo']);
+    });
+
+    it('exibe botão Limpar filtros no estado vazio filtrado', async () => {
+      vi.spyOn(api, 'listAgentTags').mockResolvedValue(catalog);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: '1', name: 'Tagged', tags: [refA] })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />);
+
+      await screen.findByTestId('agent-Tagged');
+      await user.click(screen.getByRole('button', { name: 'Sem tag' }));
+      expect(screen.getByRole('status')).toHaveTextContent('Nenhum agente encontrado neste filtro.');
+
+      await user.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+      expect(visible()).toEqual(['Tagged']);
+    });
+
+    it('remove tags inexistentes da URL e exibe Notice dispensável', async () => {
+      vi.spyOn(api, 'listAgentTags').mockResolvedValue(catalog);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: '1', name: 'AB', tags: [refA] })]);
+      renderWithProviders(<AgentCatalog projectId="p1" />, {
+        route: `/projects/p1/settings/agents?tag=${TAG_A}&tag=${TAG_MISSING}`,
+      });
+
+      const noticeText = await screen.findByText('Uma tag do link não existe mais e foi removida do filtro.');
+      const notice = noticeText.closest('[role="status"]') as HTMLElement;
+      expect(notice).not.toBeNull();
+      expect(visible()).toEqual(['AB']);
+
+      await user.click(within(notice).getByRole('button', { name: 'Fechar aviso' }));
+      expect(screen.queryByText(/não existe mais/)).not.toBeInTheDocument();
+    });
+
+    it('remove o agente da lista filtrada imediatamente após perder a tag pelo atalho rápido', async () => {
+      vi.spyOn(api, 'listAgentTags').mockResolvedValue(catalog);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([
+        makeAgent({ id: '1', name: 'Dev', tags: [refA] }),
+        makeAgent({ id: '2', name: 'Other', tags: [refA] }),
+      ]);
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({
+        ...makeAgent({ id: '1', name: 'Dev', tags: [] }),
+        usages: [],
+      });
+      renderWithProviders(<AgentCatalog projectId="p1" />, {
+        route: `/projects/p1/settings/agents?tag=${TAG_A}`,
+      });
+
+      const item = await screen.findByTestId('agent-Dev');
+      await user.click(within(item).getByRole('button', { name: 'Editar tags de Dev' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Tags de Dev' });
+      await user.click(within(dialog).getByRole('button', { name: 'Remover tag Backend' }));
+
+      await waitFor(() => expect(screen.queryByTestId('agent-Dev')).not.toBeInTheDocument());
+      expect(screen.getByTestId('agent-Other')).toBeInTheDocument();
+    });
   });
 });

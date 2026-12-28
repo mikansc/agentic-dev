@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { apiError } from '../../test/errors';
 import { makeMe } from '../../test/factories';
+import { MemoryRouter } from 'react-router';
 import { renderWithProviders } from '../../test/utils';
 import { AgentCatalog } from '../agents/AgentCatalog';
 import { CardChain } from '../runs/CardChain';
@@ -19,8 +20,9 @@ describe('API query failures are announced to screen readers', () => {
 
   it('AgentCatalog announces a failed agents query', async () => {
     vi.spyOn(api, 'getMe').mockResolvedValue(makeMe());
+    vi.spyOn(api, 'listAgentTags').mockResolvedValue([]);
     vi.spyOn(api, 'listAgents').mockRejectedValue(apiError(500, 'boom', 'Falha ao listar agentes'));
-    renderWithProviders(<AgentCatalog projectId="project-1" />);
+    renderWithProviders(<MemoryRouter initialEntries={['/projects/project-1/settings/agents']}><AgentCatalog projectId="project-1" /></MemoryRouter>);
 
     const message = await screen.findByText('Falha ao listar agentes');
     expect(message.closest('[role="alert"], [role="status"], [aria-live]')).not.toBeNull();
