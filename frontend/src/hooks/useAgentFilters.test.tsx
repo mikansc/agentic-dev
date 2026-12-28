@@ -160,6 +160,19 @@ describe('useAgentFilters', () => {
     expect(result.current.removedTagsCount).toBe(0);
   });
 
+  it('removes match=or when all URL tags are absent from the loaded catalog', () => {
+    const { Wrapper, getSearch } = createWrapper(
+      `/projects/p1/settings/agents?tag=${TAG_MISSING}&match=or`,
+    );
+    const { result } = renderHook(
+      () => useAgentFilters({ catalogTags: [asTag(TAG_A, 'Backend')] }),
+      { wrapper: Wrapper },
+    );
+
+    expect(result.current.removedTagsCount).toBe(1);
+    expect(getSearch()).toBe('');
+  });
+
   it('clears the removed-tags notice when the user changes a filter', () => {
     const { Wrapper } = createWrapper(`/projects/p1/settings/agents?tag=${TAG_MISSING}`);
     const { result } = renderHook(

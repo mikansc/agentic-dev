@@ -191,6 +191,7 @@ export function useAgentFilters({ catalogTags }: UseAgentFiltersOptions = {}) {
         const next = new URLSearchParams(prev);
         next.delete('tag');
         for (const id of kept) next.append('tag', id);
+        if (kept.length === 0) next.delete('match');
         return next;
       },
       { replace: true },
