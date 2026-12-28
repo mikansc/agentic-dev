@@ -6,7 +6,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { TEMPLATES_CREATE_LABEL, TEMPLATES_PATH } from '../../routes/paths';
 import { api } from '../../services/api';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
-import { Button, ErrorText, InsetCard, Input, Label, Modal, Muted, Row, Stack, Text, TextArea } from '../ui';
+import { Button, ErrorText, InsetCard, Input, Label, Modal, Muted, Row, Stack, SwitchField, Text, TextArea } from '../ui';
 import type { GitHubRepository, Project } from '../../types/api';
 import { RepoPicker } from './RepoPicker';
 import { repositoryErrorMessage } from './repositoryErrors';
@@ -23,6 +23,7 @@ interface ProjectDraft {
   name: string;
   repositories: DraftRepository[];
   description: string;
+  writeAdrs?: boolean;
 }
 
 export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCreated: (p: Project) => void }) {
@@ -34,15 +35,17 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
     Array.isArray(draft?.repositories) ? draft.repositories : [],
   );
   const [description, setDescription] = useState(draft?.description ?? '');
+  const [writeAdrs, setWriteAdrs] = useState(draft?.writeAdrs ?? true);
   // Keep the in-progress input across navigation and restore it on return (FR-021).
   useEffect(() => {
-    writeDraft(DRAFT_SCOPE, { name, repositories, description });
-  }, [name, repositories, description]);
+    writeDraft(DRAFT_SCOPE, { name, repositories, description, writeAdrs });
+  }, [name, repositories, description, writeAdrs]);
   const create = useMutation({
     mutationFn: () =>
       api.createProject({
         name,
         description: description || undefined,
+        write_adrs: writeAdrs,
         repositories: repositories.map((item) => ({
           repo_url: item.repo.html_url,
           alias: item.alias.trim() || undefined,
@@ -133,6 +136,18 @@ export function ProjectForm({ onClose, onCreated }: { onClose: () => void; onCre
           Descrição
           <TextArea rows={3} $mono={false} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Label>
+        <SwitchField
+          label="Gravar ADRs nos repositórios"
+          description={
+            <>
+              Ligada, grava arquivos de ADR em todos os repositórios do projeto. Desligada, publica as ADRs em um
+              comentário único no PR de cada repositório. Vale apenas para épicos ainda não aprovados; as ADRs seguem
+              disponíveis em <strong>Ver ADR</strong> e no PR.
+            </>
+          }
+          checked={writeAdrs}
+          onChange={(e) => setWriteAdrs(e.target.checked)}
+        />
         {create.error && <ErrorText role="alert">{repositoryErrorMessage(create.error)}</ErrorText>}
         <Row $justify="flex-end">
           <Button type="button" $variant="ghost" onClick={onClose}>

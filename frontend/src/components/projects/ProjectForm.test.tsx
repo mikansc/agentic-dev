@@ -53,6 +53,7 @@ describe('ProjectForm', () => {
       name: 'Projeto Alfa',
       repositories: [{ repo: DEMO, alias: '', branch: 'develop' }],
       description: 'Descrição do projeto',
+      writeAdrs: false,
     };
     renderForm(onClose);
 
@@ -61,6 +62,9 @@ describe('ProjectForm', () => {
     await user.clear(branchInput('acme/demo'));
     await user.type(branchInput('acme/demo'), 'develop');
     await user.type(screen.getByLabelText('Descrição'), 'Descrição do projeto');
+    const writeAdrs = screen.getByRole('switch', { name: /Gravar ADRs nos repositórios/ });
+    expect(writeAdrs).toBeChecked();
+    await user.click(writeAdrs);
     // The draft is complete before the shortcut is taken, so leaving the form loses nothing (D6).
     expect(readDraft('project-form')).toEqual(expectedDraft);
 
@@ -79,6 +83,7 @@ describe('ProjectForm', () => {
     await user.clear(branchInput('acme/demo'));
     await user.type(branchInput('acme/demo'), 'develop');
     await user.type(screen.getByLabelText('Descrição'), 'Descrição do projeto');
+    await user.click(screen.getByRole('switch', { name: /Gravar ADRs nos repositórios/ }));
     await user.click(screen.getByRole('button', { name: TEMPLATES_CREATE_LABEL }));
     first.unmount();
 
@@ -87,6 +92,7 @@ describe('ProjectForm', () => {
     expect(await screen.findByRole('option', { name: /acme\/demo/ })).toHaveAttribute('aria-selected', 'true');
     expect(branchInput('acme/demo')).toHaveValue('develop');
     expect(screen.getByLabelText('Descrição')).toHaveValue('Descrição do projeto');
+    expect(screen.getByRole('switch', { name: /Gravar ADRs nos repositórios/ })).not.toBeChecked();
   });
 
   it('disables the template shortcut while the project creation is pending', async () => {
@@ -124,6 +130,7 @@ describe('ProjectForm', () => {
       expect(create).toHaveBeenCalledWith({
         name: 'Demo',
         description: undefined,
+        write_adrs: true,
         repositories: [
           { repo_url: 'https://github.com/acme/demo', alias: undefined, default_branch: 'trunk' },
           { repo_url: 'https://github.com/acme/lib', alias: 'biblioteca', default_branch: 'develop' },

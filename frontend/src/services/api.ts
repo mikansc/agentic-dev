@@ -422,6 +422,9 @@ export const api = {
   /** Generates cards for the decisions changed since the last generation. */
   generateEpicCards: (projectId: string, epicId: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/cards/generate`)),
+  /** "Publicar de novo": queues the job that republishes the repository's single ADR comment on its feature PR. */
+  publishEpicAdrComment: (projectId: string, epicId: string, repositoryId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/repositories/${repositoryId}/adr-comment/publish`)),
   getDecisionVersions: (projectId: string, epicId: string, key: string) =>
     data<TechDecisionVersion[]>(http.get(`/projects/${projectId}/epics/${epicId}/decisions/${key}/versions`)),
   getEpicReport: (projectId: string, epicId: string) =>

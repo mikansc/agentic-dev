@@ -17,6 +17,7 @@ function setup(project: Project = makeProject({ description: 'Descrição antiga
 
 const nameInput = () => screen.getByRole('textbox', { name: 'Nome' });
 const descriptionInput = () => screen.getByRole('textbox', { name: 'Descrição' });
+const writeAdrsSwitch = () => screen.getByRole('switch', { name: /Gravar ADRs nos repositórios/ });
 const saveButton = () => screen.getByRole('button', { name: /Salvar/ });
 const discardButton = () => screen.getByRole('button', { name: 'Descartar alterações' });
 
@@ -33,6 +34,7 @@ describe('ProjectSettingsForm', () => {
     setup();
     expect(nameInput()).toHaveValue('Demo');
     expect(descriptionInput()).toHaveValue('Descrição antiga');
+    expect(writeAdrsSwitch()).toBeChecked();
     expect(saveButton()).toBeDisabled();
     expect(discardButton()).toBeDisabled();
   });
@@ -40,7 +42,14 @@ describe('ProjectSettingsForm', () => {
   it('saves only the trimmed name and the description, then confirms', async () => {
     const update = vi
       .spyOn(api, 'updateProject')
-      .mockImplementation(async (id, body) => makeProject({ id, name: body.name, description: body.description ?? null }));
+      .mockImplementation(async (id, body) =>
+        makeProject({
+          id,
+          name: body.name,
+          description: body.description ?? null,
+          write_adrs: body.write_adrs ?? true,
+        }),
+      );
     const { user } = setup();
 
     await user.clear(nameInput());
@@ -48,9 +57,35 @@ describe('ProjectSettingsForm', () => {
     expect(saveButton()).toBeEnabled();
     await user.click(saveButton());
 
-    expect(update).toHaveBeenCalledWith('p1', { name: 'Nome novo', description: 'Descrição antiga' });
+    expect(update).toHaveBeenCalledWith('p1', { name: 'Nome novo', description: 'Descrição antiga', write_adrs: true });
     expect(await screen.findByRole('status')).toHaveTextContent('Alterações salvas');
     expect(nameInput()).toHaveValue('Nome novo');
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it('turns write_adrs off and saves without extra confirmation', async () => {
+    const update = vi
+      .spyOn(api, 'updateProject')
+      .mockImplementation(async (id, body) =>
+        makeProject({
+          id,
+          name: body.name,
+          description: body.description ?? null,
+          write_adrs: body.write_adrs ?? true,
+        }),
+      );
+    const { client, user } = setup();
+
+    await user.click(writeAdrsSwitch());
+    expect(writeAdrsSwitch()).not.toBeChecked();
+    expect(saveButton()).toBeEnabled();
+    await user.click(saveButton());
+
+    expect(update).toHaveBeenCalledWith('p1', { name: 'Demo', description: 'Descrição antiga', write_adrs: false });
+    expect(await screen.findByRole('status')).toHaveTextContent('Alterações salvas');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(client.getQueryData<Project>(queryKeys.project('p1'))?.write_adrs).toBe(false);
+    expect(writeAdrsSwitch()).not.toBeChecked();
     expect(saveButton()).toBeDisabled();
   });
 
@@ -83,17 +118,19 @@ describe('ProjectSettingsForm', () => {
     await user.clear(descriptionInput());
     await user.click(saveButton());
 
-    expect(update).toHaveBeenCalledWith('p1', { name: 'Demo', description: null });
+    expect(update).toHaveBeenCalledWith('p1', { name: 'Demo', description: null, write_adrs: true });
   });
 
   it('discards unsaved changes', async () => {
     const { user } = setup();
     await user.type(nameInput(), ' X');
     await user.type(descriptionInput(), ' Y');
+    await user.click(writeAdrsSwitch());
     await user.click(discardButton());
 
     expect(nameInput()).toHaveValue('Demo');
     expect(descriptionInput()).toHaveValue('Descrição antiga');
+    expect(writeAdrsSwitch()).toBeChecked();
     expect(discardButton()).toBeDisabled();
   });
 
