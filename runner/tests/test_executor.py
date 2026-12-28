@@ -2745,3 +2745,31 @@ async def test_unrestricted_or_own_command_step_does_not_warn_of_missing_tool_fl
         card_job([{"name": "A"}, {"name": "B", "restricted": True, "actions": [], "command": "echo hi"}])
     )
     assert [r["warnings"] for r in rec.of("AGENT_RUN_FINISHED")] == [[], []]
+
+
+# ---------- epic generate_cards: secrets of both attempts in the final error handling (RNF-01) ----------
+
+
+@pytest.mark.parametrize("secret_in", ["step", "fallback"])
+async def test_epic_job_failure_redacts_primary_and_fallback_secrets(tmp_path: Path, secret_in: str) -> None:
+    secret = f"tok-{secret_in}-secret-value"
+    step: dict[str, Any] = {
+        "name": "Cards",
+        "model": "main-model",
+        "agent_env": {"ANTHROPIC_AUTH_TOKEN": secret} if secret_in == "step" else {},
+        "fallback": {
+            "model": "backup-model",
+            "harness": "claude",
+            "agent_env": {"ANTHROPIC_AUTH_TOKEN": secret} if secret_in == "fallback" else {},
+        },
+    }
+    rec = Recorder()
+    # The invalid project id is echoed by the failure: it carries the secret into the final error handling.
+    job = epic_job("generate_cards", project_id=secret, steps=[step])
+    await Executor(tmp_path / "code", rec).run_epic_job(job)
+    [finished] = rec.of("EPIC_FINISHED")
+    assert finished["status"] == "failed"
+    assert "***" in finished["error"]
+    streamed = "".join(str(e.get("chunk", "")) for e in rec.of("LOG_STREAM"))
+    assert secret not in finished["error"]
+    assert secret not in streamed
