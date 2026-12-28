@@ -181,6 +181,27 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
                 re.IGNORECASE,
             ),
             re.compile(r"\bhit\s+(?:your\s+)?(?:usage|rate|session|weekly|daily)\s+limit\b", re.IGNORECASE),
+            re.compile(
+                r"\b\d+\s*[-\s]?\s*(?:hour|hr|h|hora)s?\s+(?:usage\s+|rate\s+|session\s+)?limit\b",
+                re.IGNORECASE,
+            ),
+            re.compile(r"\blimite\s+de\s+\d+\s*h(?:oras?)?\b", re.IGNORECASE),
+            re.compile(r"\byou(?:['’]ve|\s+have)\s+hit\s+your\s+(?:[\w-]+\s+){0,2}limit\b", re.IGNORECASE),
+            re.compile(r"\blimit\b[^\n]{0,60}\bresets?\s+(?:at|in)\b", re.IGNORECASE),
+            re.compile(r"\blimite\s+de\s+uso(?:\s+(?:atingido|excedido|esgotado))?\b", re.IGNORECASE),
+            re.compile(r"\bout\s+of\s+(?:extra\s+)?(?:usage|credits)\b", re.IGNORECASE),
+            re.compile(
+                r"\b(?:no\s+(?:(?:remaining|available)\s+)?|insufficient\s+|exhausted\s+|depleted\s+|lack\s+of\s+)"
+                r"(?:extra\s+)?usage\s+credits?\b",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"\b(?:extra\s+)?usage\s+credits?\s+(?:are\s+|is\s+)?"
+                r"(?:exhausted|depleted|insufficient|empty|zero|unavailable|reached|exceeded)\b",
+                re.IGNORECASE,
+            ),
+            re.compile(r"\b(?:falta\s+de|sem)\s+cr[eé]ditos\s+de\s+uso\b", re.IGNORECASE),
+            re.compile(r"\bcr[eé]ditos(?:\s+de\s+uso)?\s+(?:esgotados|insuficientes)\b", re.IGNORECASE),
         ),
     ),
     (
