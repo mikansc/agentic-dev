@@ -1,11 +1,11 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Text
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import FeaturePrState, PrepareAction, PrepareStatus
+from app.models.enums import AdrCommentStatus, FeaturePrState, PrepareAction, PrepareStatus
 from app.models.mixins import Timestamps, UUIDPrimaryKey
 from app.models.project_repository import ProjectRepository
 from app.models.types import str_enum
@@ -32,6 +32,11 @@ class EpicRepository(UUIDPrimaryKey, Timestamps, Base):
     prepared_revision: Mapped[int | None] = mapped_column(Integer, default=None)
     feature_pr_url: Mapped[str | None] = mapped_column(Text, default=None)
     feature_pr_state: Mapped[FeaturePrState | None] = mapped_column(str_enum(FeaturePrState), default=None)
+    # Single ADR comment state on the feature PR when `epics.write_adrs` is false (epic 3d2480e6, D1).
+    adr_comment_status: Mapped[AdrCommentStatus | None] = mapped_column(str_enum(AdrCommentStatus), default=None)
+    adr_comment_error: Mapped[str | None] = mapped_column(Text, default=None)
+    adr_comment_id: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    adr_comment_url: Mapped[str | None] = mapped_column(Text, default=None)
     # Dispatches of this repository's job, and how many of them failed.
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
