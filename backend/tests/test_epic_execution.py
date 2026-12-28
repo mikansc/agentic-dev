@@ -1081,3 +1081,71 @@ def test_a_primary_only_failure_keeps_the_plain_invalid_cards_error(client: Test
         assert [s.get("fallback") for s in generate["steps"]] == [None]
         finish(runner, generate, output="Não consegui.")
     assert client.get(epic_url(epic)).json()["prepare_error"] == "Resposta do gerador de cards inválida"
+
+
+# ---------- endpoints do fallback da geração de cards (epic 3d2a411e, D6) ----------
+
+
+def _card_generation_run_url(epic: dict[str, Any], project: dict[str, Any]) -> str:
+    return f"/api/v1/projects/{project['id']}/epics/{epic['id']}/card-generation-run"
+
+
+def test_card_generation_run_is_null_before_any_generation(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, _ = refine_and_approve(client, project, runner)
+    response = client.get(_card_generation_run_url(epic, project))
+    assert response.status_code == 200 and response.json() is None
+
+
+def test_card_generation_run_returns_only_the_latest_run_without_the_primary_logs(client: TestClient) -> None:
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [first] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, first, "Não consegui.")
+        finish(runner, first, output="Não consegui.")
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [second] = dispatches(runner)
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": second["job_id"], "step_index": 0})
+        sync_runner(runner)
+
+        latest = client.get(_card_generation_run_url(epic, project)).json()
+        assert latest["job_id"] == second["job_id"] and latest["scope"] == "card_generation"
+        assert latest.get("fallback") is None  # the newest generation has no fallback yet: the old one is not shown
+        assert "primary log" not in str(latest)
+
+
+def test_fallback_logs_are_served_on_demand_and_scoped_to_the_epic_generation(client: TestClient) -> None:
+    project = make_project(client)
+    other = make_project(client, name="Outro projeto")
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, generate, "Não consegui.")
+        finish(runner, generate, output="Não consegui.")
+
+    run = client.get(_card_generation_run_url(epic, project)).json()
+    assert run["fallback"]["status"] == "failed" and run["fallback"]["primary_logs_available"] is True
+    assert "primary log" not in str(run)
+    base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}/runs"
+    ok = client.get(f"{base}/{run['id']}/fallback-logs")
+    assert ok.status_code == 200 and ok.json() == {"logs": "primary log\n", "truncated": False}
+    # Another project, an unknown run, and a run of another scope never answer.
+    assert client.get(f"/api/v1/projects/{other['id']}/epics/{epic['id']}/runs/{run['id']}/fallback-logs").status_code == 404
+    assert client.get(f"{base}/{'0' * 8}-0000-0000-0000-{'0' * 12}/fallback-logs").status_code == 404
+    assert client.get(f"/api/v1/projects/{other['id']}/epics/{epic['id']}/card-generation-run").status_code == 404
+
+
+def test_epic_read_keeps_its_contract_without_fallback_fields(client: TestClient) -> None:
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, generate, "Não consegui.")
+        finish(runner, generate, output="Não consegui.")
+    body = client.get(epic_url(epic)).json()
+    assert not [k for k in body if "fallback" in k]
