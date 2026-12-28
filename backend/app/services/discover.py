@@ -52,6 +52,7 @@ from app.models import (
 )
 from app.models.discover import IDEA_CONTEXT_CHARS_MAX, IDEA_FILES_MAX, IDEA_LINKS_MAX, IDEA_TITLE_MAX
 from app.models.mixins import utcnow
+from app.schemas.agents import FallbackLogsRead
 from app.schemas.discover import (
     DiscoverAnswer,
     DiscoverQuestion,
@@ -70,6 +71,7 @@ from app.schemas.discover import (
     IdeaPage,
     IdeaRead,
     IdeaSummary,
+    IdeaTurnFallbackItem,
     IdeaTurnRead,
     RestartPreview,
 )
@@ -1297,6 +1299,42 @@ async def remove_idea_link(session: AsyncSession, idea_id: uuid.UUID, link_id: u
     bump_revision(idea)
     idea.touch()
     return await _broadcast(session, idea)
+
+
+async def list_turn_fallbacks(session: AsyncSession, idea_id: uuid.UUID) -> list[IdeaTurnFallbackItem]:
+    """Fallback metadata of the idea's turns that triggered fallback, omitting usage, cost and logs (D6)."""
+    idea = await get_idea(session, idea_id)
+    turns = (
+        await session.scalars(
+            select(DiscoverTurn)
+            .where(DiscoverTurn.idea_id == idea.id, DiscoverTurn.fallback_info.is_not(None))
+            .order_by(DiscoverTurn.started_at, DiscoverTurn.id)
+        )
+    ).all()
+    items: list[IdeaTurnFallbackItem] = []
+    for turn in turns:
+        if isinstance(turn.fallback_info, dict):
+            items.append(IdeaTurnFallbackItem.model_validate({"turn_id": turn.id, **turn.fallback_info}))
+    return items
+
+
+async def get_turn_fallback_logs(
+    session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UUID
+) -> FallbackLogsRead:
+    """Redacted tail logs (up to 256 KB) of a turn's failed primary attempt, loaded on demand (D6)."""
+    idea = await get_idea(session, idea_id)
+    turn = await session.scalar(
+        select(DiscoverTurn)
+        .options(undefer(DiscoverTurn.fallback_primary_logs))
+        .where(DiscoverTurn.id == turn_id, DiscoverTurn.idea_id == idea.id)
+    )
+    if turn is None or turn.fallback_primary_logs is None:
+        raise NotFoundError("Fallback logs not found")
+    info = turn.fallback_info if isinstance(turn.fallback_info, dict) else {}
+    return FallbackLogsRead(
+        logs=turn.fallback_primary_logs,
+        truncated=bool(info.get("primary_logs_truncated", False)),
+    )
 
 
 async def get_idea_file(session: AsyncSession, idea_id: uuid.UUID, file_id: uuid.UUID) -> IdeaFileContentRead:

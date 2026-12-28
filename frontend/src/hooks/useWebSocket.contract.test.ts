@@ -67,6 +67,8 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   cardHandoffs: [card.id],
   ideas: [PROJECT, {}],
   idea: ['i1'],
+  ideaTurnFallbacks: ['i1'],
+  ideaTurnFallbackLogs: ['i1', 't1'],
   notes: null,
   notesList: [{}],
   githubIssues: [PROJECT, REPOSITORY, {}],

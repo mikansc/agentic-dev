@@ -9,6 +9,8 @@ import type {
   FallbackLogs,
   FallbackReasonCode,
   FallbackStatus,
+  IdeaMessage,
+  IdeaTurnFallback,
   RunUsage,
 } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
@@ -120,6 +122,7 @@ function PrimaryAttemptLogs({ source }: { source: PrimaryLogsSource }) {
     return (
       <Notice
         $tone="danger"
+        role="alert"
         action={
           <Button type="button" $size="sm" onClick={() => void logs.refetch()} disabled={logs.isFetching}>
             Tentar novamente
@@ -205,5 +208,86 @@ export function PrimaryAttemptSection({
     <Collapsible label="Tentativa principal (falhou)">
       <PrimaryAttemptDetails fallback={fallback} showUsage={showUsage} projectId={projectId} logs={logs} />
     </Collapsible>
+  );
+}
+
+const FALLBACK_ANCHOR_PRIORITY = (message: IdeaMessage): number | null => {
+  if (message.author === 'agent' && (message.kind === 'text' || message.kind === 'questions')) return 1;
+  if (message.kind === 'error') return 2;
+  if (message.kind === 'prd_status') return 3;
+  if (message.author === 'user' && message.state === 'interrupted') return 4;
+  return null;
+};
+
+/**
+ * Picks a single anchor message per `turn_id` to attach the compact fallback notice:
+ * priority is agent text/questions > error > prd_status > interrupted user message.
+ */
+export function fallbackAnchorMessages(messages: IdeaMessage[]): Map<string, string> {
+  const winners = new Map<string, { id: string; rank: number; seq: number }>();
+  for (const message of messages) {
+    if (!message.turn_id) continue;
+    const rank = FALLBACK_ANCHOR_PRIORITY(message);
+    if (rank === null) continue;
+    const prev = winners.get(message.turn_id);
+    if (!prev || rank < prev.rank || (rank === prev.rank && message.seq > prev.seq)) {
+      winners.set(message.turn_id, { id: message.id, rank, seq: message.seq });
+    }
+  }
+  return new Map([...winners.entries()].map(([turnId, entry]) => [turnId, entry.id]));
+}
+
+/** Maps each winning anchor `message.id` to its turn's `IdeaTurnFallback`. */
+export function mapFallbacksToAnchorMessages(
+  messages: IdeaMessage[],
+  fallbacks: IdeaTurnFallback[] | undefined,
+): Map<string, IdeaTurnFallback> {
+  const result = new Map<string, IdeaTurnFallback>();
+  if (!fallbacks || fallbacks.length === 0) return result;
+  const anchors = fallbackAnchorMessages(messages);
+  for (const fb of fallbacks) {
+    const messageId = anchors.get(fb.turn_id);
+    if (messageId) result.set(messageId, fb);
+  }
+  return result;
+}
+
+/**
+ * Compact one-line fallback notice for Discover and technical refinement conversations (epic 3d2a411e, D7).
+ * Shows primary model, summarized reason and fallback model (or impediment), without tokens/cost or provider
+ * restriction notices. Primary-attempt logs are only fetched when the user expands the control.
+ */
+export function CompactFallbackNotice({
+  fallback,
+  logs,
+}: {
+  fallback: AgentRunFallback;
+  logs?: PrimaryLogsSource;
+}) {
+  const [open, setOpen] = useState(false);
+  const message = fallbackMessage(fallback);
+  return (
+    <Stack $gap={1} data-testid="compact-fallback-notice" data-fallback-status={fallback.status}>
+      <Notice
+        $tone={fallback.status === 'success' ? 'warning' : 'danger'}
+        icon={<AlertTriangle size={13} aria-hidden />}
+        action={
+          <Button
+            type="button"
+            $variant="ghost"
+            $size="sm"
+            onClick={() => setOpen((current) => !current)}
+            aria-expanded={open}
+          >
+            {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />} Tentativa principal
+          </Button>
+        }
+      >
+        <Text as="div" $size="sm" $truncate title={message}>
+          {message}
+        </Text>
+      </Notice>
+      {open && <PrimaryAttemptDetails fallback={fallback} showUsage={false} logs={logs} />}
+    </Stack>
   );
 }

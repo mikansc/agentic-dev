@@ -2833,3 +2833,120 @@ def test_title_log_of_a_technical_conversation_has_the_reason(
         f"discover.title_rejected idea={idea['id']} user={get_user().id} channel=web "
         "code=technical_conversation reason=technical_conversation"
     ]
+
+
+# ---------- turn fallbacks & on-demand logs (epic 3d2a411e, D6) ----------
+
+
+def _seed_discover_turn(
+    idea_id: uuid.UUID,
+    *,
+    fallback_info: dict[str, Any] | None = None,
+    fallback_primary_logs: str | None = None,
+) -> uuid.UUID:
+    from app.models.enums import DiscoverTurnKind, DiscoverTurnStatus
+
+    turn_id = uuid.uuid4()
+
+    async def insert(session: AsyncSession) -> None:
+        session.add(
+            DiscoverTurn(
+                id=turn_id,
+                idea_id=idea_id,
+                job_id=uuid.uuid4(),
+                kind=DiscoverTurnKind.CHAT,
+                status=DiscoverTurnStatus.SUCCEEDED,
+                agent_snapshot={},
+                fallback_info=fallback_info,
+                fallback_primary_logs=fallback_primary_logs,
+            )
+        )
+        await session.commit()
+
+    run_db(insert)
+    return turn_id
+
+
+def test_turn_fallbacks_lists_only_fallback_turns_and_omits_usage_fields(client: TestClient) -> None:
+    project = make_project(client)
+    idea = make_idea(client, project["id"], dispatch=False)
+    idea_id = uuid.UUID(idea["id"])
+
+    assert client.get(f"/api/v1/ideas/{idea['id']}/turn-fallbacks").json() == []
+
+    # Turn without fallback must not appear.
+    _seed_discover_turn(idea_id, fallback_info=None)
+    # Turn with fallback containing primary_usage_record_id must omit usage/cost fields.
+    fallback_turn_id = _seed_discover_turn(
+        idea_id,
+        fallback_info={
+            "status": "success",
+            "reason_code": "quota_or_rate_limit",
+            "reason_summary": "Limite de uso atingido",
+            "model": "claude-haiku-4-5",
+            "title": "Haiku",
+            "harness": "claude",
+            "primary_model": "claude-opus-4-6",
+            "primary_harness": "claude",
+            "primary_error": "429 rate limit",
+            "primary_usage_record_id": str(uuid.uuid4()),
+            "primary_logs_available": True,
+            "primary_logs_truncated": False,
+        },
+        fallback_primary_logs="linha 1\nlinha 2",
+    )
+
+    resp = client.get(f"/api/v1/ideas/{idea['id']}/turn-fallbacks")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body) == 1
+    item = body[0]
+    assert item["turn_id"] == str(fallback_turn_id)
+    assert item["status"] == "success"
+    assert item["reason_code"] == "quota_or_rate_limit"
+    assert item["reason_summary"] == "Limite de uso atingido"
+    assert item["primary_model"] == "claude-opus-4-6"
+    assert item["model"] == "claude-haiku-4-5"
+    assert item["primary_logs_available"] is True
+    assert item["primary_logs_truncated"] is False
+    for forbidden in ("primary_usage", "primary_usage_record_id", "tokens", "cost_usd", "logs"):
+        assert forbidden not in item
+
+    # GET /ideas/{id} remains untouched.
+    idea_body = read_idea(client, idea)
+    for forbidden in ("turn_fallbacks", "fallback_info", "fallback_primary_logs"):
+        assert forbidden not in idea_body
+
+    assert client.get(f"/api/v1/ideas/{uuid.uuid4()}/turn-fallbacks").status_code == 404
+
+
+def test_turn_fallback_logs_loads_on_demand_and_checks_idea_ownership(client: TestClient) -> None:
+    project = make_project(client)
+    idea_a = make_idea(client, project["id"], dispatch=False)
+    idea_b = make_idea(client, project["id"], dispatch=False)
+    turn_with_logs = _seed_discover_turn(
+        uuid.UUID(idea_a["id"]),
+        fallback_info={
+            "status": "success",
+            "primary_logs_available": True,
+            "primary_logs_truncated": True,
+        },
+        fallback_primary_logs="erro fatal na tentativa principal",
+    )
+    turn_without_logs = _seed_discover_turn(
+        uuid.UUID(idea_a["id"]),
+        fallback_info={"status": "outdated_runner", "primary_logs_available": False},
+        fallback_primary_logs=None,
+    )
+
+    ok = client.get(f"/api/v1/ideas/{idea_a['id']}/turns/{turn_with_logs}/fallback-logs")
+    assert ok.status_code == 200
+    assert ok.json() == {"logs": "erro fatal na tentativa principal", "truncated": True}
+
+    # Missing logs -> 404.
+    assert client.get(f"/api/v1/ideas/{idea_a['id']}/turns/{turn_without_logs}/fallback-logs").status_code == 404
+    # Turn belonging to another idea -> 404.
+    assert client.get(f"/api/v1/ideas/{idea_b['id']}/turns/{turn_with_logs}/fallback-logs").status_code == 404
+    # Unknown idea / unknown turn -> 404.
+    assert client.get(f"/api/v1/ideas/{uuid.uuid4()}/turns/{turn_with_logs}/fallback-logs").status_code == 404
+    assert client.get(f"/api/v1/ideas/{idea_a['id']}/turns/{uuid.uuid4()}/fallback-logs").status_code == 404

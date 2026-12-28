@@ -2,7 +2,8 @@ import { AlertTriangle, FileText, History, Paperclip, RotateCcw } from 'lucide-r
 import { Link } from 'react-router';
 import styled from 'styled-components';
 import { Badge, BulletList, Button, Markdown, Muted, Notice, Row, SmartLink, Stack, Text } from '../ui';
-import type { AnswersPayload, DiscoverAnswer, IdeaMessage, PrdStatus } from '../../types/api';
+import type { AnswersPayload, DiscoverAnswer, IdeaMessage, IdeaTurnFallback, PrdStatus } from '../../types/api';
+import { CompactFallbackNotice, type PrimaryLogsSource } from '../runs/FallbackPresentation';
 import { ChatBubbleSurface } from './ChatBubbleSurface';
 import { contextReadOf, isHttpUrl, prdStatusOf, questionsOf, reviewScopeOf } from './ideaState';
 import { QuestionCard } from './QuestionCard';
@@ -61,6 +62,10 @@ interface Props {
   statusText?: Record<PrdStatus, string>;
   /** Renders the body as untrusted Markdown (the idea's own text, the first user message); plain text otherwise. */
   markdownBody?: boolean;
+  /** Compact fallback metadata when this message is the single anchor for its turn (epic 3d2a411e, D7). */
+  fallback?: IdeaTurnFallback;
+  /** Lazy source for the failed primary attempt's logs, fetched only when expanded. */
+  fallbackLogs?: PrimaryLogsSource;
 }
 
 /** Agent replies the conversation can restart from (recomeçar conversas, D11). */
@@ -86,8 +91,11 @@ export function MessageBubble({
   reviewState,
   statusText = PRD_TEXT,
   markdownBody = false,
+  fallback,
+  fallbackLogs,
 }: Props) {
   const { author, kind, body, state } = message;
+  const fallbackNotice = fallback ? <CompactFallbackNotice fallback={fallback} logs={fallbackLogs} /> : null;
   const restart = onRestart && isRestartable(message) && (
     <RestartButton
       type="button"
@@ -101,7 +109,7 @@ export function MessageBubble({
   );
 
   if (kind === 'error') {
-    return (
+    const notice = (
       <Notice
         $tone="danger"
         role="alert"
@@ -118,11 +126,19 @@ export function MessageBubble({
         <Text $whiteSpace="pre-wrap">{body}</Text>
       </Notice>
     );
+    return fallbackNotice ? (
+      <Stack $gap={2}>
+        {notice}
+        {fallbackNotice}
+      </Stack>
+    ) : (
+      notice
+    );
   }
 
   if (kind === 'prd_status') {
     const status = prdStatusOf(message) ?? 'generating';
-    return (
+    const line = (
       <SystemLine $gap={1} $align="center" data-testid="message-prd-status" data-prd-status={status}>
         <SystemLineText>
           <FileText size={13} aria-hidden />
@@ -138,6 +154,14 @@ export function MessageBubble({
           )}
         </SystemLineText>
       </SystemLine>
+    );
+    return fallbackNotice ? (
+      <Stack $gap={1}>
+        {line}
+        {fallbackNotice}
+      </Stack>
+    ) : (
+      line
     );
   }
 
@@ -217,6 +241,7 @@ export function MessageBubble({
           />
         )}
         {restart}
+        {fallbackNotice}
       </QuestionsStack>
     );
   }
@@ -252,6 +277,7 @@ export function MessageBubble({
           )}
         </StatusBadgeEnd>
       )}
+      {fallbackNotice}
     </>
   );
 }
