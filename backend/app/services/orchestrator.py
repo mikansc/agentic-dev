@@ -351,7 +351,7 @@ def _fallback_info(run: AgentRun, msg: AgentRunFinished, *, logs_available: bool
 _FALLBACK_LOG_REDACTION_MARGIN_BYTES = 16 * 1024
 
 
-def _primary_logs(msg: AgentRunFinished) -> tuple[str | None, bool]:
+def _primary_logs(msg: AgentRunFinished | DiscoverFinished) -> tuple[str | None, bool]:
     """The primary attempt's logs to keep (D5) and whether they were cut: bounded before redaction so an
     oversized payload cannot stall the event loop, then redacted again here and limited to the last
     `MAX_FALLBACK_PRIMARY_LOG_BYTES`."""
@@ -459,6 +459,108 @@ def _outdated_runner_fallback(conn: RunnerConnection, run: AgentRun, msg: AgentR
         primary_error=msg.error,
     )
     return info.model_dump(mode="json")
+
+
+def _turn_fallback_info(
+    turn: DiscoverTurn, msg: DiscoverFinished, *, logs_available: bool, logs_truncated: bool
+) -> dict[str, Any]:
+    """`fallback_info` of a discover/technical turn whose v21 runner reported a fallback (epic 3d2a411e, D2/D5)."""
+    assert msg.fallback is not None
+    primary = msg.primary_attempt
+    snapshot = turn.agent_snapshot or {}
+    info = FallbackInfo(
+        **msg.fallback.model_dump(),
+        reason_code=_reason_code(primary.reason_code) if primary is not None else None,
+        reason_summary=primary.reason_summary if primary is not None else None,
+        primary_model=primary.model if primary is not None else snapshot.get("model"),
+        primary_harness=(primary.harness if primary is not None else None) or snapshot.get("harness"),
+        primary_effort=snapshot.get("effort"),
+        primary_error=primary.error if primary is not None else None,
+        primary_logs_available=logs_available,
+        primary_logs_truncated=logs_truncated,
+    )
+    return info.model_dump(mode="json")
+
+
+def _outdated_runner_turn_fallback(
+    conn: RunnerConnection, turn: DiscoverTurn, msg: DiscoverFinished
+) -> dict[str, Any] | None:
+    """`fallback_info` of a failed turn whose fallback a runner below v21 could not run (epic 3d2a411e, D2/RF-11)."""
+    fallback = (turn.agent_snapshot or {}).get("fallback")
+    if (
+        msg.status != "failed"
+        or conn.supports_discover_fallback
+        or msg.fallback is not None
+        or not isinstance(fallback, dict)
+    ):
+        return None
+    trigger = fallback_errors.classify_pre_v17_failure(error=msg.error, output=msg.output)
+    if trigger is None:
+        return None
+    snapshot = turn.agent_snapshot or {}
+    info = FallbackInfo(
+        status="outdated_runner",
+        model=fallback.get("model"),
+        title=fallback.get("title"),
+        harness=fallback.get("harness"),
+        effort=fallback.get("effort"),
+        error=fallback_errors.OUTDATED_RUNNER_DETAIL,
+        reason_code=trigger.reason_code,
+        reason_summary=trigger.summary_pt_br,
+        primary_model=snapshot.get("model"),
+        primary_harness=snapshot.get("harness"),
+        primary_effort=snapshot.get("effort"),
+        primary_error=msg.error,
+    )
+    return info.model_dump(mode="json")
+
+
+async def _record_turn_usage(
+    session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn, msg: DiscoverFinished
+) -> None:
+    """The turn's calls (epic 3d2a411e, D5): one per attempt when its fallback was triggered, else a single one.
+
+    The failed primary is attempt 1 (`failed`, priced on its own harness, counted in **Desperdício**);
+    the fallback, when it ran, is attempt 2 with the turn's persisted final status (`turn_run_status(turn)`),
+    priced on the fallback's harness. `fallback_info.primary_usage_record_id` points to attempt 1."""
+    primary = msg.primary_attempt
+    first: UsageRecord | None = None
+    final_status = usage_service.turn_run_status(turn)
+    common = {"turn": turn, "project_id": idea.project_id, "idea_kind": idea.kind}
+    if msg.fallback is None:
+        first = await usage_service.record_usage_safely(session, run_status=final_status, usage=msg.usage, **common)
+    elif primary is None:
+        fallback_ran = msg.fallback.status in FALLBACK_RAN_STATUSES and (
+            msg.fallback.status != "cancelled" or msg.usage is not None
+        )
+        await usage_service.record_usage_safely(
+            session,
+            run_status=final_status,
+            usage=msg.usage,
+            attempt_index=2 if fallback_ran else 1,
+            harness_override=msg.fallback.harness if fallback_ran else None,
+            **common,
+        )
+    else:
+        first = await usage_service.record_usage_safely(
+            session,
+            run_status=AgentRunStatus.FAILED.value,
+            usage=primary.usage,
+            attempt_index=1,
+            harness_override=primary.harness,
+            **common,
+        )
+        if msg.fallback.status in FALLBACK_RAN_STATUSES and (msg.fallback.status != "cancelled" or msg.usage is not None):
+            await usage_service.record_usage_safely(
+                session,
+                run_status=final_status,
+                usage=msg.usage,
+                attempt_index=2,
+                harness_override=msg.fallback.harness,
+                **common,
+            )
+    if first is not None and isinstance(turn.fallback_info, dict):
+        turn.fallback_info = {**turn.fallback_info, "primary_usage_record_id": str(first.id)}
 
 
 class Orchestrator:
@@ -3370,10 +3472,13 @@ class Orchestrator:
             step_index=0,
             agent_id=turn.agent_id or uuid.UUID(int=0),
             chain_previous=False,
+            fallback=_fallback_spec(turn.agent_snapshot),
             **{
                 k: v
                 for k, v in turn.agent_snapshot.items()
-                if k in StepSpec.model_fields and k != "agent_env" and not (k == "harness" and v is None)
+                if k in StepSpec.model_fields
+                and k not in ("agent_env", "fallback")
+                and not (k == "harness" and v is None)
             },
         )
 
@@ -3447,7 +3552,12 @@ class Orchestrator:
         ]
         try:
             # The turn's snapshot has no token: the profile is resolved again on every send (D4).
-            await provider_profile_service.attach_agent_env(session, [step])
+            # Never send fallback credentials to runners below v21 (epic 3d2a411e, D2).
+            await provider_profile_service.attach_agent_env(
+                session,
+                [step],
+                include_fallback=runner is not None and runner.supports_discover_fallback,
+            )
         except ProviderProfileUnavailableError as exc:
             await self._fail_discover_job(session, turn.job_id, exc.detail, broadcast=False)
             await self._broadcast_idea_state(session, idea)
@@ -3640,25 +3750,32 @@ class Orchestrator:
                 "failed": DiscoverTurnStatus.FAILED,
                 "cancelled": DiscoverTurnStatus.CANCELLED,
             }[msg.status]
+            error = msg.error
+            if msg.fallback is not None:
+                logs, truncated = _primary_logs(msg)
+                # Deferred column: written here, never loaded in turn listings (D5).
+                turn.fallback_primary_logs = logs
+                turn.fallback_info = _turn_fallback_info(
+                    turn, msg, logs_available=logs is not None, logs_truncated=truncated
+                )
+            elif (outdated := _outdated_runner_turn_fallback(conn, turn, msg)) is not None:
+                # A runner below v21 cannot run the fallback: the turn fails with both reasons (D2, RF-11).
+                turn.fallback_info = outdated
+                error = fallback_errors.compose_failure(
+                    msg.error, fallback_errors.fallback_label(outdated), outdated["error"]
+                )
             await discover_service.finish_turn(
                 session,
                 idea,
                 turn,
                 status,
                 output=msg.output,
-                error=msg.error,
+                error=error,
                 session_id=msg.session_id,
                 session_reset=msg.session_reset,
             )
             # The turn's final status, not `msg.status`: `finish_turn` may have failed a reported success (#467).
-            await usage_service.record_usage_safely(
-                session,
-                turn=turn,
-                project_id=idea.project_id,
-                idea_kind=idea.kind,
-                run_status=usage_service.turn_run_status(turn),
-                usage=msg.usage,
-            )
+            await _record_turn_usage(session, idea, turn, msg)
             await session.commit()
             await self._broadcast_conversation(session, idea)
 
