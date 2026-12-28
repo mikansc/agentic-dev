@@ -47,6 +47,7 @@ describe('AgentCatalog', () => {
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
     vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    vi.spyOn(api, 'listAgentTags').mockResolvedValue([]);
     // The edit form reads the agent's detail (skills not found).
     vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages: [] }));
   });
@@ -152,6 +153,7 @@ describe('AgentCatalog', () => {
       fallback_model_id: null,
       fallback_effort: null,
       is_global: false,
+      tag_ids: [],
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -330,6 +332,7 @@ describe('AgentCatalog', () => {
         fallback_model_id: null,
         fallback_effort: null,
         is_global: false,
+        tag_ids: [],
       });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeAgent, makeAgentActionsCatalog, makeModel } from '../../test/factories';
-import type { RolloutSummary } from '../../types/api';
+import type { AgentTag, RolloutSummary } from '../../types/api';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
 import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
@@ -31,6 +31,7 @@ describe('AgentForm', () => {
     vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
     vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
     vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    vi.spyOn(api, 'listAgentTags').mockResolvedValue([]);
     vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages: [] }));
   });
 
@@ -86,6 +87,7 @@ describe('AgentForm', () => {
         fallback_model_id: null,
         fallback_effort: null,
         is_global: false,
+        tag_ids: [],
       });
       expect(onClose).toHaveBeenCalled();
     });
@@ -959,6 +961,158 @@ describe('AgentForm', () => {
 
       renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
       expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('tags', () => {
+    function catalogTag(overrides: Partial<AgentTag> = {}): AgentTag {
+      return {
+        id: 't1',
+        name: 'Revisão',
+        color: 'violet',
+        agent_count: 0,
+        global_agent_count: 0,
+        project_count: 0,
+        created_at: '2026-12-28T00:00:00Z',
+        updated_at: '2026-12-28T00:00:00Z',
+        ...overrides,
+      };
+    }
+
+    function apiError(status: number, data: object): AxiosError {
+      const config = { headers: new AxiosHeaders() };
+      return new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, null, {
+        status,
+        statusText: '',
+        headers: {},
+        config,
+        data,
+      });
+    }
+
+    function renderNew() {
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      return { create };
+    }
+
+    async function fillRequired() {
+      await user.type(screen.getByLabelText('Nome'), 'Novo');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'faça');
+    }
+
+    it('states that tags are organizational and do not restrict execution or the version', () => {
+      renderNew();
+      expect(screen.getByText(/puramente organizacionais/)).toHaveTextContent(
+        /não restringem a execução .* nem alteram a versão/,
+      );
+    });
+
+    it('suggests catalog tags while typing and links the picked one only on save', async () => {
+      vi.spyOn(api, 'listAgentTags').mockResolvedValue([
+        catalogTag({ id: 't1', name: 'Revisão' }),
+        catalogTag({ id: 't2', name: 'Backend', color: 'teal' }),
+      ]);
+      const { create } = renderNew();
+      await fillRequired();
+
+      const combobox = screen.getByRole('combobox', { name: 'Tags' });
+      await user.type(combobox, 'back');
+      const options = within(await screen.findByRole('listbox', { name: 'Sugestões de tags' })).getAllByRole('option');
+      // The match comes first; a partial name is not equivalent to it, so creating stays offered.
+      expect(options.map((option) => option.textContent?.trim())).toEqual(['Backend', 'Criar tag «back»']);
+
+      await user.keyboard('{Enter}');
+      expect(within(screen.getByRole('list', { name: 'Tags selecionadas' })).getByText('Backend')).toBeInTheDocument();
+      expect(create).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole('button', { name: 'Salvar agente' }));
+      await waitFor(() => expect(create).toHaveBeenCalled());
+      expect(create.mock.calls[0]?.[1]?.tag_ids).toEqual(['t2']);
+    });
+
+    it('removes a tag from the draft and saves the empty set', async () => {
+      const agent = makeAgent({ id: 'a', tags: [{ id: 't1', name: 'Revisão', color: 'violet' }] });
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...agent, usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />);
+
+      await user.click(screen.getByRole('button', { name: 'Remover tag Revisão' }));
+      expect(screen.queryByRole('list', { name: 'Tags selecionadas' })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Salvar agente' }));
+      await waitFor(() => expect(update).toHaveBeenCalled());
+      expect(update.mock.calls[0]?.[2]?.tag_ids).toEqual([]);
+    });
+
+    it('creates a tag at once in the catalog (automatic color) and links it only on save', async () => {
+      const createTag = vi.spyOn(api, 'createAgentTag').mockResolvedValue(catalogTag({ id: 'new', name: 'Infra', color: 'lime' }));
+      const { create } = renderNew();
+      await fillRequired();
+
+      await user.type(screen.getByRole('combobox', { name: 'Tags' }), 'Infra');
+      await user.click(await screen.findByRole('option', { name: /Criar tag «Infra»/ }));
+
+      await waitFor(() => expect(createTag).toHaveBeenCalledWith({ name: 'Infra' }));
+      expect(await screen.findByRole('button', { name: 'Remover tag Infra' })).toBeInTheDocument();
+      expect(create).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole('button', { name: 'Salvar agente' }));
+      await waitFor(() => expect(create).toHaveBeenCalled());
+      expect(create.mock.calls[0]?.[1]?.tag_ids).toEqual(['new']);
+    });
+
+    it('offers the existing tag instead of creating a duplicate for an equivalent name', async () => {
+      vi.spyOn(api, 'listAgentTags').mockResolvedValue([catalogTag({ id: 't1', name: 'Revisão' })]);
+      const createTag = vi.spyOn(api, 'createAgentTag');
+      renderNew();
+
+      await user.type(screen.getByRole('combobox', { name: 'Tags' }), '  REVISAO ');
+      const options = within(await screen.findByRole('listbox', { name: 'Sugestões de tags' })).getAllByRole('option');
+      expect(options.map((option) => option.textContent?.trim())).toEqual(['Revisão']);
+      expect(screen.queryByRole('option', { name: /Criar tag/ })).not.toBeInTheDocument();
+
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Remover tag Revisão' })).toBeInTheDocument();
+      expect(createTag).not.toHaveBeenCalled();
+    });
+
+    it('on a 409 tag_name_conflict reloads the catalog and links the existing tag', async () => {
+      const list = vi.spyOn(api, 'listAgentTags').mockResolvedValueOnce([]);
+      vi.spyOn(api, 'createAgentTag').mockRejectedValue(
+        apiError(409, { detail: 'Another tag already has this name', code: 'tag_name_conflict' }),
+      );
+      const { create } = renderNew();
+      await fillRequired();
+      await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+      list.mockResolvedValue([catalogTag({ id: 'race', name: 'Infra', color: 'pink' })]);
+
+      await user.type(screen.getByRole('combobox', { name: 'Tags' }), 'infra');
+      await user.click(await screen.findByRole('option', { name: /Criar tag «infra»/ }));
+
+      expect(await screen.findByRole('button', { name: 'Remover tag Infra' })).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Salvar agente' }));
+      await waitFor(() => expect(create).toHaveBeenCalled());
+      expect(create.mock.calls[0]?.[1]?.tag_ids).toEqual(['race']);
+    });
+
+    it('does not submit the form when Enter is pressed in the tag field', async () => {
+      const { create } = renderNew();
+      await fillRequired();
+      await user.type(screen.getByRole('combobox', { name: 'Tags' }), 'nada{Enter}');
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('prefills the copy with the tags of the original', async () => {
+      const agent = makeAgent({ id: 'a', tags: [{ id: 't1', name: 'Revisão', color: 'violet' }] });
+      const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={vi.fn()} />);
+
+      expect(screen.getByRole('button', { name: 'Remover tag Revisão' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Salvar agente' }));
+      await waitFor(() => expect(create).toHaveBeenCalled());
+      expect(create.mock.calls[0]?.[1]?.tag_ids).toEqual(['t1']);
     });
   });
 });
