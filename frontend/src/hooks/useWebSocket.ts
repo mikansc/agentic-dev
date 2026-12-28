@@ -68,6 +68,12 @@ export const queryKeys = {
     ['decisionVersions', projectId, epicId, key] as const,
   epicUsage: (projectId: string, epicId: string) => ['epicUsage', projectId, epicId] as const,
   epicReport: (projectId: string, epicId: string) => ['epicReport', projectId, epicId] as const,
+  /** The epic's most recent card generation run, with its fallback metadata (epic 3d2a411e, D6). */
+  epicCardGenerationRun: (projectId: string, epicId: string) =>
+    ['epicCardGenerationRun', projectId, epicId] as const,
+  /** Primary attempt logs of a card generation run, read on demand and immutable once finished. */
+  epicRunFallbackLogs: (projectId: string, epicId: string, runId: string) =>
+    ['epicRunFallbackLogs', projectId, epicId, runId] as const,
   cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
   agents: (projectId: string) => ['agents', projectId] as const,
   agent: (projectId: string, agentId: string) => ['agents', projectId, agentId] as const,
@@ -206,6 +212,11 @@ export const queryKeyInvalidationMatrix = {
     sources: ['epic', 'card'],
     events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
   },
+  epicCardGenerationRun: {
+    sources: ['epic', 'agentRun'],
+    events: { EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove', AGENT_RUN_UPDATED: 'invalidate' },
+  },
+  epicRunFallbackLogs: { sources: ['epic', 'agentRun'], events: { EPIC_DELETED: 'remove' } },
   cardLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
   agents: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
   agent: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
@@ -438,6 +449,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       break;
     case 'EPIC_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.epicCardGenerationRun(projectId, event.epic_id) });
       invalidateEpicDerived(client, projectId, event.epic_id);
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       // Archiving hides the epic's cards from the boards and renames its option in the finalized filters.
@@ -449,6 +461,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       client.removeQueries({ queryKey: queryKeys.epicProgress(projectId, event.epic_id) });
       client.removeQueries({ queryKey: queryKeys.epicReport(projectId, event.epic_id) });
       client.removeQueries({ queryKey: queryKeys.epicUsage(projectId, event.epic_id) });
+      client.removeQueries({ queryKey: queryKeys.epicCardGenerationRun(projectId, event.epic_id) });
+      client.removeQueries({ queryKey: ['epicRunFallbackLogs', projectId, event.epic_id] });
       void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
@@ -461,6 +475,10 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       if (run.card_id) {
         client.setQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id), (old) => upsertRun(old, run));
         void client.invalidateQueries({ queryKey: queryKeys.cardChain(run.card_id) });
+      }
+      if (run.epic_id && run.scope === 'card_generation') {
+        // Refetched rather than rewritten: events may arrive out of order, and the endpoint holds the newest run.
+        void client.invalidateQueries({ queryKey: queryKeys.epicCardGenerationRun(projectId, run.epic_id) });
       }
       break;
     }
