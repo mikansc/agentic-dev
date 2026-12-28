@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeCard, makeRun } from '../test/factories';
@@ -480,7 +480,9 @@ describe('useWebSocket reconnection', () => {
 
     const { unmount } = render(createElement(Probe), { wrapper });
     expect(sockets).toHaveLength(1);
-    sockets[0]?.onopen?.();
+    act(() => {
+      sockets[0]?.onopen?.();
+    });
 
     expect(client.getQueryState(queryKeys.agentTags)?.isInvalidated).toBe(true);
     expect(client.getQueryState(queryKeys.agents('p1'))?.isInvalidated).toBe(true);
