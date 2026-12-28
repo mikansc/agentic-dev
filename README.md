@@ -936,7 +936,7 @@ campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolv
 `fallback_model_id` e esforço dele por `fallback_effort`, um dos `available_efforts` do modelo de fallback; em
 `update_agent`, `clear_fallback_model=true` e `clear_fallback_effort=true` os removem e combinar cada flag com o
 próprio campo é recusado com `validacao` antes de chamar a API; as demais regras do fallback vêm da API, como na
-interface web), `delete_agent`, `create_agent_tag`, `update_agent_tag` (exige ao menos `name` ou `color`), `delete_agent_tag` (exclui diretamente quando sem uso; em uso sem `confirm=true` retorna `conflito` `tag_in_use` com `agent_count` e `project_count`), `set_pipeline` (escopos `discover`, `technical` e
+interface web), `delete_agent`, `create_agent_tag`, `update_agent_tag` (exige ao menos `name` ou `color`), `delete_agent_tag` (exclui diretamente quando sem uso; em uso sem `confirm=true` retorna `conflito` `tag_in_use` com `agent_count`, `global_agent_count` e `project_count`), `set_pipeline` (escopos `discover`, `technical` e
 `card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
 `produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
 primeiro passo; todos os agentes da coluna consumidora recebem o handoff com as referências). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
