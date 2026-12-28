@@ -1,5 +1,5 @@
 import { makeEpicSummary } from '../../test/factories';
-import { activeEpics, searchEpics } from './epicFilter';
+import { activeEpics, groupEpicsByCompletion, searchEpics } from './epicFilter';
 
 describe('activeEpics', () => {
   it('keeps only non-archived epics with at least one card', () => {
@@ -60,5 +60,18 @@ describe('searchEpics', () => {
 
   it('returns an empty list when no title contains the term', () => {
     expect(searchEpics(epics, 'inexistente')).toEqual([]);
+  });
+});
+
+describe('groupEpicsByCompletion', () => {
+  it('splits completed epics from the others, keeping the order inside each group', () => {
+    const { inProgress, completed } = groupEpicsByCompletion([
+      makeEpicSummary({ id: 'a', status: 'completed' }),
+      makeEpicSummary({ id: 'b', status: 'planning' }),
+      makeEpicSummary({ id: 'c', status: 'completed' }),
+      makeEpicSummary({ id: 'd', status: 'executing' }),
+    ]);
+    expect(inProgress.map((epic) => epic.id)).toEqual(['b', 'd']);
+    expect(completed.map((epic) => epic.id)).toEqual(['a', 'c']);
   });
 });
