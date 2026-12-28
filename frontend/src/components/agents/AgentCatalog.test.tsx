@@ -637,7 +637,10 @@ describe('AgentCatalog', () => {
         vi.spyOn(api, 'createAgentTag').mockResolvedValue(created);
         const update = vi
           .spyOn(api, 'updateAgent')
-          .mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Dev', tags: [alfa] }), usages: [] });
+          .mockResolvedValue({
+            ...makeAgent({ id: 'a', name: 'Dev', tags: [{ id: created.id, name: created.name, color: created.color }] }),
+            usages: [],
+          });
         const { dialog } = await openShortcut('list');
 
         await user.type(within(dialog).getByRole('combobox'), 'Nova');
@@ -645,6 +648,8 @@ describe('AgentCatalog', () => {
 
         await waitFor(() => expect(update).toHaveBeenCalledWith('p1', 'a', { tag_ids: ['t9'] }));
         expect(screen.getByRole('dialog', { name: 'Tags de Dev' })).toBeInTheDocument();
+        const list = await screen.findByRole('list', { name: 'Tags de Dev' });
+        await waitFor(() => expect(within(list).getByText('Nova')).toBeInTheDocument());
       });
 
       it('queues the requests of a batch triage in the order of the clicks', async () => {
@@ -709,6 +714,45 @@ describe('AgentCatalog', () => {
 
         expect(screen.queryByRole('dialog', { name: 'Tags de Dev' })).toBeNull();
         expect(trigger).toHaveFocus();
+      });
+
+      it('moves focus to the first enabled control and closes with Escape when at the 20-tag limit', async () => {
+        const twentyTags: AgentTagRef[] = Array.from({ length: 20 }, (_, i) => ({
+          id: `t${i}`,
+          name: `Tag ${i}`,
+          color: 'teal',
+        }));
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: twentyTags })]);
+        vi.spyOn(api, 'listAgentTags').mockResolvedValue(asCatalog(twentyTags));
+        renderWithProviders(<AgentCatalog projectId="p1" />);
+        const trigger = within(await screen.findByTestId('agent-Dev')).getByRole('button', { name: 'Editar tags de Dev' });
+
+        trigger.focus();
+        await user.keyboard('{Enter}');
+        const dialog = await screen.findByRole('dialog', { name: 'Tags de Dev' });
+        expect(within(dialog).getByRole('combobox')).toBeDisabled();
+        await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Remover tag Tag 0' })).toHaveFocus());
+
+        await user.keyboard('{Escape}');
+        expect(screen.queryByRole('dialog', { name: 'Tags de Dev' })).toBeNull();
+        expect(trigger).toHaveFocus();
+      });
+
+      it('clears the error when closing and reopening the popover', async () => {
+        vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: 'a', name: 'Dev', tags: [alfa] })]);
+        vi.spyOn(api, 'updateAgent').mockRejectedValue(apiError(500, { detail: 'boom' }));
+        const { item, dialog } = await openShortcut('list');
+
+        await user.click(within(dialog).getByRole('button', { name: 'Remover tag Alfa' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('Não foi possível salvar as tags de Dev. Tente novamente.');
+
+        const trigger = within(item).getByRole('button', { name: 'Editar tags de Dev' });
+        await user.click(trigger);
+        expect(screen.queryByRole('dialog', { name: 'Tags de Dev' })).toBeNull();
+
+        await user.click(trigger);
+        const reopened = await screen.findByRole('dialog', { name: 'Tags de Dev' });
+        expect(within(reopened).queryByRole('alert')).toBeNull();
       });
     });
   });

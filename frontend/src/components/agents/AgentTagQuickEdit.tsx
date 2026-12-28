@@ -22,13 +22,13 @@ export function AgentTagQuickEdit({ agent, projectId }: { agent: Agent; projectI
   const [error, setError] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
+  const pendingRef = useRef(0);
   const dialogId = useId();
 
   const settle = useCallback(() => {
-    setPending((count) => {
-      if (count <= 1) setDraft(null);
-      return Math.max(count - 1, 0);
-    });
+    pendingRef.current = Math.max(pendingRef.current - 1, 0);
+    setPending(pendingRef.current);
+    if (pendingRef.current === 0) setDraft(null);
   }, []);
 
   const save = useMutation({
@@ -36,6 +36,7 @@ export function AgentTagQuickEdit({ agent, projectId }: { agent: Agent; projectI
     scope: { id: `agent-tags-${agent.id}` },
     mutationFn: (tagIds: string[]) => api.updateAgent(projectId, agent.id, { tag_ids: tagIds }),
     onSuccess: (updated) => {
+      setError(null);
       queryClient.setQueryData<Agent[]>(queryKeys.agents(projectId), (agents) =>
         agents?.map((item) => (item.id === agent.id ? { ...item, tags: updated.tags } : item)),
       );
@@ -48,7 +49,10 @@ export function AgentTagQuickEdit({ agent, projectId }: { agent: Agent; projectI
     onSettled: settle,
   });
 
-  const close = useCallback(() => setOpen(false), []);
+  const close = useCallback(() => {
+    setOpen(false);
+    setError(null);
+  }, []);
   const dismiss = usePopoverDismiss({ open, onDismiss: close, popoverRef: popover, triggerRef: trigger });
 
   const confirmed = agent.tags.map((tag) => tag.id);
@@ -57,12 +61,13 @@ export function AgentTagQuickEdit({ agent, projectId }: { agent: Agent; projectI
   const change = (tagIds: string[]) => {
     setError(null);
     setDraft(tagIds);
-    setPending((count) => count + 1);
+    pendingRef.current += 1;
+    setPending(pendingRef.current);
     save.mutate(tagIds);
   };
 
   // Tab walks through the picker and the remove buttons; the popover only closes when focus leaves it.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Tab') dismiss.onKeyDown(event);
   };
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
@@ -74,8 +79,10 @@ export function AgentTagQuickEdit({ agent, projectId }: { agent: Agent; projectI
   const toggle = () => {
     if (open) return close();
     setOpen(true);
-    // The picker mounts with the popover: focus its search field on the next frame.
-    requestAnimationFrame(() => popover.current?.querySelector('input')?.focus());
+    // The picker mounts with the popover: focus its search field (or first enabled control when at the limit) on the next frame.
+    requestAnimationFrame(() =>
+      popover.current?.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)')?.focus(),
+    );
   };
 
   return (
@@ -89,6 +96,7 @@ export function AgentTagQuickEdit({ agent, projectId }: { agent: Agent; projectI
         aria-controls={open ? dialogId : undefined}
         aria-label={`Editar tags de ${agent.name}`}
         onClick={toggle}
+        onKeyDown={open ? onKeyDown : undefined}
       >
         <Tag size={14} />
       </Button>
