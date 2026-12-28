@@ -1263,7 +1263,7 @@ describe('IdeaChatPage title edit', () => {
       );
       expect(logsSpy).not.toHaveBeenCalled();
 
-      await user.click(within(notices[0]).getByRole('button', { name: /tentativa principal/i }));
+      await user.click(within(notices[0]!).getByRole('button', { name: /tentativa principal/i }));
       expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('log da tentativa principal');
       expect(logsSpy).toHaveBeenCalledWith(idea.id, 't-fb');
     });
