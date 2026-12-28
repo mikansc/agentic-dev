@@ -175,6 +175,14 @@ class FakeGh:
     def prs(self) -> dict[str, dict[str, Any]]:
         return dict(self.read()["prs"])
 
+    @property
+    def comments(self) -> dict[str, dict[str, Any]]:
+        return dict(self.read().get("comments", {}))
+
+    @property
+    def api_calls(self) -> list[list[str]]:
+        return [call for call in self.calls if call[0] == "api"]
+
 
 @pytest.fixture
 def fake_gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGh:
