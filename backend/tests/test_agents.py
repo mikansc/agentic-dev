@@ -1371,3 +1371,107 @@ def test_promoting_a_local_agent_keeps_its_tags(client: TestClient) -> None:
     other = make_project(client, name="Other")
     listed = {a["id"]: a for a in client.get(_agents_url(other["id"])).json()}
     assert [t["id"] for t in listed[agent["id"]]["tags"]] == [tag["id"]]
+
+
+def test_list_agents_filters_by_scope_query_and_tags(client: TestClient) -> None:
+    project = make_project(client)
+    url = _agents_url(project["id"])
+    fast = make_model(client, title="Sonnet Rápido", identifier="claude-sonnet-5-5")
+    t_backend = _tag(client, "backend")
+    t_review = _tag(client, "revisão")
+    t_sec = _tag(client, "segurança")
+
+    def create(name: str, **overrides: Any) -> dict[str, Any]:
+        payload: dict[str, Any] = {"name": name, "prompt": "segredo-prompt", "command": "cmd-xyz", **overrides}
+        res = client.post(url, json=payload)
+        assert res.status_code == 201, res.text
+        return res.json()
+
+    create("Local AB", description="Revisão de API", model_id=fast["id"], skills=["fastapi"], tag_ids=[t_backend["id"], t_review["id"]])
+    create("Local B", description="Código", skills=["pytest"], tag_ids=[t_review["id"]])
+    create("Global AB", is_global=True, description="Global backend", tag_ids=[t_backend["id"], t_review["id"]])
+    create("Global Untag", is_global=True, description="Sem tag", tag_ids=[])
+    create("Local Untag", description="Livre", tag_ids=[])
+
+    # Without params, keeps the full list (including the seeded stage defaults).
+    all_names = [a["name"] for a in client.get(url).json()]
+    assert {"Local AB", "Local B", "Global AB", "Global Untag", "Local Untag"}.issubset(all_names)
+    assert "Arquiteto técnico" in all_names
+
+    # Scope filtering
+    assert {a["name"] for a in client.get(url, params={"scope": "global"}).json()} == {"Global AB", "Global Untag"}
+    assert "Global AB" not in {a["name"] for a in client.get(url, params={"scope": "project"}).json()}
+    assert "Local AB" in {a["name"] for a in client.get(url, params={"scope": "project"}).json()}
+
+    # Text search (case- and accent-insensitive) across name, description, model title/identifier and skills
+    assert [a["name"] for a in client.get(url, params={"q": "REVISAO"}).json()] == ["Local AB"]
+    assert [a["name"] for a in client.get(url, params={"q": "rapido"}).json()] == ["Local AB"]
+    assert [a["name"] for a in client.get(url, params={"q": "claude-sonnet"}).json()] == ["Local AB"]
+    assert [a["name"] for a in client.get(url, params={"q": "fastapi"}).json()] == ["Local AB"]
+    # Blank q returns the full list
+    assert len(client.get(url, params={"q": "   "}).json()) == len(all_names)
+    # Does NOT search tag names, prompt or command
+    assert client.get(url, params={"q": "segurança"}).json() == []
+    assert [a["name"] for a in client.get(url, params={"q": "backend"}).json()] == ["Global AB"]  # matches description, not tag
+    assert client.get(url, params={"q": "segredo-prompt"}).json() == []
+    assert client.get(url, params={"q": "cmd-xyz"}).json() == []
+    # Does NOT match across field boundaries ("Local AB" + "Revisão de API")
+    assert client.get(url, params={"q": "ABRevisao"}).json() == []
+
+    # Tags: default mode is AND
+    assert [a["name"] for a in client.get(url, params={"tag_ids": [t_backend["id"], t_review["id"]]}).json()] == [
+        "Global AB",
+        "Local AB",
+    ]
+    # Duplicate tag_ids in AND mode are deduplicated
+    assert [a["name"] for a in client.get(url, params={"tag_ids": [t_backend["id"], t_backend["id"]]}).json()] == [
+        "Global AB",
+        "Local AB",
+    ]
+    # Tag mode OR
+    assert [
+        a["name"]
+        for a in client.get(url, params={"tag_ids": [t_backend["id"], t_review["id"]], "tag_mode": "or"}).json()
+    ] == ["Global AB", "Local AB", "Local B"]
+    # Unused tag returns []
+    assert client.get(url, params={"tag_ids": [t_sec["id"]]}).json() == []
+    # Unknown valid UUID returns []
+    assert client.get(url, params={"tag_ids": [str(uuid.uuid4())]}).json() == []
+
+    # Untagged filter
+    untagged_names = {a["name"] for a in client.get(url, params={"untagged": "true"}).json()}
+    assert {"Global Untag", "Local Untag"}.issubset(untagged_names)
+    assert untagged_names.isdisjoint({"Local AB", "Local B", "Global AB"})
+
+    # Combined AND: scope + q + tags
+    assert [
+        a["name"]
+        for a in client.get(
+            url,
+            params={"scope": "project", "q": "api", "tag_ids": [t_backend["id"], t_review["id"]], "tag_mode": "and"},
+        ).json()
+    ] == ["Local AB"]
+    assert [
+        a["name"] for a in client.get(url, params={"scope": "global", "untagged": "true"}).json()
+    ] == ["Global Untag"]
+    assert (
+        client.get(
+            url,
+            params={"scope": "global", "q": "revisao", "tag_ids": [t_backend["id"]]},
+        ).json()
+        == []
+    )
+
+
+def test_list_agents_rejects_untagged_with_tag_ids_and_invalid_params(client: TestClient) -> None:
+    project = make_project(client)
+    url = _agents_url(project["id"])
+    tag = _tag(client, "backend")
+
+    conflict = client.get(url, params={"untagged": "true", "tag_ids": [tag["id"]]})
+    assert conflict.status_code == 422
+    assert conflict.json()["code"] == "validation_error"
+
+    assert client.get(url, params={"scope": "invalid"}).status_code == 422
+    assert client.get(url, params={"tag_mode": "xor"}).status_code == 422
+    assert client.get(url, params={"tag_ids": ["not-a-uuid"]}).status_code == 422
