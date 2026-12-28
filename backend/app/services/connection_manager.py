@@ -47,6 +47,8 @@ MULTI_REPO_PROTOCOL_VERSION = 16
 FALLBACK_PROTOCOL_VERSION = 17
 # First protocol version that puts the idea's `idea_context` in the prompt of a Discover session (epic a3d8de89, D8).
 IDEA_CONTEXT_PROTOCOL_VERSION = 18
+# First protocol version that runs a discover/technical turn's `fallback` (epic 3d2a411e, D2).
+DISCOVER_FALLBACK_PROTOCOL_VERSION = 21
 # How long a CLONE_DELETE may wait before the caller gives up (ADR D2): a later result arrives orphaned.
 CLONE_DELETE_TIMEOUT_SECONDS = 60.0
 
@@ -130,6 +132,11 @@ class RunnerConnection:
     def supports_fallback(self) -> bool:
         """Whether the machine runs a step's `fallback` (v17, D2): older ones run the card without it."""
         return self.protocol_version >= FALLBACK_PROTOCOL_VERSION
+
+    @property
+    def supports_discover_fallback(self) -> bool:
+        """Whether the machine runs a discover/technical turn's `fallback` (v21, D2)."""
+        return self.protocol_version >= DISCOVER_FALLBACK_PROTOCOL_VERSION
 
     def serves(self, project_id: uuid.UUID) -> bool:
         """Whether the machine has at least one active repository clone of the project (D3, D17)."""
