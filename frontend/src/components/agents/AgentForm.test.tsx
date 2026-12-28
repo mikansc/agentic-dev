@@ -733,11 +733,11 @@ describe('AgentForm', () => {
       expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'opus', fallback_model_id: 'neon', fallback_effort: 'max' });
     });
 
-    it('describes that the step content may be sent to another provider', () => {
+    it('describes fallback scope, provider transfer and non-AI exclusion', () => {
       renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
 
       expect(fallbackSelect()).toHaveAccessibleDescription(
-        /em caso de falha elegível do modelo principal, o conteúdo da etapa será enviado ao modelo de fallback configurado, que pode pertencer a outro provedor/i,
+        /atua em cards do Kanban, Discover, refinamento técnico e geração de cards: em caso de falha elegível do modelo principal, o conteúdo da etapa será enviado ao modelo de fallback configurado, que pode pertencer a outro provedor\. Não se aplica a etapas sem inteligência artificial\./i,
       );
     });
 

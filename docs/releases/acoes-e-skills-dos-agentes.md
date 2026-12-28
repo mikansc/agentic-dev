@@ -67,3 +67,7 @@ obrigatório para executar cards** (protocolo 20). Esta nota é para quem implan
 - A garantia é do cliente (runner): num agente com escrita, trate a seleção como defesa em profundidade.
 - Usos raros fora da janela de 90 dias, ou de passos sem detalhe de uso, exigem ajuste manual.
 - No `agy` valem só os bloqueios fixos; fora do Claude a seleção de ações e de skills não é aplicada.
+
+## Atualização subsequente (protocolo 21)
+
+- O épico `3d2a411e` elevou o protocolo do runner para **protocolo 21** (pacote `agentic-runner` 0.16.0) para suportar fallback automático também em Discover e refinamento técnico (`DISCOVER_DISPATCH` / `DISCOVER_FINISHED`). O mínimo de registro permanece **19** e jobs de card seguem exigindo no mínimo o protocolo **20**; o aviso `HARNESS_NOTICE` permanece exclusivo do cadastro/listagem de agentes.
