@@ -1,14 +1,17 @@
 """From an approved epic to its feature branch, ADRs, draft PR and cards (feature 029, US4)."""
 
 import json
+import logging
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.models import CardType
+from app.schemas.ws_messages import ADR_COMMENT_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from app.services.orchestrator import orchestrator
 from tests.conftest import (
+    RUNNER_REPOS,
     default_board,
     make_agent,
     make_project,
@@ -939,3 +942,187 @@ def test_play_in_an_epic_final_column_never_dispatches_merge_pull_request(client
     assert dispatch["task_id"] == card["id"]
     assert (dispatch["base_branch"], dispatch["actions"]) == (branch, [])
     assert [s["step_index"] for s in dispatch["steps"]] == [0]
+
+
+# ---------- ADR writing off: the single ADR comment on the feature PR (epic 3d2480e6, D3, D4) ----------
+
+
+def adrs_off_project(client: TestClient) -> dict[str, Any]:
+    project = make_project(client)
+    assert client.patch(f"/api/v1/projects/{project['id']}", json={"write_adrs": False}).status_code == 200
+    return project
+
+
+def repository_state(client: TestClient, epic: dict[str, Any]) -> dict[str, Any]:
+    state: dict[str, Any] = client.get(epic_url(epic)).json()["repositories"][0]
+    return state
+
+
+def test_protocol_21_is_additive() -> None:
+    assert ADR_COMMENT_PROTOCOL_VERSION == RUNNER_PROTOCOL_VERSION == 21
+
+
+def test_dispatch_with_adrs_on_is_the_same_as_before_and_carries_no_comment(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+
+    assert prepare["write_adrs"] is True
+    assert prepare["adr_dir"] == "docs/adr" and len(prepare["adrs"]) == 1
+    assert prepare["commit_message"] == f"docs(adr): decisões técnicas de {epic['title']}"
+    assert prepare["adr_comment"] is None and prepare["adr_comment_id"] is None
+    assert repository_state(client, epic)["adr_comment_status"] is None
+
+
+def test_dispatch_with_adrs_off_sends_the_comment_and_no_files(client: TestClient) -> None:
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+
+        assert prepare["write_adrs"] is False
+        assert prepare["adrs"] == [] and prepare["adr_dir"] is None
+        assert prepare["commit_message"] == f"chore(epic): inicia branch de {epic['title']}"
+        comment = prepare["adr_comment"]
+        assert comment.startswith(f"<!-- agentic-dev:epic-adrs epic_id={epic['id']} -->\n")
+        assert "sobrescritas" in comment
+        assert "## D1 — Sessões no Redis\n\n# ADR: sessões\n\nRedis." in comment
+        # Only decisions with an ADR enter the comment.
+        assert "## D2" not in comment and "---" not in comment
+        assert prepare["adr_comment_id"] is None
+        assert repository_state(client, epic)["adr_comment_status"] == "running"
+
+
+def test_comment_result_is_recorded_and_the_next_approval_updates_it_in_place(client: TestClient) -> None:
+    project = adrs_off_project(client)
+    url = "https://github.com/acme/demo/pull/7#issuecomment-555"
+    with runner_online(client, project) as runner:
+        epic, idea, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(
+            runner,
+            prepare,
+            pr_url="https://github.com/acme/demo/pull/7",
+            pr_state="open",
+            adr_comment_status="published",
+            adr_comment_id=555,
+            adr_comment_url=url,
+        )
+        finish(runner, generate, output=json.dumps(CARDS))
+        state = repository_state(client, epic)
+        assert (state["adr_comment_status"], state["adr_comment_url"], state["adr_comment_error"]) == ("published", url, None)
+
+        assert review(client, epic, [{"key": "D3", "comment": "Rever"}], revision=2).status_code == 202
+        sync_runner(runner)
+        close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [{**THREE["decisions"][2], "key": "D3", "title": "D3 revisada"}]})
+        assert approve(client, epic, revision=3).status_code == 200
+        [update] = dispatches(runner)
+
+    assert update["action"] == "update_adrs" and update["adr_comment_id"] == 555
+    assert update["adrs"] == [] and update["adr_dir"] is None
+
+
+def test_dispatch_deletes_the_comment_when_no_adr_applies_anymore(client: TestClient) -> None:
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(
+            runner, prepare, pr_url="https://github.com/acme/demo/pull/7", adr_comment_status="published", adr_comment_id=555
+        )
+        finish(runner, generate, output=json.dumps(CARDS))
+        assert review(client, epic, [{"key": "D1"}], revision=2).status_code == 202
+        sync_runner(runner)
+        close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [{**THREE["decisions"][0], "key": "D1", "adr": ""}]})
+        assert approve(client, epic, revision=3).status_code == 200
+        [update] = dispatches(runner)
+        assert update["adr_comment"] is None and update["adr_comment_id"] == 555
+        finish(runner, update, adr_comment_status="deleted")
+
+    state = repository_state(client, epic)
+    assert (state["adr_comment_status"], state["adr_comment_url"]) == (None, None)
+
+
+def test_without_applicable_adrs_no_comment_and_no_notice(client: TestClient) -> None:
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert approve(client, epic, revision=1).status_code == 200
+        [prepare] = dispatches(runner)
+        assert prepare["write_adrs"] is False and prepare["adr_comment"] is None
+        finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", adr_comment_status="skipped")
+
+    state = repository_state(client, epic)
+    assert (state["adr_comment_status"], state["adr_comment_error"]) == (None, None)
+
+
+def test_runner_older_than_21_does_not_block_and_the_repository_records_the_update_hint(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = adrs_off_project(client)
+    with client.websocket_connect("/ws/runners") as runner:
+        runner.send_json(
+            {
+                "type": "RUNNER_REGISTER",
+                "token": project["runner_token"],
+                "runner_name": "old",
+                "system_info": {"os": "darwin", "root_dir": "/home/dev/code"},
+                "repos": RUNNER_REPOS.get(project["runner_token"], []),
+                "protocol_version": 20,
+            }
+        )
+        assert runner.receive_json()["type"] == "RUNNER_REGISTERED"
+        assert runner.receive_json()["type"] == "WORKTREE_SYNC"
+        with caplog.at_level(logging.WARNING, logger="app.services.epic_execution"):
+            epic, _, prepare = refine_and_approve(client, project, runner)
+            [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+
+    # The epic goes on to the cards; the comment is reported as failed with a way out.
+    assert generate["action"] == "generate_cards"
+    state = repository_state(client, epic)
+    assert state["adr_comment_status"] == "failed"
+    assert "agentic-runner" in state["adr_comment_error"] and "protocolo 21" in state["adr_comment_error"]
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "epic_adr_comment_failed"]
+    assert record.reason == "runner_outdated"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("reason, error", [("github_error", "HTTP 500"), ("comment_too_large", "limite")])
+def test_failed_comment_never_fails_the_preparation_and_logs_its_reason(
+    client: TestClient, caplog: pytest.LogCaptureFixture, reason: str, error: str
+) -> None:
+    project = adrs_off_project(client)
+    huge = {**WITH_ADR["decisions"][0], "key": "D1", "adr": "x" * 70_000}
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        if reason == "comment_too_large":
+            assert review(client, epic, [{"key": "D1"}]).status_code == 202
+            sync_runner(runner)
+            close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [huge]})
+            assert approve(client, epic, revision=2).status_code == 200
+        else:
+            assert approve(client, epic, revision=1).status_code == 200
+        [prepare] = dispatches(runner)
+        with caplog.at_level(logging.WARNING, logger="app.services.epic_execution"):
+            finish(
+                runner,
+                prepare,
+                pr_url="https://github.com/acme/demo/pull/7",
+                adr_comment_status="failed",
+                adr_comment_error=f"Não foi possível publicar o comentário de ADRs no PR: {error}",
+            )
+
+    body = client.get(epic_url(epic)).json()
+    assert body["status"] == "preparing" and body["job_action"] == "generate_cards"
+    state = body["repositories"][0]
+    assert state["status"] == "done" and state["adr_comment_status"] == "failed"
+    assert error in state["adr_comment_error"]
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "epic_adr_comment_failed"]
+    assert record.reason == reason  # type: ignore[attr-defined]
+
+
+def test_published_comment_emits_its_structured_event(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        with caplog.at_level(logging.INFO, logger="app.services.epic_execution"):
+            finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", adr_comment_status="published", adr_comment_id=9)
+
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "epic_adr_comment_published"]
+    assert record.epic_id == epic["id"]  # type: ignore[attr-defined]
