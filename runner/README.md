@@ -167,7 +167,7 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 21; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
+O runner fala o protocolo 22; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
 recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
 Atualize com `uv sync` e rode `agentic-runner setup`.
 
@@ -182,6 +182,13 @@ O protocolo 20 acrescenta ao `StepSpec` dos jobs de card `restricted`, `actions`
 Dev selecionadas para o agente e as que o harness deve negar. O servidor só envia jobs de card a runners no protocolo 20
 ou superior; com um Runner 19, o card fica na fila com o aviso de runner desatualizado, e Discover e jobs de épico seguem
 rodando. Atualize o runner antes de implantar o backend desta versão.
+
+O protocolo 21 acrescenta a publicação do comentário único de ADRs no PR de feature quando `write_adrs` do épico está
+desligado: `write_adrs`, `adr_comment`, `adr_comment_id` e `pr_url` (em `comment_adrs`) em `EPIC_DISPATCH`, `adr_comment_status`,
+`adr_comment_error`, `adr_comment_id` e `adr_comment_url` em `EPIC_FINISHED`, e a ação `comment_adrs` em
+`EpicAction` (**Publicar de novo**). A mudança é aditiva (o mínimo continua 19): projetos com `write_adrs = true` não
+precisam atualizar o runner; em projetos com `write_adrs = false`, um runner v19/v20 ainda cria a branch e o PR sem
+arquivos de ADR e o backend registra `adr_comment_status = "failed"` orientando a atualizar para o protocolo 21.
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,

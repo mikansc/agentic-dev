@@ -305,6 +305,7 @@ describe('TemplatesPage', () => {
         parameters: { service: 'billing', docker: true, language: 'python' },
         gitignore_template: 'Node',
         license_template: 'mit',
+        write_adrs: true,
       }),
     );
     expect(location()).toBe('/projects/p9/board');
@@ -376,6 +377,7 @@ describe('TemplatesPage', () => {
       expect(link).toHaveBeenCalledWith({
         name: 'Widgets App',
         description: undefined,
+        write_adrs: true,
         repositories: [{ repo_url: 'https://github.com/alice/widgets', default_branch: 'main' }],
       }),
     );

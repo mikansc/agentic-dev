@@ -4,7 +4,7 @@
 A migração `0055_agent_fallback.py` adicionou `fallback_info` e `fallback_primary_logs` (`deferred`) em `agent_runs` e trocou `uq_usage_records_agent_run_id` por `uq_usage_records_agent_run_attempt (agent_run_id, attempt_index)` — o que já atende estruturalmente as execuções de `generate_cards` (`AgentRun` com `epic_id`). Contudo, conversas de **Discover** e **refinamento técnico** persistem cada rodada do agente em `discover_turns` (sem `AgentRun`), e `usage_records.discover_turn_id` ainda mantém `UniqueConstraint("discover_turn_id", name="uq_usage_records_discover_turn_id")` desde a migração `0011`, impedindo o registro independente das duas tentativas no **Consumo** (`RF-12`).
 
 ## Decisão
-1. **Migração `0064_discover_turn_fallback.py` (com `batch_alter_table`):**
+1. **Migração `0065_discover_turn_fallback.py` (com `batch_alter_table`):**
    - Em `discover_turns`: adicionar `fallback_info` (`JSON` / `JSONB`, `nullable=True`) e `fallback_primary_logs` (`Text`, `nullable=True`, `deferred=True` em `DiscoverTurn`).
    - Em `usage_records`: remover `uq_usage_records_discover_turn_id` e criar `UniqueConstraint("discover_turn_id", "attempt_index", name="uq_usage_records_discover_turn_attempt")`.
    - No `downgrade`: executar `UPDATE usage_records SET discover_turn_id = NULL WHERE discover_turn_id IS NOT NULL AND attempt_index > 1` antes de recriar `uq_usage_records_discover_turn_id`, preservando o histórico de consumo.

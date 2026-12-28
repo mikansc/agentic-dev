@@ -325,4 +325,20 @@ describe('ProjectRepositories', () => {
     );
     expect(listItem('api')).toBeInTheDocument();
   });
+
+  it('shows PR comment label in list and keeps adr_dir editable with unused hint when write_adrs is off', async () => {
+    const project = makeProject({ write_adrs: false, repositories: [API_LINK] });
+    const { user } = setup(project);
+
+    const apiItem = listItem('api');
+    expect(within(apiItem).getByText(/ADRs no comentário do PR/)).toBeInTheDocument();
+    expect(within(apiItem).queryByText('docs/adr')).not.toBeInTheDocument();
+
+    await user.click(within(apiItem).getByRole('button', { name: /Editar/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Editar repositório' });
+    const adrInput = within(dialog).getByRole('textbox', { name: 'Diretório de ADRs' });
+    expect(adrInput).toHaveValue('docs/adr');
+    expect(adrInput).toBeEnabled();
+    expect(adrInput).toHaveAccessibleDescription(/Não está em uso.*preservado/i);
+  });
 });

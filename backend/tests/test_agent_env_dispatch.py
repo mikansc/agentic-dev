@@ -404,7 +404,7 @@ def test_undecryptable_fallback_profile_marks_it_unavailable_and_still_starts_th
 
 
 def test_discover_and_card_generation_carry_the_fallback_but_prepare_never_does(client: TestClient) -> None:
-    """Epic 3d2a411e (D2/D4): discover (on v21+ runners) and the epic's card generation carry `fallback` with
+    """Epic 3d2a411e (D2/D4): discover (on v22+ runners) and the epic's card generation carry `fallback` with
     the fallback profile's token; the deterministic `prepare` action never does."""
     project = make_project(client)
     model_id = make_model()
@@ -447,8 +447,8 @@ def test_discover_and_card_generation_carry_the_fallback_but_prepare_never_does(
     assert step["fallback"]["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == FALLBACK_SENTINEL
 
 
-def test_discover_runner_below_v21_omits_fallback_agent_env(client: TestClient) -> None:
-    """Least privilege (epic 3d2a411e, D2): runners below v21 never receive fallback credentials on DISCOVER_DISPATCH."""
+def test_discover_runner_below_v22_omits_fallback_agent_env(client: TestClient) -> None:
+    """Least privilege (epic 3d2a411e, D2): runners below v22 never receive fallback credentials on DISCOVER_DISPATCH."""
     project = make_project(client)
     model_id = make_model()
     fallback_id = make_fallback_model()
@@ -463,7 +463,7 @@ def test_discover_runner_below_v21_omits_fallback_agent_env(client: TestClient) 
 
     run_db(work)
     with client.websocket_connect("/ws/runners") as runner:
-        register(runner, project["runner_token"], protocol_version=20)
+        register(runner, project["runner_token"], protocol_version=21)
         make_idea(client, project["id"], "Exportar relatórios")
         discover = runner.receive_json()
         sync_runner(runner)

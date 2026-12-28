@@ -14,7 +14,7 @@ import type {
   RepoTemplate,
   TemplateParameterSpec,
 } from '../../types/api';
-import { Button, EmptyState, Row, SectionHeader, Stack } from '../ui';
+import { Button, EmptyState, Row, SectionHeader, Stack, SwitchField } from '../ui';
 import { CreationError } from './CreationError';
 import { CreationWarnings } from './CreationWarnings';
 import { DestinationSelector, type TemplateDestination } from './DestinationSelector';
@@ -77,6 +77,7 @@ export function TemplateCreateForm({ templates, owners }: Props) {
   const [description, setDescription] = useState('');
   const [gitignore, setGitignore] = useState('');
   const [license, setLicense] = useState('');
+  const [writeAdrs, setWriteAdrs] = useState(true);
   const [parameterValues, setParameterValues] = useState<TemplateParameterValues>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [created, setCreated] = useState<CreatedWithWarnings | null>(null);
@@ -176,6 +177,7 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           repository.full_name.split('/').pop() ||
           repository.full_name,
         description: description.trim() || undefined,
+        write_adrs: writeAdrs,
         repositories: [{ repo_url: repository.html_url, default_branch: repository.default_branch }],
       });
       return { projectId: project.id, targetDestination: 'new' as const };
@@ -305,6 +307,7 @@ export function TemplateCreateForm({ templates, owners }: Props) {
       template_id: selectedTemplate.id,
       repo_name: repoName.trim(),
       parameters: parameterPayload(parameters, parameterValues),
+      write_adrs: writeAdrs,
       ...(owner ? { owner } : {}),
       ...(projectName.trim() ? { project_name: projectName.trim() } : {}),
       ...(description.trim() ? { description: description.trim() } : {}),
@@ -388,6 +391,20 @@ export function TemplateCreateForm({ templates, owners }: Props) {
           onGitignoreChange={setGitignore}
           onLicenseChange={setLicense}
         />
+        {destination === 'new' && (
+          <SwitchField
+            label="Gravar ADRs nos repositórios"
+            description={
+              <>
+                Ligada, grava arquivos de ADR em todos os repositórios do projeto. Desligada, publica as ADRs em um
+                comentário único no PR de cada repositório. Vale apenas para épicos ainda não aprovados; as ADRs seguem
+                disponíveis em <strong>Ver ADR</strong> e no PR.
+              </>
+            }
+            checked={writeAdrs}
+            onChange={(e) => setWriteAdrs(e.target.checked)}
+          />
+        )}
       </Stack>
       <Stack $gap={2}>
         <SectionHeader title="Parâmetros do template" />

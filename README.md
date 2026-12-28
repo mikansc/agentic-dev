@@ -79,8 +79,8 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 21 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
-na reconexão, o modelo de fallback em cards do Kanban, geração de cards, Discover e refinamento técnico, o contexto da ideia no Discover, as referências do handoff e a seleção de ações dos passos de card) e runners abaixo do protocolo 19 são recusados; jobs de card só vão para runners no protocolo 20 ou superior, e o fallback em Discover/refinamento técnico requer o protocolo 21 ou superior.
+juntos: o runner fala o protocolo 22 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
+na reconexão, o modelo de fallback em cards do Kanban, geração de cards, Discover e refinamento técnico, o contexto da ideia no Discover, as referências do handoff, a seleção de ações dos passos de card e o comentário único de ADRs no PR de feature no modo desligado) e runners abaixo do protocolo 19 são recusados; jobs de card só vão para runners no protocolo 20 ou superior, o protocolo 21 é necessário para publicar ou republicar comentários de ADRs quando `write_adrs` está desligado, e o fallback em Discover/refinamento técnico requer o protocolo 22 ou superior.
 
 ### Seed para testes locais
 
@@ -153,7 +153,8 @@ worktree por vínculo) ainda não existe. Já a instanciação de templates supo
 (`POST /api/v1/projects/{project_id}/repositories/from-template`), com escolha de destino em `/templates`,
 compensação atômica pré-commit e broadcast `PROJECT_UPDATED`.
 
-Pelo MCP, `create_project` recebe `repositories`, `update_project` altera apenas nome e descrição, e os vínculos
+Pelo MCP, `create_project` recebe `repositories` e `write_adrs` (padrão `true`), `update_project` altera nome,
+descrição e `write_adrs`, `create_project_from_template` aceita `write_adrs` apenas para projeto novo e os vínculos
 são geridos por `list_project_repositories`, `add_project_repository`, `update_project_repository` e
 `unlink_project_repository`.
 
@@ -179,10 +180,18 @@ Todo o trabalho de uma ideia vive num **épico** (aba **Épicos**, `/projects/<i
    opcional). "Enviar N para revisão" abre uma rodada só com essas decisões; ao fechá-la, as revisadas ganham
    nova versão e as que o agente mudou fora do escopo aparecem com o selo "alterada nesta rodada" e o diff.
    Enviar para revisão num épico já aprovado invalida a aprovação, sem mexer nos cards.
-4. **Aprovar épico**: com todas em Aprovado, escolha o quadro dos cards. O runner cria a feature branch
-   `epic/<id8>-<slug>` a partir da branch base do primeiro vínculo ativo, grava uma ADR por decisão que tenha ADR
-   em `<adr_dir>/<id8>-<D>-<slug>.md` (configurado por vínculo em **Propriedades → Geral → Repositórios** ou
-   `adr_dir` em `add_project_repository`/`update_project_repository`; padrão `docs/adr`), faz push e abre o **PR de feature em rascunho**. Em seguida o
+4. **Aprovar épico**: com todas em Aprovado, escolha o quadro dos cards (o diálogo mostra a prévia do destino das ADRs
+   conforme `write_adrs` e `adr_count`). Na primeira aprovação o valor de `projects.write_adrs` é congelado em
+   `epics.write_adrs` e não muda em reaprovações nem após revisões. O runner cria a feature branch
+   `epic/<id8>-<slug>` a partir da branch base do primeiro vínculo ativo. Quando `write_adrs` está ligado (padrão),
+   grava uma ADR por decisão que tenha ADR em `<adr_dir>/<id8>-<D>-<slug>.md` (configurado por vínculo em
+   **Propriedades → Geral → Repositórios** ou `adr_dir` em `add_project_repository`/`update_project_repository`; padrão
+   `docs/adr`), faz push e abre o **PR de feature em rascunho**. Quando `write_adrs` está desligado, nenhum arquivo de
+   ADR é gravado no commit (mas `adr_dir` segue obrigatório e preservado) e o runner publica/atualiza um **único
+   comentário Markdown** no PR de feature via `gh` (protocolo 21); se o comentário falhar (inclusive em runner v19/v20),
+   a preparação não bloqueia, o épico segue para `executing` e a aba **Tarefas** exibe aviso com **Publicar de novo**
+   (`POST /api/v1/projects/{id}/epics/{epic_id}/repositories/{repository_id}/adr-comment/publish`, job `comment_adrs`,
+   exclusivo da web/REST). Em seguida o
    agente do pipeline **Geração de cards** (preset "Gerador de cards") cria os cards no Backlog do quadro
    escolhido, cada um com os requisitos e decisões que implementa. Uma reaprovação só atualiza as ADRs; os cards
    das decisões alteradas saem em **Gerar cards para as mudanças**. Se algo falhar, a aba Tarefas mostra o
@@ -909,9 +918,11 @@ operações de Kanban aceitam `board_id` (UUID ou prefixo, ex.: `SPEC`; omitido,
 como UUID ou chave legível (`SPEC-7`, com `project_id`). Notas: `list_notes` (ativas por padrão; aceita
 `archived` ou `all`, com filtros por projeto e paginação), `get_note`, `create_note`, `update_note`,
 `archive_note` e `reopen_note`. Configuração: `create_project` (nome, `repositories` com ao menos um item —
-`repo_url`, `alias`, `default_branch`, `worktree_setup_command` e `adr_dir` — e descrição opcional),
+`repo_url`, `alias`, `default_branch`, `worktree_setup_command` e `adr_dir` —, `write_adrs` opcional com padrão
+`true` e descrição opcional),
 `create_project_from_template` (repositório privado a partir de um template de `list_repo_templates`; omitido,
-o template embutido `em branco`; aceita `project_id` e `alias` opcionais para vincular a um projeto existente), `update_project` (somente `name` e `description`),
+o template embutido `em branco`; aceita `write_adrs` apenas para projeto novo e `project_id`/`alias` opcionais para
+vincular a um projeto existente), `update_project` (`name`, `description` e `write_adrs`),
 `list_project_repositories` (em Leitura), `add_project_repository` (inclui ou reativa o mesmo slug),
 `update_project_repository` (rótulo, branch base, setup e diretório de ADRs; URL imutável; string vazia limpa
 campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolve `conflito` com `last_repository`,
@@ -1036,7 +1047,7 @@ e `WORKTREE_RELEASE` removem as worktrees encerradas e `JOB_DISPATCH` ganha `set
 as fases pelos épicos: saem `STAGE_DISPATCH`/`STAGE_FINISHED`; entram `EPIC_DISPATCH` (ações `prepare`, `update_adrs`,
 `generate_cards`, `finalize_pr` e `check_pr`) e `EPIC_FINISHED`; `JOB_DISPATCH` ganha `epic` e a ação
 `merge_pull_request`, com `base_branch` na feature branch do épico; `JOB_FINISHED` ganha `error_code`, `pr_url` e
-`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). A versão 18 (épico a3d8de89, D8) acrescenta a `DISCOVER_DISPATCH` o campo opcional `idea_context`, com os arquivos e links de uma ideia de produto, que o runner coloca no prompt de toda sessão nova, e eleva o limite das mensagens da nuvem para 8 MiB; uma ideia com contexto só roda em runner v18 (`runner_outdated`). A versão 19 (épico 3d19367b, D6) acrescenta as referências do handoff (`handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`, `handoff_system_refs` em `JOB_FINISHED`) e eleva o mínimo de registro para 19 (close `4426`). A versão 20 (épico 1cc2aba3, D5, D8) acrescenta ao `StepSpec` dos jobs de card `restricted`, `actions` e `denied_actions`, e jobs de card só vão para runners no protocolo 20 ou superior (o mínimo de registro continua 19, sem close `4426`); com runner antigo o card fica na fila com o aviso de runner desatualizado. A versão 21 (épico 3d2a411e, D2, D6) acrescenta fallback automático a `DISCOVER_DISPATCH` (`step.fallback`, com `agent_env` enviado apenas a runners `>= 21`) e `fallback`/`primary_attempt` opcionais em `DISCOVER_FINISHED` (runners `v19`/`v20` continuam rodando turnos saudáveis e gravam `outdated_runner` em falha elegível), além dos endpoints REST dedicados `GET /api/v1/ideas/{idea_id}/turn-fallbacks`, `GET /api/v1/ideas/{idea_id}/turns/{turn_id}/fallback-logs`, `GET /api/v1/projects/{project_id}/epics/{epic_id}/card-generation-run` e `GET /api/v1/projects/{project_id}/epics/{epic_id}/runs/{run_id}/fallback-logs` (sem alterar `GET /ideas/{id}`, `GET /epics/{id}`, o Relatório do épico nem o MCP). Mensagens: `JOB_DISPATCH`,
+`pr_merged`; `DISCOVER_DISPATCH` ganha `conversation_kind` e `context` (conversa técnica). A versão 18 (épico a3d8de89, D8) acrescenta a `DISCOVER_DISPATCH` o campo opcional `idea_context`, com os arquivos e links de uma ideia de produto, que o runner coloca no prompt de toda sessão nova, e eleva o limite das mensagens da nuvem para 8 MiB; uma ideia com contexto só roda em runner v18 (`runner_outdated`). A versão 19 (épico 3d19367b, D6) acrescenta as referências do handoff (`handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`, `handoff_system_refs` em `JOB_FINISHED`) e eleva o mínimo de registro para 19 (close `4426`). A versão 20 (épico 1cc2aba3, D5, D8) acrescenta ao `StepSpec` dos jobs de card `restricted`, `actions` e `denied_actions`, e jobs de card só vão para runners no protocolo 20 ou superior (o mínimo de registro continua 19, sem close `4426`); com runner antigo o card fica na fila com o aviso de runner desatualizado. A versão 21 (épico 3d2480e6, D3) é aditiva e acrescenta `write_adrs`, `adr_comment`, `adr_comment_id` e `pr_url` (em `comment_adrs`) a `EPIC_DISPATCH`, `adr_comment_status`, `adr_comment_error`, `adr_comment_id` e `adr_comment_url` a `EPIC_FINISHED` e a ação `comment_adrs` a `EpicAction` para publicar/atualizar o comentário único de ADRs no PR de feature quando `write_adrs` está desligado; o mínimo continua 19 e projetos com `write_adrs = true` não precisam atualizar o runner. A versão 22 (épico 3d2a411e, D2, D6) acrescenta fallback automático a `DISCOVER_DISPATCH` (`step.fallback`, com `agent_env` enviado apenas a runners `>= 22`) e `fallback`/`primary_attempt` opcionais em `DISCOVER_FINISHED` (runners `v19`/`v20`/`v21` continuam rodando turnos saudáveis e gravam `outdated_runner` em falha elegível), além dos endpoints REST dedicados `GET /api/v1/ideas/{idea_id}/turn-fallbacks`, `GET /api/v1/ideas/{idea_id}/turns/{turn_id}/fallback-logs`, `GET /api/v1/projects/{project_id}/epics/{epic_id}/card-generation-run` e `GET /api/v1/projects/{project_id}/epics/{epic_id}/runs/{run_id}/fallback-logs` (sem alterar `GET /ideas/{id}`, `GET /epics/{id}`, o Relatório do épico nem o MCP). Mensagens: `JOB_DISPATCH`,
 `JOB_CANCEL`, `EPIC_DISPATCH`, `DISCOVER_DISPATCH`, `WORKTREE_SYNC`, `WORKTREE_RELEASE` (nuvem → runner); `HEARTBEAT`,
 `LOG_STREAM`, `AGENT_RUN_STARTED`, `AGENT_RUN_FINISHED`, `JOB_FINISHED`, `EPIC_FINISHED`, `DISCOVER_FINISHED` (runner →
 nuvem). A versão 9 (épico 3a00a718, D5) traz o clone pelas propriedades do projeto: `CLONE_REQUEST` (nuvem → runner, sem

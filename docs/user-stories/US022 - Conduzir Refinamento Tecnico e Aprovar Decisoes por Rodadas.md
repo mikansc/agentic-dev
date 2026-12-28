@@ -41,7 +41,7 @@
 - **CB01 - Concorrência otimista em revisão (`409 technical_changed`):** Evita sobrescrever decisões baseando-se em revisão antiga e oferece botão **Recarregar** na UI.
 - **CB02 - Produto em revisão (`409 product_in_review`):** Bloqueia ações técnicas até a confirmação do novo PRD.
 - **CB03 - Máquina de estados da rodada (`409 round_open` / `409 round_not_open` / `409 technical_started`):** Garante apenas uma rodada aberta por vez.
-- **CB04 - Fallback automático no refinamento técnico (protocolo v21):** Turnos técnicos (`chat` e `tech_close`) seguem o mesmo contrato de `DISCOVER_DISPATCH` no protocolo 21, com aviso compacto via `GET /api/v1/ideas/{idea_id}/turn-fallbacks` e logs redigidos sob demanda via `GET /api/v1/ideas/{idea_id}/turns/{turn_id}/fallback-logs` (sem alterar o MCP nem o Relatório do épico).
+- **CB04 - Fallback automático no refinamento técnico (protocolo v22):** Turnos técnicos (`chat` e `tech_close`) seguem o mesmo contrato de `DISCOVER_DISPATCH` no protocolo 22, com aviso compacto via `GET /api/v1/ideas/{idea_id}/turn-fallbacks` e logs redigidos sob demanda via `GET /api/v1/ideas/{idea_id}/turns/{turn_id}/fallback-logs` (sem alterar o MCP nem o Relatório do épico).
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Start/chat/close/review ponta a ponta, avaliação por decisão, flag fora de escopo com `DecisionDiff`, retorno a `planning` preservando cards e controle de concorrência.

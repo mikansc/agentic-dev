@@ -40,7 +40,7 @@
 - **CB01 - Confirmar antes de gerar rascunho (`409 no_draft`):** Bloqueado até que `draft_prd` exista.
 - **CB02 - Chamada em conversa técnica (`409 technical_conversation`):** `close`/`confirm` do Discover recusam ideias com `kind = "technical"`.
 - **CB03 - Falha no fechamento:** Mantém a ideia em `refining` para que o usuário continue o chat ou tente fechar novamente.
-- **CB04 - Fallback automático no fechamento (`close`, protocolo v21):** Segue o mesmo contrato de `DISCOVER_DISPATCH` no protocolo 21, com aviso compacto em `GET /api/v1/ideas/{idea_id}/turn-fallbacks` e logs redigidos sob demanda em `GET /api/v1/ideas/{idea_id}/turns/{turn_id}/fallback-logs`.
+- **CB04 - Fallback automático no fechamento (`close`, protocolo v22):** Segue o mesmo contrato de `DISCOVER_DISPATCH` no protocolo 22, com aviso compacto em `GET /api/v1/ideas/{idea_id}/turn-fallbacks` e logs redigidos sob demanda em `GET /api/v1/ideas/{idea_id}/turns/{turn_id}/fallback-logs`.
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Fluxo close + fallback estruturado + edição Markdown na review + seletor **Quadro dos cards** + criação atômica do épico com card `type = "epic"` no Backlog + backfill de `usage_records.epic_id` + suporte a reabertura preservando `target_board_id` e card controlador.

@@ -194,6 +194,21 @@ async def generate_cards(
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/repositories/{repository_id}/adr-comment/publish",
+    response_model=EpicRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def publish_adr_comment(
+    project_id: uuid.UUID, epic_id: uuid.UUID, repository_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """"Publicar de novo": queues the job that republishes the repository's single ADR comment on its feature PR."""
+    epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id, action="epics.publish_adr_comment")
+    await execution_service.publish_adr_comment(session, epic, repository_id, user.id)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
 @router.get(
     "/projects/{project_id}/epics/{epic_id}/decisions/{key}/versions", response_model=list[TechDecisionVersionRead]
 )

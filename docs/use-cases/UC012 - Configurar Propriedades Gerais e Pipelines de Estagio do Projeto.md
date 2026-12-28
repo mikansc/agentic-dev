@@ -16,7 +16,7 @@
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**
-  - Propriedades gerais (`name`, `description`) atualizadas em `projects` via `PATCH`.
+  - Propriedades gerais (`name`, `description`, `write_adrs`) atualizadas em `projects` via `PATCH`. Quando `write_adrs` muda, o backend registra o evento estruturado `project_write_adrs_changed` e publica `PROJECT_UPDATED` aos sockets do projeto.
   - Vínculos criados, atualizados ou logicamente desvinculados em `project_repositories`; toda mutação de vínculo emite WS `PROJECT_UPDATED` (`{ type: "PROJECT_UPDATED", project_id }`) aos sockets do projeto.
   - Se `worktree_setup_command` de um vínculo mudar, worktrees futuras (ou existentes antes do próximo job, enquanto o vínculo for o primeiro ativo) reexecutam o comando de setup.
   - Passos de pipeline do estágio (`discover`, `technical` ou `card_generation`) substituídos em `pipeline_steps` e evento WS `AGENTS_CHANGED` emitido ao projeto.
@@ -25,8 +25,8 @@
 
 ## 5. Fluxo Principal
 1. O usuário abre **Propriedades → Geral** (`/projects/:id/settings`).
-2. O formulário `ProjectSettingsForm` exibe nome (1–200 chars) e descrição (editáveis via `PATCH /api/v1/projects/{project_id}`), seguido das seções **Repositórios** (`ProjectRepositories`) e **Máquinas**.
-3. Em **Repositórios**, a lista mostra cada vínculo ativo com rótulo (`alias` ou `owner/repo`), slug quando há alias, URL do repositório com atalho para o GitHub, branch base, diretório de ADRs e comando de setup.
+2. O formulário `ProjectSettingsForm` exibe nome (1–200 chars), descrição e o switch **Gravar ADRs nos repositórios** (`write_adrs`, editáveis via `PATCH /api/v1/projects/{project_id}`), seguido das seções **Repositórios** (`ProjectRepositories`) e **Máquinas**.
+3. Em **Repositórios**, a lista mostra cada vínculo ativo com rótulo (`alias` ou `owner/repo`), slug quando há alias, URL do repositório com atalho para o GitHub, branch base, destino/diretório de ADRs (sinalizando que `adr_dir` é usado apenas quando `write_adrs` está ligado) e comando de setup.
 4. **Adicionar repositório** abre um modal com `RepoPicker` em seleção única, rótulo opcional (padrão `owner/repo`), branch base (padrão a do repositório escolhido), `worktree_setup_command` (até 2000 chars) e `adr_dir` (caminho relativo sem `..`/`.` vazio/`\\`/`~`, padrão `docs/adr`); envia `POST /api/v1/projects/{project_id}/repositories` e devolve `201 ProjectRepositoryRead`. Incluir o mesmo slug de um vínculo desvinculado reativa o registro existente com o mesmo id/posição/histórico.
 5. **Editar** abre o mesmo modal com a URL do repositório somente leitura (imutável), explicando que para trocar é preciso desvincular e incluir outro; envia `PATCH /api/v1/projects/{project_id}/repositories/{repository_id}` apenas com `alias`, `default_branch`, `worktree_setup_command` e/ou `adr_dir`.
 6. **Desvincular** pede confirmação nomeando o vínculo e explica que o vínculo fica somente leitura com histórico preservado, podendo ser reativado incluindo o mesmo repositório; envia `DELETE /api/v1/projects/{project_id}/repositories/{repository_id}`. Em sucesso (`204`) o vínculo sai da lista e dos caches do projeto. Se bloqueado, o diálogo lista os cards e épicos impedidos e permite tentar novamente.
@@ -36,8 +36,8 @@
 - **FA01 - Verificação de acesso aos repositórios (`GET /projects/{id}/repository-access`):**
   1. Ao abrir o projeto, o `ProjectLayout` verifica em paralelo (com cache de 5 minutos por usuário e repositório) se o usuário atual possui acesso a todos os vínculos ativos via GitHub App e exibe aviso não bloqueante nomeando os repositórios negados (`Você não tem acesso no GitHub a: ...`).
   2. O endpoint devolve `access` agregado (`denied` tem precedência sobre `unknown`, que tem precedência sobre `granted`) e `repositories` com `repo_url`, `label` e `access` de cada vínculo ativo; o despacho manual de agentes (`require_dispatch_access`) recusa `403 repo_access_denied` com a lista `repositories` dos vínculos sem acesso, grava `AuditEventType.DISPATCH_ACCESS_DENIED` e emite log estruturado `dispatch_access_denied` (`unknown` deixa passar e `github_authorization_required` continua exigindo reautorização).
-- **FA02 - Alteração de nome/descrição via API/MCP:**
-  1. `PATCH /api/v1/projects/{id}` e MCP `update_project` aceitam apenas `name` e `description`; campos de repositório são rejeitados pelo schema (`extra=forbid`). Alterações de vínculo usam as rotas `/repositories` e as tools `add_project_repository`, `update_project_repository` e `unlink_project_repository`.
+- **FA02 - Alteração de nome, descrição e `write_adrs` via API/MCP:**
+  1. `PATCH /api/v1/projects/{id}` e MCP `update_project` aceitam `name`, `description` e `write_adrs`; campos de repositório são rejeitados pelo schema (`extra=forbid`). Alterar `write_adrs` não muda épicos já aprovados ou em preparação (seu `epics.write_adrs` foi congelado na primeira aprovação). Alterações de vínculo usam as rotas `/repositories` e as tools `add_project_repository`, `update_project_repository` e `unlink_project_repository`.
 - **FA03 - Auto-semeadura do agente padrão quando estágio está vazio:**
   1. Na criação do projeto ou quando um pipeline de estágio (`discover`, `technical`, `card_generation`) não tiver passo configurado no momento do uso, o backend vincula o agente padrão (`Discover`, `Arquiteto técnico` ou `Gerador de cards`) avaliando os nomes `<nome>` e `<nome> (padrão)` em ordem, com precedência: agente local compatível → agente global compatível → criação do agente padrão local.
   2. Agentes globais nunca são criados automaticamente; caso exista um agente global incompatível com o estágio, ele é ignorado sem impedir a criação do agente local correspondente.
@@ -61,7 +61,7 @@
 | `422 validation_error` | `adr_dir` absoluto, contendo `..`/`\\`/`~` ou inválido; `default_branch` vazio; `alias` > 200 chars; `worktree_setup_command` > 2000 chars; `name` vazio; URL alterada em `PATCH` de vínculo; agente de outro projeto (`Agent not found in project`); agente (local ou global) incompatível com estágio | Rejeita com mensagem específica no campo ou erro de validação. No serviço, inclusão de vínculo sem repositório equivalente usa `repository_required`. |
 
 ## 8. Regras de Negócio
-- **RN01:** `adr_dir` deve ser um caminho relativo do repositório sem `..`, `\\` ou `~` (padrão `docs/adr`), normalizado no schema de vínculo.
+- **RN01:** `adr_dir` deve ser um caminho relativo do repositório sem `..`, `\\` ou `~` (padrão `docs/adr`), normalizado no schema de vínculo; permanece obrigatório e preservado mesmo quando `projects.write_adrs` é `false`.
 - **RN02:** Os estágios `discover` e `technical` aceitam apenas agentes (locais do projeto ou globais) somente leitura (`can_write = false`) e sem `command` próprio, pois dependem da retomada de sessão (`--resume`) do CLI padrão.
 - **RN03:** O estágio `card_generation` exige agente (local do projeto ou global) somente leitura (`can_write = false`), permitindo `command` próprio.
 - **RN04:** O comando `worktree_setup_command` do vínculo executa dentro de cada worktree nova (ou quando o comando muda) antes dos agentes, com variáveis `AGENTIC_WORKTREE` e `AGENTIC_ORIGIN_REPO` e timeout de 30 minutos; se falhar, o job falha sem rodar agentes.

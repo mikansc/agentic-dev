@@ -66,6 +66,7 @@ from app.schemas.handoff import AgentHandoffRefs, HandoffContent
 from app.schemas.slot_queue import SlotQueueItem, SlotQueueRead
 from app.schemas.task_card import TaskCardRead
 from app.schemas.ws_messages import (
+    ADR_COMMENT_PROTOCOL_VERSION,
     CARD_ACTIONS_PROTOCOL_VERSION,
     AgentRunFinished,
     AgentRunStarted,
@@ -464,7 +465,7 @@ def _outdated_runner_fallback(conn: RunnerConnection, run: AgentRun, msg: AgentR
 def _turn_fallback_info(
     turn: DiscoverTurn, msg: DiscoverFinished, *, logs_available: bool, logs_truncated: bool
 ) -> dict[str, Any]:
-    """`fallback_info` of a discover/technical turn whose v21 runner reported a fallback (epic 3d2a411e, D2/D5)."""
+    """`fallback_info` of a discover/technical turn whose v22 runner reported a fallback (epic 3d2a411e, D2/D5)."""
     assert msg.fallback is not None
     primary = msg.primary_attempt
     snapshot = turn.agent_snapshot or {}
@@ -485,7 +486,7 @@ def _turn_fallback_info(
 def _outdated_runner_turn_fallback(
     conn: RunnerConnection, turn: DiscoverTurn, msg: DiscoverFinished
 ) -> dict[str, Any] | None:
-    """`fallback_info` of a failed turn whose fallback a runner below v21 could not run (epic 3d2a411e, D2/RF-11)."""
+    """`fallback_info` of a failed turn whose fallback a runner below v22 could not run (epic 3d2a411e, D2/RF-11)."""
     fallback = (turn.agent_snapshot or {}).get("fallback")
     if (
         msg.status != "failed"
@@ -3233,8 +3234,21 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
+            is_comment = epic.job_action == epic_execution.COMMENT_ADRS
+            if is_comment and self.connections.has_outdated_only(
+                owner_id, harnesses, min_protocol=ADR_COMMENT_PROTOCOL_VERSION
+            ):
+                # Only runners below v21 are online: ends now with guidance, without holding the queue (D5).
+                await epic_execution.fail_queued_job(session, epic, epic_execution.RUNNER_OUTDATED_ADR_COMMENT_ERROR)
+                await session.commit()
+                await self.broadcast_epic(epic)
+                return
             repo_ids, is_multi_repo_gen = await self._epic_target(session, epic)
-            min_protocol = MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
+            min_protocol = (
+                ADR_COMMENT_PROTOCOL_VERSION
+                if is_comment
+                else MULTI_REPO_PROTOCOL_VERSION if is_multi_repo_gen else None
+            )
             if is_multi_repo_gen and self.connections.has_outdated_only(
                 owner_id, harnesses, min_protocol=MULTI_REPO_PROTOCOL_VERSION
             ):
@@ -3271,9 +3285,26 @@ class Orchestrator:
                 # Nobody who asked for it has a machine online: the job waits for one (D17).
                 await self.broadcast_epic(epic)
                 return
-            runner = self.connections.pick_runner(
-                owner_id, target, any_machine=True, harnesses=harnesses, min_protocol=min_protocol, repository=by_repo
-            )
+            runner = None
+            if epic.write_adrs is False and epic.job_action in epic_execution.PREPARE_ACTIONS:
+                # ADR writing off: a runner at v21 publishes the ADR comment; older ones still prepare the epic (D3).
+                runner = self.connections.pick_runner(
+                    owner_id,
+                    target,
+                    any_machine=True,
+                    harnesses=harnesses,
+                    min_protocol=ADR_COMMENT_PROTOCOL_VERSION,
+                    repository=by_repo,
+                )
+            if runner is None:
+                runner = self.connections.pick_runner(
+                    owner_id,
+                    target,
+                    any_machine=True,
+                    harnesses=harnesses,
+                    min_protocol=min_protocol,
+                    repository=by_repo,
+                )
             if runner is None or (
                 not inherit_slot and await self._queue_not_empty(session, owner_id, except_epic=epic.id)
             ):
@@ -3301,7 +3332,9 @@ class Orchestrator:
             epic.job_id = job_id
             epic.job_queued_at = None
             epic.waiting_clone_at = None
-            await epic_execution.mark_dispatched(session, epic)
+            await epic_execution.mark_dispatched(
+                session, epic, adr_comment_work=message.adr_comment is not None or message.adr_comment_id is not None
+            )
             session.add_all(runs)
             await session.commit()
             await self._broadcast_runs(epic.project_id, runs)
@@ -3386,7 +3419,11 @@ class Orchestrator:
         target: uuid.UUID | list[uuid.UUID] = (
             repo_ids if multi_repo_gen else repo_ids[0] if repo_ids else epic.project_id
         )
-        min_protocol = MULTI_REPO_PROTOCOL_VERSION if multi_repo_gen else None
+        min_protocol = (
+            ADR_COMMENT_PROTOCOL_VERSION
+            if epic.job_action == epic_execution.COMMENT_ADRS
+            else MULTI_REPO_PROTOCOL_VERSION if multi_repo_gen else None
+        )
         if owner_id is not None and self.connections.needs_clone(
             owner_id,
             target,
@@ -3552,7 +3589,7 @@ class Orchestrator:
         ]
         try:
             # The turn's snapshot has no token: the profile is resolved again on every send (D4).
-            # Never send fallback credentials to runners below v21 (epic 3d2a411e, D2).
+            # Never send fallback credentials to runners below v22 (epic 3d2a411e, D2).
             await provider_profile_service.attach_agent_env(
                 session,
                 [step],
@@ -3759,7 +3796,7 @@ class Orchestrator:
                     turn, msg, logs_available=logs is not None, logs_truncated=truncated
                 )
             elif (outdated := _outdated_runner_turn_fallback(conn, turn, msg)) is not None:
-                # A runner below v21 cannot run the fallback: the turn fails with both reasons (D2, RF-11).
+                # A runner below v22 cannot run the fallback: the turn fails with both reasons (D2, RF-11).
                 turn.fallback_info = outdated
                 error = fallback_errors.compose_failure(
                     msg.error, fallback_errors.fallback_label(outdated), outdated["error"]

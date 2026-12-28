@@ -459,7 +459,7 @@ def test_public_project_create_contract_lists_repositories(client: TestClient) -
     """D2: ProjectCreate requires repositories and ProjectRead exposes only the list (no legacy mirrors)."""
     from app.schemas.project import ProjectCreate, ProjectRead, ProjectRepositoryCreate
 
-    assert set(ProjectCreate.model_fields) == {"name", "repositories", "description"}
+    assert set(ProjectCreate.model_fields) == {"name", "repositories", "description", "write_adrs"}
     assert set(ProjectCreate.model_json_schema()["required"]) == {"name", "repositories"}
     assert set(ProjectRepositoryCreate.model_fields) == {
         "repo_url", "alias", "default_branch", "worktree_setup_command", "adr_dir"

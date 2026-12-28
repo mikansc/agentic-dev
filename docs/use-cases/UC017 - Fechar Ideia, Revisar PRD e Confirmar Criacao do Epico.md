@@ -41,8 +41,8 @@
   1. Na `IdeaReviewPage`, o usuário clica em **Voltar ao chat** para continuar refinando a ideia e gerar um novo fechamento depois.
 - **FA02 - Reconfirmação de produto reaberto (UC016):**
   1. Quando `idea.epic_id` já está preenchido (`product_in_review = true`), `IdeaReviewPage` oculta o seletor **Quadro dos cards** e `confirm_idea` chama `_reconfirm`, atualizando título/objetivo/PRD do mesmo épico, arquivando o épico técnico anterior, limpando `product_review_at` e `approved_*`, preservando `target_board_id` (ou atualizando-o se `board_id` for enviado explicitamente via API/MCP) sem duplicar o card controlador `type = "epic"`, e retornando o épico para `planning`.
-- **FA03 - Fallback automático no fechamento (`close`) (protocolo v21, épico 3d2a411e):**
-  1. Turnos `close` seguem o mesmo contrato de `DISCOVER_DISPATCH` no protocolo 21: em falha elegível do modelo principal, o runner executa uma única tentativa com o modelo de fallback em sessão nova (`session_id = None`), retornando `fallback` e `primary_attempt` em `DISCOVER_FINISHED`. Os metadados do aviso compacto são lidos em `GET /api/v1/ideas/{idea_id}/turn-fallbacks` e os logs redigidos da tentativa principal em `GET /api/v1/ideas/{idea_id}/turns/{turn_id}/fallback-logs`.
+- **FA03 - Fallback automático no fechamento (`close`) (protocolo v22, épico 3d2a411e):**
+  1. Turnos `close` seguem o mesmo contrato de `DISCOVER_DISPATCH` no protocolo 22: em falha elegível do modelo principal, o runner executa uma única tentativa com o modelo de fallback em sessão nova (`session_id = None`), retornando `fallback` e `primary_attempt` em `DISCOVER_FINISHED`. Os metadados do aviso compacto são lidos em `GET /api/v1/ideas/{idea_id}/turn-fallbacks` e os logs redigidos da tentativa principal em `GET /api/v1/ideas/{idea_id}/turns/{turn_id}/fallback-logs`.
 
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |

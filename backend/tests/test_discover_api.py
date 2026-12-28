@@ -2477,12 +2477,14 @@ def test_rename_a_refining_idea_with_an_active_turn_leaves_the_conversation_alon
 
         response = rename(client, idea, "Outro nome")
 
-    assert response.status_code == 200, response.text
-    assert response.json()["title"] == "Outro nome" and response.json()["status"] == "refining"
-    assert untouched_except_title(before, response.json())
-    assert (stored_turns(project["id"]), stored_messages(project["id"])) == (turns, messages)
-    assert stored_idea(idea["id"]).agent_session_id == agent_session
-    assert stored_idea(idea["id"]).initial_text == "Texto original"
+        # Check conversation state while the runner is still connected: exiting `runner_online`
+        # disconnects the socket and fails the active turn in the background, appending a message.
+        assert response.status_code == 200, response.text
+        assert response.json()["title"] == "Outro nome" and response.json()["status"] == "refining"
+        assert untouched_except_title(before, response.json())
+        assert (stored_turns(project["id"]), stored_messages(project["id"])) == (turns, messages)
+        assert stored_idea(idea["id"]).agent_session_id == agent_session
+        assert stored_idea(idea["id"]).initial_text == "Texto original"
 
 
 def test_rename_an_idea_with_a_draft_keeps_the_draft(client: TestClient) -> None:

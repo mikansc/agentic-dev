@@ -310,3 +310,150 @@ describe('TasksTab fallback of the card generation (epic 3d2a411e, D7)', () => {
     expect(spy).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('TasksTab ADR PR comment mode (epic 3d2480e6, D6, D19, D20)', () => {
+  const api_ = makeEpicRepository({ label: 'api' });
+  const web = makeEpicRepository({ repository_id: 'r2', label: 'web', repo_url: 'https://github.com/acme/web' });
+
+  it('adapts preparation step labels when write_adrs is off', () => {
+    render(
+      makeEpic({
+        status: 'preparing',
+        write_adrs: false,
+        job_action: 'prepare',
+        job_state: 'running',
+        job_repository_id: 'r2',
+        repositories: [
+          { ...api_, status: 'done', has_branch: true, action: 'update_adrs' },
+          { ...web, status: 'running', action: 'prepare' },
+        ],
+      }),
+    );
+    const steps = screen.getAllByRole('listitem');
+    expect(steps.map((s) => s.textContent?.trim())).toEqual([
+      'api: atualizando comentário de ADRs no PR',
+      'web: criando branch e comentário de ADRs no PR',
+      'Gerando cards',
+    ]);
+  });
+
+  it('shows warning notice with reason, Ver ADR note and Publicar de novo button on comment failure', async () => {
+    const publish = vi.spyOn(api, 'publishEpicAdrComment').mockResolvedValue(
+      makeEpic({
+        status: 'executing',
+        write_adrs: false,
+        job_action: 'comment_adrs',
+        job_state: 'queued',
+        job_repository_id: 'r1',
+        repositories: [{ ...api_, status: 'done', has_branch: true, adr_comment_status: 'pending' }],
+      }),
+    );
+    render(
+      makeEpic({
+        status: 'executing',
+        write_adrs: false,
+        repositories: [
+          {
+            ...api_,
+            status: 'done',
+            has_branch: true,
+            feature_pr_url: 'https://github.com/acme/api/pull/1',
+            adr_comment_status: 'failed',
+            adr_comment_error: 'gh api retornou 403 Forbidden',
+          },
+        ],
+      }),
+    );
+
+    const panel = screen.getByRole('region', { name: 'Comentário de ADRs no PR' });
+    expect(within(panel).getByText(/Não foi possível publicar o comentário de ADRs em api/)).toBeInTheDocument();
+    expect(within(panel).getByText('gh api retornou 403 Forbidden')).toBeInTheDocument();
+    expect(within(panel).getByText(/Ver ADR/)).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: /Publicar de novo/ }));
+    expect(publish).toHaveBeenCalledWith('p1', 'e1', 'r1');
+  });
+
+  it('disables Publicar de novo when epic is archived, not in executing/prepare_failed, has a job in flight, or repo lacks prerequisites', () => {
+    const failedRepo = {
+      ...api_,
+      status: 'done' as const,
+      has_branch: true,
+      feature_pr_url: 'https://github.com/acme/api/pull/1',
+      adr_comment_status: 'failed' as const,
+      adr_comment_error: 'erro',
+    };
+
+    const prepareFailed = render(makeEpic({ status: 'prepare_failed', write_adrs: false, repositories: [failedRepo] }));
+    expect(screen.getByRole('button', { name: /Publicar de novo/ })).not.toBeDisabled();
+    prepareFailed.unmount();
+
+    const archived = render(
+      makeEpic({ status: 'executing', write_adrs: false, archived_at: '2026-12-01T00:00:00Z', repositories: [failedRepo] }),
+    );
+    expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
+    archived.unmount();
+
+    for (const status of ['planning', 'preparing', 'completed'] as const) {
+      const view = render(makeEpic({ status, write_adrs: false, repositories: [failedRepo] }));
+      expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
+      view.unmount();
+    }
+
+    const busy = render(
+      makeEpic({
+        status: 'executing',
+        write_adrs: false,
+        job_action: 'generate_cards',
+        job_state: 'queued',
+        repositories: [failedRepo],
+      }),
+    );
+    expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
+    busy.unmount();
+
+    for (const repo of [
+      { ...failedRepo, has_branch: false },
+      { ...failedRepo, feature_pr_url: null },
+      { ...failedRepo, adr_count: 0 },
+    ]) {
+      const view = render(makeEpic({ status: 'executing', write_adrs: false, repositories: [repo] }));
+      expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
+      view.unmount();
+    }
+  });
+
+  it('shows progress and live job log during comment_adrs without treating the epic as blocked', async () => {
+    render(
+      makeEpic({
+        status: 'executing',
+        write_adrs: false,
+        job_action: 'comment_adrs',
+        job_state: 'waiting_clone',
+        job_repository_id: 'r2',
+        repositories: [
+          { ...api_, status: 'done', has_branch: true },
+          { ...web, status: 'done', has_branch: true, adr_comment_status: 'running' },
+        ],
+      }),
+    );
+    const panel = screen.getByRole('region', { name: 'Comentário de ADRs no PR' });
+    expect(within(panel).getByText('Publicando comentário de ADRs em web')).toBeInTheDocument();
+    expect(within(panel).getByText('Aguardando o clone de web…')).toBeInTheDocument();
+    expect(screen.queryByText('Falha na preparação')).not.toBeInTheDocument();
+    act(() => logStore.append(epicLogKey('e1'), { stream: 'stdout', chunk: 'POST /repos/acme/web/issues/2/comments' }));
+    expect(await within(panel).findByText('POST /repos/acme/web/issues/2/comments')).toBeInTheDocument();
+  });
+
+  it('does not render failed comment notices when write_adrs is on', () => {
+    render(
+      makeEpic({
+        status: 'executing',
+        write_adrs: true,
+        repositories: [
+          { ...api_, status: 'done', has_branch: true, adr_comment_status: 'failed', adr_comment_error: 'erro antigo' },
+        ],
+      }),
+    );
+    expect(screen.queryByRole('region', { name: 'Comentário de ADRs no PR' })).not.toBeInTheDocument();
+  });
+});
