@@ -133,7 +133,6 @@ describe('filterAgents', () => {
   describe('by tags', () => {
     const tBackend = { id: 't-backend', name: 'Backend', color: 'teal' as const };
     const tReview = { id: 't-review', name: 'Revisão', color: 'violet' as const };
-    const tSec = { id: 't-sec', name: 'Segurança', color: 'coral' as const };
 
     const tagged = [
       makeAgent({ id: 'l-ab', name: 'Local AB', is_global: false, description: 'API helper', tags: [tBackend, tReview] }),
