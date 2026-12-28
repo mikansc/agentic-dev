@@ -3312,7 +3312,11 @@ class Orchestrator:
         target: uuid.UUID | list[uuid.UUID] = (
             repo_ids if multi_repo_gen else repo_ids[0] if repo_ids else epic.project_id
         )
-        min_protocol = MULTI_REPO_PROTOCOL_VERSION if multi_repo_gen else None
+        min_protocol = (
+            ADR_COMMENT_PROTOCOL_VERSION
+            if epic.job_action == epic_execution.COMMENT_ADRS
+            else MULTI_REPO_PROTOCOL_VERSION if multi_repo_gen else None
+        )
         if owner_id is not None and self.connections.needs_clone(
             owner_id,
             target,
