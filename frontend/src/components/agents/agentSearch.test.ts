@@ -129,4 +129,61 @@ describe('filterAgents', () => {
       expect(filterAgents(ordered, 'reviewer', 'all').map((a) => a.id)).toEqual(['g-first', 'l-second']);
     });
   });
+
+  describe('by tags', () => {
+    const tBackend = { id: 't-backend', name: 'Backend', color: 'teal' as const };
+    const tReview = { id: 't-review', name: 'Revisão', color: 'violet' as const };
+
+    const tagged = [
+      makeAgent({ id: 'l-ab', name: 'Local AB', is_global: false, description: 'API helper', tags: [tBackend, tReview] }),
+      makeAgent({ id: 'l-b', name: 'Local B', is_global: false, description: 'UI helper', tags: [tReview] }),
+      makeAgent({ id: 'g-ab', name: 'Global AB', is_global: true, project_id: null, description: 'API guard', tags: [tBackend, tReview] }),
+      makeAgent({ id: 'g-none', name: 'Global None', is_global: true, project_id: null, description: 'Free', tags: [] }),
+      makeAgent({ id: 'l-none', name: 'Local None', is_global: false, description: 'API free', tags: [] }),
+    ];
+
+    it('returns the same reference when no tag filter is active', () => {
+      expect(filterAgents(tagged, '', 'all', { tagIds: [], mode: 'and', untagged: false })).toBe(tagged);
+    });
+
+    it('filters with mode and by default', () => {
+      expect(filterAgents(tagged, '', 'all', { tagIds: ['t-backend', 't-review'] }).map((a) => a.id)).toEqual([
+        'l-ab',
+        'g-ab',
+      ]);
+      expect(filterAgents(tagged, '', 'all', { tagIds: ['t-backend', 't-sec'], mode: 'and' })).toEqual([]);
+    });
+
+    it('filters with mode or', () => {
+      expect(filterAgents(tagged, '', 'all', { tagIds: ['t-backend', 't-review'], mode: 'or' }).map((a) => a.id)).toEqual([
+        'l-ab',
+        'l-b',
+        'g-ab',
+      ]);
+    });
+
+    it('filters untagged agents exclusively and ignores tagIds when untagged is true', () => {
+      expect(filterAgents(tagged, '', 'all', { untagged: true }).map((a) => a.id)).toEqual(['g-none', 'l-none']);
+      expect(filterAgents(tagged, '', 'all', { untagged: true, tagIds: ['t-backend'] }).map((a) => a.id)).toEqual([
+        'g-none',
+        'l-none',
+      ]);
+    });
+
+    it('does not search tag names in q', () => {
+      expect(filterAgents(tagged, 'seguranca', 'all')).toEqual([]);
+      expect(filterAgents(tagged, 'backend', 'all')).toEqual([]);
+    });
+
+    it('combines scope, q and tag filter with AND', () => {
+      expect(
+        filterAgents(tagged, 'api', 'project', { tagIds: ['t-backend', 't-review'], mode: 'and' }).map((a) => a.id),
+      ).toEqual(['l-ab']);
+      expect(
+        filterAgents(tagged, 'api', 'global', { tagIds: ['t-backend'], mode: 'or' }).map((a) => a.id),
+      ).toEqual(['g-ab']);
+      expect(filterAgents(tagged, 'api', 'project', { untagged: true }).map((a) => a.id)).toEqual(['l-none']);
+      expect(filterAgents(tagged, 'api', 'global', { untagged: true })).toEqual([]);
+    });
+  });
 });

@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, func, or_, select
@@ -19,13 +20,41 @@ from app.models import (
     PipelineScope,
     PipelineStep,
     Project,
+    agent_tag_links,
 )
 from app.models.agent import EXECUTION_FIELDS
+from app.schemas.agent_tags import normalize_tag_name
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
 from app.services.errors import ConflictError, NotFoundError, ValidationFailed
 
+AgentScopeFilter = Literal["all", "project", "global"]
+AgentTagMode = Literal["and", "or"]
 
-async def list_agents(session: AsyncSession, project_id: uuid.UUID) -> list[AgentRead]:
+
+def _agent_matches_query(agent: Agent, needle: str) -> bool:
+    """Case- and accent-insensitive match restricted to name, description, model label and skills."""
+    model_label = agent.model.title if agent.model is not None else "modelo padrão"
+    fields = [agent.name, agent.description, model_label, *agent.skills]
+    return any(needle in normalize_tag_name(field) for field in fields)
+
+
+async def list_agents(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    scope: AgentScopeFilter = "all",
+    q: str | None = None,
+    tag_ids: list[uuid.UUID] | None = None,
+    tag_mode: AgentTagMode = "and",
+    untagged: bool = False,
+) -> list[AgentRead]:
+    unique_tag_ids = list(dict.fromkeys(tag_ids or []))
+    if untagged and unique_tag_ids:
+        raise ValidationFailed(
+            "Cannot combine untagged with tag_ids",
+            errors=[{"loc": ["query", "untagged"], "msg": "cannot be combined with tag_ids"}],
+        )
+
     counts = dict(
         (
             await session.execute(
@@ -35,13 +64,41 @@ async def list_agents(session: AsyncSession, project_id: uuid.UUID) -> list[Agen
             )
         ).all()
     )
+
+    conditions: list[ColumnElement[bool]] = []
+    if scope == "project":
+        conditions.append(Agent.project_id == project_id)
+    elif scope == "global":
+        conditions.append(Agent.project_id.is_(None))
+    else:
+        conditions.append(or_(Agent.project_id == project_id, Agent.project_id.is_(None)))
+
+    if untagged:
+        conditions.append(~Agent.tags.any())
+    elif unique_tag_ids:
+        if tag_mode == "or":
+            conditions.append(Agent.tags.any(AgentTag.id.in_(unique_tag_ids)))
+        else:
+            matching_ids = (
+                select(agent_tag_links.c.agent_id)
+                .where(agent_tag_links.c.tag_id.in_(unique_tag_ids))
+                .group_by(agent_tag_links.c.agent_id)
+                .having(func.count(func.distinct(agent_tag_links.c.tag_id)) == len(unique_tag_ids))
+            )
+            conditions.append(Agent.id.in_(matching_ids))
+
     agents = (
         await session.scalars(
             select(Agent)
-            .where(or_(Agent.project_id == project_id, Agent.project_id.is_(None)))
+            .where(*conditions)
             .order_by(func.lower(Agent.name), Agent.name, Agent.project_id.is_not(None))
         )
     ).all()
+
+    needle = normalize_tag_name(q) if q is not None else ""
+    if needle:
+        agents = [a for a in agents if _agent_matches_query(a, needle)]
+
     return [AgentRead.model_validate(a).model_copy(update={"usage_count": counts.get(a.id, 0)}) for a in agents]
 
 

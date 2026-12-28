@@ -3,6 +3,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeAgentActionsCatalog } from '../../test/factories';
+import { MemoryRouter } from 'react-router';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import type { AgentTag } from '../../types/api';
@@ -260,7 +261,7 @@ describe('Gerenciar tags button in AgentCatalog', () => {
 
   it('opens the modal even when the project has no agents', async () => {
     vi.spyOn(api, 'listAgents').mockResolvedValue([]);
-    renderWithProviders(<AgentCatalog projectId="p1" />);
+    renderWithProviders(<MemoryRouter initialEntries={['/projects/p1/settings/agents']}><AgentCatalog projectId="p1" /></MemoryRouter>);
 
     expect(await screen.findByText('Nenhum agente cadastrado ainda.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Gerenciar tags/ }));
@@ -271,7 +272,7 @@ describe('Gerenciar tags button in AgentCatalog', () => {
 
   it('is reachable by keyboard and closes back to the catalog', async () => {
     vi.spyOn(api, 'listAgents').mockResolvedValue([]);
-    renderWithProviders(<AgentCatalog projectId="p1" />);
+    renderWithProviders(<MemoryRouter initialEntries={['/projects/p1/settings/agents']}><AgentCatalog projectId="p1" /></MemoryRouter>);
     await screen.findByText('Nenhum agente cadastrado ainda.');
 
     const button = screen.getByRole('button', { name: /Gerenciar tags/ });

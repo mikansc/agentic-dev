@@ -171,6 +171,7 @@ describe('AppRoutes', () => {
     vi.spyOn(api, 'getBoard').mockResolvedValue([]);
     vi.spyOn(api, 'getPipeline').mockResolvedValue(emptyPipeline());
     vi.spyOn(api, 'listAgents').mockResolvedValue([]);
+    vi.spyOn(api, 'listAgentTags').mockResolvedValue([]);
     vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });

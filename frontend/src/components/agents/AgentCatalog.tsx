@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, LayoutGrid, Pencil, PenLine, Plus, Tags, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import styled from 'styled-components';
+import { useAgentFilters } from '../../hooks/useAgentFilters';
+import { useAgentTags } from '../../hooks/useAgentTags';
 import { useCurrentUsername } from '../../hooks/useCurrentUsername';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
@@ -15,6 +17,7 @@ import {
   ErrorText,
   InsetCard,
   Muted,
+  Notice,
   Panel,
   Row,
   SearchInput,
@@ -27,7 +30,7 @@ import { AgentForm } from './AgentForm';
 import { AgentTagQuickEdit } from './AgentTagQuickEdit';
 import { AgentTagsModal } from './AgentTagsModal';
 import { agentNoticeMessages } from './AgentNotices';
-import { filterAgents, type AgentScopeFilter } from './agentSearch';
+import { filterAgents, type AgentScopeFilter, type AgentTagMode } from './agentSearch';
 import { GlobalBadge } from './GlobalBadge';
 import { RolloutNote } from './RolloutNote';
 
@@ -192,16 +195,37 @@ function AgentItem({
 export function AgentCatalog({ projectId }: { projectId: string }) {
   const queryClient = useQueryClient();
   const agents = useQuery({ queryKey: queryKeys.agents(projectId), queryFn: () => api.listAgents(projectId) });
+  const tagsQuery = useAgentTags();
+  const {
+    filters,
+    search,
+    setSearch,
+    setScope,
+    toggleTag,
+    setTagMode,
+    setUntagged,
+    clear,
+    removedTagsCount,
+    dismissRemovedTagsNotice,
+  } = useAgentFilters({ catalogTags: tagsQuery.data });
   const { username } = useCurrentUsername();
   const [target, setTarget] = useState<FormTarget | null>(null);
   const [blocked, setBlocked] = useState<{ id: string; usages: AgentUsage[] } | null>(null);
   const [tagsOpen, setTagsOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [scope, setScope] = useState<AgentScopeFilter>('all');
   const [view, setView] = useState<ViewMode>(() => readAgentCatalogView(username) ?? 'list');
 
   useEffect(() => setView(readAgentCatalogView(username) ?? 'list'), [username]);
-  const filtered = useMemo(() => filterAgents(agents.data ?? [], query, scope), [agents.data, query, scope]);
+  const filtered = useMemo(
+    () =>
+      filterAgents(agents.data ?? [], search, filters.scope, {
+        tagIds: filters.tagIds,
+        mode: filters.tagMode,
+        untagged: filters.untagged,
+      }),
+    [agents.data, search, filters.scope, filters.tagIds, filters.tagMode, filters.untagged],
+  );
+  const catalogTags = tagsQuery.data ?? [];
+  const catalogLoaded = tagsQuery.isSuccess;
 
   const remove = useMutation({
     mutationFn: (agent: Agent) => api.deleteAgent(projectId, agent.id),
@@ -235,13 +259,20 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
           }
         />
         {remove.error && !blocked && <ErrorText role="alert">{errorMessage(remove.error)}</ErrorText>}
+        {removedTagsCount > 0 && (
+          <Notice $tone="info" role="status" onDismiss={dismissRemovedTagsNotice}>
+            {removedTagsCount === 1
+              ? 'Uma tag do link não existe mais e foi removida do filtro.'
+              : `${removedTagsCount} tags do link não existem mais e foram removidas do filtro.`}
+          </Notice>
+        )}
         {list.length > 0 && (
           <>
             <SearchInput
               aria-label="Buscar agentes"
               placeholder="Buscar por nome, descrição, modelo ou skill…"
-              value={query}
-              onValueChange={setQuery}
+              value={search}
+              onValueChange={setSearch}
             />
             <Row $justify="space-between" $gap={2}>
               <SegmentedControl
@@ -251,7 +282,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
                   { value: 'project', label: 'Do projeto' },
                   { value: 'global', label: 'Globais' },
                 ]}
-                value={scope}
+                value={filters.scope}
                 onChange={(next) => setScope(next as AgentScopeFilter)}
               />
               <SegmentedControl
@@ -267,14 +298,66 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
                 }}
               />
             </Row>
+            <Row $gap={2} $align="center" role="group" aria-label="Filtrar agentes por tags">
+              <Button
+                type="button"
+                $size="sm"
+                $variant={filters.untagged ? 'primary' : undefined}
+                aria-pressed={filters.untagged}
+                onClick={() => setUntagged(!filters.untagged)}
+              >
+                Sem tag
+              </Button>
+              {catalogTags.length > 0 ? (
+                <>
+                  {catalogTags.map((tag) => {
+                    const selected = !filters.untagged && filters.tagIds.includes(tag.id.toLowerCase());
+                    return (
+                      <Button
+                        key={tag.id}
+                        type="button"
+                        $size="sm"
+                        $variant={selected ? 'primary' : undefined}
+                        aria-pressed={selected}
+                        onClick={() => toggleTag(tag.id)}
+                      >
+                        {tag.name}
+                      </Button>
+                    );
+                  })}
+                  {!filters.untagged && (
+                    <SegmentedControl
+                      aria-label="Combinação das tags"
+                      options={[
+                        { value: 'and', label: 'Todas as tags (E)' },
+                        { value: 'or', label: 'Qualquer uma (OU)' },
+                      ]}
+                      value={filters.tagMode}
+                      onChange={(next) => setTagMode(next as AgentTagMode)}
+                    />
+                  )}
+                </>
+              ) : (
+                catalogLoaded && (
+                  <Muted>Nenhuma tag criada ainda. Use Gerenciar tags para organizar seus agentes.</Muted>
+                )
+              )}
+            </Row>
           </>
         )}
         {list.length === 0 ? (
           <Muted>Nenhum agente cadastrado ainda.</Muted>
         ) : filtered.length === 0 ? (
-          <Muted role="status">
-            {query.trim() ? `Nenhum agente encontrado para "${query.trim()}"` : 'Nenhum agente encontrado neste filtro.'}
-          </Muted>
+          <Stack $gap={2} $align="flex-start">
+            <Muted role="status">
+              {search.trim()
+                ? `Nenhum agente encontrado para "${search.trim()}"`
+                : 'Nenhum agente encontrado neste filtro.'}
+            </Muted>
+            <Button type="button" $size="sm" onClick={clear}>
+              Limpar filtros
+            </Button>
+          </Stack>
         ) : (
           <List role="list" $view={view}>
             {filtered.map((agent) => (

@@ -1,6 +1,7 @@
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Query, Response, status
 
 from app.api.deps import SessionDep
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate
@@ -21,9 +22,25 @@ async def _notify(project_id: uuid.UUID, *, is_global: bool = False) -> None:
 
 
 @router.get("", response_model=list[AgentRead])
-async def list_agents(project_id: uuid.UUID, session: SessionDep) -> list[AgentRead]:
+async def list_agents(
+    project_id: uuid.UUID,
+    session: SessionDep,
+    scope: service.AgentScopeFilter = "all",
+    q: str | None = None,
+    tag_ids: Annotated[list[uuid.UUID] | None, Query()] = None,
+    tag_mode: service.AgentTagMode = "and",
+    untagged: bool = False,
+) -> list[AgentRead]:
     await project_service.get_project(session, project_id)
-    return await service.list_agents(session, project_id)
+    return await service.list_agents(
+        session,
+        project_id,
+        scope=scope,
+        q=q,
+        tag_ids=tag_ids,
+        tag_mode=tag_mode,
+        untagged=untagged,
+    )
 
 
 @router.post("", response_model=AgentDetail, status_code=status.HTTP_201_CREATED)
