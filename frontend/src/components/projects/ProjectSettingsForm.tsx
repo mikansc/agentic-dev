@@ -13,6 +13,7 @@ import {
   Row,
   SectionHeader,
   Stack,
+  SwitchField,
   TextArea,
 } from '../ui';
 import type { Project, ProjectUpdate } from '../../types/api';
@@ -34,12 +35,14 @@ function nameError(name: string): string | null {
 interface Saved {
   name: string;
   description: string;
+  write_adrs: boolean;
 }
 
 function savedOf(project: Project): Saved {
   return {
     name: project.name,
     description: project.description ?? '',
+    write_adrs: project.write_adrs,
   };
 }
 
@@ -57,6 +60,7 @@ export function ProjectSettingsForm({ project }: Props) {
   const [saved, setSavedValues] = useState<Saved>(() => savedOf(project));
   const [name, setName] = useState(saved.name);
   const [description, setDescription] = useState(saved.description);
+  const [writeAdrs, setWriteAdrs] = useState(saved.write_adrs);
   const [touched, setTouched] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
 
@@ -64,12 +68,18 @@ export function ProjectSettingsForm({ project }: Props) {
   const normalizedDescription = normalizeDescription(description);
   const error = nameError(normalizedName);
   const dirty =
-    normalizedName !== saved.name || normalizedDescription !== normalizeDescription(saved.description);
+    normalizedName !== saved.name ||
+    normalizedDescription !== normalizeDescription(saved.description) ||
+    writeAdrs !== saved.write_adrs;
   const invalid = Boolean(error);
 
   const save = useMutation({
     mutationFn: () => {
-      const body: ProjectUpdate = { name: normalizedName, description: normalizedDescription };
+      const body: ProjectUpdate = {
+        name: normalizedName,
+        description: normalizedDescription,
+        write_adrs: writeAdrs,
+      };
       return api.updateProject(project.id, body);
     },
     onSuccess: (updated) => {
@@ -82,6 +92,7 @@ export function ProjectSettingsForm({ project }: Props) {
       setSavedValues(values);
       setName(values.name);
       setDescription(values.description);
+      setWriteAdrs(values.write_adrs);
       setTouched(false);
       setJustSaved(true);
     },
@@ -101,6 +112,7 @@ export function ProjectSettingsForm({ project }: Props) {
   const discard = () => {
     setName(saved.name);
     setDescription(saved.description);
+    setWriteAdrs(saved.write_adrs);
     setTouched(false);
     edited();
   };
@@ -141,6 +153,21 @@ export function ProjectSettingsForm({ project }: Props) {
             }}
           />
         </Label>
+        <SwitchField
+          label="Gravar ADRs nos repositórios"
+          description={
+            <>
+              Ligada, grava arquivos de ADR em todos os repositórios do projeto. Desligada, publica as ADRs em um
+              comentário único no PR de cada repositório. Vale apenas para épicos ainda não aprovados; as ADRs seguem
+              disponíveis em <strong>Ver ADR</strong> e no PR.
+            </>
+          }
+          checked={writeAdrs}
+          onChange={(e) => {
+            setWriteAdrs(e.target.checked);
+            edited();
+          }}
+        />
         <Row>
           <Button type="submit" $variant="primary" disabled={!dirty || invalid || save.isPending}>
             <Save size={14} /> Salvar
