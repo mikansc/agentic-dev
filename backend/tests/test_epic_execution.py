@@ -939,3 +939,67 @@ def test_play_in_an_epic_final_column_never_dispatches_merge_pull_request(client
     assert dispatch["task_id"] == card["id"]
     assert (dispatch["base_branch"], dispatch["actions"]) == (branch, [])
     assert [s["step_index"] for s in dispatch["steps"]] == [0]
+
+
+# ---------- fallback na geração de cards (epic 3d2a411e, D4) ----------
+
+
+def _generator_with_fallback(client: TestClient, project: dict[str, Any]) -> dict[str, Any]:
+    primary = make_model(client, "Principal", "primary-model")
+    backup = make_model(client, "Reserva", "backup-model")
+    generator = next(
+        a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Gerador de cards"
+    )
+    patched = client.patch(
+        f"/api/v1/projects/{project['id']}/agents/{generator['id']}",
+        json={"model_id": primary["id"], "fallback_model_id": backup["id"]},
+    )
+    assert patched.status_code == 200, patched.text
+    return backup
+
+
+def _finish_generation_via_fallback(runner: Any, generate: dict[str, Any], output: str) -> None:
+    """The step's primary failed (rate limit) and its fallback answered `output`."""
+    runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": generate["job_id"], "step_index": 0})
+    usage = {
+        "state": "complete",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "models": [],
+    }
+    runner.send_json(
+        {
+            "type": "AGENT_RUN_FINISHED",
+            "job_id": generate["job_id"],
+            "step_index": 0,
+            "status": "success",
+            "output": output,
+            "warnings": [],
+            "usage": usage,
+            "fallback": {"status": "success", "model": "backup-model", "title": "Reserva", "harness": "claude"},
+            "primary_attempt": {
+                "model": "primary-model",
+                "harness": "claude",
+                "error": "rate limit exceeded",
+                "reason_code": "quota_or_rate_limit",
+                "reason_summary": "Cota ou limite de taxa",
+                "usage": usage,
+                "logs": "primary log\n",
+                "logs_truncated": False,
+            },
+        }
+    )
+
+
+def test_only_generate_cards_carries_the_fallback_and_prepare_stays_without_it(client: TestClient) -> None:
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        _, _, prepare = refine_and_approve(client, project, runner)
+        assert not prepare.get("steps")
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+    [step] = generate["steps"]
+    assert step["model"] == "primary-model"
+    assert step["fallback"]["model"] == "backup-model"

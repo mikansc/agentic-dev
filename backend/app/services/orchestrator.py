@@ -3119,7 +3119,9 @@ class Orchestrator:
                     await session.commit()
                     await self.broadcast_epic(epic)
                     return
-                specs = step_specs([step])
+                # Only card generation carries the fallback (D4, RF-08/RF-11): prepare and update_adrs are
+                # deterministic Git/GitHub actions. The harness check below only reads the primary model.
+                specs = step_specs([step], include_fallback=True)
             harnesses = required_harnesses(specs)
             if self.connections.dispatchable_runners(owner_id) and not self.connections.has_compatible_runner(
                 owner_id, harnesses
@@ -3179,7 +3181,10 @@ class Orchestrator:
             job_id = uuid.uuid4()
             if epic.job_action == epic_execution.GENERATE_CARDS:
                 try:
-                    await provider_profile_service.attach_agent_env(session, specs)
+                    # Pre-v17 runners never run the fallback: its spec travels (outdated_runner), its token does not.
+                    await provider_profile_service.attach_agent_env(
+                        session, specs, include_fallback=runner.supports_fallback
+                    )
                 except ProviderProfileUnavailableError as exc:
                     await epic_execution.fail_queued_job(session, epic, exc.detail)
                     await session.commit()
@@ -3321,6 +3326,12 @@ class Orchestrator:
                 # The machine ran a job of this repository: /runners/me shows it as the last activity (D7).
                 repo = await epic_execution.job_repository(session, epic)
                 await runner_service.touch_last_used(session, conn.runner_id, repo.id)
+                if msg.status == "failed":
+                    # A pre-v17 runner cannot run the fallback: the failed step's composed error (both
+                    # reasons) is the epic's, not the runner's one-sided message (D4, RF-14).
+                    composed = await self._outdated_fallback_error(session, msg.job_id)
+                    if composed:
+                        msg = msg.model_copy(update={"error": composed})
                 cards = await epic_execution.on_epic_finished(session, epic, msg)
                 await session.commit()
                 await self.broadcast_epic(epic)
