@@ -70,15 +70,18 @@ describe('duplicateFallback', () => {
 
 describe('duplicateSelection', () => {
   it('copies the exact actions and skills and keeps a global agent global', () => {
-    expect(duplicateSelection({ actions: ['get_card', 'create_card'], skills: ['code', 'git'], is_global: true })).toEqual({
+    expect(
+      duplicateSelection({ actions: ['get_card', 'create_card'], skills: ['code', 'git'], is_global: true, tags: [] }),
+    ).toEqual({
       actions: ['get_card', 'create_card'],
       skills: ['code', 'git'],
       is_global: true,
+      tag_ids: [],
     });
   });
 
   it('keeps a local agent local and does not share the original lists', () => {
-    const original = { actions: ['get_card'], skills: ['code'], is_global: false };
+    const original = { actions: ['get_card'], skills: ['code'], is_global: false, tags: [] };
     const copy = duplicateSelection(original);
 
     copy.actions.push('list_epics');
@@ -87,5 +90,18 @@ describe('duplicateSelection', () => {
     expect(copy.is_global).toBe(false);
     expect(original.actions).toEqual(['get_card']);
     expect(original.skills).toEqual(['code']);
+  });
+
+  it('copies the tag ids of the original, in order, without sharing the list', () => {
+    const tags = [
+      { id: 't-1', name: 'alpha', color: 'teal' as const },
+      { id: 't-2', name: 'beta', color: 'lime' as const },
+    ];
+    const original = { actions: [], skills: [], is_global: false, tags };
+    const copy = duplicateSelection(original);
+
+    expect(copy.tag_ids).toEqual(['t-1', 't-2']);
+    copy.tag_ids.push('t-3');
+    expect(original.tags.map((tag) => tag.id)).toEqual(['t-1', 't-2']);
   });
 });

@@ -49,6 +49,7 @@ const empty: AgentInput = {
   fallback_model_id: null,
   fallback_effort: null,
   is_global: false,
+  tag_ids: [],
 };
 
 function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
