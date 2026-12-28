@@ -4,7 +4,7 @@
 - **ID:** US023
 - **Épico / Domínio:** Ciclo de Vida de Épicos
 - **Prioridade:** P1
-- **Superfícies:** Interface Web (`ApprovalBar` → `ApproveDialog`, `TasksTab`), API REST (`POST /api/v1/projects/{project_id}/epics/{epic_id}/approve`, `POST .../prepare/retry`, `POST .../cards/generate`), MCP (`approve_epic`, `retry_epic_preparation`, `generate_epic_cards_for_changes`), WebSocket (`EPIC_DISPATCH`, `EPIC_FINISHED`, `EPIC_LOG`, `EPIC_UPDATED`, `CARD_UPDATED`, `SLOT_QUEUE`)
+- **Superfícies:** Interface Web (`ApprovalBar` → `ApproveDialog`, `TasksTab`), API REST (`POST /api/v1/projects/{project_id}/epics/{epic_id}/approve`, `POST .../prepare/retry`, `POST .../cards/generate`, `POST /api/v1/projects/{project_id}/epics/{epic_id}/repositories/{repository_id}/adr-comment/publish`), MCP (`approve_epic`, `retry_epic_preparation`, `generate_epic_cards_for_changes`; republicação manual **Publicar de novo** exclusiva da web/REST), WebSocket (`EPIC_DISPATCH`, `EPIC_FINISHED`, `EPIC_LOG`, `EPIC_UPDATED`, `CARD_UPDATED`, `SLOT_QUEUE`)
 - **Casos de Uso Relacionados:** [UC021](../use-cases/UC021%20-%20Aprovar%20Epico%20e%20Preparar%20Feature%20Branch,%20ADRs%20e%20Cards.md)
 
 ## 2. História de Usuário
@@ -18,8 +18,8 @@
 ## 4. Critérios de Aceitação (Dado / Quando / Então)
 ### CA01 - Aprovação com seleção de quadro Kanban e preparação no Runner
 - **Dado** um épico ativo em `planning`, sem `product_in_review` nem rodada aberta, com todas as decisões ativas aprovadas e `revision` atualizada,
-- **Quando** o usuário aciona **Aprovar épico**, revisa no `ApproveDialog` os repositórios a preparar (branch nova ou atualização de ADRs) e as decisões do projeto, confirma ou ajusta o quadro destino (pré-selecionado em `epic.target_board_id` ou no quadro padrão) e confirma (`POST .../approve`),
-- **Então** o épico vai para `preparing` e, um repositório afetado por vez, os runners do aprovador criam a worktree do épico, a branch `epic/<id8>-<slug>` a partir da branch base do vínculo, gravam deterministicamente as ADRs do repositório e do projeto em `<adr_dir>/<id8>-<key>-<slug>.md` do vínculo e abrem o PR draft daquele repositório via `gh`; repositórios não citados pelas decisões não recebem branch nem PR. Ao fim, disparam `generate_cards` (`scope = "all"`, levando `StepSpec.effort` e registrando `effort` no `agent_snapshot` do `AgentRun`).
+- **Quando** o usuário aciona **Aprovar épico**, revisa no `ApproveDialog` os repositórios a preparar (branch nova ou atualização de ADRs, `adr_count` e destino das ADRs conforme `write_adrs` — arquivos em `adr_dir` ou comentário único no PR) e as decisões do projeto, confirma ou ajusta o quadro destino (pré-selecionado em `epic.target_board_id` ou no quadro padrão) e confirma (`POST .../approve`),
+- **Então** o épico congela `epics.write_adrs` na primeira aprovação, vai para `preparing` e, um repositório afetado por vez, os runners do aprovador criam a worktree do épico, a branch `epic/<id8>-<slug>` a partir da branch base do vínculo e abrem o PR draft daquele repositório via `gh`: quando `write_adrs = true`, gravam deterministicamente as ADRs do repositório e do projeto em `<adr_dir>/<id8>-<key>-<slug>.md` do vínculo; quando `write_adrs = false`, não gravam arquivos de ADR e publicam/atualizam um único comentário Markdown no PR de feature (protocolo 21), sem bloquear a preparação se o comentário falhar. Repositórios não citados pelas decisões não recebem branch nem PR. Ao fim, disparam `generate_cards` (`scope = "all"`, levando `StepSpec.effort` e registrando `effort` no `agent_snapshot` do `AgentRun`).
 
 ### CA02 - Geração automática de cards rastreáveis no Backlog
 - **Dado** os repositórios afetados preparados e montados em `<data_dir>/workspaces/<project_id>/epics/<epic_id>/` (somente leitura, destacados em `origin/<feature_branch>`, sem comando de preparo e protegidos pelo `workspace_guard`), e a resposta do agente `card_generation` (recuperada via `Instructor`/`LiteLLM` se necessário),
@@ -31,8 +31,13 @@
 - **Quando** o usuário aciona **Tentar de novo** (`POST .../prepare/retry`) ou **Gerar cards para as mudanças** (`POST .../cards/generate`),
 - **Então** a retentativa recomeça pelo primeiro repositório não concluído (falhos, depois pendentes), sem repetir os concluídos, e refaz a geração de cards se todos estiverem concluídos; ou novos cards são gerados com `scope = "changed"` considerando `existing_cards` (apenas cards filhos `type != "epic"`, excluindo o card controlador do épico) para evitar duplicatas.
 
+### CA04 - Republicação do comentário de ADRs no modo desligado (**Publicar de novo**)
+- **Dado** um épico com `write_adrs = false` em que a publicação do comentário único no PR falhou (`adr_comment_status = "failed"`, inclusive por Runner v19/v20),
+- **Quando** o usuário aciona **Publicar de novo** na aba **Tarefas** (`POST .../repositories/{repository_id}/adr-comment/publish`, exclusivo da web/REST),
+- **Então** o backend enfileira `comment_adrs` (`202 Accepted`) sem alterar `epic.status` nem `epic_repositories.prepare_status`, e atualiza apenas o estado do comentário no PR ao concluir (com orientação para atualizar o Runner caso só máquinas `< 21` estejam online).
+
 ## 5. Regras e Restrições de Negócio
-- **RN01:** As ADRs são escritas pelo Runner exatamente com o texto das versões aprovadas das decisões, nunca reinterpretadas pelo agente.
+- **RN01:** Quando `write_adrs = true`, as ADRs são escritas pelo Runner exatamente com o texto das versões aprovadas das decisões; quando `write_adrs = false`, o mesmo conteúdo vai para um único comentário Markdown idempotente no PR de feature via `gh` (Runner v21+). `epics.write_adrs` é congelado na primeira aprovação (`backend/alembic/versions/0064_optional_project_adrs.py`).
 - **RN02:** Todos os cards gerados na preparação ou por mudanças nascem com `type = "task"` (`Tarefa`), descartando eventuais `decision_keys` inexistentes com log de aviso.
 - **RN03:** `prepare`, `update_adrs` e `generate_cards` respeitam a fila de vagas `max_parallel` (um job por épico, herdando a vaga entre repositórios) e acionam `waiting_clone` (`US034`) caso falte o clone local do repositório em preparação.
 - **RN04:** Decisão do projeto (sem repositório) não seleciona repositório; sua ADR vai para cada repositório preparado e aparece em **Decisões do projeto** no corpo dos PRs (`backend/tests/test_epic_repositories.py::test_each_affected_repository_gets_its_branch_adrs_and_pr_in_turn`).
@@ -47,5 +52,5 @@
 
 ## 7. Definição de Pronto e Evidências de Referência
 - **Critérios de Verificação:** Fluxo completo `approve -> prepare -> generate_cards -> executing`, ADRs determinísticas em `adr_dir`, `prepare/retry`, geração incremental `scope = "changed"`, `effort` em `EPIC_DISPATCH`/`agent_snapshot` e `type = "task"`.
-- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `backend/app/services/epic_repositories.py`, `backend/app/services/epic_execution.py`, `backend/tests/test_epic_repositories.py`, `runner/agentic_runner/executor.py`, `frontend/src/components/epic/ApproveDialog.tsx`, `frontend/src/components/epic/TasksTab.tsx`.
+- **Referências no Código:** `backend/app/api/v1/epics.py`, `backend/app/services/epics.py`, `backend/app/services/epic_repositories.py`, `backend/app/services/epic_execution.py`, `backend/alembic/versions/0064_optional_project_adrs.py`, `backend/tests/test_epic_repositories.py`, `runner/agentic_runner/executor.py`, `frontend/src/components/epic/ApproveDialog.tsx`, `frontend/src/components/epic/TasksTab.tsx`.
 - **Specs e ADRs Associados:** `specs/029-epics-replace-deliveries/spec.md`, `specs/030-default-epic-agents/spec.md`, `docs/adr/0e59abf6-D1-modelo-de-dados-e-migracao-do-tipo-do-ca.md`, `docs/adr/f075e931-D7-esforco-no-contrato-de-despacho-e-protoc.md`, `docs/adr/f075e931-D10-aviso-de-esforco-ignorado-gerado-pela-pl.md`, `docs/adr/fefb9785-D1-criacao-atomica-do-card-epico-com-board.md`, `docs/adr/fefb9785-D7-exclusao-do-card-epico-de-metricas-progr.md`, `docs/adr/1e9a218d-D11-estado-do-epico-por-repositorio-e-revisa.md`, `docs/adr/1e9a218d-D12-preparacao-sequencial-encadeada-por-repo.md`, `docs/adr/1e9a218d-D13-branch-de-feature-adrs-e-pr-por-reposito.md`.
