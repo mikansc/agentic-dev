@@ -223,7 +223,11 @@ function AdrCommentPanel({ epic }: { epic: Epic }) {
   if (failedRepos.length === 0 && !publishing) return null;
 
   const waitingFor = jobRepository(epic);
-  const disabled = Boolean(epic.archived_at) || epic.status === 'planning' || epic.job_action !== null || publish.isPending;
+  const canPublish =
+    !epic.archived_at &&
+    (epic.status === 'executing' || epic.status === 'prepare_failed') &&
+    epic.job_action === null &&
+    !publish.isPending;
 
   return (
     <Stack as="section" $gap={2} aria-label="Comentário de ADRs no PR">
@@ -254,31 +258,34 @@ function AdrCommentPanel({ epic }: { epic: Epic }) {
           <EpicJobLog epicId={epic.id} />
         </Stack>
       )}
-      {failedRepos.map((repo) => (
-        <Notice
-          key={repo.repository_id}
-          $tone="warning"
-          role="alert"
-          action={
-            <Button
-              type="button"
-              $size="sm"
-              disabled={disabled}
-              onClick={() => publish.mutate(repo.repository_id)}
-            >
-              <RotateCcw size={13} aria-hidden /> Publicar de novo
-            </Button>
-          }
-        >
-          <Stack $gap={1}>
-            <Text $weight={600}>Não foi possível publicar o comentário de ADRs em {repo.label}.</Text>
-            {repo.adr_comment_error && <Text>{repo.adr_comment_error}</Text>}
-            <Muted>
-              As ADRs continuam disponíveis em <strong>Ver ADR</strong>.
-            </Muted>
-          </Stack>
-        </Notice>
-      ))}
+      {failedRepos.map((repo) => {
+        const disabled = !canPublish || !repo.has_branch || !repo.feature_pr_url || repo.adr_count === 0;
+        return (
+          <Notice
+            key={repo.repository_id}
+            $tone="warning"
+            role="alert"
+            action={
+              <Button
+                type="button"
+                $size="sm"
+                disabled={disabled}
+                onClick={() => publish.mutate(repo.repository_id)}
+              >
+                <RotateCcw size={13} aria-hidden /> Publicar de novo
+              </Button>
+            }
+          >
+            <Stack $gap={1}>
+              <Text $weight={600}>Não foi possível publicar o comentário de ADRs em {repo.label}.</Text>
+              {repo.adr_comment_error && <Text>{repo.adr_comment_error}</Text>}
+              <Muted>
+                As ADRs continuam disponíveis em <strong>Ver ADR</strong>.
+              </Muted>
+            </Stack>
+          </Notice>
+        );
+      })}
       {publish.error && <ErrorText role="alert">{dispatchErrorMessage(publish.error)}</ErrorText>}
     </Stack>
   );

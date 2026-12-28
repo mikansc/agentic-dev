@@ -278,6 +278,7 @@ describe('TasksTab ADR PR comment mode (epic 3d2480e6, D6, D19, D20)', () => {
             ...api_,
             status: 'done',
             has_branch: true,
+            feature_pr_url: 'https://github.com/acme/api/pull/1',
             adr_comment_status: 'failed',
             adr_comment_error: 'gh api retornou 403 Forbidden',
           },
@@ -293,25 +294,33 @@ describe('TasksTab ADR PR comment mode (epic 3d2480e6, D6, D19, D20)', () => {
     expect(publish).toHaveBeenCalledWith('p1', 'e1', 'r1');
   });
 
-  it('disables Publicar de novo when epic is archived, planning or has a job in flight', () => {
+  it('disables Publicar de novo when epic is archived, not in executing/prepare_failed, has a job in flight, or repo lacks prerequisites', () => {
     const failedRepo = {
       ...api_,
       status: 'done' as const,
       has_branch: true,
+      feature_pr_url: 'https://github.com/acme/api/pull/1',
       adr_comment_status: 'failed' as const,
       adr_comment_error: 'erro',
     };
+
+    const prepareFailed = render(makeEpic({ status: 'prepare_failed', write_adrs: false, repositories: [failedRepo] }));
+    expect(screen.getByRole('button', { name: /Publicar de novo/ })).not.toBeDisabled();
+    prepareFailed.unmount();
+
     const archived = render(
       makeEpic({ status: 'executing', write_adrs: false, archived_at: '2026-12-01T00:00:00Z', repositories: [failedRepo] }),
     );
     expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
     archived.unmount();
 
-    const planning = render(makeEpic({ status: 'planning', write_adrs: false, repositories: [failedRepo] }));
-    expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
-    planning.unmount();
+    for (const status of ['planning', 'preparing', 'completed'] as const) {
+      const view = render(makeEpic({ status, write_adrs: false, repositories: [failedRepo] }));
+      expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
+      view.unmount();
+    }
 
-    render(
+    const busy = render(
       makeEpic({
         status: 'executing',
         write_adrs: false,
@@ -321,6 +330,17 @@ describe('TasksTab ADR PR comment mode (epic 3d2480e6, D6, D19, D20)', () => {
       }),
     );
     expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
+    busy.unmount();
+
+    for (const repo of [
+      { ...failedRepo, has_branch: false },
+      { ...failedRepo, feature_pr_url: null },
+      { ...failedRepo, adr_count: 0 },
+    ]) {
+      const view = render(makeEpic({ status: 'executing', write_adrs: false, repositories: [repo] }));
+      expect(screen.getByRole('button', { name: /Publicar de novo/ })).toBeDisabled();
+      view.unmount();
+    }
   });
 
   it('shows progress and live job log during comment_adrs without treating the epic as blocked', async () => {
