@@ -1284,3 +1284,94 @@ def test_comment_adrs_in_flight_blocks_the_other_epic_actions() -> None:
     asyncio.run(refused(epic_execution.generate_for_changes(None, in_flight(EpicStatus.EXECUTING))))  # type: ignore[arg-type]
     asyncio.run(refused(epic_execution.retry_preparation(None, in_flight(EpicStatus.PREPARE_FAILED))))  # type: ignore[arg-type]
     asyncio.run(refused(epic_technical.submit_review(None, in_flight(EpicStatus.EXECUTING), 1, [], None)))  # type: ignore[arg-type]
+
+
+def test_publish_again_requires_dispatch_access(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import repo_access
+
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        runner.project = project
+        epic = executing_with_failed_comment(client, runner)
+
+        async def denied(session: Any, user: Any, repo_url: str) -> str:
+            return "denied"
+
+        monkeypatch.setattr(repo_access, "_dispatch_access", denied)
+        response = client.post(publish_url(epic))
+        assert response.status_code == 403, response.text
+        assert dispatches(runner) == []
+    body = client.get(epic_url(epic)).json()
+    assert (body["status"], body["job_action"]) == ("executing", None)
+    assert body["repositories"][0]["adr_comment_status"] == "failed"
+
+
+def test_publish_again_whose_clone_vanished_goes_back_to_waiting_for_it(client: TestClient) -> None:
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        runner.project = project
+        epic = executing_with_failed_comment(client, runner)
+        assert client.post(publish_url(epic)).status_code == 202
+        [job] = dispatches(runner)
+        runner.send_json({"type": "RUNNER_REPOS", "repos": []})
+        runner.send_json(
+            {
+                "type": "EPIC_FINISHED",
+                "epic_id": job["epic_id"],
+                "job_id": job["job_id"],
+                "action": "comment_adrs",
+                "status": "failed",
+                "error_code": "clone_missing",
+            }
+        )
+        assert dispatches(runner) == []
+        body = client.get(epic_url(epic)).json()
+        assert (body["status"], body["job_action"], body["job_state"]) == ("executing", "comment_adrs", "waiting_clone")
+        assert body["prepare_error"] is None
+        state = body["repositories"][0]
+        assert state["status"] == "done" and state["adr_comment_status"] == "pending"
+
+
+def test_a_lost_runner_only_marks_the_running_comment_as_failed(client: TestClient) -> None:
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        runner.project = project
+        epic = executing_with_failed_comment(client, runner)
+        assert client.post(publish_url(epic)).status_code == 202
+        [job] = dispatches(runner)
+        assert job["action"] == "comment_adrs"
+        assert client.get(epic_url(epic)).json()["job_state"] == "running"
+    wait_for(lambda: client.get(epic_url(epic)).json()["job_action"] is None)
+    body = client.get(epic_url(epic)).json()
+    assert (body["status"], body["job_action"], body["job_state"], body["prepare_error"]) == (
+        "executing",
+        None,
+        None,
+        None,
+    )
+    state = body["repositories"][0]
+    assert (state["status"], state["adr_comment_status"]) == ("done", "failed")
+    assert state["adr_comment_error"]
+
+
+def test_publish_again_in_prepare_failed_keeps_the_status_and_the_retry(client: TestClient) -> None:
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        runner.project = project
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url=PR_URL, pr_state="open", adr_comment_status="failed", adr_comment_error="HTTP 500")
+        finish(runner, generate, status="failed", error="cards quebrados")
+        failed = client.get(epic_url(epic)).json()
+        assert failed["status"] == "prepare_failed"
+
+        assert client.post(publish_url(epic)).status_code == 202
+        [job] = dispatches(runner)
+        assert job["action"] == "comment_adrs"
+        finish(runner, job, adr_comment_status="published", adr_comment_id=9)
+        body = client.get(epic_url(epic)).json()
+        assert (body["status"], body["job_action"]) == ("prepare_failed", None)
+        assert body["repositories"][0]["adr_comment_status"] == "published"
+
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [again] = dispatches(runner)
+        assert again["action"] == "generate_cards"
