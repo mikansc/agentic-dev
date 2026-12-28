@@ -41,9 +41,9 @@ comentário):
 - `create_project` e `update_project` aceitam `write_adrs` opcional (em `create_project`, omitido vira `true`).
 - `create_project_from_template` aceita `write_adrs` apenas ao criar projeto novo; se informado junto com `project_id`,
   a tool recusa antes de chamar a API porque a escolha pertence ao projeto existente.
-- `list_projects`, `get_project` e `get_epic` devolvem `write_adrs` (no épico, o valor congelado na primeira aprovação
-  ou `null` enquanto nunca foi aprovado); `adr_dir` continua obrigatório nos vínculos e só é usado quando `write_adrs`
-  é `true`.
+- `list_projects`, `get_project` e `get_epic` devolvem `write_adrs` (no épico, o valor efetivo booleano: `epics.write_adrs`
+  congelado após a primeira aprovação, ou o `projects.write_adrs` atual enquanto nunca foi aprovado — nunca `null`);
+  `adr_dir` continua obrigatório nos vínculos e só é usado quando `write_adrs` é `true`.
 - A republicação manual do comentário no PR (**Publicar de novo**, job `comment_adrs`) é exclusiva da interface web e
   da API REST (`POST /api/v1/projects/{project_id}/epics/{epic_id}/repositories/{repository_id}/adr-comment/publish`);
   não há tool MCP correspondente.
