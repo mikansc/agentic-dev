@@ -54,6 +54,7 @@ import type {
   IdeaLinkInput,
   IdeaPage,
   IdeaQuery,
+  IdeaTurnFallback,
   DiscoverAnswer,
   ColumnKey,
   AuditEventPage,
@@ -523,6 +524,11 @@ export const api = {
   listIdeas: (projectId: string, params: IdeaQuery & { limit?: number; offset?: number } = {}) =>
     data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params, paramsSerializer: { indexes: null } })),
   getIdea: (ideaId: string) => data<Idea>(http.get(`/ideas/${ideaId}`)),
+  /** Fallback metadata of the idea's turns that triggered fallback, omitting usage, cost and logs (D6). */
+  getIdeaTurnFallbacks: (ideaId: string) => data<IdeaTurnFallback[]>(http.get(`/ideas/${ideaId}/turn-fallbacks`)),
+  /** On-demand redacted tail logs (up to 256 KB) of a turn's failed primary attempt (D6). */
+  getIdeaTurnFallbackLogs: (ideaId: string, turnId: string) =>
+    data<FallbackLogs>(http.get(`/ideas/${ideaId}/turns/${turnId}/fallback-logs`)),
   createIdea: (projectId: string, text: string) => data<Idea>(http.post(`/projects/${projectId}/ideas`, { text })),
   /** Edits the text of an `awaiting` idea; `expectedRevision` is the `context_revision` the editor read. */
   updateIdeaText: (ideaId: string, text: string, expectedRevision: number) =>

@@ -85,6 +85,10 @@ export const queryKeys = {
   ideas: (projectId: string, filters?: IdeaQuery) =>
     filters === undefined ? (['ideas', projectId] as const) : (['ideas', projectId, filters] as const),
   idea: (ideaId: string) => ['idea', ideaId] as const,
+  /** Compact fallback metadata for turns of a Discover/technical conversation (epic 3d2a411e, D6). */
+  ideaTurnFallbacks: (ideaId: string) => ['ideaTurnFallbacks', ideaId] as const,
+  /** Primary attempt logs of a Discover/technical turn, read on demand and immutable once finished. */
+  ideaTurnFallbackLogs: (ideaId: string, turnId: string) => ['ideaTurnFallbackLogs', ideaId, turnId] as const,
   notes: ['notes'] as const,
   notesList: (filters: Omit<NoteListParams, 'offset'> = {}) => ['notes', filters] as const,
   githubIssues: (projectId: string, repositoryId: string, filters: object) =>
@@ -229,6 +233,8 @@ export const queryKeyInvalidationMatrix = {
   cardHandoffs: { sources: ['card', 'handoff'], events: { CARD_DELETED: 'remove', CARD_HANDOFF: 'invalidate' } },
   ideas: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
   idea: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  ideaTurnFallbacks: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  ideaTurnFallbackLogs: { sources: ['idea'], events: {}, reason: 'immutable primary-attempt logs per turn_id' },
   notes: { sources: ['note'], events: {}, reason: OWN_MUTATIONS },
   notesList: { sources: ['note'], events: {}, reason: OWN_MUTATIONS },
   githubIssues: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
@@ -498,6 +504,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'DISCOVER_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.idea(event.idea_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.ideaTurnFallbacks(event.idea_id) });
       // The idea changed: an open restart dialog refetches what the reset discards, whatever the message (`queryKeys.restartPreview`).
       void client.invalidateQueries({ queryKey: ['restartPreview', event.idea_id] });
       // The context changed: an open file viewer refetches (a file someone deleted answers 404 and says so; `queryKeys.ideaFile`).
