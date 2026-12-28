@@ -403,9 +403,9 @@ def test_undecryptable_fallback_profile_marks_it_unavailable_and_still_starts_th
     assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "running"
 
 
-def test_discover_and_prepare_never_carry_the_fallback_but_card_generation_does(client: TestClient) -> None:
-    """RF-08 / epic 3d2a411e D4: discover and the deterministic epic actions never carry `fallback`; card jobs and
-    the epic's card generation do, with the fallback profile's token, even if the agents all have one."""
+def test_discover_and_card_generation_carry_the_fallback_but_prepare_never_does(client: TestClient) -> None:
+    """Epic 3d2a411e (D2/D4): discover (on v21+ runners) and the epic's card generation carry `fallback` with
+    the fallback profile's token; the deterministic `prepare` action never does."""
     project = make_project(client)
     model_id = make_model()
     fallback_id = make_fallback_model()
@@ -422,7 +422,9 @@ def test_discover_and_prepare_never_carry_the_fallback_but_card_generation_does(
     with runner_online(client, project) as runner:
         make_idea(client, project["id"], "Exportar relatórios")
         discover = runner.receive_json()
-    assert discover["type"] == "DISCOVER_DISPATCH" and "fallback" not in discover["step"]
+    assert discover["type"] == "DISCOVER_DISPATCH"
+    assert discover["step"]["fallback"]["model"] == "glm-4.5-air"
+    assert discover["step"]["fallback"]["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == FALLBACK_SENTINEL
 
     other = make_project(client)
 
@@ -443,6 +445,33 @@ def test_discover_and_prepare_never_carry_the_fallback_but_card_generation_does(
     [step] = generate["steps"]
     assert step["fallback"]["model"] == "glm-4.5-air"
     assert step["fallback"]["agent_env"]["ANTHROPIC_AUTH_TOKEN"] == FALLBACK_SENTINEL
+
+
+def test_discover_runner_below_v21_omits_fallback_agent_env(client: TestClient) -> None:
+    """Least privilege (epic 3d2a411e, D2): runners below v21 never receive fallback credentials on DISCOVER_DISPATCH."""
+    project = make_project(client)
+    model_id = make_model()
+    fallback_id = make_fallback_model()
+
+    async def work(session: AsyncSession) -> None:
+        await session.execute(
+            update(Agent)
+            .where(Agent.project_id == uuid.UUID(project["id"]))
+            .values(model_id=model_id, fallback_model_id=fallback_id)
+        )
+        await session.commit()
+
+    run_db(work)
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"], protocol_version=20)
+        make_idea(client, project["id"], "Exportar relatórios")
+        discover = runner.receive_json()
+        sync_runner(runner)
+
+    assert discover["type"] == "DISCOVER_DISPATCH"
+    assert discover["step"]["fallback"]["model"] == "glm-4.5-air"
+    assert "agent_env" not in discover["step"]["fallback"]
+    assert FALLBACK_SENTINEL not in json.dumps(discover)
 
 
 def test_step_spec_omits_the_fallback_from_the_wire_when_unset_and_hides_its_token() -> None:
