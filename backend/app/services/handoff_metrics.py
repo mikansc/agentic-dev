@@ -248,12 +248,13 @@ def _step_metrics(
     unique_jobs = {id(job): job for job, _ in entries}
     executions = len(unique_jobs)
     runs = [run for _, run in entries]
-    failures = sum(
-        1
-        for run in runs
+    failed_jobs = {
+        id(job)
+        for job, run in entries
         if run.status == AgentRunStatus.FAILED
         and (run.outcome != AgentRunOutcome.ERROR or (run.error or "").startswith(INVALID_HANDOFF_PREFIX))
-    )
+    }
+    failures = len(failed_jobs)
     rework = len(rework_ids)
     cards = len({job.card_id for job in unique_jobs.values()})
     _, _, unrecoverable, missing_input, extras_truncated, recoveries, pre_chars, post_chars = _run_signal_counts(runs)

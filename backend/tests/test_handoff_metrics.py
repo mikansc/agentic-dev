@@ -323,3 +323,37 @@ def test_step_metrics_group_by_column_and_step_across_agent_copies(client: TestC
     assert (col["missing_input_warnings"], col["extras_truncated"], col["handoff_invalid"], col["handoff_recoveries"]) == (
         1, 2, 1, 1
     )
+
+
+def test_step_metrics_count_failures_per_unique_job(client: TestClient, setup: dict[str, Any]) -> None:
+    """Multiple failed runs within the same job/step count as a single failed execution (R1)."""
+    job_id = uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        for offset in (0, 1):
+            session.add(
+                AgentRun(
+                    project_id=uuid.UUID(setup["project"]["id"]),
+                    job_id=job_id,
+                    card_id=uuid.UUID(setup["cards"][0]["id"]),
+                    board_id=uuid.UUID(setup["board"]["id"]),
+                    scope=PipelineScope.COLUMN,
+                    target="doing",
+                    step_index=0,
+                    agent_id=uuid.UUID(setup["agent"]["id"]),
+                    agent_snapshot={"name": "Coder", "version": 1},
+                    status=AgentRunStatus.FAILED,
+                    outcome=None,
+                    error="crash",
+                    created_at=DAY + timedelta(minutes=offset),
+                )
+            )
+
+    run_db(work)
+
+    payload = client.get(URL, params=PERIOD).json()
+    [step] = payload["steps"]
+    [col] = payload["columns"]
+    assert (step["executions"], step["failures"], step["failures_per_100"]) == (1, 1, 100.0)
+    assert (col["executions"], col["failures"], col["failures_per_100"]) == (1, 1, 100.0)
+
