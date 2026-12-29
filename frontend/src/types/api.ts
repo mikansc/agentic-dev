@@ -779,8 +779,29 @@ export interface AgentRunLog {
 
 export type AgentRunStatus = 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | 'skipped';
 
+/** Codes of contracts/run-warning-codes.json; the contract test keeps this list, `WARNING_TEXT` and the fixture equal. */
+export type RunWarningCode =
+  | 'write_attempt'
+  | 'chain_input_truncated'
+  | 'permission_denied'
+  | 'handoff_truncated'
+  | 'handoff_retried'
+  | 'handoff_unparsed'
+  | 'handoff_normalized'
+  | 'handoff_system_refs_failed'
+  | 'handoff_refs_discarded'
+  | 'handoff_note_truncated'
+  | 'handoff_extra_truncated'
+  | 'handoff_extra_ignored'
+  | 'envelope_normalized'
+  | 'skill_not_found'
+  | 'tool_flags_missing'
+  | 'effort_ignored'
+  | 'agent_status_invalid';
+
 export interface RunWarning {
-  code: 'write_attempt' | 'chain_input_truncated' | 'permission_denied' | 'handoff_truncated' | 'skill_not_found' | 'tool_flags_missing' | string;
+  /** A known code, or any string: warnings stored before a code existed keep loading. */
+  code: RunWarningCode | (string & {});
   detail: string;
   /** Why the warning was raised, when the runner or the platform says so (e.g. `format`, `existence`). */
   reason?: string;

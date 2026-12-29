@@ -121,6 +121,24 @@ describe('ReportView', () => {
     expect(screen.getAllByText('xhigh')).toHaveLength(1);
   });
 
+  it('explains a run warning in Portuguese and keeps an unknown code as is (#541)', () => {
+    const report = makeReport();
+    report.cards[0]!.latest_runs = [
+      makeResult({
+        warnings: [
+          { code: 'agent_status_invalid', detail: 'status desconhecido' },
+          { code: 'codigo_antigo', detail: '' },
+        ],
+      }),
+    ];
+    renderWithProviders(<ReportView report={report} />);
+
+    const run = screen.getByRole('article', { name: 'Última execução de Analyst' });
+    expect(run).toHaveTextContent(/O status informado pelo agente no bloco de handoff é inválido.*\(status desconhecido\)/);
+    expect(run).not.toHaveTextContent('agent_status_invalid');
+    expect(run).toHaveTextContent('codigo_antigo');
+  });
+
   it('has no editing controls', () => {
     renderWithProviders(<ReportView report={makeReport()} />);
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();

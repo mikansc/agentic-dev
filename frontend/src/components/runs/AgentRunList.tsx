@@ -9,6 +9,7 @@ import {
   type AgentRunStatus,
   type ChainStepStatus,
   type RunContextSummary,
+  type RunWarningCode,
   type RunUsage,
 } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
@@ -65,7 +66,7 @@ export function Status({ $status, ...rest }: { $status: ChainStepStatus } & Reac
   return <StatusDotBadge $tone={statusTone($status)} $pulse={$status === 'running'} {...rest} />;
 }
 
-export const WARNING_TEXT: Record<string, string> = {
+export const WARNING_TEXT: Record<RunWarningCode, string> = {
   write_attempt: 'O agente tentou alterar o repositório sem permissão; as alterações foram desfeitas.',
   chain_input_truncated: 'A resposta do passo anterior era longa demais e foi truncada.',
   permission_denied: 'O agente teve ações negadas por falta de permissão.',
@@ -80,7 +81,15 @@ export const WARNING_TEXT: Record<string, string> = {
   skill_not_found: 'Uma skill do cadastro do agente não foi encontrada e não foi aplicada nesta execução.',
   tool_flags_missing: 'O comando personalizado do agente não tem {tool_flags}; as restrições de ferramentas não foram aplicadas.',
   effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
+  agent_status_invalid: 'O status informado pelo agente no bloco de handoff é inválido e foi ignorado.',
+  handoff_extra_truncated: 'Extras do handoff acima do limite do manifesto foram cortados.',
+  handoff_extra_ignored: 'Extras do handoff não declarados no manifesto, ou inválidos, foram ignorados.',
 };
+
+/** pt-BR text of a warning code; a code the UI does not know (e.g. stored before it existed) shows as is. */
+export function warningText(code: string): string {
+  return Object.hasOwn(WARNING_TEXT, code) ? WARNING_TEXT[code as RunWarningCode] : code;
+}
 
 /** `Quadro: PREFIXO · Nome` of the job, when the run carries its board (D8); a removed board shows nothing (D14). */
 function boardLabel(run: AgentRun): string | null {
@@ -226,7 +235,7 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
       {run.fallback && <FallbackNotice fallback={run.fallback} />}
       {run.warnings.map((w, i) => (
         <Notice key={i} $tone="warning" role="status" icon={<AlertTriangle size={13} />}>
-          {WARNING_TEXT[w.code] ?? w.code} {w.detail && <Muted>({w.detail})</Muted>}
+          {warningText(w.code)} {w.detail && <Muted>({w.detail})</Muted>}
         </Notice>
       ))}
       <RunContext run={run} />
