@@ -46,6 +46,7 @@ Aplicam-se a todo arquivo `*.test.ts` e `*.test.tsx` em `frontend/src/`.
 - Use apenas quando houver asserção assíncrona real; mantenha timeouts curtos e nunca dependa de tempo.
 - Prefira `await` de uma chamada já disparada e asserção síncrona em seguida a polling com `waitFor`.
 - `findBy*` espera até 1s por padrão; se o estado já estiver resolvido, use `getBy*`/`queryBy*`.
+- `findBy*` só espera o elemento aparecer, não uma mudança de texto ou atributo. Para um elemento sempre montado (ex.: `LocationProbe`), espere a condição com `waitFor(() => expect(getBy...).toHaveTextContent(...))` ou use `findByText` com o valor esperado (regra `tests/no-findby-location-probe` no `npm run lint`).
 
 ## Configuração do vitest (`frontend/vite.config.ts`)
 - Não usar `isolate: false` (vaza estado entre arquivos de teste).
