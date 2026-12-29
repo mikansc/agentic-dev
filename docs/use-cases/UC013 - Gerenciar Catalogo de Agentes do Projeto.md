@@ -13,7 +13,7 @@
 
 ## 3. Pré-condições
 - Projeto existe.
-- Se um modelo específico for selecionado (`model_id`), ele deve existir no Catálogo de Modelos da instância e possuir harness do tipo `cli` (`claude` ou `agy`, nunca `litellm`).
+- Se um modelo específico for selecionado (`model_id`), ele deve existir no Catálogo de Modelos da instância e possuir harness do tipo `cli` (`claude`, `agy` ou `codex`, nunca `litellm`).
 - Se um nível de esforço (`effort`) for informado, o agente deve possuir `model_id` definido e o valor deve estar contido em `available_efforts` desse modelo.
 
 ## 4. Pós-condições
