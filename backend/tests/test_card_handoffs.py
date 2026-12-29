@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CardHandoff, HandoffOrigin, TaskCard
+from app.models import Agent, CardHandoff, HandoffOrigin, TaskCard
 from app.schemas.handoff import HandoffContent, HandoffRefs, parse_refs
 from app.services import boards as board_service
 from app.services import handoffs as handoff_service
@@ -28,7 +28,12 @@ def _post(client: TestClient, card: dict[str, Any], column: str = "doing", **con
 def test_empty_card_lists_producers_only(client: TestClient) -> None:
     _, card = _setup(client, FLAGS)
     data = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()
-    assert data == {"producers": [{"key": "doing", "name": "Doing"}], "columns": []}
+    assert data["agents"] == []
+    assert [(p["key"], p["name"], p["agent_name"]) for p in data["producers"]] == [
+        ("doing", "Doing", "doing-first"),
+        ("doing", "Doing", "doing-second"),
+    ]
+    assert all(p["agent_id"] for p in data["producers"])
 
 
 def test_create_versions_and_list_them_newest_first(client: TestClient) -> None:
@@ -43,8 +48,8 @@ def test_create_versions_and_list_them_newest_first(client: TestClient) -> None:
     assert second["version"] == 2
 
     data = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()
-    [column] = data["columns"]
-    assert column["column_key"] == "doing" and column["latest"]["version"] == 2
+    [column] = data["agents"]  # no attribution: grouped by column (D14)
+    assert column["key"] == "column:doing" and column["column_key"] == "doing" and column["latest"]["version"] == 2
     assert column["latest"]["content"]["pending"] == []
     assert [v["version"] for v in column["versions"]] == [2, 1]
     assert {v["origin"] for v in column["versions"]} == {"human"}
@@ -138,7 +143,7 @@ def _stored(handoff_id: uuid.UUID) -> tuple[object, str | None]:
 def test_handoff_without_refs_reads_null(client: TestClient) -> None:
     _, card = _setup(client, FLAGS)
     assert _post(client, card).json()["refs"] is None
-    latest = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["columns"][0]["latest"]
+    latest = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["agents"][0]["latest"]
     assert latest["refs"] is None
     assert client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()["refs"] is None
 
@@ -275,7 +280,7 @@ def test_refs_in_the_body_are_refused(client: TestClient) -> None:
         data = response.json()
         assert data["code"] == "handoff_refs_read_only"
         assert data["detail"] == "As referências do handoff não são editáveis; a nova versão mantém as da versão anterior."
-    assert client.get(url).json()["columns"] == []
+    assert client.get(url).json()["agents"] == []
 
 
 def test_other_extra_content_fields_stay_ignored(client: TestClient) -> None:
@@ -401,7 +406,7 @@ def test_version_saved_without_summary_can_be_read_and_composed(client: TestClie
 
     listed = client.get(f"/api/v1/cards/{card['id']}/handoffs")
     assert listed.status_code == 200, listed.text
-    latest_content = listed.json()["columns"][0]["latest"]["content"]
+    latest_content = listed.json()["agents"][0]["latest"]["content"]
     assert latest_content["summary"] is None and latest_content["decisions"] == ["d1"]
 
     single = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1")
@@ -418,3 +423,158 @@ def test_version_saved_without_summary_can_be_read_and_composed(client: TestClie
     assert result is not None
     assert result.handoff.content.summary == handoff_service.NO_SUMMARY
     assert result.handoff.content.decisions == ["d1"]
+
+
+# ---------- tab by agent and manual edit (epic 04edd5a0, D13) ----------
+
+MANIFEST = {
+    "schema_version": 1,
+    "produce": {"default_fields": ["summary", "decisions", "pending", "risks"], "extras": [{"key": "plan", "max_chars": 50}]},
+}
+
+
+def _agents(client: TestClient, card: dict[str, Any]) -> list[dict[str, Any]]:
+    producers: list[dict[str, Any]] = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["producers"]
+    return producers
+
+
+def _declare_plan(agent_id: str) -> None:
+    async def work(session: AsyncSession) -> None:
+        agent = await session.get(Agent, uuid.UUID(agent_id))
+        assert agent is not None
+        agent.context_manifest = MANIFEST
+
+    run_db(work)
+
+
+def _producer_version(card_id: str, agent: dict[str, Any], **content: Any) -> uuid.UUID:
+    async def work(session: AsyncSession) -> uuid.UUID:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        saved = await handoff_service.create_version(
+            session,
+            card,
+            agent["key"],
+            HandoffContent.model_validate({**CONTENT, **content}),
+            origin=HandoffOrigin.AGENT,
+            agent_id=uuid.UUID(agent["agent_id"]),
+            agent_name=agent["agent_name"],
+            agent_version=3,
+        )
+        return saved.id
+
+    return run_db(work)
+
+
+def _edit(client: TestClient, card: dict[str, Any], agent: dict[str, Any], **content: Any) -> Any:
+    return client.post(
+        f"/api/v1/cards/{card['id']}/handoffs",
+        json={"agent_id": agent["agent_id"], "content": {**CONTENT, **content}},
+    )
+
+
+def test_tab_groups_versions_by_agent_with_the_epoch_name(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    first, second = _agents(client, card)
+    _declare_plan(first["agent_id"])
+    _producer_version(card["id"], first, extras={"plan": "Step 1"})
+    _producer_version(card["id"], second)
+    _producer_version(card["id"], first, summary="Again", extras={"plan": "Step 2"})
+
+    groups = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["agents"]
+    assert [g["agent_name"] for g in groups] == ["doing-first", "doing-second"]  # most recent first
+    one = groups[0]
+    assert one["agent_id"] == first["agent_id"] and one["column_name"] == "Doing"
+    assert [v["seq"] for v in one["versions"]] == [3, 1]
+    assert one["versions"][0]["agent_version"] == 3
+    assert one["latest"]["content"]["extras"] == {"plan": "Step 2"}
+    assert one["editable_extras"] == [{"key": "plan", "max_chars": 50, "declared": True}]
+    assert groups[1]["editable_extras"] == []
+    old = client.get(f"/api/v1/cards/{card['id']}/handoff-versions/1")
+    assert old.status_code == 200 and old.json()["content"]["extras"] == {"plan": "Step 1"}
+    assert client.get(f"/api/v1/cards/{card['id']}/handoff-versions/9").json()["code"] == "handoff_not_found"
+
+
+def test_human_edit_creates_a_version_in_the_same_agent_with_extras(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    first, second = _agents(client, card)
+    _declare_plan(second["agent_id"])
+    _producer_version(card["id"], first)
+    _producer_version(card["id"], second, extras={"plan": "Step 1"})
+
+    response = _edit(client, card, second, summary="Fixed", extras={"plan": "Step 1 fixed"})
+    assert response.status_code == 201, response.text
+    saved = response.json()
+    assert (saved["origin"], saved["agent_id"], saved["agent_name"], saved["agent_version"]) == (
+        "human",
+        second["agent_id"],
+        "doing-second",
+        3,
+    )
+    assert saved["content"]["extras"] == {"plan": "Step 1 fixed"}
+    groups = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["agents"]
+    assert [len(g["versions"]) for g in groups] == [2, 1]
+    assert groups[0]["agent_id"] == second["agent_id"] and groups[0]["latest"]["origin"] == "human"
+
+
+def test_first_edit_of_an_agent_without_versions_uses_its_step_column(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    first, _ = _agents(client, card)
+    saved = _edit(client, card, first)
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["column_key"] == "doing" and saved.json()["agent_id"] == first["agent_id"]
+
+
+@pytest.mark.parametrize("status", ["running", "queued", "waiting_slot", "waiting_clone"])
+def test_edit_is_refused_while_the_card_is_not_stopped(client: TestClient, status: str) -> None:
+    _, card = _setup(client, FLAGS)
+    first, _ = _agents(client, card)
+    set_card(card["id"], status=status)
+    response = _edit(client, card, first)
+    assert (response.status_code, response.json()["code"]) == (409, "card_running")
+
+
+def test_edit_above_the_extra_ceiling_is_refused_not_cut(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    first, _ = _agents(client, card)
+    _declare_plan(first["agent_id"])
+    _producer_version(card["id"], first, extras={"plan": "ok"})
+    assert _edit(client, card, first, extras={"plan": "x" * 50}).status_code == 201
+    over = _edit(client, card, first, extras={"plan": "x" * 51})
+    assert (over.status_code, over.json()["code"]) == (422, "handoff_extra_too_long")
+    versions = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["agents"][0]["versions"]
+    assert len(versions) == 2  # the refused edit saved nothing
+
+
+def test_edit_above_the_total_ceiling_is_refused(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    first, _ = _agents(client, card)
+    keys = [f"extra_{n}" for n in range(5)]
+    _producer_version(card["id"], first, extras={k: "y" for k in keys})
+    ok = _edit(client, card, first, extras={k: "y" * 4800 for k in keys})  # exactly the 24000 ceiling
+    assert ok.status_code == 201, ok.text
+    over = _edit(client, card, first, extras={**{k: "y" * 4800 for k in keys}, "extra_0": "y" * 4801})
+    assert (over.status_code, over.json()["code"]) == (422, "handoff_extras_total_too_long")
+
+
+def test_an_undeclared_extra_absent_from_the_latest_version_cannot_be_created(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    first, _ = _agents(client, card)
+    _producer_version(card["id"], first)
+    response = _edit(client, card, first, extras={"new_one": "text"})
+    assert (response.status_code, response.json()["code"]) == (422, "handoff_extra_not_editable")
+
+
+def test_edit_keeps_the_references_read_only(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    first, _ = _agents(client, card)
+    response = client.post(
+        f"/api/v1/cards/{card['id']}/handoffs",
+        json={"agent_id": first["agent_id"], "content": CONTENT, "refs": REFS},
+    )
+    assert (response.status_code, response.json()["code"]) == (422, "handoff_refs_read_only")
+
+
+def test_edit_needs_an_agent_or_a_column(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    assert client.post(f"/api/v1/cards/{card['id']}/handoffs", json={"content": CONTENT}).status_code == 422

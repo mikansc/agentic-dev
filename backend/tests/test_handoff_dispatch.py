@@ -1221,7 +1221,7 @@ def test_version_carries_the_commits_files_and_pr_the_runner_collected(client: T
         ("src/a.py", "changed"), ("src/b.py", "changed"), ("src/new.py", "changed")
     ]
     assert saved.refs["pr_url"] == "https://github.com/acme/demo/pull/5"
-    read = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["columns"][0]["latest"]
+    read = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["agents"][0]["latest"]
     assert len(read["refs"]["files"]) == 3
 
 

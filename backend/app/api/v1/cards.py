@@ -255,8 +255,14 @@ async def read_card_chain(card_id: uuid.UUID, session: SessionDep) -> CardChainR
 
 @router.get("/cards/{card_id}/handoffs", response_model=CardHandoffsRead)
 async def read_card_handoffs(card_id: uuid.UUID, session: SessionDep) -> CardHandoffsRead:
-    """Newest handoff version of each column of the card's board, with their history (feature 027)."""
+    """Handoffs of the card grouped by producing agent, with their history by `seq` (epic 04edd5a0, D13)."""
     return await handoff_service.list_for_card(session, await get_card(session, card_id))
+
+
+@router.get("/cards/{card_id}/handoff-versions/{seq}", response_model=CardHandoffRead)
+async def read_card_handoff_by_seq(card_id: uuid.UUID, seq: int, session: SessionDep) -> CardHandoffRead:
+    """One version of any producing agent, by its position (`seq`) in the card's order."""
+    return await handoff_service.get_version_by_seq(session, await get_card(session, card_id), seq)
 
 
 @router.get("/cards/{card_id}/handoffs/{column_key}/{version}", response_model=CardHandoffRead)

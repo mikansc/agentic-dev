@@ -607,6 +607,24 @@ class HandoffRefsReadOnlyError(ValidationFailed):
     code = "handoff_refs_read_only"
 
 
+class HandoffExtraTooLongError(ValidationFailed):
+    """An extra above its ceiling in a human edit: refused, never cut (epic 04edd5a0, D13)."""
+
+    code = "handoff_extra_too_long"
+
+
+class HandoffExtrasTotalTooLongError(ValidationFailed):
+    """Extras of a human edit whose sum passes the delivery ceiling."""
+
+    code = "handoff_extras_total_too_long"
+
+
+class HandoffExtraNotEditableError(ValidationFailed):
+    """An extra the agent's manifest does not declare and its latest version does not carry: no new extras here."""
+
+    code = "handoff_extra_not_editable"
+
+
 # ---------- technical epic (feature 029) ----------
 
 
