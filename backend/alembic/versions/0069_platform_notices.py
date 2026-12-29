@@ -3,8 +3,8 @@
 Additive and nullable, no backfill: `task_cards.platform_notices` holds `[{kind, text}]` while a merge conflict is
 open (a card already in conflict keeps its `merge_conflict_at` but gets no notice). Downgrade drops the column.
 
-Revision ID: 0068
-Revises: 0067
+Revision ID: 0069
+Revises: 0068
 Create Date: 2026-12-29
 """
 
@@ -14,8 +14,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0068"
-down_revision: str | None = "0067"
+revision: str = "0069"
+down_revision: str | None = "0068"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
