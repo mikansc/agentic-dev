@@ -113,7 +113,10 @@ def test_normalize_recovers_extras_cuts_them_and_reports(
 
 def _set_manifest(project_id: str, produce: dict[str, Any]) -> None:
     async def work(session: AsyncSession) -> None:
-        for agent in await session.scalars(select(Agent).where(Agent.project_id == uuid.UUID(project_id))):
+        # Only the column's last agent delivers: the others would need a handoff of their own (epic 04edd5a0, D13).
+        for agent in await session.scalars(
+            select(Agent).where(Agent.project_id == uuid.UUID(project_id), Agent.name.endswith("-second"))
+        ):
             agent.context_manifest = {"schema_version": 1, "produce": produce}
 
     run_db(work)

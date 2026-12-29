@@ -150,29 +150,6 @@ def test_column_without_agents_has_no_steps(client: TestClient) -> None:
     assert _chain(client, card["id"])["steps"] == []
 
 
-def test_previous_output_for(client: TestClient) -> None:
-    project_id = make_project(client)["id"]
-    agents = make_chain(client, project_id)
-    steps = [
-        {"agent_id": agents[0]["id"]},
-        {"agent_id": agents[1]["id"], "chain_previous": True},
-        {"agent_id": agents[2]["id"], "chain_previous": False},
-    ]
-    set_column_pipelines(client, project_id, {"doing": (steps, False)})
-    card = chain_card(client, project_id)
-    job = uuid.uuid4()
-    add_card_run(card, 0, agents[0]["id"], "success", output="plan", job_id=job)
-    add_card_run(card, 1, agents[1]["id"], "success", output="code", job_id=job)
-
-    async def work(session: AsyncSession) -> list[str | None]:
-        stored = await session.get(TaskCard, uuid.UUID(card["id"]))
-        assert stored is not None
-        steps, latest = await card_chain.load_chain(session, stored)
-        return [card_chain.previous_output_for(steps, latest, n) for n in range(3)]
-
-    assert run_db(work) == [None, "plan", None]
-
-
 def test_epic_card_chain_exposes_can_restart_false(client: TestClient) -> None:
     project_id = make_project(client)["id"]
     agents = make_chain(client, project_id, ("Planner", "Coder"))

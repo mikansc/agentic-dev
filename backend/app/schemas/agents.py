@@ -277,7 +277,12 @@ class StepSpec(BaseModel):
     # Reasoning effort snapshot (epic f075e931, D7): null when the agent uses no explicit level.
     # Additive in protocol v12: runners 9 to 11 ignore the key and run with the CLI default.
     effort: str | None = None
-    chain_previous: bool = False
+    # v23 (epic 04edd5a0, D5, D10): the run this step becomes (set when the dispatch creates its runs), the agent's
+    # context manifest and whether the step delivers a handoff (its manifest has a `produce`, or it closes a producing
+    # column); the Runner builds the delivery instruction from them. Card jobs only.
+    agent_run_id: uuid.UUID | None = None
+    context_manifest: dict[str, Any] | None = None
+    produces: bool = False
     # Provider credentials resolved at send time (perfis de provedor, D4): never part of the persisted
     # `agent_snapshot` (`Agent.snapshot()` does not carry it), hidden from repr and omitted from the wire when unset.
     agent_env: dict[str, str] | None = Field(default=None, repr=False)

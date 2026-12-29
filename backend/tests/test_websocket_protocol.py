@@ -233,8 +233,8 @@ def test_log_stream_accepts_idea_id() -> None:
     assert (msg.idea_id, msg.job_id, msg.task_id, msg.epic_id) == (idea, job, None, None)
 
 
-def test_job_dispatch_carries_previous_output_and_partial_steps() -> None:
-    step = StepSpec(step_index=1, agent_id=uuid.uuid4(), version=2, name="Coder", prompt="Code", chain_previous=True)
+def test_job_dispatch_carries_the_first_steps_context_and_partial_steps() -> None:
+    step = StepSpec(step_index=1, agent_id=uuid.uuid4(), version=2, name="Coder", prompt="Code")
     base = {
         "project_id": uuid.uuid4(),
         "repo_url": "https://github.com/acme/demo",
@@ -247,9 +247,10 @@ def test_job_dispatch_carries_previous_output_and_partial_steps() -> None:
         "description": "",
         "steps": [step],
     }
-    assert JobDispatch(**base).model_dump(mode="json")["previous_output"] is None
-    dumped = JobDispatch(**base, previous_output="plan").model_dump(mode="json")
-    assert dumped["previous_output"] == "plan"
+    assert JobDispatch(**base).model_dump(mode="json")["context_text"] is None
+    dumped = JobDispatch(**base, context_text="## Handoff da coluna Doing").model_dump(mode="json")
+    assert dumped["context_text"] == "## Handoff da coluna Doing"
+    assert not {"previous_output", "produce_handoff", "handoff"} & dumped.keys()
     assert [s["step_index"] for s in dumped["steps"]] == [1]
 
 
@@ -513,7 +514,7 @@ def run_event(step: int, status: str | None = None) -> Callable[[dict[str, Any]]
 def test_agent_runs_are_recorded_and_broadcast(client: TestClient) -> None:
     project, card = setup_board(
         client,
-        {"doing": {"agents": [AGENT, {"name": "Reviewer", "prompt": "Review", "chain_previous": True}]}},
+        {"doing": {"agents": [AGENT, {"name": "Reviewer", "prompt": "Review"}]}},
     )
     with (
         client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
@@ -522,9 +523,9 @@ def test_agent_runs_are_recorded_and_broadcast(client: TestClient) -> None:
         register(runner, project["runner_token"])
         client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
         dispatch = runner.receive_json()
-        assert [(s["step_index"], s["name"], s["chain_previous"]) for s in dispatch["steps"]] == [
+        assert [(s["step_index"], s["name"], "chain_previous" in s) for s in dispatch["steps"]] == [
             (0, "Backend Senior Developer", False),
-            (1, "Reviewer", True),
+            (1, "Reviewer", False),
         ]
         assert dispatch["steps"][0]["version"] == 1 and dispatch["steps"][1]["prompt"] == "Review"
         job_id = dispatch["job_id"]
@@ -553,7 +554,6 @@ def test_agent_runs_are_recorded_and_broadcast(client: TestClient) -> None:
                 "step_index": 1,
                 "status": "success",
                 "output": "LGTM",
-                "chained_input": "Implemented",
                 "warnings": [{"code": "write_attempt", "detail": "Reverted: notes.md"}],
             }
         )
@@ -564,7 +564,7 @@ def test_agent_runs_are_recorded_and_broadcast(client: TestClient) -> None:
 
     runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
     assert [(r["step_index"], r["status"], r["output"]) for r in runs] == [(0, "success", "Implemented"), (1, "success", "LGTM")]
-    assert runs[0]["skills_called"] == ["git"] and runs[1]["chained_input"] == "Implemented"
+    assert runs[0]["skills_called"] == ["git"] and runs[1]["chained_input"] is None
     assert runs[0]["started_at"] and runs[0]["finished_at"]
 
 

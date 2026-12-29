@@ -350,7 +350,7 @@ def test_an_interrupted_play_resumes_only_its_step_after_the_runner_returns(
         dispatch = dispatches[0]
         assert dispatch["task_id"] == card["id"]
         assert [(s["step_index"], s["agent_id"]) for s in dispatch["steps"]] == [(1, agents[1]["id"])]
-        assert dispatch["previous_output"] == "the plan"
+        assert "previous_output" not in dispatch
         runs = [r for r in _runs(client, card) if r["job_id"] == dispatch["job_id"]]
         assert [(r["step_index"], r["isolated"]) for r in runs] == [(1, True)]
         assert _retry_of(dispatch["job_id"]) == {1: None}
@@ -535,7 +535,7 @@ def test_a_manual_retry_after_the_disconnect_clears_the_play_mark_and_runs_the_c
             (1, "Coder"),
             (2, "Reviewer"),
         ]
-        assert dispatch["previous_output"] is None
+        assert "previous_output" not in dispatch
         runs = [r for r in _runs(client, card) if r["job_id"] == dispatch["job_id"]]
         assert [(r["step_index"], r["isolated"]) for r in runs] == [(0, False), (1, False), (2, False)]
 

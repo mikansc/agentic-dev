@@ -444,8 +444,8 @@ def test_merge_conflict_sends_the_card_back_to_its_last_agent_column(client: Tes
         [resolve] = [m for m in messages if m["type"] == "JOB_DISPATCH"]
 
     assert resolve["column"] == "review" and resolve["base_branch"] == branch
-    assert resolve["handoff"]["column_key"] == "production"
-    assert any(branch in item for item in resolve["handoff"]["content"]["pending"])
+    assert resolve["context_text"].startswith("## Handoff da coluna")
+    assert f"`{branch}`" in resolve["context_text"] and "### Pendências" in resolve["context_text"]
     back = client.get(f"/api/v1/cards/{card['id']}").json()
     assert back["column"] == "review" and back["merge_conflict_at"] is not None and not back["is_archived"]
 
@@ -1171,7 +1171,7 @@ def repository_state(client: TestClient, epic: dict[str, Any]) -> dict[str, Any]
 
 def test_protocol_21_is_additive() -> None:
     assert ADR_COMMENT_PROTOCOL_VERSION == 21
-    assert RUNNER_PROTOCOL_VERSION == 22
+    assert RUNNER_PROTOCOL_VERSION == 23
 
 
 def test_dispatch_with_adrs_on_is_the_same_as_before_and_carries_no_comment(client: TestClient) -> None:

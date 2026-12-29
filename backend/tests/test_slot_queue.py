@@ -312,7 +312,7 @@ def test_produced_handoff_reaches_the_auto_advanced_card_with_a_full_queue(clien
             )
         [advanced] = _finish(runner, dispatch)
     assert advanced["column"] == "review"
-    assert advanced["handoff"]["content"]["summary"] == CONTENT["summary"]
+    assert CONTENT["summary"] in advanced["context_text"]
     assert _status(client, waiting) == "waiting_slot"
 
 
@@ -328,7 +328,7 @@ def test_card_waiting_in_a_consuming_column_gets_the_handoff_of_the_dispatch_mom
         _human_version(client, card, "doing", {**CONTENT, "summary": "v2"})
         [dispatch] = _finish(runner, blocker)
     assert dispatch["task_id"] == card["id"]
-    assert dispatch["handoff"]["content"]["summary"] == "v2"
+    assert "v2" in dispatch["context_text"] and "v1" not in dispatch["context_text"]
 
 
 def test_consuming_column_without_handoff_enters_the_queue_like_any_card(client: TestClient) -> None:

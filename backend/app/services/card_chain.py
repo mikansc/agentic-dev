@@ -191,14 +191,6 @@ async def build_chain_view(session: AsyncSession, card: TaskCard) -> CardChainRe
     return build_view(card, steps, latest, await board_service.column_name(session, card.board_id, card.column))
 
 
-def previous_output_for(steps: list[PipelineStep], latest: LatestRuns, n: int) -> str | None:
-    """Input of step `n` when the chain restarts there: the output of step `n - 1`, if `n` chains."""
-    if n == 0 or n >= len(steps) or not steps[n].chain_previous:
-        return None
-    run = valid_run(steps, latest, n - 1)
-    return run.output if run is not None and run.status == AgentRunStatus.SUCCESS else None
-
-
 def _ensure_step(steps: list[PipelineStep], step_index: int, agent_id: uuid.UUID) -> None:
     if not 0 <= step_index < len(steps) or steps[step_index].agent_id != agent_id:
         raise ChainChangedError(CHAIN_CHANGED)

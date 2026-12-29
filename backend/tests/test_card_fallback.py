@@ -13,6 +13,7 @@ from app.models import AgentRun, UsageRecord
 from app.schemas.ws_messages import MIN_RUNNER_PROTOCOL_VERSION, RUNNER_PROTOCOL_VERSION
 from app.services import agents as agent_service
 from app.services.orchestrator import MAX_FALLBACK_PRIMARY_LOG_BYTES
+from tests.test_websocket_protocol import wait_for
 from tests.conftest import (
     simulate_protocol,
     issue_token,
@@ -410,6 +411,15 @@ def test_invalid_handoff_records_failed_usage_status_for_waste(client: TestClien
     """R3: when an invalid `<handoff>` downgrades `run.status` to failed, `usage_records.run_status` matches."""
     project = make_project(client)
     primary, fallback = _setup_agent_with_fallback(client, project)
+    # The agent delivers a handoff (its manifest has a `produce`), so a step with an unusable one fails (D13).
+    agent = next(a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Dev")
+    assert (
+        client.patch(
+            f"/api/v1/projects/{project['id']}/agents/{agent['id']}",
+            json={"context_manifest": {**agent["context_manifest"], "produce": {}}},
+        ).status_code
+        == 200
+    )
     token = issue_token(client, name="v17")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"])
@@ -444,8 +454,13 @@ def test_invalid_handoff_records_failed_usage_status_for_waste(client: TestClien
             usage=_usage_payload(primary["identifier"], input_tokens=300, output_tokens=50),
         )
 
-    [run_fb] = client.get(f"/api/v1/cards/{card_fb['id']}/runs").json()
-    [run_plain] = client.get(f"/api/v1/cards/{card_plain['id']}/runs").json()
+    def run_of(card: dict[str, Any]) -> dict[str, Any]:
+        [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+        return run
+
+    # The handoff is judged after the step ends, in the background (epic 04edd5a0, D18).
+    wait_for(lambda: run_of(card_fb)["status"] == "failed" and run_of(card_plain)["status"] == "failed")
+    run_fb, run_plain = run_of(card_fb), run_of(card_plain)
     assert run_fb["status"] == "failed"
     assert run_plain["status"] == "failed"
 
