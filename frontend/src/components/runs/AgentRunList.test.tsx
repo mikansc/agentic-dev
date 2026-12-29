@@ -4,7 +4,7 @@ import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeRun } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import type { AgentRunFallback, FallbackStatus, RunUsage } from '../../types/api';
+import type { AgentRunFallback, FallbackStatus, RunContextSummary, RunUsage } from '../../types/api';
 import { AgentRunList, CardRuns } from './AgentRunList';
 import { PrimaryAttemptSection } from './FallbackPresentation';
 
@@ -163,28 +163,12 @@ describe('AgentRunList', () => {
     expect(flags).not.toHaveTextContent('tool_flags_missing');
   });
 
-  it('shows the consumed handoff and its truncation warning', () => {
+  it('still explains the truncated handoff warning of the run', () => {
     const run = makeRun({
-      consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 },
       warnings: [{ code: 'handoff_truncated', detail: 'Handoff truncated from 100010 to 100000 characters' }],
     });
     renderWithProviders(<AgentRunList runs={[run]} />);
-    expect(screen.getByTestId('consumed-handoff')).toHaveTextContent('Recebeu handoff de Doing (v2)');
     expect(screen.getByText(/O handoff recebido era longo demais/)).toBeInTheDocument();
-  });
-
-  it('shows the handoff version each run received, and nothing for a run without one', () => {
-    const runs = [
-      makeRun({ id: 'r1', consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 } }),
-      makeRun({ id: 'r2', consumed_handoff: { id: 'h2', column_key: 'doing', version: 3 } }),
-      makeRun({ id: 'r3', consumed_handoff: null }),
-    ];
-    renderWithProviders(<AgentRunList runs={runs} />);
-    const received = screen.getAllByTestId('consumed-handoff');
-    expect(received.map((el) => el.textContent?.trim())).toEqual([
-      'Recebeu handoff de Doing (v2)',
-      'Recebeu handoff de Doing (v3)',
-    ]);
   });
 
   it('displays clear Portuguese labels for structured output recovery warnings', () => {
@@ -246,15 +230,68 @@ describe('AgentRunList', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/Notas das referências do agente acima de 200 caracteres foram cortadas\./);
   });
 
-  it('shows the chained input on demand', async () => {
-    renderWithProviders(<AgentRunList runs={[makeRun({ status: 'success', output: 'ok', chained_input: 'from A' })]} />);
-    expect(screen.queryByText(/from A/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /entrada recebida do passo anterior/i }));
-    expect(screen.getByText(/from A/)).toBeInTheDocument();
+  describe('delivered context (epic 04edd5a0, D9)', () => {
+    const context: RunContextSummary = {
+      consumed: [
+        { handoff_id: 'h1', agent_name: 'Planner', agent_version: 3, seq: 2, column_key: 'todo' },
+        { handoff_id: 'h2', agent_name: 'Designer', agent_version: 1, seq: 1, column_key: 'todo' },
+      ],
+      fields_report: {
+        received: ['summary', 'extras.notes'],
+        missing: ['decisions'],
+        missing_unexpected: ['pending'],
+        truncated: true,
+      },
+      warnings: [{ code: 'context_truncated', detail: 'Contexto acima do teto: 2 itens cortados' }],
+      total_chars: 1234,
+      recorded_at: '2026-10-24T10:00:00Z',
+    };
+
+    it('shows origins with versions, fields, size and warnings, replacing the old chained input blocks', () => {
+      const run = makeRun({
+        status: 'success',
+        output: 'ok',
+        chained_input: 'from A',
+        consumed_handoff: { id: 'h1', column_key: 'doing', version: 2 },
+        context,
+      });
+      renderWithProviders(<AgentRunList runs={[run]} />);
+      expect(screen.getByTestId('run-context-origins')).toHaveTextContent('Planner (v3), Designer (v1)');
+      expect(screen.getByTestId('run-context-fields')).toHaveTextContent(
+        'Campos recebidos: resumo, notes · ausentes esperados: decisões · ausentes não esperados: pendências · cortados: sim',
+      );
+      expect(screen.getByTestId('run-context-chars')).toHaveTextContent('Tamanho total: 1234 caracteres');
+      expect(screen.getByText('Contexto acima do teto: 2 itens cortados')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /entrada recebida do passo anterior/i })).not.toBeInTheDocument();
+      expect(screen.queryByTestId('consumed-handoff')).not.toBeInTheDocument();
+      expect(screen.queryByText(/from A/)).not.toBeInTheDocument();
+    });
+
+    it('loads the exact text only when expanded', async () => {
+      const spy = vi.spyOn(api, 'getCardRunContext').mockResolvedValue({ ...context, context_text: '## Resumo\nTexto exato' });
+      renderWithProviders(<AgentRunList runs={[makeRun({ id: 'r1', card_id: 'card-1', context })]} />);
+      expect(spy).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: 'Texto do contexto' }));
+      expect(await screen.findByTestId('run-context-text')).toHaveTextContent(/## Resumo\s+Texto exato/);
+      expect(spy).toHaveBeenCalledWith('card-1', 'r1');
+    });
+
+    it('says there is no record for a card run without context, and shows nothing for an epic run', () => {
+      const runs = [
+        makeRun({ id: 'old', job_id: 'a', card_id: 'card-1', context: null }),
+        makeRun({ id: 'epic', job_id: 'b', card_id: null, epic_id: 'e1', scope: 'card_generation', context: null }),
+      ];
+      renderWithProviders(<AgentRunList runs={runs} />);
+      expect(screen.getAllByTestId('run-context-missing')).toHaveLength(1);
+      expect(screen.getByText('sem registro do contexto')).toBeInTheDocument();
+    });
   });
 
   it('updates live from AGENT_RUN_UPDATED events', async () => {
-    vi.spyOn(api, 'getCardRuns').mockResolvedValue([makeRun({ status: 'running' })]);
+    // The event also refetches (the run has no context yet), so the server answers with the finished run afterwards.
+    vi.spyOn(api, 'getCardRuns')
+      .mockResolvedValueOnce([makeRun({ status: 'running' })])
+      .mockResolvedValue([makeRun({ status: 'success', output: 'Done!' })]);
     const { client } = renderWithProviders(<CardRuns cardId="card-1" />);
     expect(await screen.findByText('Executando')).toBeInTheDocument();
 
