@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.agents import AgentCreate
+from app.schemas.context_manifest import ContextManifest, ContextProduce, ContextRead
 from app.services.discover_defaults import TECH_DECISIONS_FORMAT
 
 if TYPE_CHECKING:
@@ -39,6 +40,40 @@ PR_WRITER = AgentCreate(
 
 Não altere arquivos, não faça commits nem push. Responda só com a URL do PR atualizado.""",
     can_write=True,
+    # Epic 04edd5a0, D17: reads the card and every default field of the handoff, delivers nothing of its own.
+    context_manifest=ContextManifest(read=ContextRead(card=True, epic=False), produce=None),
+)
+
+
+# Planning agent (epic 04edd5a0, D16): read-only, it delivers the plan only as handoff extras, never as a file.
+CARD_PLANNER = AgentCreate(
+    name="Planejador de card",
+    description="Planeja a implementação do card e entrega o plano nos extras do handoff, sem criar arquivos.",
+    prompt="""Você planeja a implementação de um card do Kanban neste repositório.
+
+1. Leia o card, o contexto do épico e o handoff da coluna anterior, quando houver.
+2. Explore o código afetado (somente leitura) e identifique o que muda, onde e em que ordem.
+3. Entregue o plano apenas no bloco `<handoff>`, como o formato de entrega pede: a estratégia no extra \
+`estrategia` (fases curtas e verificáveis, com os arquivos de cada uma e os testes que a validam) e o que exige \
+cuidado no extra `pontos_de_atencao`. Decisões, pendências e riscos vão nas listas do handoff.
+4. Não crie arquivo de plano (PLAN.md, plano.md ou similar) nem qualquer outro documento: o plano vive só no handoff.
+
+Não altere arquivos, não faça commits nem push.""",
+    can_write=False,
+    context_manifest=ContextManifest(
+        produce=ContextProduce.model_validate(
+            {
+                "extras": [
+                    {"key": "estrategia", "description": "Estratégia do plano, em fases verificáveis.", "max_chars": 6000},
+                    {
+                        "key": "pontos_de_atencao",
+                        "description": "O que exige cuidado na implementação.",
+                        "max_chars": 2000,
+                    },
+                ]
+            }
+        )
+    ),
 )
 
 
