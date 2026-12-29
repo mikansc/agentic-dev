@@ -46,6 +46,8 @@ import type {
   GitHubPatWrite,
   GitHubRepositoryList,
   GitHubRepoOptions,
+  HandoffMetricsQuery,
+  HandoffMetricsRead,
   HarnessInfo,
   Idea,
   IdeaConfirm,
@@ -535,6 +537,8 @@ export const api = {
   // Usage dashboard (feature 020): repeated `status` params, as FastAPI reads lists.
   getUsageSummary: (query: UsageQuery) =>
     data<UsageSummary>(http.get('/usage/summary', { params: query, paramsSerializer: { indexes: null } })),
+  getHandoffMetrics: (query: HandoffMetricsQuery) =>
+    data<HandoffMetricsRead>(http.get('/usage/handoff-metrics', { params: query })),
   getUsageAgents: (projectId?: string) =>
     data<UsageAgentOption[]>(http.get('/usage/agents', { params: projectId ? { project_id: projectId } : {} })),
   // Shell operating picture (feature 037): job counts, tokens today, recent activity.

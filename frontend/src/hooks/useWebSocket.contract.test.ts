@@ -76,6 +76,7 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   githubIssues: [PROJECT, REPOSITORY, {}],
   githubLabels: [PROJECT, REPOSITORY],
   usageSummary: [{}],
+  handoffMetrics: [{}],
   agentCalls: [PROJECT, {}],
   agentCall: [PROJECT, 'call1'],
   agentCallGroups: [PROJECT, {}],

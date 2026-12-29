@@ -2260,6 +2260,99 @@ export interface UsageQuery {
   repository_id?: string;
 }
 
+export interface HandoffMetricsQuery {
+  from: string;
+  to: string;
+  tz: string;
+  project_id?: string;
+  board_id?: string;
+}
+
+export interface HandoffChars {
+  samples: number;
+  median: number | null;
+  p90: number | null;
+  max: number | null;
+}
+
+export interface HandoffAgentVersions {
+  agent_id: string | null;
+  agent_name: string | null;
+  versions: number;
+}
+
+export interface HandoffDiscardReason {
+  reason: string;
+  count: number;
+}
+
+export interface HandoffStepAgent {
+  agent_id: string | null;
+  agent_name: string | null;
+  agent_version: number | null;
+  runs: number;
+}
+
+export interface HandoffConsumedVersion {
+  handoff_id: string;
+  agent_name: string | null;
+  agent_version: number | null;
+  seq: number | null;
+  column_key: string | null;
+  count: number;
+}
+
+export interface HandoffStepMetrics {
+  board_id: string | null;
+  column_key: string;
+  column_name: string;
+  step_index: number;
+  executions: number;
+  failures: number;
+  failures_per_100: number | null;
+  rework: number;
+  rework_per_card: number | null;
+  agents: HandoffStepAgent[];
+  consumed_versions: HandoffConsumedVersion[];
+  pre_rollout_chars: HandoffChars;
+  post_rollout_chars: HandoffChars;
+  missing_input_warnings: number;
+  extras_truncated: number;
+  handoff_invalid: number;
+  handoff_recoveries: number;
+}
+
+export interface HandoffColumnMetrics {
+  board_id: string | null;
+  column_key: string;
+  column_name: string;
+  executions: number;
+  failures: number;
+  failures_per_100: number | null;
+  rework: number;
+  rework_per_card: number | null;
+  versions: number;
+  versions_by_agent: HandoffAgentVersions[];
+  accepted_pct: number | null;
+  files_read_pct: number | null;
+  discards_by_reason: HandoffDiscardReason[];
+  retries: number;
+  unrecoverable: number;
+  consumed_chars: HandoffChars;
+  pre_rollout_chars: HandoffChars;
+  post_rollout_chars: HandoffChars;
+  missing_input_warnings: number;
+  extras_truncated: number;
+  handoff_invalid: number;
+  handoff_recoveries: number;
+}
+
+export interface HandoffMetricsRead {
+  range: { from: string; to: string; tz: string; granularity: UsageGranularity };
+  columns: HandoffColumnMetrics[];
+  steps: HandoffStepMetrics[];
+}
+
 export interface RunModelUsage {
   model: string;
   input_tokens: number;

@@ -1,5 +1,5 @@
-"""Sizes of the card prompt's parts (epic f8e061c6, D8): the prompt stays byte for byte the same and each part is
-measured with the fixed delimitation `scheme: 1`."""
+"""Sizes of the card prompt's parts (epic 04edd5a0, D15): the prompt stays byte for byte the same and each part is
+measured with the fixed delimitation `scheme: 2`."""
 
 from pathlib import Path
 from typing import Any
@@ -103,7 +103,7 @@ def test_parts_without_epic_nor_context_are_zero() -> None:
     sizes = sizes_of(job, step)
     assert list(sizes) == list(PROMPT_PART_NAMES)
     assert sizes["agent"] == 3
-    assert sizes["epic"] == sizes["handoff"] == sizes["chained"] == 0  # `chained` is kept at 0 for the wire (scheme 1)
+    assert sizes["epic"] == sizes["context"] == sizes["platform_notices"] == 0
     # Title heading, description and branch line, with no separator between them.
     assert sizes["card"] == len("## Task: Setup") + len("Do it") + len(
         "Work on git branch `feature/abc-setup` (Kanban column: doing)."
@@ -122,8 +122,8 @@ def test_each_part_counts_its_own_text_without_separators() -> None:
     assert sizes["card"] == len("## Task: Setup") + len("Do it") + len(
         "Work on git branch `feature/abc-setup` (Kanban column: doing)."
     ) + len(PR_TARGET)
-    assert sizes["handoff"] == len(CONTEXT)
-    assert sizes["chained"] == 0
+    assert sizes["context"] == len(CONTEXT)
+    assert sizes["platform_notices"] == 0
     assert sizes["instructions"] == (
         len(WRITE_AGENT_INSTRUCTION) + len("Allowed skills: x, y") + len(HANDOFF_INSTRUCTION) + len(VERDICT_INSTRUCTION)
     )
@@ -137,7 +137,7 @@ def test_a_long_context_counts_whole() -> None:
     case = CASES["long context"]
     built = card_job(case["specs"])
     sizes = sizes_of(built, built["steps"][0], case["context"])
-    assert sizes["handoff"] == len(case["context"])
+    assert sizes["context"] == len(case["context"])
 
 
 # ---------- what the runner reports with each attempt ----------
@@ -165,11 +165,11 @@ async def test_usage_of_a_card_step_carries_the_sizes_of_the_prompt_parts(
     assert prompt_sent(fake, 0) == frozen_build_card_prompt(job, job["steps"][0], None, [])
     parts = run["usage"]["prompt_parts"]
     assert set(parts) == WIRE_KEYS
-    assert parts["scheme"] == 1
+    assert parts["scheme"] == 2
     assert parts["agent"] == 3
     assert parts["epic"] == len(EPIC_DETAILS)
     assert parts["instructions"] == len("Allowed skills: x") + len(VERDICT_INSTRUCTION)
-    assert parts["handoff"] == parts["chained"] == 0
+    assert parts["context"] == parts["platform_notices"] == 0
 
 
 async def test_card_without_epic_reports_the_epic_part_as_zero(
@@ -242,13 +242,14 @@ def test_a_card_of_a_repository_without_the_feature_branch_targets_its_base_bran
     assert render_epic_details(EPIC) == EPIC_DETAILS
 
 
-def test_platform_notices_go_in_the_instructions_part_after_the_context() -> None:
+def test_platform_notices_go_in_the_platform_notices_part_after_the_context() -> None:
     job = card_job([{"name": "Dev", "platform_notices": NOTICES, "context_manifest": NO_EPIC_MANIFEST}])
     step = job["steps"][0]
     plain = {k: v for k, v in step.items() if k != "platform_notices"}
     assert render_platform_notices(NOTICES) == NOTICES_TEXT and render_platform_notices([]) == ""
     text = build_card_prompt(job, step, CONTEXT).joined()
     assert text.endswith(CONTEXT + "\n\n" + NOTICES_TEXT)
-    assert sizes_of(job, step, CONTEXT)["instructions"] == len(VERDICT_INSTRUCTION) + len(NOTICES_TEXT)
-    assert sizes_of(job, step, CONTEXT)["handoff"] == len(CONTEXT)  # the notice is not part of the context text
+    assert sizes_of(job, step, CONTEXT)["instructions"] == len(VERDICT_INSTRUCTION)
+    assert sizes_of(job, step, CONTEXT)["platform_notices"] == len(NOTICES_TEXT)
+    assert sizes_of(job, step, CONTEXT)["context"] == len(CONTEXT)  # the notice is not part of the context text
     assert NOTICES_TEXT not in build_card_prompt(job, plain, CONTEXT).joined()
