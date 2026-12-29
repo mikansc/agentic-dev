@@ -1241,7 +1241,9 @@ async def test_structured_output_and_agent_model_descriptions(mcp: Client) -> No
     assert "instructor_mode" in list_models_desc
     assert "available_efforts" in list_models_desc and 'harness="agy"' in list_models_desc
     assert 'harness="claude"' in list_models_desc
+    assert 'harness="codex"' in list_models_desc
     assert 'harness="litellm"' in list_models_desc
+    assert "não servem para agentes" in list_models_desc
 
     settings_desc = catalog["get_global_settings"].description or ""
     assert "structured_output_model_id" in settings_desc
@@ -1257,6 +1259,7 @@ async def test_structured_output_and_agent_model_descriptions(mcp: Client) -> No
         assert 'harness="claude"' in properties["model_id"]["description"], name
         assert 'harness="agy"' in properties["model_id"]["description"], name
         assert 'harness="agy"' in properties["fallback_model_id"]["description"], name
+        assert 'harness="codex"' in description and 'harness="codex"' in properties["model_id"]["description"], name
         assert "available_efforts" in properties["fallback_effort"]["description"], name
 
 
@@ -2733,6 +2736,15 @@ def test_cli_harnesses_description_matches_backend_registry() -> None:
     from agentic_mcp.tools.config import CLI_HARNESSES
 
     assert set(re.findall(r'harness="([^"]+)"', CLI_HARNESSES)) == set(cli_harnesses())
+
+
+async def test_list_models_description_harnesses_match_backend_registry(mcp: Client) -> None:
+    """list_models cites exactly the CLI harnesses of the backend registry (plus litellm as the excluded one)."""
+    from app.core.harnesses import cli_harnesses
+
+    description = (await tools(mcp))["list_models"].description or ""
+    cited = set(re.findall(r'harness="([^"]+)"', description)) - {"litellm"}
+    assert cited == set(cli_harnesses())
 
 
 AGENT_ACTIONS_FILE = REPO_ROOT / "contracts" / "agent-actions.json"

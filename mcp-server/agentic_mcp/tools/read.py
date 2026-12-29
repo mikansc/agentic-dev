@@ -9,6 +9,7 @@ from agentic_mcp.client import ApiClient, ToolError
 from agentic_mcp.results import LOG_LIMITS, paginate, truncate_fields
 from agentic_mcp.tools.boards import resolve_board, resolve_card
 from agentic_mcp.tools._common import (
+    CLI_HARNESSES,
     READ_ONLY,
     AgentId,
     BoardRef,
@@ -435,9 +436,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Lista o catálogo de modelos da instância: ID, título, identificador, harness, instructor_mode e os níveis "
             "de esforço aceitos (available_efforts, vazio quando o modelo não aceita esforço). "
-            'Apenas modelos com harness de CLI (harness="claude" ou harness="agy") podem ser informados como model_id ou '
+            f"Apenas modelos com {CLI_HARNESSES} podem ser informados como model_id ou "
             "fallback_model_id em create_agent e update_agent, e fallback_effort deve ser um dos available_efforts do "
-            'modelo de fallback (modelos com harness="litellm" são exclusivos da API de saídas estruturadas da plataforma).'
+            'modelo de fallback (modelos com harness="litellm" não servem para agentes: são exclusivos da API de saídas estruturadas da plataforma).'
         ),
     )
     async def list_models(limit: Limit = None, offset: Offset = 0) -> dict[str, Any]:
