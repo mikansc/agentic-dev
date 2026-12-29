@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { Link, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
@@ -1253,5 +1254,162 @@ describe('AgentForm: manifesto de contexto', () => {
     await user.click(screen.getByRole('button', { name: /Salvar agente/ }));
     await waitFor(() => expect(update).toHaveBeenCalled());
     expect(update.mock.calls[0]?.[2].context_manifest?.produce).toBeNull();
+  });
+
+  describe('alterações não salvas', () => {
+    const agent = makeAgent({ id: 'a1', name: 'Coder', prompt: 'Prompt inicial', skills: ['git'] });
+    const discardTitle = 'Descartar alterações?';
+    const confirm = () => screen.queryByRole('dialog', { name: discardTitle });
+    const form = () => screen.getByRole('dialog', { name: 'Editar agente — Coder' });
+
+    function Nav() {
+      const navigate = useNavigate();
+      return (
+        <>
+          <Link to="/?agent=a1">abrir a1</Link>
+          <Link to="/?agent=b2">abrir b2</Link>
+          <button type="button" onClick={() => void navigate(-1)}>
+            voltar do navegador
+          </button>
+        </>
+      );
+    }
+
+    function renderEdit(route = '/?agent=a1') {
+      const onClose = vi.fn();
+      const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...agent, usages: [] });
+      renderWithProviders(
+        <>
+          <Nav />
+          <AgentForm projectId="p1" agent={agent} onClose={onClose} />
+        </>,
+        { route },
+      );
+      return { onClose, update };
+    }
+    const location = () => screen.getByTestId('location').getAttribute('data-search');
+    const edit = (value = ' novo') => user.type(screen.getByRole('textbox', { name: 'Prompt' }), value);
+
+    const exits: [string, () => Promise<void>][] = [
+      ['Esc', () => user.keyboard('{Escape}')],
+      ['Cancelar', () => user.click(within(form()).getByRole('button', { name: 'Cancelar' }))],
+      ['botão fechar', () => user.click(within(form()).getByRole('button', { name: /fechar/i }))],
+    ];
+
+    it.each(exits)('closes directly via %s when nothing changed', async (_name, exit) => {
+      const { onClose } = renderEdit();
+      await exit();
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(confirm()).not.toBeInTheDocument();
+    });
+
+    it.each(exits)('asks before discarding via %s and keeps edits and URL on cancel', async (_name, exit) => {
+      const { onClose } = renderEdit();
+      await edit();
+      await exit();
+
+      expect(confirm()).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      await user.click(within(confirm()!).getByRole('button', { name: 'Cancelar' }));
+
+      expect(confirm()).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Prompt inicial novo');
+      expect(location()).toBe('?agent=a1');
+    });
+
+    it('asks when the backdrop is clicked and closes on confirming the discard', async () => {
+      const { onClose } = renderEdit();
+      await edit();
+      await user.click(form().parentElement!);
+
+      expect(confirm()).toBeInTheDocument();
+      await user.click(within(confirm()!).getByRole('button', { name: 'Descartar alterações' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes directly after editing and reverting to the original value', async () => {
+      const { onClose } = renderEdit();
+      await edit('x');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), '{Backspace}');
+      await user.click(within(form()).getByRole('button', { name: 'Cancelar' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores whitespace-only differences in the skills field', async () => {
+      const { onClose } = renderEdit();
+      await user.type(screen.getByLabelText(/skills/i), ' ,');
+      await user.click(within(form()).getByRole('button', { name: 'Cancelar' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns focus to the form after cancelling the confirmation', async () => {
+      renderEdit();
+      await edit();
+      await user.click(within(form()).getByRole('button', { name: 'Cancelar' }));
+      await user.click(within(confirm()!).getByRole('button', { name: 'Cancelar' }));
+      await waitFor(() => expect(form()).toContainElement(document.activeElement as HTMLElement));
+    });
+
+    it('closes without asking after a successful save', async () => {
+      const { onClose, update } = renderEdit();
+      await edit();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      await waitFor(() => expect(update).toHaveBeenCalled());
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(confirm()).not.toBeInTheDocument();
+    });
+
+    it('blocks Voltar with edits, keeps them on cancel and leaves on confirming', async () => {
+      renderEdit('/');
+      await user.click(screen.getByRole('link', { name: 'abrir a1' }));
+      await edit();
+      await user.click(screen.getByRole('button', { name: 'voltar do navegador' }));
+
+      expect(confirm()).toBeInTheDocument();
+      expect(location()).toBe('?agent=a1');
+      await user.click(within(confirm()!).getByRole('button', { name: 'Cancelar' }));
+      expect(confirm()).not.toBeInTheDocument();
+      expect(location()).toBe('?agent=a1');
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Prompt inicial novo');
+
+      await user.click(screen.getByRole('button', { name: 'voltar do navegador' }));
+      await user.click(within(confirm()!).getByRole('button', { name: 'Descartar alterações' }));
+      expect(location()).toBe('');
+    });
+
+    it('goes back without asking when nothing changed', async () => {
+      renderEdit('/');
+      await user.click(screen.getByRole('link', { name: 'abrir a1' }));
+      await user.click(screen.getByRole('button', { name: 'voltar do navegador' }));
+      expect(confirm()).not.toBeInTheDocument();
+      expect(location()).toBe('');
+    });
+
+    it('asks before switching to another ?agent= with pending edits', async () => {
+      renderEdit();
+      await edit();
+      await user.click(screen.getByRole('link', { name: 'abrir b2' }));
+
+      expect(confirm()).toBeInTheDocument();
+      expect(location()).toBe('?agent=a1');
+      await user.click(within(confirm()!).getByRole('button', { name: 'Descartar alterações' }));
+      expect(location()).toBe('?agent=b2');
+    });
+
+    it('does not guard navigation when creating a new agent', async () => {
+      const onClose = vi.fn();
+      renderWithProviders(
+        <>
+          <Nav />
+          <AgentForm projectId="p1" agent={null} onClose={onClose} />
+        </>,
+        { route: '/' },
+      );
+      await user.type(screen.getByLabelText('Nome'), 'Novo');
+      await user.click(screen.getByRole('link', { name: 'abrir b2' }));
+      expect(location()).toBe('?agent=b2');
+    });
   });
 });
