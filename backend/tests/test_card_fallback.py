@@ -153,14 +153,14 @@ def _finish_with_unavailable_codex(ws: Any, dispatch: dict[str, Any], primary: d
     )
 
 
-def test_codex_fallback_on_a_runner_below_protocol_23_is_not_executed_with_an_update_runner_reason(
+def test_codex_fallback_on_a_runner_below_protocol_24_is_not_executed_with_an_update_runner_reason(
     client: TestClient,
 ) -> None:
     project = make_project(client)
     primary, fallback = _setup_agent_with_codex_fallback(client, project)
     token = issue_token(client, name="v22")["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=22)
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=23)
         card, dispatch = _dispatch_card(client, project, ws)  # the work is dispatched: the fallback never blocks it
         _finish_with_unavailable_codex(ws, dispatch, primary, fallback, "não executado: Unknown harness: 'codex'")
 
@@ -172,7 +172,7 @@ def test_codex_fallback_on_a_runner_below_protocol_23_is_not_executed_with_an_up
     assert run["error"] == f"Modelo principal: Agent 'Dev' exited with code 1\nModelo de fallback (GPT Codex): {reason}"
 
 
-def test_codex_fallback_on_a_v23_runner_keeps_the_reason_the_runner_reported(client: TestClient) -> None:
+def test_codex_fallback_on_a_v24_runner_keeps_the_reason_the_runner_reported(client: TestClient) -> None:
     project = make_project(client)
     primary, fallback = _setup_agent_with_codex_fallback(client, project)
     token = issue_token(client, name="v23")["token"]

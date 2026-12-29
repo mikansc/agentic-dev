@@ -756,7 +756,6 @@ def _codex_chain(client: TestClient, project: dict[str, Any], *, with_claude: bo
     if with_claude:
         claude_agent = make_agent(client, project["id"], name="ClaudeStep")
         steps.insert(0, {"agent_id": claude_agent["id"]})
-        steps[1]["chain_previous"] = True
     set_column_pipelines(client, project["id"], {"doing": (steps, False)})
 
 
@@ -766,24 +765,24 @@ def test_messages_are_distinct_and_use_the_tool_name() -> None:
     assert CODEX_ABSENT != CODEX_OUTDATED
 
 
-def test_v22_runner_with_claude_codex_chain_fails_fast_as_outdated(client: TestClient) -> None:
+def test_v23_runner_with_claude_codex_chain_fails_fast_as_outdated(client: TestClient) -> None:
     project = make_project(client)
     _codex_chain(client, project, with_claude=True)
     token = issue_token(client, name="v22")["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=22)
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=23)
         failed = _move(client, _card(client, project["id"]))
         assert failed["status"] == "failed"
         assert failed["last_error"] == CODEX_OUTDATED
         assert _dispatches(sync_runner(ws)) == []
 
 
-def test_v23_runner_without_codex_fails_fast_as_absent(client: TestClient) -> None:
+def test_v24_runner_without_codex_fails_fast_as_absent(client: TestClient) -> None:
     project = make_project(client)
     _codex_chain(client, project, with_claude=True)
     token = issue_token(client, name="v23")["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=23)
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"])
         failed = _move(client, _card(client, project["id"]))
         assert failed["status"] == "failed"
         assert failed["last_error"] == CODEX_ABSENT
@@ -829,7 +828,7 @@ def test_claude_codex_chain_split_across_machines_lists_every_tool(client: TestC
 
 
 @pytest.mark.parametrize("harness", ["claude", "agy"])
-def test_v22_runner_keeps_running_claude_and_antigravity(client: TestClient, harness: str) -> None:
+def test_v23_runner_keeps_running_claude_and_antigravity(client: TestClient, harness: str) -> None:
     project = make_project(client)
     model_id = _make_agy_model(client) if harness == "agy" else None
     agent = make_agent(client, project["id"], name="Step", model_id=model_id)
@@ -837,7 +836,7 @@ def test_v22_runner_keeps_running_claude_and_antigravity(client: TestClient, har
     token = issue_token(client, name="v22")["token"]
     with client.websocket_connect("/ws/runners") as ws:
         reply = _register(
-            ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"], protocol_version=22
+            ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"], protocol_version=23
         )
         assert reply["type"] == "RUNNER_REGISTERED"
         card = _card(client, project["id"])
@@ -857,7 +856,7 @@ def test_clone_confirmation_offers_only_machines_able_to_run_codex(client: TestC
         client.websocket_connect("/ws/runners") as ws_b,
     ):
         browser.receive_json()
-        _register(ws_a, token_a, name="alpha-v22", repos=[], harnesses=["claude"], protocol_version=22, sync=False)
+        _register(ws_a, token_a, name="alpha-v22", repos=[], harnesses=["claude"], protocol_version=23, sync=False)
         reg_b = _register(ws_b, token_b, name="beta-codex", repos=[], harnesses=["claude", "codex"], sync=False)
         assert _move(client, _card(client, project["id"]))["status"] == "waiting_clone"
         confirmation = next_of(browser, "CLONE_REQUEST_STATE")["confirmation"]
@@ -865,12 +864,12 @@ def test_clone_confirmation_offers_only_machines_able_to_run_codex(client: TestC
         assert [m["runner_name"] for m in confirmation["machines"]] == ["beta-codex"]
 
 
-def test_no_clone_with_only_v22_machine_fails_fast_as_outdated_for_codex(client: TestClient) -> None:
+def test_no_clone_with_only_v23_machine_fails_fast_as_outdated_for_codex(client: TestClient) -> None:
     project = make_project(client)
     _codex_chain(client, project, with_claude=False)
     token = issue_token(client, name="v22-no-clone")["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        _register(ws, token, name="alpha-v22", repos=[], harnesses=["claude"], protocol_version=22, sync=False)
+        _register(ws, token, name="alpha-v22", repos=[], harnesses=["claude"], protocol_version=23, sync=False)
         failed = _move(client, _card(client, project["id"]))
         assert failed["status"] == "failed"
         assert failed["last_error"] == CODEX_OUTDATED
@@ -880,10 +879,10 @@ def test_no_clone_with_only_v22_machine_fails_fast_as_outdated_for_codex(client:
 # ---------- RunnerRead.unsupported_harnesses (D16) ----------
 
 
-def test_v22_machine_is_flagged_only_while_the_catalog_has_a_codex_model(client: TestClient) -> None:
+def test_v23_machine_is_flagged_only_while_the_catalog_has_a_codex_model(client: TestClient) -> None:
     token = issue_token(client, name="v22")["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        _register(ws, token, harnesses=["claude"], protocol_version=22)
+        _register(ws, token, harnesses=["claude"], protocol_version=23)
         assert _runners_me(client)[0]["unsupported_harnesses"] == []  # no Codex model registered yet
 
         model_id = _make_codex_model(client)
@@ -893,13 +892,13 @@ def test_v22_machine_is_flagged_only_while_the_catalog_has_a_codex_model(client:
         assert _runners_me(client)[0]["unsupported_harnesses"] == []
 
 
-def test_v23_and_offline_machines_are_not_flagged(client: TestClient) -> None:
+def test_v24_and_offline_machines_are_not_flagged(client: TestClient) -> None:
     _make_codex_model(client)
     token = issue_token(client, name="v23")["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        _register(ws, token, harnesses=["claude"], protocol_version=23)
+        _register(ws, token, harnesses=["claude"])
         assert _runners_me(client)[0]["unsupported_harnesses"] == []
-        simulate_protocol(_runners_me(client)[0]["id"], 22)
+        simulate_protocol(_runners_me(client)[0]["id"], 23)
         assert _runners_me(client)[0]["unsupported_harnesses"] == ["codex"]
     [offline] = _runners_me(client)
     assert offline["online"] is False

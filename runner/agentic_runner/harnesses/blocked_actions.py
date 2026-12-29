@@ -28,9 +28,6 @@ BLOCKED_ACTIONS: tuple[str, ...] = (
     "confirm_idea",
     "discard_idea",
     "close_technical_refinement",
-    "create_agent_tag",
-    "update_agent_tag",
-    "delete_agent_tag",
 )
 
 # Non-card jobs keep blocking only the irreversible three (epic 1cc2aba3, D6); Codex's `disabled_tools` takes no globs.
