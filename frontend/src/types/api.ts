@@ -285,8 +285,8 @@ export interface AgentActionsCatalog {
 }
 
 /** Outcome of the rollout that filled the agent's actions and skills (migration 0063, epic 1cc2aba3, D4/D9). */
-export interface RolloutSummary {
-  rollout: string;
+export interface ActionsRolloutSummary {
+  rollout: '0063';
   /** The version the rollout gave the agent: the note shows while the agent is still on it. */
   version: number;
   window: { days: number; from: string; to: string };
@@ -296,6 +296,25 @@ export interface RolloutSummary {
   removed_forbidden: string[];
   no_history: boolean;
 }
+
+/** Note of the manifest rollout (migration 0068, epic 04edd5a0, D12): converted, copied or defaulted agent. */
+export interface ManifestRolloutSummary {
+  rollout: '0068';
+  /** The version the rollout gave the agent: the note shows while the agent is still on it. */
+  version: number;
+  kind: 'converted' | 'clone' | 'default';
+  manifest: ContextManifest;
+  /** Where the agent was used (column steps), at most 20. */
+  uses: { board: string; column: string; column_key: string; position: number }[];
+  /** The 0063 summary the agent had before, kept for the reports. */
+  previous_summary: ActionsRolloutSummary | null;
+  /** Copies made from this agent because it had more than one configuration. */
+  clones?: { id: string; name: string; board: string; column: string }[];
+  /** The agent this one is a copy of. */
+  cloned_from?: { id: string; name: string };
+}
+
+export type RolloutSummary = ActionsRolloutSummary | ManifestRolloutSummary;
 
 export interface Agent extends Omit<AgentInput, 'tag_ids' | 'context_manifest'> {
   id: string;

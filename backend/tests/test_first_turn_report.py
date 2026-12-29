@@ -452,6 +452,17 @@ def test_comparison_errors_are_report_errors(client: TestClient) -> None:
     assert report.main(["--reference-runs", "0"]) == 2
 
 
+_SUMMARY_0063 = {
+    "rollout": "0063",
+    "version": 4,
+    "window": {"days": 90, "from": "2026-09-26T00:00:00+00:00", "to": "2026-12-25T00:00:00+00:00"},
+    "previous_skills": [],
+    "filled": {"actions": ["get_card"], "skills": []},
+    "removed_forbidden": [],
+    "no_history": False,
+}
+
+
 def _roll_out(agent_id: str, version: int, **summary: Any) -> None:
     async def work(session: AsyncSession) -> None:
         agent = await session.get(Agent, uuid.UUID(agent_id))
@@ -490,6 +501,26 @@ def test_rollout_section_lists_the_summary_of_every_agent(client: TestClient) ->
     assert "| v4 | v4 | com histórico | `old` | `get_card`, `move_card` | `s-a` | `delete_card` | 2026-09-26…2026-12-25 (90 dias) |" in used_row
     assert "sem histórico" in row_of(text, "| Empty |")
     assert "| Untouched |" not in text.split("## Sinais de piora")[0]
+
+
+def test_rollout_section_reads_the_0063_summary_kept_by_the_manifest_rollout(client: TestClient) -> None:
+    seed = seed_project(client)
+    wrapped = make_agent(client, str(seed.project_id), name="Wrapped")
+    bare = make_agent(client, str(seed.project_id), name="Bare")
+
+    async def work(session: AsyncSession) -> None:
+        for agent_id, previous in ((wrapped["id"], _SUMMARY_0063), (bare["id"], None)):
+            agent = await session.get(Agent, uuid.UUID(agent_id))
+            assert agent is not None
+            agent.version = 5
+            agent.rollout_summary = {"rollout": "0068", "version": 5, "kind": "converted", "previous_summary": previous}
+
+    run_db(work)
+
+    section = make_report().split("## Sinais de piora")[0]
+    assert "| Wrapped |" in section
+    assert "`get_card`" in row_of(section, "| Wrapped |")
+    assert "| Bare |" not in section
 
 
 def test_rollout_signals_flag_the_worsening_between_before_and_the_rollout_version(client: TestClient) -> None:
