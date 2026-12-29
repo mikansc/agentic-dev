@@ -357,7 +357,7 @@ async def test_eligible_failure_runs_the_fallback_once_and_the_chain_goes_on(
     await Executor(repo.parent, rec, agent_command=command).run_card_job(
         card_job([
             {"name": "A", "model": "rate-limited", "fallback": fallback_of()},
-            {"name": "B", "model": "next-step", "chain_previous": True},
+            {"name": "B", "model": "next-step"},
         ])
     )
 
@@ -370,7 +370,7 @@ async def test_eligible_failure_runs_the_fallback_once_and_the_chain_goes_on(
     assert first["primary_attempt"]["model"] == "rate-limited"
     assert first["primary_attempt"]["reason_code"] == "quota_or_rate_limit"
     assert second["status"] == "success"
-    assert second["chained_input"] == "done by ok-fallback"
+    assert "chained_input" not in second
     assert "fallback" not in second
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
     # A single slot and job: one JOB_STARTED and one AGENT_RUN_STARTED per step.

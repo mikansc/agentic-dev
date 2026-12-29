@@ -28,8 +28,6 @@ HANDOFF_NOTE_TRUNCATED = "handoff_note_truncated"
 _DRIVE_LETTER = re.compile(r"^[A-Za-z]:")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
-# Section titles of a consumed handoff, in the order they are shown; extras follow, by key (`extra_title`).
-SECTIONS = (("summary", "Resumo"), ("decisions", "Decisões"), ("pending", "Pendências"), ("risks", "Riscos"))
 
 DEFAULT_FIELDS = ("summary", "decisions", "pending", "risks", "refs")
 HANDOFF_EXTRA_TRUNCATED = "handoff_extra_truncated"
@@ -115,15 +113,15 @@ def normalize_produce(raw: Any) -> dict[str, Any] | None:
     return {"default_fields": fields, "extras": [extras[k] for k in sorted(extras)][:EXTRA_MAX_COUNT]}
 
 
-def step_produce(job: dict[str, Any], step: dict[str, Any], last: bool) -> dict[str, Any] | None:
-    """What `step` delivers, or None when it is not a producer (epic 04edd5a0, D7).
+def step_produce(step: dict[str, Any]) -> dict[str, Any] | None:
+    """What `step` delivers, or None when it is not a producer (epic 04edd5a0, D7, D13).
 
-    A step whose `context_manifest.produce` is set produces it. Without one, the last step of a producing column
-    delivers `DEFAULT_PRODUCE` (the backend does not send the manifest yet). `last` says whether `step` closes the chain."""
+    A step whose `context_manifest.produce` is set produces it; the backend marks `produces` on the step it decided
+    delivers (the manifest's producers, and the last step of a producing column, which delivers `DEFAULT_PRODUCE`)."""
     manifest = step.get("context_manifest")
     if isinstance(manifest, dict) and (produce := normalize_produce(manifest.get("produce"))) is not None:
         return produce
-    return DEFAULT_PRODUCE if job.get("produce_handoff") and last else None
+    return DEFAULT_PRODUCE if step.get("produces") else None
 
 
 def build_handoff_instruction(produce: dict[str, Any] | None = None) -> str:
@@ -191,11 +189,6 @@ _LIST_HELP = {
     "pending": "what is left to do or to review.",
     "risks": "the risks the next column should watch.",
 }
-
-
-def extra_title(key: str) -> str:
-    """Heading of an extra in a consumed handoff: its key as words (`pontos_de_atencao` -> `Pontos de atencao`)."""
-    return key.replace("_", " ").capitalize()
 
 
 class HandoffError(Exception):
@@ -462,64 +455,3 @@ def describe_problems(problems: list[RefProblem], *, portuguese: bool = False, l
     if more > 0:
         shown.append(f"+{more} outras" if portuguese else f"+{more} more")
     return "; ".join(shown)
-
-
-REFS_GUIDANCE = "Comece pelos arquivos listados; leia outros só se precisar."
-_CHANGE_LABELS = {"created": "criado", "modified": "modificado", "deleted": "removido"}
-_CHECK_LABELS = {"passed": "passou", "failed": "falhou", "not_run": "não executado"}
-
-
-def _with_note(line: str, ref: dict[str, Any]) -> str:
-    note = ref.get("note")
-    return f"{line} — {note}" if note else line
-
-
-def _changed_line(ref: dict[str, Any]) -> str:
-    if ref.get("change") == "renamed":
-        return _with_note(f"- {ref['previous_path']} → {ref['path']} (renomeado)", ref)
-    label = _CHANGE_LABELS.get(ref.get("change") or "")
-    return _with_note(f"- {ref['path']}" + (f" ({label})" if label == "removido" else ""), ref)
-
-
-def render_refs(refs: dict[str, Any] | None) -> str | None:
-    """The "### Referências" block of a handoff, or None when there is nothing to point at."""
-    if not refs:
-        return None
-    files = refs.get("files") or []
-    changed = [f for f in files if f.get("access") == "changed"]
-    read = [f for f in files if f.get("access") != "changed"]
-    commits = refs.get("commits") or []
-    checks = refs.get("checks") or []
-    groups: list[str] = []
-    if changed:
-        groups.append("#### Alterados\n" + "\n".join(_changed_line(f) for f in changed))
-    if read:
-        groups.append("#### Lidos e relevantes\n" + "\n".join(_with_note(f"- {f['path']}", f) for f in read))
-    if commits:
-        groups.append("#### Commits\n" + "\n".join(_with_note(f"- {c['sha'][:7]}", c) for c in commits))
-    if refs.get("pr_url"):
-        groups.append(f"#### Pull request\n- {refs['pr_url']}")
-    if checks:
-        lines = [_with_note(f"- {c['name']}: {_CHECK_LABELS.get(c['result'], c['result'])}", c) for c in checks]
-        groups.append("#### Testes e lint\n" + "\n".join(lines))
-    if not groups:
-        return None
-    return "\n\n".join(["### Referências", REFS_GUIDANCE, *groups])
-
-
-def render_handoff(handoff: dict[str, Any]) -> str:
-    """Prompt section of a consumed handoff (`DispatchHandoff`: column name, content and optional refs)."""
-    content = handoff["content"]
-    parts = [f"## Handoff da coluna {handoff.get('column_name') or handoff['column_key']}"]
-    for field, title in SECTIONS:
-        if field == "summary":
-            body = content["summary"]
-        else:
-            body = "\n".join(f"- {item}" for item in content[field]) or "(nenhum)"
-        parts.append(f"### {title}\n{body}")
-    extras = content.get("extras") or {}
-    for key in sorted(extras):
-        parts.append(f"### {extra_title(key)}\n{extras[key]}")
-    if refs := render_refs(handoff.get("refs")):
-        parts.append(refs)
-    return "\n\n".join(parts)

@@ -58,7 +58,13 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 #      ADR writing is off, epic 3d2480e6, D3. Additive: a runner at 19 or 20 still prepares the epic.
 # v22: automatic fallback in DISCOVER_DISPATCH (epic 3d2a411e, D2): `step.fallback` and optional
 #      `fallback`/`primary_attempt` in DISCOVER_FINISHED.
-PROTOCOL_VERSION = 22
+# v23: context per step, a round trip inside one card job (epic 04edd5a0, D5): after each step but the last the runner
+#      waits for the cloud's STEP_CONTEXT (up to 10 minutes) and sends AGENT_RUN_FINISHED again after a reconnection;
+#      JOB_DISPATCH carries `context_text` of the first step and each StepSpec its `agent_run_id`, `context_manifest`
+#      and `produces`; JOB_CANCEL may carry `reason` and `error`; `handoff_system_refs` moves to the AGENT_RUN_FINISHED of
+#      the producing step. `chain_previous`, `previous_output`, `produce_handoff`, `handoff`, `chained_input` and
+#      `handoff_chars` are gone. The cloud only sends card jobs to runners at 23 or more.
+PROTOCOL_VERSION = 23
 # The largest message the runner accepts from the cloud (the library's default is 1 MiB): a DISCOVER_DISPATCH
 # carries the idea's context, up to 200,000 characters of files, plus the conversation transcript.
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
@@ -280,6 +286,8 @@ class RunnerClient:
             self.registered.set()
             self.on_status("online")
             await self._flush_pending(ws)
+            # A step waiting for its context may have lost the answer with the connection: ask for it again (D10).
+            await self.executor.resend_awaiting_steps()
             heartbeat = asyncio.create_task(self._heartbeat(ws, float(reply.get("heartbeat_interval_seconds", 10))))
             stopper = asyncio.create_task(stop.wait())
             # Close promptly on shutdown instead of waiting for the next incoming frame.
@@ -435,8 +443,12 @@ class RunnerClient:
             self.on_status("rescan requested")
             await self.report_repos(always=True)
             await self._measure_rescanned_projects(message.get("repositories") or message.get("projects"))
+        elif kind == "STEP_CONTEXT":
+            self.executor.deliver_step_context(message)
         elif kind == "JOB_CANCEL":
-            self.executor.cancel(message.get("job_id"))
+            self.executor.cancel(message.get("job_id"), message.get("reason"))
+            if message.get("reason"):
+                logger.warning("Job %s cancelled by the cloud: %s", message.get("job_id"), message.get("error") or message["reason"])
             self.on_status(f"job cancelled: {message.get('task_id') or message.get('job_id')}")
         elif kind in ("WORKTREE_RELEASE", "WORKTREE_SYNC") and not (
             message.get("repository_id") or message.get("project_id")

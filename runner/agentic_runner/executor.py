@@ -8,7 +8,7 @@
 
 Each step runs one catalog agent and reports AGENT_RUN_STARTED / AGENT_RUN_FINISHED with its
 final answer, the skills it called and any warnings. A step only starts if the previous one
-succeeded, and receives the previous answer only when `chain_previous` is set.
+succeeded, and receives the context the cloud composes for it (STEP_CONTEXT, protocol 23).
 
 Agents without `can_write` run under the WorkspaceGuard: whatever they change in the repository
 is reverted when they finish. Agents with `can_write` get edits inside the repository and a fixed
@@ -64,7 +64,6 @@ from agentic_runner.handoff import (
     describe_problems,
     extract_handoff,
     removed_paths,
-    render_handoff,
 )
 from agentic_runner.verdict import (
     VERDICT_INSTRUCTION,
@@ -133,7 +132,7 @@ class BuiltPrompt:
     parts: dict[str, int] | None = None
 
 
-# (step, chained input, the step's warnings) -> prompt; a builder may add warnings (e.g. truncation).
+# (step, the step's context, the step's warnings) -> prompt; a builder may add warnings.
 PromptBuilder = Callable[[dict[str, Any], str | None, list[dict[str, str]]], BuiltPrompt]
 # (step, 1st parser, step's warnings, all parsers of the step, secrets of the whole step) -> extra fields of
 # AGENT_RUN_FINISHED. The secrets cover both attempts of a step with a fallback (epic f80aaa16, D4).
@@ -175,8 +174,8 @@ CANCEL_EMIT_TIMEOUT = 10.0
 # kill grace and the read-only revert fit in it. Past it the new job proceeds; the worktree lock still keeps
 # the two apart.
 SUPERSEDE_TIMEOUT = 30.0
-# Longest previous answer handed to a chained step; the full answer stays in the previous step's run.
-MAX_CHAIN_CHARS = 100_000
+# How long a finished step waits for the cloud's STEP_CONTEXT before the job fails (epic 04edd5a0, D5).
+STEP_CONTEXT_TIMEOUT = 600.0
 
 
 @dataclass
@@ -575,8 +574,8 @@ def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
 
 
 def job_step_produce(job: dict[str, Any], step: dict[str, Any]) -> dict[str, Any] | None:
-    """What `step` delivers in its handoff, or None when it is not a producer (epic 04edd5a0, D6/D7)."""
-    return step_produce(job, step, bool(job.get("produce_handoff")) and is_last_step(job, step))
+    """What `step` delivers in its handoff, or None when it is not a producer (epic 04edd5a0, D6/D7/D13)."""
+    return step_produce(step)
 
 
 def render_epic_context(epic: dict[str, Any], base_branch: str) -> str:
@@ -638,7 +637,7 @@ PromptSegments = list[tuple[str, str]]
 def split_card_prompt_parts(
     job: dict[str, Any],
     step: dict[str, Any],
-    chained: str | None = None,
+    context: str | None = None,
     warnings: list[dict[str, str]] | None = None,
 ) -> tuple[PromptSegments, PromptSegments]:
     """The card prompt as ordered `(part, text)` segments, the fixed ones and the variable ones (epic 1cc2aba3, D10):
@@ -662,25 +661,21 @@ def split_card_prompt_parts(
     # In Claude the listed skills are a rule of the CLI (D7), not a sentence of the prompt.
     if step.get("skills") and not skill_rule_applies(step):
         variable.append(("instructions", "Allowed skills: " + ", ".join(step["skills"])))
-    # Epic 3d19367b, D5: every agent of the consuming column gets the whole handoff, wherever the run starts.
-    if job.get("handoff"):
-        section = render_handoff(job["handoff"])
-        variable.append(
-            ("handoff", truncate_section(section, warnings if warnings is not None else [], "handoff_truncated", "Handoff"))
-        )
-    if chained is not None:
-        variable.append(("chained", f"## Output of the previous agent\n{chained}"))
+    # Epic 04edd5a0, D5, D11: the context of the step is composed and rendered by the backend (the first one comes in
+    # JOB_DISPATCH, the next ones in STEP_CONTEXT) and goes in as received, without a cut.
+    if context:
+        variable.append(("handoff", context))
     return [seg for seg in fixed if seg[1]], [seg for seg in variable if seg[1]]
 
 
 def build_card_prompt_parts(
     job: dict[str, Any],
     step: dict[str, Any],
-    chained: str | None = None,
+    context: str | None = None,
     warnings: list[dict[str, str]] | None = None,
 ) -> PromptSegments:
     """The card prompt as ordered `(part, text)` segments, fixed ones first; the prompt is their join."""
-    fixed, variable = split_card_prompt_parts(job, step, chained, warnings)
+    fixed, variable = split_card_prompt_parts(job, step, context, warnings)
     return fixed + variable
 
 
@@ -699,22 +694,22 @@ def prompt_part_sizes(segments: PromptSegments) -> dict[str, int]:
 def build_card_prompt(
     job: dict[str, Any],
     step: dict[str, Any],
-    chained: str | None = None,
+    context: str | None = None,
     warnings: list[dict[str, str]] | None = None,
 ) -> CardPrompt:
-    fixed, variable = split_card_prompt_parts(job, step, chained, warnings)
+    fixed, variable = split_card_prompt_parts(job, step, context, warnings)
     return CardPrompt(join_prompt_segments(fixed), join_prompt_segments(variable))
 
 
 def build_card_prompt_with_parts(
     job: dict[str, Any],
     step: dict[str, Any],
-    chained: str | None,
+    context: str | None,
     warnings: list[dict[str, str]],
 ) -> BuiltPrompt:
     """The card prompt with the sizes of its parts, measured best effort: a failure is logged and the prompt is sent
     without them, never interrupting the run (D10)."""
-    fixed, variable = split_card_prompt_parts(job, step, chained, warnings)
+    fixed, variable = split_card_prompt_parts(job, step, context, warnings)
     prompt = CardPrompt(join_prompt_segments(fixed), join_prompt_segments(variable))
     try:
         parts: dict[str, int] | None = {"scheme": PROMPT_PARTS_SCHEME, **prompt_part_sizes(fixed + variable)}
@@ -722,13 +717,6 @@ def build_card_prompt_with_parts(
         logger.warning("Could not measure the prompt parts of job %s", job.get("job_id"), exc_info=True)
         parts = None
     return BuiltPrompt(prompt, parts)
-
-
-def consumed_handoff_chars(job: dict[str, Any]) -> int | None:
-    """Size of the handoff section as delivered to each step (after the cut); None when the job has no handoff."""
-    if not job.get("handoff"):
-        return None
-    return min(len(render_handoff(job["handoff"])), MAX_CHAIN_CHARS)
 
 
 def build_discover_prompt(job: dict[str, Any], with_context: bool) -> str:
@@ -937,20 +925,6 @@ def build_card_generation_prompt(job: dict[str, Any], step: dict[str, Any] | Non
     return "\n\n".join(p for p in parts if p)
 
 
-def truncate_section(text: str, warnings: list[dict[str, str]], code: str, label: str) -> str:
-    if len(text) <= MAX_CHAIN_CHARS:
-        return text
-    warning = {"code": code, "detail": f"{label} truncated from {len(text)} to {MAX_CHAIN_CHARS} characters"}
-    # A fallback attempt rebuilds the prompt: the same warning is not repeated.
-    if warning not in warnings:
-        warnings.append(warning)
-    return text[:MAX_CHAIN_CHARS]
-
-
-def chained_input(previous: str, warnings: list[dict[str, str]]) -> str:
-    return truncate_section(previous, warnings, "chain_input_truncated", "Previous answer")
-
-
 def build_handoff_retry_prompt(reason: str, produce: dict[str, Any] | None = None) -> str:
     """Prompt of the read-only `--resume` retry when a producing column's last step returned an invalid handoff.
 
@@ -996,6 +970,11 @@ class Executor:
         # Clones already pruned in this run: stale worktree registrations go away on first use (FR-040).
         self._pruned: set[Path] = set()
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        # Protocol 23 (epic 04edd5a0, D5, D10): the STEP_CONTEXT messages of each running card job, and the
+        # AGENT_RUN_FINISHED of the step that waits for the next one, which is sent again after a reconnection.
+        self._step_contexts: dict[str, asyncio.Queue[dict[str, Any]]] = {}
+        self._awaiting_context: dict[str, dict[str, Any]] = {}
+        self.step_context_timeout = STEP_CONTEXT_TIMEOUT
         # What `stop` shows of each running job (describe_job), by job id.
         self._described: dict[str, dict[str, str]] = {}
         # What each running job works on (job_target), for the lifecycle lines of the runner log.
@@ -1316,14 +1295,53 @@ class Executor:
             )
         self.on_jobs_change()
 
-    def cancel(self, job_id: str | None) -> bool:
+    def cancel(self, job_id: str | None, reason: str | None = None) -> bool:
         task = self._tasks.get(str(job_id)) if job_id else None
         if task is None:
             logger.info("Cancel of job %s ignored: not running here", job_id)
             return False
-        logger.info("Cancelling job %s: %s", job_id, self._targets.get(str(job_id), "?"))
+        logger.info(
+            "Cancelling job %s: %s%s", job_id, self._targets.get(str(job_id), "?"), f" ({reason})" if reason else ""
+        )
         task.cancel()
         return True
+
+    def deliver_step_context(self, message: dict[str, Any]) -> bool:
+        """STEP_CONTEXT of the cloud: handed to the job waiting for it; a job that is not here (or that already moved
+        on) ignores it, which is what makes a resent answer harmless."""
+        queue = self._step_contexts.get(str(message.get("job_id")))
+        if queue is None:
+            logger.info("STEP_CONTEXT of job %s ignored: not waiting for it here", message.get("job_id"))
+            return False
+        queue.put_nowait(message)
+        return True
+
+    async def resend_awaiting_steps(self) -> None:
+        """After a reconnection: the AGENT_RUN_FINISHED of each step still waiting for its context goes out again,
+        and the cloud answers with the context it recorded (idempotent by `agent_run_id`, D10)."""
+        for message in list(self._awaiting_context.values()):
+            logger.info("Resending AGENT_RUN_FINISHED of job %s step %s", message.get("job_id"), message.get("step_index"))
+            await self.emit(message)
+
+    async def _wait_step_context(self, job_id: str, next_step: dict[str, Any]) -> str | None:
+        """The context of `next_step`, as the cloud composed it from the versions of the moment (RF-09)."""
+        queue = self._step_contexts[job_id]
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.step_context_timeout
+        while True:
+            remaining = deadline - loop.time()
+            try:
+                message = await asyncio.wait_for(queue.get(), max(remaining, 0))
+            except TimeoutError as exc:
+                raise RuntimeError(
+                    f"The context of step {next_step['step_index']} did not arrive within "
+                    f"{self.step_context_timeout:.0f} s"
+                ) from exc
+            if message.get("step_index") == next_step["step_index"] and (
+                message.get("agent_run_id") in (None, next_step.get("agent_run_id"))
+            ):
+                text = message.get("context_text")
+                return text if isinstance(text, str) and text else None
 
     @staticmethod
     def _log_finished(result: dict[str, Any], target: str) -> None:
@@ -1627,7 +1645,7 @@ class Executor:
         self,
         job_id: str,
         step: dict[str, Any],
-        previous: str | None,
+        context: str | None,
         build_prompt: PromptBuilder,
         log: Log,
         finish: StepFinisher | None = None,
@@ -1635,10 +1653,11 @@ class Executor:
         cwd: Path,
         workspace: PlanningWorkspace | None = None,
         force_read_only: bool = False,
-        handoff_chars: int | None = None,
+        awaits_context: bool = False,
     ) -> str:
         """Runs one step in `cwd` (the job's worktree, or a planning workspace) and reports it; returns its
-        final answer or raises."""
+        final answer or raises. `awaits_context`: a card step that is followed by another, whose finished
+        message is kept to be sent again if the connection drops while the cloud composes the next context."""
         # A planning workspace is read-only by contract (issue #456): never trust the caller to say so.
         force_read_only = force_read_only or workspace is not None
         index = step["step_index"]
@@ -1646,18 +1665,16 @@ class Executor:
         tool_flags_in_command = "{tool_flags}" in self.agent_command
         # Discovery walks the disk: off the event loop.
         step = await asyncio.to_thread(apply_skill_rule, step, cwd, warnings, tool_flags_in_command=tool_flags_in_command)
-        chained = chained_input(previous, warnings) if step.get("chain_previous") and previous is not None else None
         result: dict[str, Any] = {
             "type": "AGENT_RUN_FINISHED",
             "job_id": job_id,
             "step_index": index,
-            "chained_input": chained,
             "warnings": warnings,
             "skills_called": [],
             "output": "",
         }
-        if handoff_chars is not None:
-            result["handoff_chars"] = handoff_chars
+        if step.get("agent_run_id"):
+            result["agent_run_id"] = step["agent_run_id"]
         await flush_log(log)
         await self.emit({"type": "AGENT_RUN_STARTED", "job_id": job_id, "step_index": index, "started_at": _now()})
         parsers: list[OutputParser] = []
@@ -1701,7 +1718,7 @@ class Executor:
                     await log(stream, text)
 
             try:
-                built = build_prompt(step, chained, warnings)
+                built = build_prompt(step, context, warnings)
                 attempt_parts.primary = attempt_parts.current = built.parts
                 await self._attempt(
                     step, built.prompt, primary_log_fn, warnings, cwd=cwd, parser=parser,
@@ -1714,7 +1731,7 @@ class Executor:
                 # the worktree as is and get the continuation section in the prompt (D4, RF-13).
                 attempt_step = fallback_step
                 parser = await self._run_fallback(
-                    step, fallback_step, exc, trigger, chained, build_prompt, log, warnings, parsers, result,
+                    step, fallback_step, exc, trigger, context, build_prompt, log, warnings, parsers, result,
                     attempt_parts, cwd=cwd, secrets=secrets, primary_logs=primary_logs, workspace=workspace,
                     force_read_only=force_read_only,
                 )
@@ -1786,6 +1803,8 @@ class Executor:
                 result["usage"] = {**usage, "prompt_parts": attempt_parts.current} if attempt_parts.current else usage
             # The run's logs must reach the cloud before its result (issue #203).
             await flush_log(log)
+            if awaits_context and result.get("status") == "success":
+                self._awaiting_context[job_id] = result
             await self._report(result)
 
     async def _attempt(
@@ -1840,7 +1859,7 @@ class Executor:
         fallback_step: dict[str, Any],
         primary_exc: AgentFailed,
         trigger: FallbackTrigger,
-        chained: str | None,
+        context: str | None,
         build_prompt: PromptBuilder,
         log: Log,
         warnings: list[dict[str, str]],
@@ -1902,7 +1921,7 @@ class Executor:
         except (ValueError, AgentFailed) as exc:
             raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
         # Same logical input as the primary; its warnings (e.g. truncation) were already recorded.
-        built = build_prompt(fallback_step, chained, [])
+        built = build_prompt(fallback_step, context, [])
         prompt, fallback_parts = built.prompt, built.parts
         if step.get("can_write") and not force_read_only:
             prompt = (
@@ -2194,7 +2213,7 @@ class Executor:
 
         Also surveys the system references once, when the last step ends well, into `collected["refs"]` (for
         JOB_FINISHED); a failure only adds the `handoff_system_refs_failed` warning (D2, RNF-01)."""
-        if not job.get("produce_handoff") and not any(job_step_produce(job, s) for s in job.get("steps") or []):
+        if not any(job_step_produce(job, s) for s in job.get("steps") or []):
             return None
         collected = collected if collected is not None else {}
 
@@ -2208,15 +2227,19 @@ class Executor:
             produce = job_step_produce(job, step)
             if produce is None:
                 return {}
-            if is_last_step(job, step) and "refs" not in collected:
-                try:
-                    collected["refs"] = await self.collect_system_refs(job, cwd)
-                except Exception as exc:  # noqa: BLE001 - a survey failure never fails the column
-                    detail = redact_secrets(str(exc), step_secrets)
-                    logger.warning("System references of job %s not collected: %s", job.get("job_id"), detail)
-                    warnings.append({"code": "handoff_system_refs_failed", "detail": detail})
-                    await log("system", f"⚠ Referências do sistema não levantadas: {detail}\n")
-            return await self._finish_handoff(cwd, log, collected, step, parser, warnings, parsers, step_secrets, produce)
+            # Each producing step surveys the system references when it ends: they travel with its own handoff (D12).
+            collected.pop("refs", None)
+            try:
+                collected["refs"] = await self.collect_system_refs(job, cwd)
+            except Exception as exc:  # noqa: BLE001 - a survey failure never fails the column
+                detail = redact_secrets(str(exc), step_secrets)
+                logger.warning("System references of job %s not collected: %s", job.get("job_id"), detail)
+                warnings.append({"code": "handoff_system_refs_failed", "detail": detail})
+                await log("system", f"⚠ Referências do sistema não levantadas: {detail}\n")
+            extra = await self._finish_handoff(cwd, log, collected, step, parser, warnings, parsers, step_secrets, produce)
+            if collected.get("refs") is not None:
+                extra = {**extra, "handoff_system_refs": collected["refs"]}
+            return extra
 
         return finish
 
@@ -2230,24 +2253,35 @@ class Executor:
         cwd: Path,
         workspace: PlanningWorkspace | None = None,
         force_read_only: bool = False,
+        step_context: bool = False,
     ) -> str:
-        # A chain restarted from step N > 0 starts with the saved output of step N-1 (protocol 3).
-        answer: str | None = job.get("previous_output")
-        handoff_chars = consumed_handoff_chars(job)
-        for step in job["steps"]:
-            answer = await self._run_step(
-                str(job["job_id"]),
+        """Runs the job's steps in order. A card job (`step_context`, protocol 23) starts with the context of the
+        dispatch and, after each step but the last, waits for the context the cloud composes for the next one:
+        the finished step's handoff is already saved by then (epic 04edd5a0, D5, D7)."""
+        job_id = str(job["job_id"])
+        context: str | None = job.get("context_text") if step_context else None
+        steps = job["steps"]
+        output = ""
+        for position, step in enumerate(steps):
+            has_next = step_context and position < len(steps) - 1
+            output = await self._run_step(
+                job_id,
                 step,
-                answer,
+                context,
                 build_prompt,
                 log,
                 finish,
                 cwd=cwd,
                 workspace=workspace,
                 force_read_only=force_read_only,
-                handoff_chars=handoff_chars,
+                awaits_context=has_next,
             )
-        return answer or ""
+            if has_next:
+                try:
+                    context = await self._wait_step_context(job_id, steps[position + 1])
+                finally:
+                    self._awaiting_context.pop(job_id, None)
+        return output
 
     # ---------- card jobs ----------
 
@@ -2283,8 +2317,9 @@ class Executor:
         log = LogCoalescer(self.emit, {"task_id": task_id, "job_id": job_id})
 
         result: dict[str, Any] = {"type": "JOB_FINISHED", "task_id": task_id, "job_id": job_id}
-        collected: dict[str, Any] = {}  # the system references the producing column's last step surveyed
+        collected: dict[str, Any] = {}  # the system references the producing step surveyed (sent with its handoff)
         clone: Path | None = None
+        self._step_contexts[str(job_id)] = asyncio.Queue()
         try:
             await self._supersede(str(job_id), supersedes)
             # Order of contracts/runner-protocol.md: slot -> clone -> worktree lock -> worktree -> JOB_STARTED -> steps.
@@ -2306,9 +2341,8 @@ class Executor:
                         log,
                         self._handoff_finisher(job, path, log, collected),
                         cwd=path,
+                        step_context=True,
                     )
-                    if collected.get("refs") is not None:
-                        result["handoff_system_refs"] = collected["refs"]
                     result.update(
                         status="success",
                         commit_hash=await git.head_commit(path),
@@ -2331,6 +2365,8 @@ class Executor:
         # Everything logged before the result, including the error/cancel reasons above (issue #203).
         await log.flush()
         self._log_finished(result, job_target(job))
+        self._step_contexts.pop(str(job_id), None)
+        self._awaiting_context.pop(str(job_id), None)
         await self._report(result)
         self._clone_used(job, clone)
 
