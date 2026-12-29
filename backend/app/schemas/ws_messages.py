@@ -64,10 +64,12 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # v22 adds automatic fallback to DISCOVER_DISPATCH (epic 3d2a411e, D2): `step.fallback` (with `agent_env` sent only
 # to runners at 22 or more) and optional `fallback`/`primary_attempt` in DISCOVER_FINISHED. Runners at 19, 20 or 21
 # keep running healthy Discover/technical turns and get `outdated_runner` on an eligible failure.
+# v23 adds no message field (epic 0a700664, D7/D12): it only marks the runners able to detect and run the Codex CLI
+# (`HarnessSpec.min_protocol`). Additive: a runner at 19 to 22 stays connected and keeps running Claude and agy.
 MIN_RUNNER_PROTOCOL_VERSION = 19
 CARD_ACTIONS_PROTOCOL_VERSION = 20
 ADR_COMMENT_PROTOCOL_VERSION = 21
-RUNNER_PROTOCOL_VERSION = 22
+RUNNER_PROTOCOL_VERSION = 23
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "comment_adrs"]
 
