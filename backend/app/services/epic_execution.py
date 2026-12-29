@@ -53,7 +53,14 @@ from app.models import (
 )
 from app.models.enums import AgentRunOutcome
 from app.models.mixins import utcnow
-from app.schemas.ws_messages import DispatchRepository, EpicAdrFile, EpicDispatch, EpicFinished, EpicPullRequest
+from app.schemas.ws_messages import (
+    DispatchRepository,
+    EpicAdrFile,
+    EpicDispatch,
+    EpicFinished,
+    EpicPullRequest,
+    valid_github_pr_url,
+)
 from app.services import default_agents, fallback_errors
 from app.services import boards as board_service
 from app.services import discover_envelope, epic_repositories
@@ -665,7 +672,16 @@ async def on_epic_finished(session: AsyncSession, epic: Epic, msg: EpicFinished)
             await _apply_adr_comment_result(session, epic, row, msg)
         if action == PREPARE:
             epic.feature_branch = feature_branch_name(epic)
-            row.feature_pr_url = msg.pr_url or row.feature_pr_url
+            if msg.pr_url:
+                clean_pr_url = valid_github_pr_url(msg.pr_url)
+                if clean_pr_url is not None:
+                    row.feature_pr_url = clean_pr_url
+                else:
+                    logger.warning(
+                        "Ignoring invalid pr_url in EPIC_FINISHED for epic %s: %r",
+                        epic.id,
+                        msg.pr_url[:200],
+                    )
             row.feature_pr_state = FeaturePrState.OPEN
         await session.flush()
         await _advance(session, epic)

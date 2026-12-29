@@ -1,5 +1,25 @@
 [
   {
+    "id": "rf11_quota_status_code_whitespace_separators",
+    "error_text": "Status code  : 429",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "rf11_auth_status_code_whitespace_separators_401",
+    "error_text": "Error code  : 401",
+    "expected": "auth_invalid_or_expired"
+  },
+  {
+    "id": "rf11_auth_status_code_whitespace_separators_403",
+    "error_text": "Status code  = 403 token rejected",
+    "expected": "auth_invalid_or_expired"
+  },
+  {
+    "id": "rf11_provider_status_code_whitespace_separators_5xx",
+    "error_text": "Status code  : 503",
+    "expected": "provider_or_model_unavailable"
+  },
+  {
     "id": "rf11_quota_http_429",
     "error_text": "API error: HTTP 429 Too Many Requests",
     "expected": "quota_or_rate_limit"
