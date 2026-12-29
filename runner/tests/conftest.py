@@ -260,8 +260,8 @@ def answer_step_contexts(
     if "real_step_context" in request.fixturenames:
         return
 
-    async def answer(self: Any, job_id: str, next_step: dict[str, Any]) -> str | None:
-        return step_contexts.get(next_step["step_index"])
+    async def answer(self: Any, job_id: str, next_step: dict[str, Any]) -> tuple[str | None, list[dict[str, Any]]]:
+        return step_contexts.get(next_step["step_index"]), []
 
     monkeypatch.setattr("agentic_runner.executor.Executor._wait_step_context", answer)
 
