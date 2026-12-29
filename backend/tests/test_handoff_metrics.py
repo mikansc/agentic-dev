@@ -131,7 +131,7 @@ def test_aggregations(client: TestClient, setup: dict[str, Any]) -> None:
             session.add(
                 CardHandoff(
                     project_id=uuid.UUID(project["id"]), card_id=uuid.UUID(card["id"]), board_id=uuid.UUID(board["id"]),
-                    column_key="review", version=version, content={}, origin=HandoffOrigin.HUMAN, refs=refs,
+                    column_key="review", version=version, seq=version, content={}, origin=HandoffOrigin.HUMAN, refs=refs,
                     agent_refs_status=status, created_at=DAY,
                 )
             )
@@ -166,7 +166,7 @@ def add_handoff(s: dict[str, Any], column: str, version: int, *, run_id: uuid.UU
         session.add(
             CardHandoff(
                 project_id=uuid.UUID(project or s["project"]["id"]), card_id=uuid.UUID(s["cards"][card]["id"]),
-                board_id=uuid.UUID(board or s["board"]["id"]), column_key=column, version=version, content={},
+                board_id=uuid.UUID(board or s["board"]["id"]), column_key=column, version=version, seq=version, content={},
                 origin=HandoffOrigin.HUMAN, agent_run_id=run_id, created_at=DAY,
             )
         )

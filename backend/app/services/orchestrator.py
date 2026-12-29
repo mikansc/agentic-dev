@@ -1223,26 +1223,19 @@ class Orchestrator:
         (`waiting_slot`) the card waits and remembers where to resume.
 
         Every card job goes through here (move, retry, restart, queue, recovery), so this is where a
-        consuming column picks the handoff of the moment — or fails when there is none (feature 027, R6),
-        before the slot decision: such a card never takes a place in the queue (feature 028, R23).
+        consuming column gets the context composed from the handoff versions of the moment (epic 04edd5a0, D4);
+        without any version it runs with no handoff, so it never fails here (this replaces feature 027, R6).
         A direct dispatch joins the end of a non-empty queue unless it `inherit_slot` (research R22).
         """
         column = await board_service.find_column(session, card.board_id, card.column)
         handoff = None
-        # Epic 3d19367b, D5: every agent of the chain gets the handoff, from any start (Play, restart, retry).
-        if card.merge_conflict_at is not None and card.column != FINAL_KEY:
+        # Epic 04edd5a0, D4/D11: the context is composed from the board's versions at every dispatch (Play, restart,
+        # retry); a consuming column without any version still runs, with no handoff.
+        if (card.merge_conflict_at is not None and card.column != FINAL_KEY) or (
+            column is not None and column.handoff_consumes
+        ):
             # The conflict's pending item reaches the agent even where handoffs are not consumed (R9).
-            handoff = await handoff_service.latest_for_dispatch(session, card)
-        elif column is not None and column.handoff_consumes:
-            handoff = await handoff_service.latest_for_dispatch(session, card)
-            if handoff is None:
-                card.status = CardStatus.FAILED
-                card.last_error = handoff_service.HANDOFF_UNAVAILABLE
-                card.current_job_id = None
-                _clear_pending_execution(card)
-                await session.commit()
-                await self.broadcast_card(card)
-                return
+            handoff = await handoff_service.compose_for_dispatch(session, card, steps, start_index)
         project = await session.get(Project, card.project_id)
         assert project is not None
         owner_id = card.requested_by_id
@@ -1703,7 +1696,7 @@ class Orchestrator:
         runner: RunnerConnection,
         project: Project,
         column: BoardColumn | None,
-        handoff: CardHandoff | None,
+        handoff: handoff_service.ComposedDispatch | None,
         steps: list[PipelineStep],
         start_index: int,
         previous_output: str | None,
@@ -1758,7 +1751,7 @@ class Orchestrator:
         # Every run of the job records the version it received (D5), skipped ones included.
         if handoff is not None:
             for run in runs:
-                run.consumed_handoff_id = handoff.id
+                run.consumed_handoff_id = handoff.source_id
         if retry and not isolated:
             await self._link_retries(session, card, runs)
         ignored = self._ignored_efforts(runner, specs)
@@ -1795,7 +1788,7 @@ class Orchestrator:
             epic=await self._dispatch_epic(session, card, epic, feature_branch),
             previous_output=previous_output,
             produce_handoff=produce_handoff,
-            handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
+            handoff=handoff.handoff if handoff is not None else None,
             setup_command=repository.worktree_setup_command,
         )
         runner.active_jobs[job_id] = ActiveJob(
@@ -3101,6 +3094,10 @@ class Orchestrator:
                     agent_run_id=produced.id,
                     refs=refs,
                     agent_refs_status=agent_refs_status,
+                    agent_id=produced.agent_id,
+                    agent_name=(produced.agent_snapshot or {}).get("name"),
+                    agent_version=(produced.agent_snapshot or {}).get("version"),
+                    step_index=produced.step_index,
                 )
                 if normalized_run is not None:
                     await self._broadcast_runs(card.project_id, [normalized_run])
