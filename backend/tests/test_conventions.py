@@ -276,3 +276,129 @@ def test_usage_status_violations_are_found(source: str, found: int) -> None:
 )
 def test_violations_are_found(source: str, found: int) -> None:
     assert len(violations(source)) == found
+
+
+# Reads of `CardHandoff` that may span boards on purpose, keyed by (file under app/, function): the metrics of the
+# handoff page aggregate every board of the project unless the caller narrows it (issue #630). The value is how many
+# unfiltered `select(CardHandoff)` the function may hold, so a second one added there is not masked.
+HANDOFF_BOARD_ALLOWLIST = {("services/handoff_metrics.py", "handoff_metrics"): 1}
+
+
+def _is_card_handoff_board(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "board_id"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "CardHandoff"
+    )
+
+
+def _filters_card_handoff_board(node: ast.AST) -> bool:
+    """`CardHandoff.board_id == x` (either side); `.is_(None)` or `!=` do not scope the read to a board."""
+    return (
+        isinstance(node, ast.Compare)
+        and len(node.ops) == 1
+        and isinstance(node.ops[0], ast.Eq)
+        and any(_is_card_handoff_board(side) for side in (node.left, *node.comparators))
+    )
+
+
+def allowlist_problems(
+    counts: dict[tuple[str, str], int], allowlist: dict[tuple[str, str], int]
+) -> list[str]:
+    """Allowlisted (file, function) whose unfiltered-select count differs from the allowed one (stale or masking)."""
+    return [
+        f"{key}: allowed {allowed}, found {counts.get(key, 0)}"
+        for key, allowed in allowlist.items()
+        if counts.get(key, 0) != allowed
+    ]
+
+
+def handoff_board_violations(source: str) -> list[tuple[str, int]]:
+    """(function, line) of every `select(CardHandoff, ...)` chain with no `.where(...)` on `CardHandoff.board_id`.
+
+    A card's handoffs live per board (issue #630): a read that forgets the board returns the versions of a board
+    the card already left. The filter must sit in the same chain; one applied later to a variable is not seen."""
+    tree = ast.parse(source)
+    parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    found: list[tuple[str, int]] = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "select"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "CardHandoff"
+        ):
+            continue
+        filtered = False
+        current: ast.AST = node
+        while True:  # climb `select(...).where(...).order_by(...)`
+            attr = parents.get(current)
+            call = parents.get(attr) if attr is not None else None
+            if not (
+                isinstance(attr, ast.Attribute)
+                and attr.value is current
+                and isinstance(call, ast.Call)
+                and call.func is attr
+            ):
+                break
+            if attr.attr == "where" and any(_filters_card_handoff_board(n) for arg in call.args for n in ast.walk(arg)):
+                filtered = True
+            current = call
+        if not filtered:
+            scope: ast.AST | None = parents.get(node)
+            while scope is not None and not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef):
+                scope = parents.get(scope)
+            found.append((scope.name if scope is not None else "<module>", node.lineno))
+    return found
+
+
+def test_handoff_reads_filter_by_board() -> None:
+    broken: dict[str, list[tuple[str, int]]] = {}
+    counts: dict[tuple[str, str], int] = {}
+    for path in sorted(APP.rglob("*.py")):
+        name = path.relative_to(APP).as_posix()
+        for function, line in handoff_board_violations(path.read_text(encoding="utf-8")):
+            if (name, function) in HANDOFF_BOARD_ALLOWLIST:
+                counts[(name, function)] = counts.get((name, function), 0) + 1
+            else:
+                broken.setdefault(name, []).append((function, line))
+    assert broken == {}, f"select(CardHandoff) must filter CardHandoff.board_id in the same chain (issue #630): {broken}"
+    assert allowlist_problems(counts, HANDOFF_BOARD_ALLOWLIST) == []
+
+
+@pytest.mark.parametrize(
+    ("counts", "problems"),
+    [
+        ({}, 1),  # stale entry: the function no longer holds an unfiltered select
+        ({("a.py", "f"): 2}, 1),  # a second unfiltered select hidden behind the allowlisted function
+        ({("a.py", "f"): 1}, 0),
+    ],
+)
+def test_allowlist_problems_are_found(counts: dict[tuple[str, str], int], problems: int) -> None:
+    assert len(allowlist_problems(counts, {("a.py", "f"): 1})) == problems
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("def f():\n    select(CardHandoff).where(CardHandoff.card_id == c)", 1),
+        ("def f():\n    select(CardHandoff).where(CardHandoff.card_id == c).order_by(CardHandoff.seq)", 1),
+        ("def f():\n    q = select(CardHandoff).where(CardHandoff.card_id == c)\n    q = q.where(CardHandoff.board_id == b)", 1),
+        ("def f():\n    select(CardHandoff)", 1),
+        ("def f():\n    select(CardHandoff, AgentRun.id).where(CardHandoff.card_id == c)", 1),
+        ("def f():\n    select(CardHandoff).where(CardHandoff.card_id == c, CardHandoff.board_id == b)", 0),
+        ("def f():\n    select(CardHandoff).where(CardHandoff.board_id == b).order_by(CardHandoff.seq)", 0),
+        ("def f():\n    select(CardHandoff).where(CardHandoff.card_id == c).where(CardHandoff.board_id == b)", 0),
+        ("def f():\n    select(CardHandoff, AgentRun.id).outerjoin(AgentRun).where(CardHandoff.board_id == b)", 0),
+        ("def f():\n    select(CardHandoff.id).where(CardHandoff.card_id == c)", 0),
+        ("def f():\n    select(CardHandoff).where(CardHandoff.board_id.is_(None))", 1),
+        ("def f():\n    select(CardHandoff).where(CardHandoff.board_id != b)", 1),
+        ("def f():\n    select(CardHandoff).where(b == CardHandoff.board_id)", 0),
+        ("def f():\n    select(Other).where(Other.card_id == c)", 0),
+    ],
+)
+def test_handoff_board_violations_are_found(source: str, found: int) -> None:
+    assert len(handoff_board_violations(source)) == found

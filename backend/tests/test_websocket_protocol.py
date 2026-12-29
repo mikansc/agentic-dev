@@ -23,6 +23,7 @@ from app.schemas.ws_messages import (
     JobDispatch,
     LogStreamMsg,
     runner_message_adapter,
+    valid_github_pr_url,
 )
 from app.services.connection_manager import manager
 from tests.conftest import (
@@ -808,3 +809,70 @@ def test_job_dispatch_serializes_optional_github_issue_number() -> None:
     with_issue = JobDispatch(**base, github_issue_number=123).model_dump(mode="json")
     assert with_issue["github_issue_number"] == 123
     assert with_issue["description"] == "Body"
+
+
+def test_job_finished_ignores_invalid_pr_url_and_keeps_existing(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #504: a JOB_FINISHED with a gh hint prefixed to pr_url never overwrites card.pr_url."""
+    import logging
+
+    project, card = setup_board(client, {"doing": {"agents": [AGENT], "auto_advance": False}})
+    existing_url = "https://github.com/acme/demo/pull/503"
+    hinted_url = (
+        "hint: if you need to wait for this pull request to be reviewed\n"
+        f"    gh event listen --resource {existing_url} --event ...\n"
+        f"{existing_url}"
+    )
+
+    async def seed_pr_url(session: AsyncSession) -> None:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        row.pr_url = existing_url
+
+    run_db(seed_pr_url)
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.services.orchestrator"),
+        client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser,
+        client.websocket_connect("/ws/runners") as runner,
+    ):
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"})
+        dispatch = runner.receive_json()
+        runner.send_json(
+            {
+                "type": "JOB_FINISHED",
+                "task_id": card["id"],
+                "job_id": dispatch["job_id"],
+                "status": "success",
+                "pr_url": hinted_url,
+            }
+        )
+        receive_until(browser, card_event("ready_for_review", "doing"))
+
+    stored = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert stored["pr_url"] == existing_url
+    assert any("Ignoring invalid pr_url in JOB_FINISHED" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://github.com/acme/demo/pull/503", "https://github.com/acme/demo/pull/503"),
+        ("  https://github.com/acme/demo/pull/503\n", "https://github.com/acme/demo/pull/503"),
+        (None, None),
+        ("", None),
+        ("   \t\n", None),
+        ("https://github.com/acme/demo/pull/503/", None),
+        ("https://github.com/acme/demo/pull/503/files", None),
+        ("https://github.com/acme/demo/pull/503?diff=split", None),
+        ("https://github.com/acme/demo/pull/503#issuecomment-1", None),
+        ("http://github.com/acme/demo/pull/503", None),
+        ("https://gitlab.com/acme/demo/pull/503", None),
+        ("https://github.com/acme/demo/pull/abc", None),
+        ("hint: wait\nhttps://github.com/acme/demo/pull/503", None),
+    ],
+)
+def test_valid_github_pr_url(value: str | None, expected: str | None) -> None:
+    assert valid_github_pr_url(value) == expected

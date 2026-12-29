@@ -44,7 +44,7 @@ describe('EpicsView', () => {
     await user.type(screen.getByLabelText('PRD (Markdown)'), '# PRD');
     await user.click(screen.getByRole('button', { name: /criar épico/i }));
     expect(create).toHaveBeenCalledWith('p1', { title: 'Exportar PDF', objective: '', prd: '# PRD' });
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/epics/e9');
+    await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/epics/e9'));
   });
 
   it('preselects the default board and sends the chosen board_id when creating an epic', async () => {

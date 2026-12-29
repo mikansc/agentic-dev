@@ -1549,6 +1549,54 @@ async def test_documented_tool_count_and_breakdown_match_the_catalog(mcp: Client
     assert _documented_breakdown(uc037, "tools em") == counts
 
 
+LIVING_MCP_DOCS = (
+    "README.md",
+    "PRODUCT.md",
+    "mcp-server/README.md",
+    "docs/use-cases/UC037 - Integrar Assistentes Externos via Servidor MCP Local ou Remoto.md",
+    "docs/user-stories/US039 - Operar Plataforma via Assistentes Externos com Servidor MCP.md",
+)
+MCP_OPERATION_PREFIXES = (
+    "get", "list", "create", "update", "delete", "set", "run", "stop", "restart", "move",
+    "archive", "cancel", "close", "confirm", "discard", "start", "send", "answer", "submit",
+    "approve", "generate", "add", "unlink", "reopen", "retry",
+)  # fmt: skip
+MCP_OPERATION_TOKEN_RE = re.compile(rf"`((?:{'|'.join(MCP_OPERATION_PREFIXES)})_[a-z0-9_]+)(?:`|\()")
+# Backticked identifiers in living docs that look like an MCP operation but are not one.
+NON_MCP_DOC_IDENTIFIERS = {
+    "run_blocked_reason": "campo/código de bloqueio de execução (README), não uma tool",
+    "delete_repo": "permissão/escopo do GitHub citado no README, não uma tool",
+    "update_adrs": "ação interna do runner citada no README, não uma tool",
+    "generate_cards": "ação interna do runner citada no README, não uma tool",
+}
+# Tools removed from the server: living docs must never present them as active behavior.
+REMOVED_MCP_TOOLS = {"set_column_handoff"}
+
+
+def stale_mcp_tool_references(texts: dict[str, str], catalog: set[str]) -> list[str]:
+    """Return `file:line: name` for backticked operation tokens that are not in the catalog."""
+    stale: list[str] = []
+    for path, text in texts.items():
+        for number, line in enumerate(text.splitlines(), start=1):
+            for name in MCP_OPERATION_TOKEN_RE.findall(line):
+                if name not in catalog and name not in NON_MCP_DOC_IDENTIFIERS:
+                    stale.append(f"{path}:{number}: `{name}`")
+    return stale
+
+
+def living_mcp_doc_texts() -> dict[str, str]:
+    return {doc: (REPO_ROOT / doc).read_text(encoding="utf-8") for doc in LIVING_MCP_DOCS}
+
+
+async def test_living_docs_cite_only_existing_mcp_tools(mcp: Client) -> None:
+    """Living docs must not cite removed or nonexistent MCP tools (issue #635)."""
+    catalog = set(await tools(mcp))
+    assert not catalog & REMOVED_MCP_TOOLS
+    assert not set(NON_MCP_DOC_IDENTIFIERS) & catalog
+    assert not set(NON_MCP_DOC_IDENTIFIERS) & REMOVED_MCP_TOOLS
+    assert stale_mcp_tool_references(living_mcp_doc_texts(), catalog) == []
+
+
 def _index_rows(index: Path, prefix: str) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     for line in index.read_text(encoding="utf-8").splitlines():
