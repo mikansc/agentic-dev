@@ -616,36 +616,52 @@ async def test_us3_run_card_reruns_a_failed_card_with_the_flag_on(env: Env) -> N
     assert "JOB_DISPATCH" in runner.types()
 
 
+async def _doing_producer_agent(env: Env, project_id: str) -> str:
+    """The agent placed in Doing, configured with a manifest that produces the default handoff fields."""
+    manifest = {"schema_version": 1, "read": {"card": True}, "produce": {"default_fields": ["summary", "decisions", "pending", "risks", "refs"]}}
+    pipeline = await env.read.call("get_pipeline", project_id=project_id)
+    agent_id = str(pipeline["columns"]["doing"]["steps"][0]["agent_id"])
+    await env.write.call("update_agent", project_id=project_id, agent_id=agent_id, context_manifest=manifest)
+    return agent_id
+
+
 async def test_us3_handoff_edit_keeps_the_refs_of_the_previous_version(env: Env) -> None:
     project, card = await _card_with_doing_agent(env)
-    await env.write.call("set_column_handoff", project_id=project["id"], column="doing", produces=True)
+    agent_id = await _doing_producer_agent(env, project["id"])
     refs = HandoffRefs(commits=[HandoffCommitRef(sha="abcdef1")], pr_url="https://github.com/acme/app/pull/1")
     async with db.session() as session:
         row = await session.get(TaskCard, uuid.UUID(card["id"]))
         assert row is not None
         content = HandoffContent(summary="Feito", decisions=[], pending=[], risks=[])
         await handoff_service.create_version(
-            session, row, "doing", content, origin=HandoffOrigin.AGENT, refs=refs, agent_refs_status="accepted"
+            session,
+            row,
+            "doing",
+            content,
+            origin=HandoffOrigin.AGENT,
+            refs=refs,
+            agent_refs_status="accepted",
+            agent_id=uuid.UUID(agent_id),
         )
 
-    seen = await env.read.call("get_card_handoff", card_id=card["id"], column_key="doing")
+    seen = await env.read.call("get_card_handoff", card_id=card["id"], agent_id=agent_id)
     assert seen["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
     saved = await env.write.call(
-        "update_card_handoff", card_id=card["id"], column_key="doing", summary="Editado", decisions=[], pending=[], risks=[]
+        "update_card_handoff", card_id=card["id"], agent_id=agent_id, summary="Editado", decisions=[], pending=[], risks=[]
     )
     assert (saved["version"], saved["content"]["summary"]) == (2, "Editado")
     assert saved["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
     assert [c["sha"] for c in saved["refs"]["commits"]] == ["abcdef1"]
-    previous = await env.read.call("get_card_handoff", card_id=card["id"], column_key="doing", version=1)
+    previous = await env.read.call("get_card_handoff", card_id=card["id"], agent_id=agent_id, version=1)
     assert previous["refs"]["pr_url"] == "https://github.com/acme/app/pull/1"
 
 
 async def test_us3_handoff_refs_in_the_body_are_refused_by_the_api(env: Env) -> None:
     project, card = await _card_with_doing_agent(env)
-    await env.write.call("set_column_handoff", project_id=project["id"], column="doing", produces=True)
+    agent_id = await _doing_producer_agent(env, project["id"])
     content = {"summary": "S", "decisions": [], "pending": [], "risks": []}
     response = await env.rest.post(
-        f"/api/v1/cards/{card['id']}/handoffs", json={"column_key": "doing", "content": content, "refs": {}}
+        f"/api/v1/cards/{card['id']}/handoffs", json={"agent_id": agent_id, "content": content, "refs": {}}
     )
     assert (response.status_code, response.json()["code"]) == (422, "handoff_refs_read_only")
 
@@ -653,20 +669,42 @@ async def test_us3_handoff_refs_in_the_body_are_refused_by_the_api(env: Env) -> 
 # ---------- US4: configure projects, agents and pipelines ----------
 
 
-async def test_us4_set_column_handoff(env: Env) -> None:
-    project = await env.write.call("create_project", name="Handoff", repositories=[{"repo_url": "https://github.com/acme/handoff"}])
-    result = await env.write.call("set_column_handoff", project_id=project["id"], column="review", consumes=True)
-    # Review has no agents by default, so the PR writer is not its first step.
-    assert "PR writer" in result["warning"]
-    pipeline = await env.read.call("get_pipeline", project_id=project["id"])
-    review = pipeline["columns"]["review"]
-    assert (review["handoff_produces"], review["handoff_consumes"]) == (False, True)
+async def test_us4_agent_context_manifest_and_break_conflict(env: Env) -> None:
+    project = await env.write.call(
+        "create_project", name="Manifesto", repositories=[{"repo_url": "https://github.com/acme/manifesto"}]
+    )
+    producer_manifest = {
+        "schema_version": 1,
+        "read": {"card": True, "epic": True, "scope": False, "source": "all_producers", "default_fields": ["summary"]},
+        "produce": {"default_fields": ["summary"], "extras": [{"key": "plan", "description": "Plano", "max_chars": 500}]},
+    }
+    consumer_manifest = {
+        "schema_version": 1,
+        "read": {"card": True, "epic": True, "scope": False, "source": "previous_step", "default_fields": ["summary"], "extras": ["plan"]},
+        "produce": None,
+    }
+    producer = await env.write.call(
+        "create_agent", project_id=project["id"], name="Produtor", prompt="Produza.", context_manifest=producer_manifest
+    )
+    consumer = await env.write.call(
+        "create_agent", project_id=project["id"], name="Consumidor", prompt="Consuma.", context_manifest=consumer_manifest
+    )
+    seen = await env.read.call("get_agent", project_id=project["id"], agent_id=producer["id"])
+    assert seen["context_manifest"]["produce"]["extras"][0]["key"] == "plan"
 
-    failure = await env.write.fail("set_column_handoff", project_id=project["id"], column="review", produces=True)
-    assert failure.categoria == "validacao" and "column_handoff_requires_agents" in failure.text
-    initial = next(iter(pipeline["columns"]))  # the columns come in board order
-    failure = await env.write.fail("set_column_handoff", project_id=project["id"], column=initial, consumes=True)
-    assert failure.categoria == "validacao" and "column_handoff_initial" in failure.text
+    await env.write.call(
+        "set_pipeline",
+        project_id=project["id"],
+        columns={"doing": {"steps": [{"agent_id": producer["id"]}, {"agent_id": consumer["id"]}]}},
+    )
+    failure = await env.write.fail(
+        "update_agent",
+        project_id=project["id"],
+        agent_id=producer["id"],
+        context_manifest={"schema_version": 1, "read": {"card": True}, "produce": None},
+    )
+    assert (failure.categoria, failure.payload["code"]) == ("conflito", "manifest_breaks_chain")
+    assert failure.payload["detalhes"]["usages"]
 
 
 async def test_us4_create_agent_and_put_it_in_review(env: Env) -> None:
@@ -982,7 +1020,7 @@ async def _card_failed_at_second_agent(env: Env) -> tuple[dict[str, Any], dict[s
         response = await env.rest.post(f"/api/v1/projects/{project['id']}/agents", json={"name": name, "prompt": "Faça."})
         assert response.status_code == 201, response.text
         agents.append(response.json()["id"])
-    steps = [{"agent_id": agent, "chain_previous": i > 0} for i, agent in enumerate(agents)]
+    steps = [{"agent_id": agent} for agent in agents]
     board = await _default_board(env, project["id"])
     body = {"columns": {"doing": steps}}
     assert (await env.rest.put(f"/api/v1/boards/{board['id']}/pipeline", json=body)).status_code == 200
@@ -1030,7 +1068,8 @@ async def test_restart_and_stop_a_card_agent(env: Env) -> None:
     restarted = await env.write.call("restart_card_agent", card_id=card["id"], step_index=1, agent_id=agents[1])
     assert restarted["status"] == "running"
     dispatch = next(m for m in runner.sent if m.get("type") == "JOB_DISPATCH")
-    assert [s["step_index"] for s in dispatch["steps"]] == [1, 2] and dispatch["previous_output"] == "plano"
+    assert [s["step_index"] for s in dispatch["steps"]] == [1, 2]
+    assert "previous_output" not in dispatch
 
     failure = await env.write.fail("stop_card_agent", card_id=card["id"], step_index=2, agent_id=agents[2])
     assert (failure.categoria, failure.payload["code"]) == ("conflito", "agent_not_running")
@@ -1047,7 +1086,7 @@ async def _card_play_ready(env: Env) -> tuple[dict[str, Any], dict[str, Any], li
         response = await env.rest.post(f"/api/v1/projects/{project['id']}/agents", json={"name": name, "prompt": "Faça."})
         assert response.status_code == 201, response.text
         agents.append(response.json()["id"])
-    steps = [{"agent_id": agent, "chain_previous": i > 0} for i, agent in enumerate(agents)]
+    steps = [{"agent_id": agent} for agent in agents]
     board = await _default_board(env, project["id"])
     body = {"columns": {"doing": steps}}
     assert (await env.rest.put(f"/api/v1/boards/{board['id']}/pipeline", json=body)).status_code == 200
@@ -1090,7 +1129,7 @@ async def test_run_card_agent_plays_only_the_chosen_step(env: Env) -> None:
     assert (played["status"], played["agentic_execution"]) == ("running", False)
     dispatch = next(m for m in runner.sent if m.get("type") == "JOB_DISPATCH")
     assert [(s["step_index"], s["agent_id"]) for s in dispatch["steps"]] == [(1, agents[1])]
-    assert dispatch["previous_output"] == "plano"
+    assert "previous_output" not in dispatch
 
     chain = await env.read.call("get_card_chain", card_id=card["id"])
     assert (chain["card_status"], chain["isolated_step_index"]) == ("running", 1)

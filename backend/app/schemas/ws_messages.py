@@ -8,12 +8,20 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    model_serializer,
+    model_validator,
+)
 
 from app.models.enums import COLUMN_KEY_MAX, CardStatus, CloneStatus, DiscoverTurnStatus, LogStream
 from app.schemas.agents import AgentRunRead, FallbackStatus, RunWarning, StepSpec
 from app.schemas.clone import CloneConfirmationRead, MachineCloneRead
-from app.schemas.handoff import DispatchHandoff
 from app.schemas.slot_queue import SlotQueueItem
 
 ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
@@ -64,10 +72,21 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # v22 adds automatic fallback to DISCOVER_DISPATCH (epic 3d2a411e, D2): `step.fallback` (with `agent_env` sent only
 # to runners at 22 or more) and optional `fallback`/`primary_attempt` in DISCOVER_FINISHED. Runners at 19, 20 or 21
 # keep running healthy Discover/technical turns and get `outdated_runner` on an eligible failure.
+# v23 (epic 04edd5a0, D5): the chain of a card job keeps running in one job, with a round trip per step. The Runner sends
+# AGENT_RUN_FINISHED (with `agent_run_id` and the extracted `handoff`, and now `handoff_system_refs`) and waits for the
+# STEP_CONTEXT of the next step (or a JOB_CANCEL with `reason = "HANDOFF_INVALID"`), resending the pending
+# AGENT_RUN_FINISHED after a reconnection (idempotent by `agent_run_id`). Only the first step gets its context in
+# JOB_DISPATCH (`context_text`). `chain_previous`, `previous_output`, `produce_handoff`, `handoff`, `chained_input` and
+# `handoff_chars` leave the wire, and StepSpec carries `agent_run_id`, `context_manifest` and `produces`. A runner below
+# 23 would run the chain with the old protocol, so card jobs only go to runners at 23 or more (the card waits in the
+# queue with a notice); the global minimum stays 19.
 MIN_RUNNER_PROTOCOL_VERSION = 19
 CARD_ACTIONS_PROTOCOL_VERSION = 20
 ADR_COMMENT_PROTOCOL_VERSION = 21
-RUNNER_PROTOCOL_VERSION = 22
+CARD_CONTEXT_PROTOCOL_VERSION = 23
+RUNNER_PROTOCOL_VERSION = 23
+
+HANDOFF_INVALID = "HANDOFF_INVALID"
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "comment_adrs"]
 
@@ -156,12 +175,16 @@ class RunStep(BaseModel):
 MAX_PROMPT_PARTS_SCHEME = 32767  # SmallInteger
 MAX_PROMPT_PART_CHARS = 2**31 - 1  # Integer
 PROMPT_PART_FIELDS = ("agent", "card", "epic", "instructions", "handoff", "chained")
+PROMPT_PART_FIELDS_V2 = ("agent", "card", "epic", "instructions", "context", "platform_notices")
+ALL_PROMPT_PART_FIELDS = ("agent", "card", "epic", "instructions", "handoff", "chained", "context", "platform_notices")
 
 
 class RunPromptParts(BaseModel):
-    """Characters of each part of a card's prompt, as the runner delimits them under `scheme` (epic f8e061c6, D8).
+    """Characters of each part of a card's prompt, as the runner delimits them under `scheme` (epic f8e061c6, D8;
+    scheme 2 in epic 04edd5a0, D15).
 
-    Sizes only, never the content; a part that does not apply is 0."""
+    Sizes only, never the content; a part that does not apply is 0. Scheme 1 uses `handoff`/`chained`; scheme 2 uses
+    `context`/`platform_notices`."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -170,8 +193,10 @@ class RunPromptParts(BaseModel):
     card: int
     epic: int
     instructions: int
-    handoff: int
-    chained: int
+    handoff: int | None = None
+    chained: int | None = None
+    context: int | None = None
+    platform_notices: int | None = None
 
 
 def _in_range(value: Any, low: int, high: int) -> bool:
@@ -179,12 +204,15 @@ def _in_range(value: Any, low: int, high: int) -> bool:
 
 
 def _prompt_parts(value: Any) -> Any:
-    """The sizes only when every field is valid; otherwise unknown (None), never rejecting the message (ADR D10)."""
+    """The sizes only when every field required by its scheme is valid; otherwise unknown (None), never rejecting the
+    message (ADR D10)."""
     if isinstance(value, RunPromptParts):  # built in code, not off the wire: same checks over its fields
         value = value.model_dump()
     if not isinstance(value, dict) or not _in_range(value.get("scheme"), 1, MAX_PROMPT_PARTS_SCHEME):
         return None
-    if not all(_in_range(value.get(name), 0, MAX_PROMPT_PART_CHARS) for name in PROMPT_PART_FIELDS):
+    scheme = value["scheme"]
+    required = PROMPT_PART_FIELDS_V2 if scheme == 2 else PROMPT_PART_FIELDS
+    if not all(_in_range(value.get(name), 0, MAX_PROMPT_PART_CHARS) for name in required):
         return None
     return value
 
@@ -290,9 +318,6 @@ class JobFinished(_Msg):
     error_code: Literal["merge_conflict", "pr_failed", "clone_missing"] | None = None
     pr_url: str | None = None
     pr_merged: bool | None = None
-    # v19 (epic 3d19367b, D6): the system references (PR, issue, files, commits, checks) the runner collected
-    # for the card; a dict so a malformed value never drops the message; consumers revalidate with `parse_refs`.
-    handoff_system_refs: dict[str, Any] | None = None
 
 
 class EpicFinished(_Msg):
@@ -354,7 +379,8 @@ class AgentRunFinished(_Msg):
     output: str = ""
     skills_called: list[str] = Field(default_factory=list)
     warnings: list[RunWarning] = Field(default_factory=list)
-    chained_input: str | None = None
+    # v23 (epic 04edd5a0, D10): the run this message closes; resending it after a reconnection is idempotent by it.
+    agent_run_id: uuid.UUID | None = None
     error: str | None = None
     finished_at: datetime | None = None
     usage: RunUsage | None = None
@@ -362,8 +388,9 @@ class AgentRunFinished(_Msg):
     # extracted and validated; the cloud validates it again before keeping it.
     # v19: the dict may carry `refs`, the agent references the runner already checked (same shape as HandoffRefs).
     handoff: dict[str, Any] | None = None
-    # v19: size in characters of the handoff section delivered in the prompt (after the cut); absent on older runners.
-    handoff_chars: int | None = Field(default=None, ge=0)
+    # v23 (D12): the system references (PR, files, commits, checks) the runner collected for a producing step; a dict so
+    # a malformed value never drops the message; consumers revalidate with `parse_refs`.
+    handoff_system_refs: dict[str, Any] | None = None
     # Feature 039: only when the runner saw a valid `<agent_status>` block. `outcome="error"` means the
     # declared verdict stopped the chain; `status`/`error` carry the same failure. Absent when no block.
     outcome: Literal["success", "error"] | None = None
@@ -591,6 +618,14 @@ class DispatchEpic(BaseModel):
     decisions: list[DispatchDecision] = Field(default_factory=list)
 
 
+class PlatformNotice(BaseModel):
+    """An instruction of the platform for the agents of a card (epic 04edd5a0, D8): it reaches them whatever their
+    context manifest says, and it is not part of the recorded variable text."""
+
+    kind: Literal["merge_conflict"]
+    text: str
+
+
 class JobDispatch(_Msg):
     type: Literal["JOB_DISPATCH"] = "JOB_DISPATCH"
     # v8 (D5): the session serves many projects; v16 adds repository_id.
@@ -613,13 +648,12 @@ class JobDispatch(_Msg):
     steps: list[StepSpec]
     # Column-specific built-in actions the runner performs before the agents (e.g. ensure a PR exists).
     actions: list[str] = Field(default_factory=list)
-    # Restarts from step N > 0: output of the last successful run of step N-1, the chain's
-    # initial input (feature 016). `steps` then starts at that step's original index.
-    previous_output: str | None = None
-    # Feature 027: the last step must end with a valid <handoff> block (the runner adds the instruction).
-    produce_handoff: bool = False
-    # Newest handoff of the last other column that produced one; the runner shows it to every agent of the chain.
-    handoff: DispatchHandoff | None = None
+    # v23 (D5, D11): the rendered context of the first step of `steps` (a restart starts at its own index), composed by
+    # the backend from the newest handoff versions; the next steps get theirs in STEP_CONTEXT. None: nothing to deliver.
+    context_text: str | None = None
+    # v23 (D8): platform instructions for the first step of `steps` (only the steps that write in the column, or the
+    # first one when none does); the next steps get theirs in STEP_CONTEXT.
+    platform_notices: list[PlatformNotice] = Field(default_factory=list)
     # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
     setup_command: str | None = None
     # Feature 029: the card's epic, when it has one.
@@ -633,6 +667,35 @@ class JobCancel(_Msg):
     # None for jobs without a card (discover turns): the runner cancels by `job_id`.
     task_id: uuid.UUID | None
     job_id: uuid.UUID | None
+    # v23 (D17): why the cloud cancels a job on its own (`HANDOFF_INVALID`) and the operator's message in pt-BR.
+    reason: str | None = None
+    error: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """A plain cancellation keeps the wire shape it always had: `reason` and `error` only travel when set."""
+        data: dict[str, Any] = handler(self)
+        for key in ("reason", "error"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+class StepContext(_Msg):
+    """Cloud -> Runner (v23, D5): the variable context of the next step of a card job, answer of AGENT_RUN_FINISHED.
+
+    `context_text` is the exact text recorded in `agent_run_contexts` (None when nothing was composed); the Runner
+    injects it without cutting."""
+
+    type: Literal["STEP_CONTEXT"] = "STEP_CONTEXT"
+    task_id: uuid.UUID
+    job_id: uuid.UUID
+    # The step this context is for and its run.
+    step_index: int
+    agent_run_id: uuid.UUID
+    context_text: str | None = None
+    # D8: the platform instructions of this step (not recorded in `agent_run_contexts`).
+    platform_notices: list[PlatformNotice] = Field(default_factory=list)
 
 
 class EpicAdrFile(BaseModel):

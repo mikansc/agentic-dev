@@ -21,7 +21,6 @@ function step(overrides: Partial<ChainStep> = {}): ChainStep {
     agent_id: `agent-${index}`,
     agent: { name: `Agent ${index}`, model: null, skills: [], can_write: false },
     agent_version: 1,
-    chain_previous: index > 0,
     latest_run: null,
     status: 'not_run',
     can_restart: false,
@@ -67,6 +66,57 @@ const FAILED_AT_SECOND = [
 describe('CardChain', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('shows the manifest warnings of each step', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain([
+        step({ step_index: 0, warnings: [{ code: 'command_without_prompt', message: 'Comando sem {prompt} no passo 1.' }] }),
+        step({ step_index: 1 }),
+      ]),
+    );
+    renderWithProviders(<CardChain cardId="card-1" />);
+    const first = await screen.findByTestId('chain-step-0');
+    expect(within(first).getByText('Comando sem {prompt} no passo 1.')).toBeInTheDocument();
+    expect(within(screen.getByTestId('chain-step-1')).queryByText(/prompt/)).not.toBeInTheDocument();
+  });
+
+  it('shows the manifest summary of each agent (read, scope, produce and extras)', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain([
+        step({
+          step_index: 0,
+          agent: {
+            name: 'Coder',
+            model: null,
+            skills: [],
+            can_write: true,
+            context_manifest: {
+              schema_version: 1,
+              read: {
+                card: true,
+                epic: false,
+                scope: true,
+                source: 'previous_step',
+                default_fields: ['summary'],
+                extras: ['checklist'],
+              },
+              produce: {
+                default_fields: ['summary', 'decisions'],
+                extras: [{ key: 'diff_notes', description: 'Notas', max_chars: 500 }],
+              },
+            },
+          },
+        }),
+      ]),
+    );
+    renderWithProviders(<CardChain cardId="card-1" />);
+    const first = await screen.findByTestId('chain-step-0');
+    expect(
+      within(first).getByText(
+        'Lê: card · escopo · resumo (passo anterior) · extras: checklist | Entrega: resumo, decisões, extra: diff_notes',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows only "Parar agente" on the running step and stops it', async () => {

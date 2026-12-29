@@ -568,9 +568,9 @@ def test_card_chain_view(client: TestClient) -> None:
     }
     first, second = chain["steps"]
     assert (first["step_index"], first["agent_id"], first["agent"]["name"]) == (0, agents[0]["id"], "Planner")
-    assert first["agent_version"] == 1 and first["chain_previous"] is False
+    assert first["agent_version"] == 1
     assert first["latest_run"]["output"] == "plan" and first["latest_run"]["job_id"] == str(job)
-    assert (second["status"], second["can_restart"], second["chain_previous"]) == ("failed", True, True)
+    assert (second["status"], second["can_restart"]) == ("failed", True)
 
     assert client.get(f"{API}/cards/{uuid.uuid4()}/chain").status_code == 404
     assert client.get(f"{API}/cards/{card['id']}").json()["resume_step_index"] is None

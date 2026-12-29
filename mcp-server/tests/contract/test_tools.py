@@ -87,7 +87,6 @@ CONFIG_TOOLS = {
     "delete_agent_tag",
     "set_pipeline",
     "set_column_auto_advance",
-    "set_column_handoff",
     "set_board_default_repository",
 }
 DISCOVER_READ_TOOLS = {"list_ideas", "get_idea", "get_idea_file"}
@@ -533,19 +532,26 @@ KANBAN_CALLS = [
         body={"agent_id": A},
         prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
     ),
-    Call("get_card_handoff", {"card_id": C}, "GET", f"/cards/{C}/handoffs", response={"columns": []}),
+    Call("get_card_handoff", {"card_id": C}, "GET", f"/cards/{C}/handoffs", response={"producers": [], "agents": []}),
     Call(
         "get_card_handoff",
-        {"card_id": C, "column_key": "doing", "version": 2},
+        {"card_id": C, "seq": 2},
         "GET",
-        f"/cards/{C}/handoffs/doing/2",
+        f"/cards/{C}/handoff-versions/2",
     ),
     Call(
         "update_card_handoff",
-        {"card_id": C, "column_key": "doing", "summary": "S", "decisions": ["d"], "pending": [], "risks": []},
+        {"card_id": C, "agent_id": A, "summary": "S", "decisions": ["d"], "pending": [], "risks": []},
         "POST",
         f"/cards/{C}/handoffs",
-        body={"column_key": "doing", "content": {"summary": "S", "decisions": ["d"], "pending": [], "risks": []}},
+        body={"agent_id": A, "content": {"summary": "S", "decisions": ["d"], "pending": [], "risks": []}},
+    ),
+    Call(
+        "update_card_handoff",
+        {"card_id": C, "agent_id": A, "extras": {"plan": "P"}},
+        "POST",
+        f"/cards/{C}/handoffs",
+        body={"agent_id": A, "content": {"extras": {"plan": "P"}}},
     ),
 ]
 CONFIG_CALLS = [
@@ -841,11 +847,42 @@ CONFIG_CALLS = [
         body={"tag_ids": []},
     ),
     Call(
+        "create_agent",
+        {
+            "project_id": P,
+            "name": "Dev",
+            "prompt": "Faça.",
+            "context_manifest": {"schema_version": 1, "read": {"card": True}, "produce": None},
+        },
+        "POST",
+        f"/projects/{P}/agents",
+        body={
+            "name": "Dev",
+            "prompt": "Faça.",
+            "can_write": False,
+            "is_global": False,
+            "context_manifest": {"schema_version": 1, "read": {"card": True}, "produce": None},
+        },
+    ),
+    Call(
+        "update_agent",
+        {
+            "project_id": P,
+            "agent_id": A,
+            "context_manifest": {"schema_version": 1, "read": {"card": True}, "produce": {"default_fields": ["summary"]}},
+        },
+        "PATCH",
+        f"/projects/{P}/agents/{A}",
+        body={
+            "context_manifest": {"schema_version": 1, "read": {"card": True}, "produce": {"default_fields": ["summary"]}}
+        },
+    ),
+    Call(
         "set_pipeline",
         {"project_id": P, "columns": {"review": {"steps": [{"agent_id": A}], "auto_advance": True}}},
         "PUT",
         "/boards/b1/pipeline",
-        body={"columns": {"review": [{"agent_id": A, "chain_previous": False}]}},
+        body={"columns": {"review": [{"agent_id": A}]}},
         response={"columns": {}},
         prior={**BOARDS, f"PUT /projects/{P}/pipeline": {}, "PUT /boards/b1/columns/review/auto-advance": {}},
     ),
@@ -854,7 +891,7 @@ CONFIG_CALLS = [
         {"project_id": P, "technical": [{"agent_id": A}], "card_generation": []},
         "PUT",
         f"/projects/{P}/pipeline",
-        body={"technical": [{"agent_id": A, "chain_previous": False}], "card_generation": []},
+        body={"technical": [{"agent_id": A}], "card_generation": []},
     ),
     Call(
         "set_column_auto_advance",
@@ -870,21 +907,6 @@ CONFIG_CALLS = [
         "PUT",
         "/boards/b9/columns/c_1a2b3c4d/auto-advance",
         body={"auto_advance": False},
-    ),
-    Call(
-        "set_column_handoff",
-        {"project_id": P, "column": "doing", "consumes": True},
-        "PUT",
-        "/boards/b1/columns/doing/handoff",
-        body={"handoff_consumes": True},
-        prior=BOARDS,
-    ),
-    Call(
-        "set_column_handoff",
-        {"project_id": P, "column": "review", "produces": False, "board_id": "b9"},
-        "PUT",
-        "/boards/b9/columns/review/handoff",
-        body={"handoff_produces": False},
     ),
 ]
 TEMPLATE_CALLS = [
@@ -1443,31 +1465,27 @@ async def test_read_tools_return_and_document_the_card_type(mcp: Client, mock_ap
             assert value in description, (name, value)
 
 
-async def test_get_pipeline_shows_the_handoff_flags_of_each_column(mcp: Client, mock_api: MockApi) -> None:
+async def test_get_pipeline_omits_legacy_handoff_flags(mcp: Client, mock_api: MockApi) -> None:
     for route, response in BOARDS.items():
         mock_api.respond(route, response)
     mock_api.respond("GET /boards/b1/pipeline", {"columns": {"doing": [], "review": []}})
     columns = [
-        {"key": "doing", "name": "Doing", "auto_advance": True, "handoff_produces": True, "handoff_consumes": False},
-        {"key": "review", "name": "Review", "auto_advance": False, "handoff_produces": False, "handoff_consumes": True},
+        {"key": "doing", "name": "Doing", "auto_advance": True},
+        {"key": "review", "name": "Review", "auto_advance": False},
     ]
     mock_api.respond("GET /boards/b1/columns", {"columns": columns})
     _, text = await call(mcp, "get_pipeline", {"project_id": P})
     result = json.loads(text)["columns"]
-    assert result["doing"] == {
-        "name": "Doing",
-        "steps": [],
-        "auto_advance": True,
-        "handoff_produces": True,
-        "handoff_consumes": False,
-    }
-    assert (result["review"]["handoff_produces"], result["review"]["handoff_consumes"]) == (False, True)
+    assert result["doing"] == {"name": "Doing", "steps": [], "auto_advance": True}
+    assert result["review"] == {"name": "Review", "steps": [], "auto_advance": False}
     description = (await tools(mcp))["get_pipeline"].description or ""
-    assert "handoff_produces" in description and "handoff_consumes" in description
+    assert "handoff_produces" not in description and "handoff_consumes" not in description
 
 
-async def test_catalog_has_85_operations(mcp: Client) -> None:
-    assert len(await tools(mcp)) == 85
+async def test_catalog_has_84_operations(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    assert len(catalog) == 84
+    assert "set_column_handoff" not in catalog
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -2477,26 +2495,44 @@ async def test_kanban_board_orders_by_the_columns_of_the_cards_board(mcp: Client
     assert [c["id"] for c in json.loads(text)["items"]] == ["1", "2"]
 
 
-async def test_get_card_handoff_picks_the_column(mcp: Client, mock_api: MockApi) -> None:
-    latest = {"column_key": "doing", "version": 3, "content": {"summary": "S"}}
-    mock_api.respond(f"GET /cards/{C}/handoffs", {"producers": [], "columns": [{"column_key": "doing", "latest": latest}]})
-    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "doing"})
-    assert not is_error and json.loads(text)["version"] == 3
-    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "review"})
+async def test_get_card_handoff_picks_the_agent_and_version(mcp: Client, mock_api: MockApi) -> None:
+    latest = {"agent_id": A, "seq": 3, "version": 2, "content": {"summary": "S"}}
+    older = {"agent_id": A, "seq": 1, "version": 1, "content": {"summary": "Old"}}
+    mock_api.respond(
+        f"GET /cards/{C}/handoffs",
+        {
+            "producers": [],
+            "agents": [
+                {
+                    "key": A,
+                    "agent_id": A,
+                    "latest": latest,
+                    "versions": [{"seq": 3, "version": 2}, {"seq": 1, "version": 1}],
+                }
+            ],
+        },
+    )
+    mock_api.respond(f"GET /cards/{C}/handoff-versions/1", older)
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "agent_id": A})
+    assert not is_error and json.loads(text)["version"] == 2
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "agent_id": A, "version": 1})
+    assert not is_error and json.loads(text)["seq"] == 1
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "agent_id": "other-agent"})
     assert is_error and text.startswith("nao_encontrado:")
 
 
-async def test_get_card_handoff_returns_the_refs(mcp: Client, mock_api: MockApi) -> None:
+async def test_get_card_handoff_returns_the_refs_by_seq(mcp: Client, mock_api: MockApi) -> None:
     refs = {"files": [], "commits": [{"sha": "abcdef1", "url": None}], "pr_url": "https://github.com/a/b/pull/1", "checks": []}
-    latest = {"column_key": "doing", "version": 3, "content": {"summary": "S"}, "refs": refs}
-    mock_api.respond(f"GET /cards/{C}/handoffs/doing/3", latest)
-    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "doing", "version": 3})
+    latest = {"agent_id": A, "seq": 3, "version": 3, "content": {"summary": "S"}, "refs": refs}
+    mock_api.respond(f"GET /cards/{C}/handoff-versions/3", latest)
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "seq": 3})
     assert not is_error and json.loads(text)["refs"] == refs
 
 
 async def test_update_card_handoff_has_no_refs_parameter_and_says_refs_are_kept(mcp: Client) -> None:
     tool = next(t for t in (await mcp.list_tools()).tools if t.name == "update_card_handoff")
-    assert not {"refs", "references"} & set(tool.input_schema["properties"])
+    assert not {"refs", "references", "column_key"} & set(tool.input_schema["properties"])
+    assert {"agent_id", "extras"} <= set(tool.input_schema["properties"])
     assert "handoff_refs_read_only" in (tool.description or "")
     assert "mantém" in (tool.description or "")
 
@@ -2504,20 +2540,24 @@ async def test_update_card_handoff_has_no_refs_parameter_and_says_refs_are_kept(
 async def test_update_card_handoff_refs_refusal_is_a_validation_error(mcp: Client, mock_api: MockApi) -> None:
     detail = "As referências do handoff não são editáveis; a nova versão mantém as da versão anterior."
     mock_api.respond(f"POST /cards/{C}/handoffs", {"detail": detail, "code": "handoff_refs_read_only"}, status=422)
-    arguments = {"card_id": C, "column_key": "doing", "summary": "S", "decisions": [], "pending": [], "risks": []}
+    arguments = {"card_id": C, "agent_id": A, "summary": "S", "decisions": [], "pending": [], "risks": []}
     is_error, text = await call(mcp, "update_card_handoff", arguments)
     assert is_error and text.startswith("validacao:") and "não são editáveis" in text
 
 
-async def test_get_card_handoff_version_needs_the_column(mcp: Client, mock_api: MockApi) -> None:
+async def test_get_card_handoff_validates_seq_and_version_args(mcp: Client, mock_api: MockApi) -> None:
     is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "version": 1})
-    assert is_error and text.startswith("validacao:")
+    assert is_error and text.startswith("validacao: version exige agent_id")
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "seq": 1, "version": 1})
+    assert is_error and text.startswith("validacao: use seq ou version")
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "seq": 1, "agent_id": A})
+    assert is_error and text.startswith("validacao: use seq ou agent_id")
     assert mock_api.requests == []
 
 
 async def test_update_card_handoff_of_a_running_card_is_a_conflict(mcp: Client, mock_api: MockApi) -> None:
     mock_api.respond(f"POST /cards/{C}/handoffs", {"detail": "O card está em execução", "code": "card_running"}, status=409)
-    arguments = {"card_id": C, "column_key": "doing", "summary": "S", "decisions": [], "pending": [], "risks": []}
+    arguments = {"card_id": C, "agent_id": A, "summary": "S", "decisions": [], "pending": [], "risks": []}
     is_error, text = await call(mcp, "update_card_handoff", arguments)
     assert is_error and text.startswith("conflito: O card está em execução")
 
@@ -2525,47 +2565,45 @@ async def test_update_card_handoff_of_a_running_card_is_a_conflict(mcp: Client, 
 async def test_instructions_mention_the_handoff_tools() -> None:
     from agentic_mcp.server import INSTRUCTIONS
 
-    for name in ("set_column_handoff", "get_card_handoff", "update_card_handoff"):
+    for name in ("context_manifest", "get_card_handoff", "update_card_handoff"):
         assert name in INSTRUCTIONS, name
+    assert "set_column_handoff" not in INSTRUCTIONS
 
 
-# ---------- column handoff (D6) ----------
-
-REVIEW_STEPS = {"GET /boards/b1/pipeline": {"columns": {"review": [{"agent": {"name": "Revisor"}}]}}}
+# ---------- agent context manifest ----------
 
 
-def review_columns(consumes: bool) -> dict[str, Any]:
-    return {"GET /boards/b1/columns": {"columns": [{"key": "review", "handoff_consumes": consumes}]}}
+async def test_update_agent_returns_manifest_breaks_chain_conflict(mcp: Client, mock_api: MockApi) -> None:
+    mock_api.respond(
+        f"PATCH /projects/{P}/agents/{A}",
+        {
+            "detail": "Alterar o manifesto quebra uma cadeia em uso.",
+            "code": "manifest_breaks_chain",
+            "usages": [{"target": "doing", "position": 0}],
+        },
+        status=409,
+    )
+    manifest = {"schema_version": 1, "read": {"card": True}, "produce": None}
+    is_error, text = await call(
+        mcp, "update_agent", {"project_id": P, "agent_id": A, "context_manifest": manifest}
+    )
+    assert is_error and text.startswith("conflito:")
+    payload = json.loads(text.splitlines()[1])
+    assert payload["code"] == "manifest_breaks_chain"
+    assert payload["detalhes"]["usages"] == [{"target": "doing", "position": 0}]
 
 
-async def handoff(mcp: Client, mock_api: MockApi, routes: dict[str, Any], **arguments: Any) -> tuple[bool, str]:
-    for route, response in {**BOARDS, **routes}.items():
-        mock_api.respond(route, response)
-    return await call(mcp, "set_column_handoff", {"project_id": P, **arguments})
+@pytest.mark.parametrize("tool_name", ["create_agent", "update_agent"])
+async def test_agent_tools_expose_context_manifest(mcp: Client, tool_name: str) -> None:
+    tool_def = (await tools(mcp))[tool_name]
+    assert "context_manifest" in tool_def.input_schema["properties"]
+    assert "warnings" in (tool_def.description or "")
 
 
-async def test_set_column_handoff_requires_a_flag(mcp: Client, mock_api: MockApi) -> None:
-    is_error, text = await call(mcp, "set_column_handoff", {"project_id": P, "column": "doing"})
-    assert is_error and text.startswith("validacao: informe ao menos um de produces ou consumes")
-    assert mock_api.requests == []
-
-
-@pytest.mark.parametrize(
-    ("arguments", "code"),
-    [
-        ({"column": "backlog", "consumes": True}, "column_handoff_initial"),
-        ({"column": "doing", "produces": True}, "column_handoff_requires_agents"),
-    ],
-    ids=["initial", "no-agents"],
-)
-async def test_set_column_handoff_rules_come_from_the_api(
-    mcp: Client, mock_api: MockApi, arguments: dict[str, Any], code: str
-) -> None:
-    detail = {"detail": "Handoff inválido", "code": "columns_invalid", "errors": [{"loc": ["handoff"], "msg": code}]}
-    mock_api.respond(f"PUT /boards/b1/columns/{arguments['column']}/handoff", detail, status=422)
-    is_error, text = await handoff(mcp, mock_api, {}, **arguments)
-    assert is_error and text.startswith("validacao: ")
-    assert code in text
+@pytest.mark.parametrize("tool_name", ["list_agents", "get_agent"])
+async def test_agent_read_tools_mention_context_manifest(mcp: Client, tool_name: str) -> None:
+    description = (await tools(mcp))[tool_name].description or ""
+    assert "context_manifest" in description
 
 
 @pytest.mark.parametrize("tool_name", ["create_agent", "update_agent"])
@@ -2608,46 +2646,6 @@ async def test_agent_read_tools_describe_skills_and_actions_as_rules(
     description = (await tools(mcp))[tool_name].description or ""
     assert "skills" in description and "actions" in description
     assert rule_phrase in description
-
-
-async def test_review_starting_to_consume_without_the_pr_writer_warns(mcp: Client, mock_api: MockApi) -> None:
-    put = {"columns_version": 2, "columns": [{"key": "review", "handoff_consumes": True}]}
-    is_error, text = await handoff(
-        mcp,
-        mock_api,
-        {**review_columns(False), **REVIEW_STEPS, "PUT /boards/b1/columns/review/handoff": put},
-        column="review",
-        consumes=True,
-    )
-    assert not is_error, text
-    result = json.loads(text)
-    assert result["warning"].startswith("A coluna review passou a consumir handoff")
-    assert "PR writer" in result["warning"] and "set_pipeline" in result["warning"]
-    assert result["columns"] == put["columns"] and "board_id" not in result
-    writes = [(r.method, r.path) for r in mock_api.requests if r.method != "GET"]
-    assert writes == [("PUT", "/boards/b1/columns/review/handoff")]
-
-
-@pytest.mark.parametrize(
-    ("routes", "arguments"),
-    [
-        (
-            {**review_columns(False), "GET /boards/b1/pipeline": {"columns": {"review": [{"agent": {"name": "PR writer"}}]}}},
-            {"column": "review", "consumes": True},
-        ),
-        ({**review_columns(True), **REVIEW_STEPS}, {"column": "review", "consumes": True}),
-        ({**review_columns(False), **REVIEW_STEPS}, {"column": "doing", "consumes": True}),
-        ({**review_columns(False), **REVIEW_STEPS}, {"column": "review", "consumes": False}),
-        ({**review_columns(False), **REVIEW_STEPS}, {"column": "review", "produces": True}),
-    ],
-    ids=["writer-first", "already-consuming", "not-review", "turning-off", "produces-only"],
-)
-async def test_no_pr_writer_warning(
-    mcp: Client, mock_api: MockApi, routes: dict[str, Any], arguments: dict[str, Any]
-) -> None:
-    is_error, text = await handoff(mcp, mock_api, routes, **arguments)
-    assert not is_error, text
-    assert "warning" not in json.loads(text)
 
 
 async def test_agent_tools_document_global_agents_and_project_id(mcp: Client) -> None:

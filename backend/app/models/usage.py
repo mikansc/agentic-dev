@@ -166,8 +166,11 @@ class UsageRecordPromptParts(Base):
     card_chars: Mapped[int] = mapped_column(Integer)
     epic_chars: Mapped[int] = mapped_column(Integer)
     instructions_chars: Mapped[int] = mapped_column(Integer)
-    handoff_chars: Mapped[int] = mapped_column(Integer)
-    chained_chars: Mapped[int] = mapped_column(Integer)
+    handoff_chars: Mapped[int] = mapped_column(Integer, default=0)
+    chained_chars: Mapped[int] = mapped_column(Integer, default=0)
+    # Scheme 2 (epic 04edd5a0, D15): nullable so scheme 1 rows stay untouched.
+    context_chars: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    platform_notices_chars: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
 
 
 class UsageTriage(UUIDPrimaryKey, Timestamps, Base):

@@ -46,6 +46,7 @@ from app.models import (
     TECHNICAL_TARGET,
     Agent,
     AgentRun,
+    AgentRunContext,
     AgentRunLog,
     AgentRunStatus,
     AppSettings,
@@ -122,7 +123,8 @@ from app.models import (
 )
 from app.models.mixins import utcnow
 from app.services import sessions
-from app.services.agent_presets import CARD_GENERATOR, TECHNICAL_ARCHITECT
+from app.schemas.context_manifest import ContextManifest
+from app.services.agent_presets import CARD_GENERATOR, CARD_PLANNER, PR_WRITER, TECHNICAL_ARCHITECT
 from app.services.discover_defaults import DEFAULT_DISCOVER_AGENT, tech_start_message
 from app.services.repo_templates import BUILTIN_BLANK_DEFINITION, BUILTIN_BLANK_TEMPLATE_NAME
 
@@ -135,6 +137,9 @@ _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 # Validade dos PATs criados pelo seed; nenhum deles deve ficar válido para sempre.
 _SEED_TOKEN_TTL = timedelta(days=30)
 
+# Contexto de exemplo registrado numa execução do seed (tabela agent_run_contexts).
+CONTEXT_EXAMPLE = "Resumo: endpoint e testes do handoff implementados."
+
 # Ordem de exclusão no `--reset`: dependentes antes das tabelas que eles referenciam.
 # Coberta por teste contra `Base.metadata.tables` (ver `tests/test_seed.py`).
 RESET_ORDER: tuple[str, ...] = (
@@ -145,6 +150,7 @@ RESET_ORDER: tuple[str, ...] = (
     "usage_records",
     "card_handoffs",
     "agent_run_logs",
+    "agent_run_contexts",
     "agent_runs",
     "task_cards",
     "tech_decision_versions",
@@ -910,7 +916,7 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             description="Entrega dos épicos do produto.",
             is_default=True,
             next_card_number=9,
-            columns=_columns(handoff=True),
+            columns=_columns(),
         ),
         "p1-bugs": KanbanBoard(
             project_id=project_a.id,
@@ -919,7 +925,7 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             description="Correções e incidentes do projeto.",
             is_default=False,
             next_card_number=3,
-            columns=_columns(handoff=False),
+            columns=_columns(),
         ),
         "p2-main": KanbanBoard(
             project_id=project_b.id,
@@ -928,7 +934,7 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             description="Fluxo principal da loja.",
             is_default=True,
             next_card_number=4,
-            columns=_columns(handoff=True),
+            columns=_columns(),
         ),
     }
     session.add_all(boards.values())
@@ -959,6 +965,24 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             CARD_GENERATOR.prompt,
             can_write=False,
             model_id=context.models["sonnet"].id,
+        ),
+        "p1:planner": _agent(
+            project_a,
+            CARD_PLANNER.name,
+            CARD_PLANNER.description,
+            CARD_PLANNER.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+            context_manifest=CARD_PLANNER.context_manifest,
+        ),
+        "p1:pr-writer": _agent(
+            project_a,
+            PR_WRITER.name,
+            PR_WRITER.description,
+            PR_WRITER.prompt,
+            can_write=True,
+            model_id=context.models["haiku"].id,
+            context_manifest=PR_WRITER.context_manifest,
         ),
         "p1:implementer": _agent(
             project_a,
@@ -1001,6 +1025,24 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             CARD_GENERATOR.prompt,
             can_write=False,
             model_id=context.models["sonnet"].id,
+        ),
+        "p2:planner": _agent(
+            project_b,
+            CARD_PLANNER.name,
+            CARD_PLANNER.description,
+            CARD_PLANNER.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+            context_manifest=CARD_PLANNER.context_manifest,
+        ),
+        "p2:pr-writer": _agent(
+            project_b,
+            PR_WRITER.name,
+            PR_WRITER.description,
+            PR_WRITER.prompt,
+            can_write=True,
+            model_id=context.models["haiku"].id,
+            context_manifest=PR_WRITER.context_manifest,
         ),
         "p2:implementer": _agent(
             project_b,
@@ -1752,7 +1794,10 @@ def _agent(
     can_write: bool,
     model_id: uuid.UUID,
     effort: str | None = None,
+    context_manifest: ContextManifest | None = None,
 ) -> Agent:
+    # Omitted keeps the model default (RF-02); a preset's manifest is stored as the agent form would save it.
+    manifest = {"context_manifest": context_manifest.model_dump(mode="json")} if context_manifest is not None else {}
     return Agent(
         project_id=project.id,
         name=name,
@@ -1763,10 +1808,11 @@ def _agent(
         command=None,
         can_write=can_write,
         effort=effort,
+        **manifest,
     )
 
 
-def _columns(*, handoff: bool) -> list[BoardColumn]:
+def _columns() -> list[BoardColumn]:
     last = len(DEFAULT_COLUMNS) - 1
     columns: list[BoardColumn] = []
     for position, (key, name) in enumerate(DEFAULT_COLUMNS):
@@ -1778,8 +1824,6 @@ def _columns(*, handoff: bool) -> list[BoardColumn]:
                 position=position,
                 role=role,
                 auto_advance=role != ColumnRole.FINAL and _AUTO_ADVANCE.get(key, False),
-                handoff_produces=handoff and key == "doing",
-                handoff_consumes=handoff and key == "review",
             )
         )
     return columns
@@ -2136,6 +2180,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 board_id=main.id,
                 column_key="doing",
                 version=1,
+                seq=1,
                 content=handoff_content,
                 origin=HandoffOrigin.AGENT,
                 agent_run_id=runs["ade-3"].id,
@@ -2147,6 +2192,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 board_id=main.id,
                 column_key="review",
                 version=1,
+                seq=1,
                 content=review_content,
                 origin=HandoffOrigin.HUMAN,
                 edited_by=ana.id,
@@ -2158,6 +2204,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 board_id=store.id,
                 column_key="production",
                 version=1,
+                seq=1,
                 content={
                     "summary": "Checkout expresso entregue e mergeado.",
                     "decisions": ["Cartão tokenizado antes de chegar ao backend."],
@@ -2173,6 +2220,16 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
     runs["ade-2"].consumed_handoff_id = await session.scalar(
         select(CardHandoff.id).where(
             CardHandoff.card_id == cards["ade-3"].id, CardHandoff.column_key == "doing"
+        )
+    )
+    session.add(
+        AgentRunContext(
+            agent_run_id=runs["ade-2"].id,
+            sources=[{"handoff_id": str(runs["ade-2"].consumed_handoff_id), "agent_name": implementer.name}],
+            fields={"received": ["summary", "decisions", "pending", "risks"], "missing": ["refs"], "truncated": []},
+            chars=len(CONTEXT_EXAMPLE),
+            text=CONTEXT_EXAMPLE,
+            warnings=[],
         )
     )
 

@@ -107,13 +107,19 @@ class Recorder:
 def steps(*specs: dict[str, Any]) -> list[dict[str, Any]]:
     """Dispatch steps from partial agent specs (read-only and unchained unless stated)."""
     return [
-        {"agent_id": f"agent-{i}", "version": 1, "skills": [], "can_write": False, "chain_previous": False, **spec,
+        {"agent_id": f"agent-{i}", "version": 1, "skills": [], "can_write": False, **spec,
          "step_index": i}
         for i, spec in enumerate(specs)
     ]
 
 
 def card_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    """A card dispatch. `produce_handoff=True` marks the last step as one that delivers a handoff, as the backend
+    does for a producing column (epic 04edd5a0, D13)."""
+    produce = extra.pop("produce_handoff", False)
+    specs = [dict(spec) for spec in step_specs]
+    if produce and specs:
+        specs[-1] = {**specs[-1], "produces": True}
     return {
         "type": "JOB_DISPATCH",
         "task_id": "task-1",
@@ -124,7 +130,7 @@ def card_job(step_specs: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
         "base_branch": "main",
         "title": "Setup",
         "description": "Do it",
-        "steps": steps(*step_specs),
+        "steps": steps(*specs),
         "actions": [],
         "project_id": PROJECT_ID,
         "repo_url": REPO_URL,
@@ -237,3 +243,29 @@ def backend() -> Iterator[FakeBackend]:
     fake = FakeBackend()
     yield fake
     fake.close()
+
+
+@pytest.fixture
+def step_contexts() -> dict[int, str]:
+    """The context the (fake) cloud answers with for each step index of a card job; a step without one gets none."""
+    return {}
+
+
+@pytest.fixture(autouse=True)
+def answer_step_contexts(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, step_contexts: dict[int, str]
+) -> None:
+    """Card jobs wait for the cloud's STEP_CONTEXT between steps (protocol 23). Tests that do not exercise the wait are
+    answered at once with `step_contexts`; those that ask for the `real_step_context` fixture get the real wait."""
+    if "real_step_context" in request.fixturenames:
+        return
+
+    async def answer(self: Any, job_id: str, next_step: dict[str, Any]) -> tuple[str | None, list[dict[str, Any]]]:
+        return step_contexts.get(next_step["step_index"]), []
+
+    monkeypatch.setattr("agentic_runner.executor.Executor._wait_step_context", answer)
+
+
+@pytest.fixture
+def real_step_context() -> None:
+    """Marks a test that exercises the real wait for STEP_CONTEXT (see `answer_step_contexts`)."""

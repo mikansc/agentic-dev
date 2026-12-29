@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, AgentRun, PipelineScope, TaskCard, UsageRecord, UsageRecordStep
+from app.models import Agent, AgentRun, PipelineScope, TaskCard, UsageRecord, UsageRecordPromptParts, UsageRecordStep
 from app.models.enums import AgentRunOutcome, AgentRunStatus, UsageSource, UsageState
 from app.scripts import first_turn_report as report
 from tests.conftest import default_board, make_agent, make_project, run_db
@@ -452,6 +452,17 @@ def test_comparison_errors_are_report_errors(client: TestClient) -> None:
     assert report.main(["--reference-runs", "0"]) == 2
 
 
+_SUMMARY_0063 = {
+    "rollout": "0063",
+    "version": 4,
+    "window": {"days": 90, "from": "2026-09-26T00:00:00+00:00", "to": "2026-12-25T00:00:00+00:00"},
+    "previous_skills": [],
+    "filled": {"actions": ["get_card"], "skills": []},
+    "removed_forbidden": [],
+    "no_history": False,
+}
+
+
 def _roll_out(agent_id: str, version: int, **summary: Any) -> None:
     async def work(session: AsyncSession) -> None:
         agent = await session.get(Agent, uuid.UUID(agent_id))
@@ -492,6 +503,26 @@ def test_rollout_section_lists_the_summary_of_every_agent(client: TestClient) ->
     assert "| Untouched |" not in text.split("## Sinais de piora")[0]
 
 
+def test_rollout_section_reads_the_0063_summary_kept_by_the_manifest_rollout(client: TestClient) -> None:
+    seed = seed_project(client)
+    wrapped = make_agent(client, str(seed.project_id), name="Wrapped")
+    bare = make_agent(client, str(seed.project_id), name="Bare")
+
+    async def work(session: AsyncSession) -> None:
+        for agent_id, previous in ((wrapped["id"], _SUMMARY_0063), (bare["id"], None)):
+            agent = await session.get(Agent, uuid.UUID(agent_id))
+            assert agent is not None
+            agent.version = 5
+            agent.rollout_summary = {"rollout": "0068", "version": 5, "kind": "converted", "previous_summary": previous}
+
+    run_db(work)
+
+    section = make_report().split("## Sinais de piora")[0]
+    assert "| Wrapped |" in section
+    assert "`get_card`" in row_of(section, "| Wrapped |")
+    assert "| Bare |" not in section
+
+
 def test_rollout_signals_flag_the_worsening_between_before_and_the_rollout_version(client: TestClient) -> None:
     seed = seed_project(client)
     worse = make_agent(client, str(seed.project_id), name="Worse")
@@ -528,3 +559,36 @@ def test_report_registers_the_prompt_order_and_what_could_not_be_moved() -> None
     section = text.split("## Ordem do texto do agente de card")[1].split("## Registros fora do relatório")[0]
     for needle in ("Parte fixa", "Parte variável", "cwd", "data", "git status", "--period etapa2", "--period etapa3", "Plano B"):
         assert needle in section
+
+
+def test_report_summarizes_prompt_parts_schemes_1_and_2_separately(client: TestClient) -> None:
+    seed = seed_project(client)
+    run_1 = add_call(seed, agent="Dev", version=1, when=d(5), first=(10, 20, 300))
+    run_2 = add_call(seed, agent="Dev", version=2, when=d(6), first=(10, 20, 150))
+
+    async def attach(session: AsyncSession) -> None:
+        from sqlalchemy import select
+
+        rec1 = (await session.scalars(select(UsageRecord).where(UsageRecord.agent_run_id == run_1))).one()
+        rec2 = (await session.scalars(select(UsageRecord).where(UsageRecord.agent_run_id == run_2))).one()
+        session.add(
+            UsageRecordPromptParts(
+                usage_record_id=rec1.id, scheme=1, agent_chars=100, card_chars=50, epic_chars=0,
+                instructions_chars=200, handoff_chars=80, chained_chars=40,
+            )
+        )
+        session.add(
+            UsageRecordPromptParts(
+                usage_record_id=rec2.id, scheme=2, agent_chars=100, card_chars=50, epic_chars=0,
+                instructions_chars=200, handoff_chars=0, chained_chars=0, context_chars=120, platform_notices_chars=15,
+            )
+        )
+
+    run_db(attach)
+
+    text = make_report()
+    assert "## Tamanho das partes do prompt (caracteres)" in text
+    assert "| Período | scheme | Execuções | Agente | Card | Épico | Instruções | Handoff | Saída encadeada |" in text
+    assert "| tudo | 1 | 1 | 100 | 50 | 0 | 200 | 80 | 40 |" in text
+    assert "| Período | scheme | Execuções | Agente | Card | Épico | Instruções | Contexto | Avisos da plataforma |" in text
+    assert "| tudo | 2 | 1 | 100 | 50 | 0 | 200 | 120 | 15 |" in text

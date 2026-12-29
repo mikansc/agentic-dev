@@ -167,7 +167,7 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 22; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
+O runner fala o protocolo 23; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
 recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
 Atualize com `uv sync` e rode `agentic-runner setup`.
 
@@ -189,6 +189,15 @@ desligado: `write_adrs`, `adr_comment`, `adr_comment_id` e `pr_url` (em `comment
 `EpicAction` (**Publicar de novo**). A mudança é aditiva (o mínimo continua 19): projetos com `write_adrs = true` não
 precisam atualizar o runner; em projetos com `write_adrs = false`, um runner v19/v20 ainda cria a branch e o PR sem
 arquivos de ADR e o backend registra `adr_comment_status = "failed"` orientando a atualizar para o protocolo 21.
+
+O protocolo 23 troca o encadeamento no fim do job por um contexto por passo. O servidor renderiza o contexto (o handoff
+da coluna anterior ou o do agente anterior) e o envia pronto: em `JOB_DISPATCH.context_text` para o primeiro passo e em
+`STEP_CONTEXT` para os seguintes. Cada passo traz `agent_run_id` e `produces`. Ao concluir um passo, o runner envia
+`AGENT_RUN_FINISHED` (com `agent_run_id`, `handoff` e `handoff_system_refs`) e espera o `STEP_CONTEXT` do próximo por até
+10 minutos; depois de uma reconexão, reenvia o `AGENT_RUN_FINISHED` que ficou sem resposta. `chained_input`,
+`handoff_chars`, `previous_output`, `chain_previous` e `handoff_system_refs` em `JOB_FINISHED` saíram do protocolo. Um
+`JOB_CANCEL` com `reason = "HANDOFF_INVALID"` encerra o job quando o servidor rejeita o handoff. O servidor só envia jobs
+de card a runners no protocolo 23 ou superior; atualize o runner antes de implantar o backend desta versão.
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,

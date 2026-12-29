@@ -17,13 +17,17 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StringConstraints,
     ValidationInfo,
+    SerializerFunctionWrapHandler,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
 from app.models.enums import COLUMN_KEY_MAX, HandoffOrigin
+from app.schemas.context_manifest import DEFAULT_FIELDS, ContextProduce
 from app.services.errors import HandoffRefsReadOnlyError
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -33,15 +37,88 @@ ColumnKeyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_lengt
 HANDOFF_BLOCK = re.compile(r"<handoff>(.*?)</handoff>", re.S)
 
 
-class HandoffContent(BaseModel):
-    """The four required fields; lists may be empty, extra keys are dropped."""
+STANDARD_FIELDS = ("summary", "decisions", "pending", "risks")
+EXTRA_KEY_MAX = 64
+HandoffExtraKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=EXTRA_KEY_MAX)]
+HANDOFF_EXTRA_TRUNCATED = "handoff_extra_truncated"
+HANDOFF_EXTRA_IGNORED = "handoff_extra_ignored"
+
+
+class HandoffContentBase(BaseModel):
+    """Fields and serialization of a handoff's content, without required-field checks (used when reading persisted rows).
+
+    `extras` (epic 04edd5a0, D3/D18) holds the free fields of the producing agent's manifest, by key. It is left out of
+    the dump when empty, so a handoff without extras keeps the stored shape it always had. Which keys are declared and
+    how long each may be depends on the manifest: `apply_produce` enforces it."""
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
-    summary: NonEmptyStr
-    decisions: list[NonEmptyStr]
-    pending: list[NonEmptyStr]
-    risks: list[NonEmptyStr]
+    summary: NonEmptyStr | None = None
+    decisions: list[NonEmptyStr] = []
+    pending: list[NonEmptyStr] = []
+    risks: list[NonEmptyStr] = []
+    # Free text by extra key, declared in the producer's manifest.
+    extras: dict[HandoffExtraKey, NonEmptyStr] = {}
+
+    @field_validator("extras", mode="before")
+    @classmethod
+    def _drop_blank_extras(cls, value: Any) -> Any:
+        """A blank extra is an absent one, as in the Runner; anything that is not text still fails the strict type."""
+        if not isinstance(value, dict):
+            return value
+        return {k: v for k, v in value.items() if not (isinstance(v, str) and not v.strip())}
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_extras(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Empty `extras` stay out of the dump, so content without them keeps the four-key shape of the contract."""
+        data: dict[str, Any] = handler(self)
+        if not data.get("extras"):
+            data.pop("extras", None)
+        return data
+
+
+class HandoffContent(HandoffContentBase):
+    """The standard fields and the agent's extras; lists may be empty, unknown keys are dropped.
+
+    Without a `produce` in the validation context (`context={"produce": {...}}`) the four standard fields are
+    required, as in `contracts/handoff-cases.json`. With it (epic 04edd5a0, D6) only the produced ones are,
+    and the others are optional, left empty or None."""
+
+    @model_validator(mode="after")
+    def _required_fields(self, info: ValidationInfo) -> "HandoffContent":
+        context = info.context
+        produced = context.get("produce") if isinstance(context, dict) else None
+        required = STANDARD_FIELDS if produced is None else tuple(f for f in STANDARD_FIELDS if f in produced)
+        missing = [f for f in required if f not in self.model_fields_set or (f == "summary" and self.summary is None)]
+        if missing:
+            raise ValueError(f"missing required handoff fields: {', '.join(missing)}")
+        return self
+
+
+def apply_produce(content: HandoffContent, produce: ContextProduce | None, warnings: list[str] | None = None) -> HandoffContent:
+    """Brings `content` to what the manifest's `produce` delivers, the same rules as the Runner's `extract_handoff`:
+    extras that are not declared are dropped (`handoff_extra_ignored`), text above its `max_chars` is cut
+    (`handoff_extra_truncated`) and lists that are not declared become empty. `None` means the default produce
+    (every default field, no extras). Warning codes are appended to `warnings`, once each."""
+    found: list[str] = warnings if warnings is not None else []
+    fields = produce.default_fields if produce is not None else list(DEFAULT_FIELDS)
+    declared = {e.key: e.max_chars for e in produce.extras} if produce is not None else {}
+    kept: dict[str, str] = {}
+    for key in sorted(content.extras):
+        text = content.extras[key]
+        if key not in declared:
+            code = HANDOFF_EXTRA_IGNORED
+        elif len(text) > declared[key]:
+            kept[key], code = text[: declared[key]], HANDOFF_EXTRA_TRUNCATED
+        else:
+            kept[key], code = text, ""
+        if code and code not in found:
+            found.append(code)
+    update: dict[str, Any] = {"extras": kept}
+    for name in ("decisions", "pending", "risks"):
+        if name not in fields:
+            update[name] = []
+    return content.model_copy(update=update)
 
 
 REF_NOTE_MAX = 200
@@ -244,35 +321,63 @@ class CardHandoffRead(BaseModel):
     version: int
     origin: HandoffOrigin
     agent_run_id: uuid.UUID | None
+    seq: int = 0
+    agent_id: uuid.UUID | None = None
+    agent_name: str | None = None
+    agent_version: int | None = None
+    step_index: int | None = None
+    warnings: list[dict[str, Any]] | None = None
     edited_by: HandoffAuthor | None
     created_at: datetime
-    content: HandoffContent
+    content: HandoffContentBase
     refs: CardHandoffRefsRead | None = None
 
 
 class CardHandoffVersionItem(BaseModel):
+    seq: int
     version: int
     origin: HandoffOrigin
     created_at: datetime
+    # The agent's name and version when the version was saved (the epoch's, not the current one).
+    agent_name: str | None = None
+    agent_version: int | None = None
 
 
-class CardHandoffColumnRead(BaseModel):
+class HandoffEditableExtra(BaseModel):
+    """An extra a human edit may fill: declared by the agent's current manifest, or present in its latest version."""
+
+    key: str
+    max_chars: int
+    declared: bool
+
+
+class CardHandoffAgentRead(BaseModel):
+    """The versions one producing agent left on the card, newest first (epic 04edd5a0, D13)."""
+
+    # `agent_id`, or `column:<key>` for versions saved before the attribution (grouped by column, D14).
+    key: str
+    agent_id: uuid.UUID | None
+    agent_name: str | None
     column_key: str
     column_name: str
     latest: CardHandoffRead
     versions: list[CardHandoffVersionItem]
+    editable_extras: list[HandoffEditableExtra]
 
 
 class HandoffProducer(BaseModel):
+    """A producing step of an active column: where "Criar handoff" can start (`agent_id` is None without steps)."""
+
     key: str
     name: str
+    agent_id: uuid.UUID | None = None
+    agent_name: str | None = None
 
 
 class CardHandoffsRead(BaseModel):
-    # Active columns of the card's board that produce a handoff (targets of "Criar handoff").
     producers: list[HandoffProducer]
-    # One entry per column with a version, most recent first.
-    columns: list[CardHandoffColumnRead]
+    # One entry per producing agent with a version, the most recent first.
+    agents: list[CardHandoffAgentRead]
 
 
 HANDOFF_REFS_READ_ONLY = "As referências do handoff não são editáveis; a nova versão mantém as da versão anterior."
@@ -295,5 +400,13 @@ class CardHandoffCreate(BaseModel):
                 )
         return data
 
-    column_key: ColumnKeyStr
+    # The producing agent (preferred, D10) or, for versions without attribution and the MCP tool, its column.
+    column_key: ColumnKeyStr | None = None
     content: HandoffContent
+    agent_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _has_target(self) -> "CardHandoffCreate":
+        if self.column_key is None and self.agent_id is None:
+            raise ValueError("agent_id or column_key is required")
+        return self

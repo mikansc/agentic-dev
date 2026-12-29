@@ -6,6 +6,7 @@ import type {
   AgentInput,
   AgentRun,
   AgentRunLog,
+  AgentUsage,
   AppSettings,
   AppSettingsUpdate,
   ArchivedCardFilters,
@@ -36,6 +37,7 @@ import type {
   EpicReport,
   EpicSummary,
   FallbackLogs,
+  RunContextDetail,
   GitHubIssueFilters,
   GitHubIssuePage,
   GitHubLabelList,
@@ -44,6 +46,8 @@ import type {
   GitHubPatWrite,
   GitHubRepositoryList,
   GitHubRepoOptions,
+  HandoffMetricsQuery,
+  HandoffMetricsRead,
   HarnessInfo,
   Idea,
   IdeaConfirm,
@@ -159,7 +163,7 @@ export function errorField<T>(error: unknown, field: string): T | undefined {
   return error instanceof AxiosError ? ((error.response?.data as ApiErrorBody | undefined)?.[field] as T) : undefined;
 }
 
-export type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
+export type StepWrite = Pick<PipelineStep, 'agent_id'>;
 /** Project-level pipelines (features 019 and 029): omitted = unchanged, [] = unlinked, at most one item each. */
 export type PipelineUpdate = Partial<Record<PipelineKey, { agent_id: string }[]>>;
 
@@ -171,8 +175,6 @@ export interface BoardColumnsUpdate {
     name: string;
     description: string | null;
     auto_advance: boolean;
-    handoff_produces: boolean;
-    handoff_consumes: boolean;
   }[];
 }
 
@@ -213,6 +215,27 @@ export function errorMessage(error: unknown): string {
     return error.message;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Message of a manifest validation failure (epic 04edd5a0, D12/D13): `chain_invalid` lists each offending step;
+ * `manifest_breaks_chain` lists project, board and column of every chain the edit would break. Other errors keep
+ * `errorMessage`.
+ */
+export function manifestErrorMessage(error: unknown): string {
+  const code = errorCode(error);
+  if (code === 'chain_invalid') {
+    const errors = errorField<{ msg: string }[]>(error, 'errors') ?? [];
+    if (errors.length > 0) return errors.map((e) => e.msg).join(' ');
+  }
+  if (code === 'manifest_breaks_chain') {
+    const usages = errorField<AgentUsage[]>(error, 'usages') ?? [];
+    const where = usages
+      .map((u) => `${u.project_name} › ${u.board_name ?? u.board_prefix ?? 'quadro'} › ${u.target_name}`)
+      .join('; ');
+    return where ? `${errorMessage(error)} Cadeias afetadas: ${where}.` : errorMessage(error);
+  }
+  return errorMessage(error);
 }
 
 const data = <T>(p: Promise<{ data: T }>): Promise<T> => p.then((r) => r.data);
@@ -396,9 +419,6 @@ export const api = {
   listAgents: (projectId: string) => data<Agent[]>(http.get(`/projects/${projectId}/agents`)),
   getAgent: (projectId: string, agentId: string) =>
     data<AgentDetail>(http.get(`/projects/${projectId}/agents/${agentId}`)),
-  /** The project's "PR writer" agent, created from the preset when missing (feature 027). */
-  ensurePrWriterAgent: (projectId: string) =>
-    data<AgentDetail>(http.post(`/projects/${projectId}/agents/presets/pr-writer`)),
   createAgent: (projectId: string, body: AgentInput) =>
     data<AgentDetail>(http.post(`/projects/${projectId}/agents`, body)),
   updateAgent: (projectId: string, agentId: string, body: Partial<AgentInput>) =>
@@ -496,16 +516,24 @@ export const api = {
   getCardRuns: (cardId: string) => data<AgentRun[]>(http.get(`/cards/${cardId}/runs`)),
   getCardRunFallbackLogs: (cardId: string, runId: string) =>
     data<FallbackLogs>(http.get(`/cards/${cardId}/runs/${runId}/fallback-logs`)),
+  getCardRunContext: (cardId: string, runId: string) =>
+    data<RunContextDetail>(http.get(`/cards/${cardId}/runs/${runId}/context`)),
   getCardChain: (cardId: string) => data<CardChain>(http.get(`/cards/${cardId}/chain`)),
   getCardHandoffs: (cardId: string) => data<CardHandoffs>(http.get(`/cards/${cardId}/handoffs`)),
-  getCardHandoffVersion: (cardId: string, columnKey: ColumnKey, version: number) =>
-    data<CardHandoff>(http.get(`/cards/${cardId}/handoffs/${columnKey}/${version}`)),
-  createCardHandoff: (cardId: string, columnKey: ColumnKey, content: HandoffContent) =>
-    data<CardHandoff>(http.post(`/cards/${cardId}/handoffs`, { column_key: columnKey, content })),
+  getCardHandoffVersion: (cardId: string, seq: number) =>
+    data<CardHandoff>(http.get(`/cards/${cardId}/handoff-versions/${seq}`)),
+  /** A new human version: `agent_id` of the producer (preferred) and/or the `column_key` of an unattributed one. */
+  createCardHandoff: (
+    cardId: string,
+    target: { agent_id?: string | null; column_key?: ColumnKey | null },
+    content: HandoffContent,
+  ) => data<CardHandoff>(http.post(`/cards/${cardId}/handoffs`, { ...target, content })),
 
   // Usage dashboard (feature 020): repeated `status` params, as FastAPI reads lists.
   getUsageSummary: (query: UsageQuery) =>
     data<UsageSummary>(http.get('/usage/summary', { params: query, paramsSerializer: { indexes: null } })),
+  getHandoffMetrics: (query: HandoffMetricsQuery) =>
+    data<HandoffMetricsRead>(http.get('/usage/handoff-metrics', { params: query })),
   getUsageAgents: (projectId?: string) =>
     data<UsageAgentOption[]>(http.get('/usage/agents', { params: projectId ? { project_id: projectId } : {} })),
   // Shell operating picture (feature 037): job counts, tokens today, recent activity.

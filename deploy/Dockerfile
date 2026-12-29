@@ -5,6 +5,8 @@ WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+# Shared limits read with `?raw` by the agent form (the source sits three levels up from /web/src/...).
+COPY contracts/context-limits.json /contracts/context-limits.json
 # Empty VITE_API_URL: the app calls the same origin it is served from.
 ENV VITE_API_URL=""
 RUN npm run build
@@ -29,6 +31,8 @@ COPY backend/alembic ./alembic
 COPY backend/app ./app
 # The MCP operation catalog read by app/core/agent_actions.py (parents[3] of /app/app/core/agent_actions.py).
 COPY contracts/agent-actions.json /contracts/agent-actions.json
+# Shared context limits read by app/core/context_limits.py (same depth as the catalog above).
+COPY contracts/context-limits.json /contracts/context-limits.json
 RUN uv sync --frozen --no-dev
 COPY --from=web /web/dist ./static
 

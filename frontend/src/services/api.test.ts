@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { makeAgentCallDetail, makeAgentCallGroup, makeAgentCallPage } from '../test/usage';
 import { makeCard, makeRun } from '../test/factories';
 import type { AgentRun } from '../types/api';
-import { api, http } from './api';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { agentNoticeMessages } from '../components/agents/AgentNotices';
+import { api, http, manifestErrorMessage } from './api';
 
 const adapter = http.defaults.adapter;
 
@@ -376,5 +378,52 @@ describe('idea links', () => {
     await api.removeIdeaLink('i1', 'l9');
     expect(requests[0]?.method).toBe('delete');
     expect(requests[0]?.url.pathname).toMatch(/\/ideas\/i1\/links\/l9$/);
+  });
+});
+
+function apiError(status: number, data: Record<string, unknown>): AxiosError {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, null, {
+    status,
+    statusText: '',
+    headers: {},
+    config,
+    data,
+  });
+}
+
+describe('manifestErrorMessage (D12/D13)', () => {
+  it('lists the offending steps of chain_invalid', () => {
+    const error = apiError(422, {
+      detail: 'Cadeia inválida',
+      code: 'chain_invalid',
+      errors: [{ loc: ['columns', 'doing', 1], msg: 'Passo 2 sem produtor.' }],
+    });
+    expect(manifestErrorMessage(error)).toBe('Passo 2 sem produtor.');
+  });
+
+  it('lists project, board and column of manifest_breaks_chain', () => {
+    const error = apiError(409, {
+      detail: 'O manifesto quebraria cadeias em uso.',
+      code: 'manifest_breaks_chain',
+      usages: [{ project_name: 'Outro', board_name: 'Kanban', target_name: 'Doing' }],
+    });
+    expect(manifestErrorMessage(error)).toBe(
+      'O manifesto quebraria cadeias em uso. Cadeias afetadas: Outro › Kanban › Doing.',
+    );
+  });
+});
+
+describe('agentNoticeMessages with manifest warnings (D20)', () => {
+  it('appends the warnings after the registration notices', () => {
+    const messages = agentNoticeMessages({
+      agentName: 'Dev',
+      model: null,
+      fallbackModel: null,
+      command: 'run.sh',
+      manifestWarnings: [{ code: 'command_without_prompt', message: 'Sem {prompt}.' }],
+    });
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).toBe('Sem {prompt}.');
   });
 });

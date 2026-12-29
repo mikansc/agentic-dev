@@ -350,7 +350,7 @@ def test_handoffs_of_the_old_board_are_not_consumed_on_the_destination(client: T
     _change_board(client, card["id"], target["id"])
 
     handoffs = client.get(f"{API}/cards/{card['id']}/handoffs").json()
-    assert handoffs["columns"] == []
+    assert handoffs["agents"] == []
     # The old handoff stays stored and tied to the board it was produced on.
     assert _handoff_rows(card["id"]) == [(uuid.UUID(card["board_id"]), "doing")]
 

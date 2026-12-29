@@ -4,8 +4,8 @@ import { useId, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { useHarnesses, useModels } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { api, errorMessage } from '../../services/api';
-import { modelLabel, type Agent, type AgentInput } from '../../types/api';
+import { api, manifestErrorMessage } from '../../services/api';
+import { modelLabel, type Agent, type AgentInput, type ContextManifest } from '../../types/api';
 import {
   Button,
   ChoiceCard,
@@ -28,9 +28,11 @@ import {
 import { isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
 import { AgentActionsField } from './AgentActionsField';
+import { AgentContextManifestField } from './AgentContextManifestField';
 import { AgentNotices } from './AgentNotices';
 import { AgentTagPicker } from './AgentTagPicker';
 import { RolloutNote } from './RolloutNote';
+import { defaultManifest, manifestErrors } from './contextManifest';
 import { duplicateEffort, duplicateFallback, duplicateName, duplicateSelection } from './agentDuplicate';
 
 const CommandLabel = styled(Label)`
@@ -88,6 +90,9 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
   const queryClient = useQueryClient();
   const [form, setForm] = useState<AgentInput>(() => toInput(agent, duplicate));
   const [skillsText, setSkillsText] = useState(form.skills.join(', '));
+  // A legacy agent (null manifest) shows the RF-02 default; it is sent only once the section is edited (D18).
+  const [manifest, setManifest] = useState<ContextManifest>(() => agent?.context_manifest ?? defaultManifest());
+  const [manifestEdited, setManifestEdited] = useState(false);
   const [advanced, setAdvanced] = useState(Boolean(agent?.command));
   const set = <K extends keyof AgentInput>(key: K, value: AgentInput[K]) => setForm((f) => ({ ...f, [key]: value }));
   const harnesses = useHarnesses().data;
@@ -163,7 +168,8 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
     },
   });
 
-  const invalid = !form.name.trim() || !form.prompt.trim() || sameAsPrimary;
+  const manifestProblems = manifestErrors(manifest);
+  const invalid = !form.name.trim() || !form.prompt.trim() || sameAsPrimary || manifestProblems.length > 0;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
@@ -180,6 +186,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
     if (isAlreadyGlobal) {
       delete payload.is_global;
     }
+    if (!agent || duplicate || manifestEdited) payload.context_manifest = manifest;
     save.mutate(payload);
   };
   const title = agent ? `${duplicate ? 'Duplicar' : 'Editar'} agente — ${agent.name}` : 'Novo agente';
@@ -279,6 +286,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             fallbackModel={selectedFallback}
             command={form.command}
             skillsNotFound={editing ? detail.data?.skills_not_found : undefined}
+            manifestWarnings={editing ? detail.data?.warnings : undefined}
           />
           <Label>
             Descrição
@@ -335,6 +343,14 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             </Muted>
           </Stack>
           {agent && !duplicate && <RolloutNote agent={agent} />}
+          <AgentContextManifestField
+            manifest={manifest}
+            errors={manifestProblems}
+            onChange={(next) => {
+              setManifest(next);
+              setManifestEdited(true);
+            }}
+          />
           <AgentActionsField actions={form.actions} onChange={(actions) => set('actions', actions)} />
           <ChoiceCard
             as="label"
@@ -398,7 +414,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               </CommandLabel>
             )}
           </div>
-          {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
+          {save.error && <ErrorText role="alert">{manifestErrorMessage(save.error)}</ErrorText>}
           <Row $justify="flex-end">
             <Button type="button" onClick={onClose}>
               Cancelar

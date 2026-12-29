@@ -32,7 +32,7 @@ function renderApp(route: string | { pathname: string; state?: unknown }, idea: 
   vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic({ id: 'd7' }));
   vi.spyOn(api, 'getPipeline').mockResolvedValue({
     ...emptyPipeline(),
-    discover: [{ agent_id: 'disc', chain_previous: false }],
+    discover: [{ agent_id: 'disc' }],
   });
   const project = makeProject();
   return renderWithProviders(

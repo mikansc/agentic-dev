@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { RowItem } from '../components/settings/PhaseCardRow';
 import { nextStepUid } from '../components/settings/PipelineBox';
 import type { StepDraft } from '../components/settings/StepEditor';
-import { api, errorCode, errorMessage } from '../services/api';
+import { api, errorCode, manifestErrorMessage } from '../services/api';
 import type { BoardColumn, BoardColumns, BoardPipeline } from '../types/api';
 import { useBoardColumns, useBoardPipeline } from './useBoards';
 import { queryKeys } from './useWebSocket';
@@ -19,8 +19,6 @@ export type ColumnIntent =
       name: string;
       description: string | null;
       auto_advance: boolean;
-      handoff_produces: boolean;
-      handoff_consumes: boolean;
     }
   | {
       kind: 'editColumn';
@@ -28,8 +26,6 @@ export type ColumnIntent =
       name: string;
       description: string | null;
       auto_advance: boolean;
-      handoff_produces: boolean;
-      handoff_consumes: boolean;
     }
   /** `toIndex` counts the free (non-fixed) columns only. */
   | { kind: 'moveColumn'; key: string; toIndex: number }
@@ -54,8 +50,6 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
         description: intent.description,
         role: 'free',
         auto_advance: intent.auto_advance,
-        handoff_produces: intent.handoff_produces,
-        handoff_consumes: intent.handoff_consumes,
         active_cards: 0,
       };
       return [...columns.slice(0, index), added, ...columns.slice(index)];
@@ -68,8 +62,6 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
               name: intent.name,
               description: intent.description,
               auto_advance: c.role !== 'final' && intent.auto_advance,
-              handoff_produces: intent.handoff_produces,
-              handoff_consumes: intent.handoff_consumes,
             }
           : c,
       );
@@ -111,8 +103,6 @@ export function toRowItem(column: BoardColumn, position: number, steps: StepDraf
     fixed: column.role !== 'free',
     agent_count: steps?.length ?? 0,
     auto_advance: column.auto_advance,
-    handoff_produces: column.handoff_produces,
-    handoff_consumes: column.handoff_consumes,
   };
 }
 
@@ -143,7 +133,7 @@ export function useBoardColumnsAutosave(boardId: string) {
       const real = key && tempKeys.current.get(key);
       const intent = key && real ? rekey(raw, key, real) : raw;
       if (intent.kind === 'setSteps') {
-        const steps = intent.steps.map(({ agent_id, chain_previous }) => ({ agent_id, chain_previous }));
+        const steps = intent.steps.map(({ agent_id }) => ({ agent_id }));
         const saved = await api.putBoardPipeline(boardId, { [intent.columnKey]: steps });
         await queryClient.cancelQueries({ queryKey: pipelineKey });
         queryClient.setQueryData(pipelineKey, saved);
@@ -155,13 +145,11 @@ export function useBoardColumnsAutosave(boardId: string) {
       const next = applyColumnIntent(confirmed.columns, intent);
       const saved = await api.putBoardColumns(boardId, {
         expected_version: confirmed.columns_version,
-        columns: next.map(({ key, name, description, auto_advance, handoff_produces, handoff_consumes }) => ({
+        columns: next.map(({ key, name, description, auto_advance }) => ({
           key: before.has(key) ? key : null,
           name,
           description,
           auto_advance,
-          handoff_produces,
-          handoff_consumes,
         })),
       });
       await queryClient.cancelQueries({ queryKey: columnsKey });
@@ -202,7 +190,7 @@ export function useBoardColumnsAutosave(boardId: string) {
           queue.current = queue.current.slice(1);
           if (intent.kind === 'addColumn') queue.current = queue.current.filter((i) => keyOf(i) !== intent.tempId);
           // e.g. column_has_cards: "Há 3 cards ativos nesta coluna. Mova-os antes de remover."
-          setError(errorMessage(e));
+          setError(manifestErrorMessage(e));
         }
       }
       setPending(queue.current);
@@ -227,10 +215,10 @@ export function useBoardColumnsAutosave(boardId: string) {
   const stepsByKey: Record<string, StepDraft[]> = {};
   for (const [key, steps] of Object.entries(pipeline?.columns ?? {})) {
     const previous = [...(shownUids.current.get(key) ?? [])];
-    stepsByKey[key] = steps.map(({ agent_id, chain_previous }) => {
+    stepsByKey[key] = steps.map(({ agent_id, warnings }) => {
       const match = previous.findIndex((p) => p.agent_id === agent_id);
       const uid = match === -1 ? nextStepUid() : previous.splice(match, 1)[0]!.uid;
-      return { uid, agent_id, chain_previous };
+      return { uid, agent_id, warnings: warnings?.map((w) => w.message) };
     });
   }
   let columns = confirmed?.columns ?? [];

@@ -788,9 +788,13 @@ def test_reread_tokens_are_the_share_of_input_that_reread_reads_account_for(
 # ---------- medidas novas ----------
 
 
-def part_sizes(scheme: int = 1, **sizes: int) -> dict[str, int]:
+def part_sizes(scheme: int = 1, **sizes: int) -> dict[str, int | None]:
     names = ("agent", "card", "epic", "instructions", "handoff", "chained")
-    return {"scheme": scheme, **{f"{name}_chars": sizes.get(name, 0) for name in names}}
+    out: dict[str, int | None] = {"scheme": scheme, **{f"{name}_chars": sizes.get(name, 0) for name in names}}
+    if scheme == 2:
+        out["context_chars"] = sizes.get("context", 0)
+        out["platform_notices_chars"] = sizes.get("platform_notices", 0)
+    return out
 
 
 def test_main_vs_subagents_by_provider_and_by_agent_only_over_instrumented_calls(
@@ -852,7 +856,7 @@ def test_prompt_parts_are_summarized_per_scheme_and_never_mixed(
     pid, cid = project["id"], card["id"]
     for agent, card_chars, instructions in ((100, 10, 50), (200, 10, 50), (300, 10, 50)):
         seed_call(pid, cid, parts=part_sizes(1, agent=agent, card=card_chars, instructions=instructions))
-    seed_call(pid, cid, parts=part_sizes(2, agent=1000, epic=500))
+    seed_call(pid, cid, parts=part_sizes(2, agent=1000, epic=500, context=250, platform_notices=50))
     seed_call(pid, cid)  # sem tamanhos: fora da medida
 
     parts = report(capsys, pid)["partes_do_prompt"]
@@ -870,8 +874,15 @@ def test_prompt_parts_are_summarized_per_scheme_and_never_mixed(
         "chained": (0, 0, "0.0"),
     }
     second = parts["esquemas"][1]
-    assert second["total"] == {"mediana": 1500, "p90": 1500}
-    assert {p["parte"]: p["percentual_do_total"] for p in second["partes"]}["epic"] == "33.3"
+    assert second["total"] == {"mediana": 1800, "p90": 1800}
+    assert {p["parte"]: (p["mediana"], p["p90"]) for p in second["partes"]} == {
+        "agent": (1000, 1000),
+        "card": (0, 0),
+        "epic": (500, 500),
+        "instructions": (0, 0),
+        "context": (250, 250),
+        "platform_notices": (50, 50),
+    }
 
 
 @pytest.mark.parametrize("with_calls", [False, True], ids=["no-calls", "calls-without-instrumentation"])

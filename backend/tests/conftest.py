@@ -579,7 +579,7 @@ def put_inline_pipeline(
                 fields = {k: spec[k] for k in ("prompt", "skills", "command", "can_write") if k in spec}
                 agent = make_agent(client, project_id, **{"skills": [], **fields, "name": spec["name"]})
                 ids[spec["name"]] = agent["id"]
-            out.append({"agent_id": ids[spec["name"]], "chain_previous": spec.get("chain_previous", False)})
+            out.append({"agent_id": ids[spec["name"]]})
         return out
 
     result: dict[str, Any] = {}
@@ -651,13 +651,11 @@ def make_chain(
     names: tuple[str, ...] = ("Planner", "Coder", "Reviewer"),
     *,
     column: str = "doing",
-    chain_previous: bool = True,
     auto_advance: bool = False,
 ) -> list[dict[str, Any]]:
-    """Catalog agents set as the column's chain, in order; every step after the first chains the
-    previous output unless `chain_previous=False`. Replaces that column's chain on the default board."""
+    """Catalog agents set as the column's chain, in order. Replaces that column's chain on the default board."""
     agents = [make_agent(client, project_id, name=name, skills=[]) for name in names]
-    steps = [{"agent_id": a["id"], "chain_previous": chain_previous and i > 0} for i, a in enumerate(agents)]
+    steps = [{"agent_id": a["id"]} for a in agents]
     set_column_pipelines(client, project_id, {column: (steps, auto_advance)})
     return agents
 
@@ -793,6 +791,14 @@ def sync_runner(ws: Any) -> list[dict[str, Any]]:
     while (msg := ws.receive_json())["type"] != "HEARTBEAT_ACK":
         received.append(msg)
     return received
+
+
+def receive_until(ws: Any, message_type: str) -> dict[str, Any]:
+    """Reads what the cloud sends until a `message_type` arrives (work done in the background, such as the context a
+    finished step is answered with, is not covered by `sync_runner`'s round trip)."""
+    while (msg := ws.receive_json())["type"] != message_type:
+        pass
+    return msg
 
 
 def simulate_protocol(runner_id: uuid.UUID | str, protocol_version: int) -> None:
@@ -945,7 +951,7 @@ class _NullSocket:
 
 @pytest.fixture
 def card_jobs_to_any_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Lifts the protocol-20 floor of card jobs (epic 1cc2aba3, D8) so a test can still reach what the cloud does for
+    """Lifts the protocol-23 floor of card jobs (epic 04edd5a0, D5) so a test can still reach what the cloud does for
     a card job running on an older runner: the effort notice, the outdated-runner fallback and the v15 translation
     stay in the code for jobs already in flight when a runner is replaced, but a new card job never gets there."""
-    monkeypatch.setattr("app.services.orchestrator.CARD_ACTIONS_PROTOCOL_VERSION", 0)
+    monkeypatch.setattr("app.services.orchestrator.CARD_CONTEXT_PROTOCOL_VERSION", 0)

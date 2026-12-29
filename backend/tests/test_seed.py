@@ -571,7 +571,7 @@ def test_seed_creates_projects_boards_and_agents(fresh_database: str) -> None:
     assert result.counts["projects"] == 2
     assert result.counts["kanban_boards"] == 3
     assert result.counts["board_columns"] == 18
-    assert result.counts["agents"] == 10
+    assert result.counts["agents"] == 14
     assert result.counts["pipeline_steps"] == 11
     assert result.counts["tech_rounds"] == 3
     assert result.counts["tech_decisions"] == 4

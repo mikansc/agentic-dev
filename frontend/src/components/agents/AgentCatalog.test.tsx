@@ -18,6 +18,7 @@ import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';
 import { AgentCatalog } from './AgentCatalog';
 import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
+import { defaultManifest } from './contextManifest';
 
 const summary: RolloutSummary = {
   rollout: '0063',
@@ -161,6 +162,7 @@ describe('AgentCatalog', () => {
       fallback_effort: null,
       is_global: false,
       tag_ids: [],
+      context_manifest: defaultManifest(),
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -340,6 +342,7 @@ describe('AgentCatalog', () => {
         fallback_effort: null,
         is_global: false,
         tag_ids: [],
+        context_manifest: defaultManifest(),
       });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -1037,6 +1040,7 @@ describe('AgentCatalog', () => {
       const noticeText = await screen.findByText('Uma tag do link não existe mais e foi removida do filtro.');
       const notice = noticeText.closest('[role="status"]') as HTMLElement;
       expect(notice).not.toBeNull();
+      await screen.findByTestId('agent-AB');
       expect(visible()).toEqual(['AB']);
 
       await user.click(within(notice).getByRole('button', { name: 'Fechar aviso' }));

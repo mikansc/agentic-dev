@@ -23,7 +23,7 @@ def test_the_catalog_lives_in_the_contracts_folder() -> None:
     assert CATALOG_PATH == REPO_ROOT / "contracts" / "agent-actions.json"
 
 
-def test_the_catalog_classifies_the_85_operations_of_d3() -> None:
+def test_the_catalog_classifies_the_84_operations_of_d3() -> None:
     catalog = get_catalog()
     sizes = {group.id: len(group.actions) for group in catalog.groups}
     assert sizes == {
@@ -40,13 +40,13 @@ def test_the_catalog_classifies_the_85_operations_of_d3() -> None:
         by_reason.setdefault(item.reason, set()).add(item.name)
     assert {reason: len(names) for reason, names in by_reason.items()} == {
         "irreversivel": 4,
-        "configuracao": 14,
+        "configuracao": 13,
         "aprovacao": 6,
     }
     assert by_reason["irreversivel"] == {"delete_card", "delete_agent", "delete_agent_tag", "archive_epic"}
     assert {"create_agent_tag", "update_agent_tag"} <= by_reason["configuracao"]
     assert catalog.selectable.isdisjoint(catalog.blocked_names)
-    assert len(catalog.selectable) + len(catalog.blocked_names) == 85
+    assert len(catalog.selectable) + len(catalog.blocked_names) == 84
 
 
 def test_agent_tag_actions_classification() -> None:
@@ -132,7 +132,7 @@ def test_get_agent_actions_returns_groups_actions_and_blocked_with_reason(client
     assert groups["cards"] == {"id": "cards", "label": "Cards", "actions": ["create_card", "update_card", "update_card_handoff"]}
     assert "list_agent_actions" in groups["consulta"]["actions"]
     blocked = {item["name"]: item["reason"] for item in body["blocked"]}
-    assert len(blocked) == 24
+    assert len(blocked) == 23
     assert blocked["delete_card"] == "irreversivel"
     assert blocked["delete_agent_tag"] == "irreversivel"
     assert blocked["update_agent"] == "configuracao"
@@ -152,3 +152,58 @@ def test_the_openapi_document_tags_the_route(client: TestClient) -> None:
     schema = client.get("/openapi.json").json()
     assert schema["paths"]["/api/v1/agent-actions"]["get"]["tags"] == ["agent-actions"]
     assert "agent-actions" in {tag["name"] for tag in schema["tags"]}
+
+
+def test_reads_metadata_maps_epic_card_and_handoff_actions() -> None:
+    reads = get_catalog().reads
+    assert reads["get_epic"] == reads["get_epic_report"] == reads["list_epic_cards"] == ("epic",)
+    assert reads["get_card"] == ("card",)
+    assert reads["get_card_handoff"] == ("handoff",)
+    assert reads["get_kanban_board"] == reads["list_card_runs"] == reads["get_card_logs"] == ("card",)
+    assert reads["get_card_chain"] == ("card", "handoff")
+    assert reads["list_epics"] == ("epic",)
+    assert set(reads) <= get_catalog().selectable
+
+
+# Read-only actions that return no card, epic, scope or handoff data (the card context a manifest can exclude).
+NO_CONTEXT_QUERIES = frozenset(
+    {
+        "get_current_user",
+        "list_projects",
+        "get_project",
+        "list_project_repositories",
+        "get_global_settings",
+        "list_agents",
+        "list_agent_tags",
+        "get_agent",
+        "list_models",
+        "get_pipeline",
+        "list_boards",
+        "list_repo_templates",
+        "list_agent_actions",
+    }
+)
+
+
+def test_every_query_action_declares_reads_or_is_listed_as_reading_no_context() -> None:
+    catalog = get_catalog()
+    consulta = next(group for group in catalog.groups if group.id == "consulta")
+    undeclared = {name for name in consulta.actions if name not in catalog.reads and name not in NO_CONTEXT_QUERIES}
+    assert undeclared == set()
+    assert NO_CONTEXT_QUERIES <= set(consulta.actions)
+    assert NO_CONTEXT_QUERIES.isdisjoint(catalog.reads)
+
+
+@pytest.mark.parametrize("reads", [[], ["inexistente"], ["card", "card"], "card"])
+def test_the_loader_rejects_an_invalid_reads(reads: Any) -> None:
+    raw = copy.deepcopy(_raw())
+    raw["actions"].append({"name": "brand_new", "group": "cards", "reads": reads})
+    with pytest.raises(AgentActionsError, match="invalid 'reads'"):
+        parse_catalog(raw)
+
+
+def test_the_loader_rejects_reads_on_a_blocked_action() -> None:
+    raw = copy.deepcopy(_raw())
+    raw["actions"].append({"name": "brand_new", "blocked": True, "reason": "irreversivel", "reads": ["card"]})
+    with pytest.raises(AgentActionsError, match="invalid 'reads'"):
+        parse_catalog(raw)

@@ -291,9 +291,7 @@ def test_auto_advance_inherits_the_freed_slot(client: TestClient) -> None:
 
 
 def test_produced_handoff_reaches_the_auto_advanced_card_with_a_full_queue(client: TestClient) -> None:
-    project, card = _setup(
-        client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}}, auto_advance=("doing",)
-    )
+    project, card = _setup(client, ("doing",), auto_advance=("doing",))
     _limit(client, project["id"], 1)
     with runner_online(client, project) as runner:
         _move(client, card)
@@ -312,12 +310,12 @@ def test_produced_handoff_reaches_the_auto_advanced_card_with_a_full_queue(clien
             )
         [advanced] = _finish(runner, dispatch)
     assert advanced["column"] == "review"
-    assert advanced["handoff"]["content"]["summary"] == CONTENT["summary"]
+    assert CONTENT["summary"] in advanced["context_text"]
     assert _status(client, waiting) == "waiting_slot"
 
 
 def test_card_waiting_in_a_consuming_column_gets_the_handoff_of_the_dispatch_moment(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    project, card = _setup(client, ("doing",))
     _limit(client, project["id"], 1)
     with runner_online(client, project) as runner:
         _, blocker = _running(client, runner, project["id"], "Blocker")
@@ -328,20 +326,20 @@ def test_card_waiting_in_a_consuming_column_gets_the_handoff_of_the_dispatch_mom
         _human_version(client, card, "doing", {**CONTENT, "summary": "v2"})
         [dispatch] = _finish(runner, blocker)
     assert dispatch["task_id"] == card["id"]
-    assert dispatch["handoff"]["content"]["summary"] == "v2"
+    assert "v2" in dispatch["context_text"] and "v1" not in dispatch["context_text"]
 
 
-def test_consuming_column_without_handoff_fails_without_entering_the_queue(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+def test_consuming_column_without_handoff_enters_the_queue_like_any_card(client: TestClient) -> None:
+    project, card = _setup(client, ("doing",))
     _limit(client, project["id"], 1)
     with runner_online(client, project) as runner:
         _running(client, runner, project["id"], "Blocker")
         moved = _move(client, card, "review")
         assert _dispatches(sync_runner(runner)) == []
-    assert moved["status"] == "failed"
-    assert moved["last_error"] == handoff_service.HANDOFF_UNAVAILABLE
-    assert _row(card).queued_at is None
-    assert _queue(client, project["id"]) == []
+    assert moved["status"] == "waiting_slot"
+    assert moved["last_error"] is None
+    assert _row(card).queued_at is not None
+    assert [entry["card_id"] for entry in _queue(client, project["id"])] == [card["id"]]
 
 
 def test_slot_queue_endpoint_and_event(client: TestClient) -> None:

@@ -119,7 +119,7 @@ def test_default_pipeline_has_the_project_level_scopes(client: TestClient) -> No
         "technical": ["Arquiteto técnico"],
         "card_generation": ["Gerador de cards"],
     }
-    assert all(steps[0]["chain_previous"] is False for steps in pipeline.values())
+    assert all("chain_previous" not in steps[0] for steps in pipeline.values())
     board = default_board(client, project["id"])
     columns = client.get(f"/api/v1/boards/{board['id']}/pipeline").json()["columns"]
     assert list(columns) == ["backlog", "todo", "doing", "review", "staging", "production"]
@@ -175,6 +175,18 @@ def test_pipeline_order_is_persisted(client: TestClient) -> None:
         "actions": [],
         "can_write": True,
         "is_global": False,
+        "context_manifest": {
+            "schema_version": 1,
+            "read": {
+                "card": True,
+                "epic": True,
+                "scope": False,
+                "source": "all_producers",
+                "default_fields": ["summary", "decisions", "pending", "risks", "refs"],
+                "extras": [],
+            },
+            "produce": None,
+        },
     }
     assert _names(client.get(url).json()["card_generation"]) == ["Analyst"]
     # Partial update leaves other entries untouched.
@@ -190,13 +202,13 @@ def test_project_level_pipelines_take_a_single_agent(client: TestClient) -> None
     project = make_project(client)
     reviewer = make_agent(client, project["id"], name="Reviewer")
     url = f"/api/v1/projects/{project['id']}/pipeline"
-    steps = [{"agent_id": reviewer["id"]}, {"agent_id": reviewer["id"], "chain_previous": True}]
+    steps = [{"agent_id": reviewer["id"]}, {"agent_id": reviewer["id"]}]
     for scope in ("technical", "card_generation"):
         response = client.put(url, json={scope: steps})
         assert response.status_code == 422 and response.json()["code"] == "discover_too_many_steps", scope
-    # A single agent never chains: chain_previous is dropped.
-    pipeline = client.put(url, json={"card_generation": [{"agent_id": reviewer["id"], "chain_previous": True}]}).json()
-    assert [(s["agent"]["name"], s["chain_previous"]) for s in pipeline["card_generation"]] == [("Reviewer", False)]
+    # Legacy chain_previous is rejected by extra="forbid".
+    rejected = client.put(url, json={"card_generation": [{"agent_id": reviewer["id"], "chain_previous": True}]})
+    assert rejected.status_code == 422
 
 
 def test_technical_agent_reads_only_like_the_discover_one(client: TestClient) -> None:
@@ -227,7 +239,7 @@ def test_pipeline_rejects_agents_of_other_projects(client: TestClient) -> None:
     assert client.get(board_url).json()["columns"]["doing"] == []
 
 
-def test_first_step_cannot_chain(client: TestClient) -> None:
+def test_pipeline_step_rejects_legacy_chain_previous(client: TestClient) -> None:
     project = make_project(client)
     agent = make_agent(client, project["id"])
     board_url = f"/api/v1/boards/{default_board(client, project['id'])['id']}/pipeline"
@@ -295,7 +307,7 @@ def test_pipeline_returns_the_discover_step(client: TestClient) -> None:
     project = make_project(client)
     steps = _discover_pipeline(client, project["id"])
     assert len(steps) == 1 and steps[0]["agent"]["name"] == "Discover"
-    assert steps[0]["chain_previous"] is False
+    assert "chain_previous" not in steps[0]
 
 
 def test_pipeline_put_replaces_or_removes_the_discover_step(client: TestClient) -> None:
@@ -304,9 +316,9 @@ def test_pipeline_put_replaces_or_removes_the_discover_step(client: TestClient) 
     seeded = _discover_pipeline(client, project["id"])[0]["agent_id"]
     other = make_agent(client, project["id"], name="Grill", skills=[])
 
-    replaced = client.put(url, json={"discover": [{"agent_id": other["id"], "chain_previous": True}]})
+    replaced = client.put(url, json={"discover": [{"agent_id": other["id"]}]})
     assert replaced.status_code == 200, replaced.text
-    assert [(s["agent_id"], s["chain_previous"]) for s in replaced.json()["discover"]] == [(other["id"], False)]
+    assert [s["agent_id"] for s in replaced.json()["discover"]] == [other["id"]]
 
     # Omitted: nothing changes.
     assert client.put(url, json={}).json()["discover"][0]["agent_id"] == other["id"]

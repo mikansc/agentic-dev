@@ -380,6 +380,48 @@ class HandoffChars(BaseModel):
     max: int | None
 
 
+class HandoffStepAgent(BaseModel):
+    """Agent executions recorded at a `(board, column, step_index)` slot (groups copies separately)."""
+
+    agent_id: uuid.UUID | None
+    agent_name: str | None
+    agent_version: int | None
+    runs: int
+
+
+class HandoffConsumedVersion(BaseModel):
+    """A handoff version consumed by runs at a `(board, column, step_index)` slot."""
+
+    handoff_id: str
+    agent_name: str | None
+    agent_version: int | None
+    seq: int | None
+    column_key: str | None
+    count: int
+
+
+class HandoffStepMetrics(BaseModel):
+    """Metrics grouped by `(board_id, column_key, step_index)` for pre/post rollout comparison (epic 04edd5a0, D15)."""
+
+    board_id: uuid.UUID | None
+    column_key: str
+    column_name: str
+    step_index: int
+    executions: int
+    failures: int
+    failures_per_100: float | None
+    rework: int
+    rework_per_card: float | None
+    agents: list[HandoffStepAgent] = Field(default_factory=list)
+    consumed_versions: list[HandoffConsumedVersion] = Field(default_factory=list)
+    pre_rollout_chars: HandoffChars
+    post_rollout_chars: HandoffChars
+    missing_input_warnings: int = 0
+    extras_truncated: int = 0
+    handoff_invalid: int = 0
+    handoff_recoveries: int = 0
+
+
 class HandoffColumnMetrics(BaseModel):
     board_id: uuid.UUID | None
     column_key: str
@@ -397,8 +439,15 @@ class HandoffColumnMetrics(BaseModel):
     retries: int
     unrecoverable: int
     consumed_chars: HandoffChars
+    pre_rollout_chars: HandoffChars = Field(default_factory=lambda: HandoffChars(samples=0, median=None, p90=None, max=None))
+    post_rollout_chars: HandoffChars = Field(default_factory=lambda: HandoffChars(samples=0, median=None, p90=None, max=None))
+    missing_input_warnings: int = 0
+    extras_truncated: int = 0
+    handoff_invalid: int = 0
+    handoff_recoveries: int = 0
 
 
 class HandoffMetricsRead(BaseModel):
     range: UsageRange
     columns: list[HandoffColumnMetrics]
+    steps: list[HandoffStepMetrics] = Field(default_factory=list)

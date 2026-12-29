@@ -1,16 +1,18 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ExternalLink, GripVertical, Link2, Trash2 } from 'lucide-react';
+import { ExternalLink, GripVertical, Trash2 } from 'lucide-react';
 import styled from 'styled-components';
 import { modelLabel, type Agent } from '../../types/api';
-import { Button, CheckboxField, DragHandle, InsetCard, Muted, Row, Select, Text } from '../ui';
+import { Button, DragHandle, InsetCard, Muted, Notice, Row, Select, Text } from '../ui';
 import { CanWriteBadge } from '../agents/AgentCatalog';
+import { formatManifestSummary } from '../agents/contextManifest';
 import { GlobalBadge, agentOptionLabel } from '../agents/GlobalBadge';
 
 export interface StepDraft {
   uid: string;
   agent_id: string;
-  chain_previous: boolean;
+  /** Alertas do manifesto do agente neste passo; só leitura, vêm do servidor (epic 04edd5a0, D20). */
+  warnings?: string[];
 }
 
 interface Props {
@@ -63,7 +65,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
             aria-label={`Agente do passo ${index + 1}`}
             disabled={disabled}
             value={agent ? step.agent_id : ''}
-            onChange={(e) => onChange({ ...step, agent_id: e.target.value })}
+            onChange={(e) => onChange({ ...step, agent_id: e.target.value, warnings: undefined })}
           >
             {!agent && (
               <option value="" disabled>
@@ -93,21 +95,17 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
         )}
         {agent?.is_global && <GlobalBadge />}
         {agent?.can_write && <CanWriteBadge />}
-        {index > 0 && (
-          <CheckboxField
-            title="O agente recebe a resposta final do passo anterior como entrada"
-            label={
-              <>
-                <Link2 size={12} /> Usar resposta do passo anterior
-              </>
-            }
-            aria-label={`Usar resposta do passo anterior no passo ${index + 1}`}
-            checked={step.chain_previous}
-            disabled={disabled}
-            onChange={(e) => onChange({ ...step, chain_previous: e.target.checked })}
-          />
-        )}
       </StepMetaRow>
+      {agent && (
+        <StepMetaRow $gap={2}>
+          <Muted>{formatManifestSummary(agent.context_manifest)}</Muted>
+        </StepMetaRow>
+      )}
+      {step.warnings?.map((message, i) => (
+        <Notice key={`${i}-${message}`} $tone="warning">
+          {message}
+        </Notice>
+      ))}
     </InsetCard>
   );
 }

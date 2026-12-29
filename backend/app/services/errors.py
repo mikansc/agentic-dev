@@ -514,6 +514,18 @@ class BoardNotFoundError(NotFoundError):
     code = "board_not_found"
 
 
+class ChainInvalidError(ValidationFailed):
+    """A column chain breaks a manifest rule (epic 04edd5a0, D10/D12); `errors` locate the offending steps."""
+
+    code = "chain_invalid"
+
+
+class ManifestBreaksChainError(ConflictError):
+    """Editing an agent's manifest would break a chain where it is used; `usages` lists where (D13)."""
+
+    code = "manifest_breaks_chain"
+
+
 class CardNotFoundError(NotFoundError):
     code = "card_not_found"
 
@@ -593,6 +605,24 @@ class HandoffRefsReadOnlyError(ValidationFailed):
     """References sent in a handoff write: they are not editable, a human version keeps the previous ones (D7)."""
 
     code = "handoff_refs_read_only"
+
+
+class HandoffExtraTooLongError(ValidationFailed):
+    """An extra above its ceiling in a human edit: refused, never cut (epic 04edd5a0, D13)."""
+
+    code = "handoff_extra_too_long"
+
+
+class HandoffExtrasTotalTooLongError(ValidationFailed):
+    """Extras of a human edit whose sum passes the delivery ceiling."""
+
+    code = "handoff_extras_total_too_long"
+
+
+class HandoffExtraNotEditableError(ValidationFailed):
+    """An extra the agent's manifest does not declare and its latest version does not carry: no new extras here."""
+
+    code = "handoff_extra_not_editable"
 
 
 # ---------- technical epic (feature 029) ----------

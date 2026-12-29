@@ -81,7 +81,7 @@ def setup_card(client: TestClient, *, effort: str | None = "high") -> tuple[dict
         skills=[],
     )
     set_column_pipelines(
-        client, project["id"], {"doing": ([{"agent_id": agent["id"], "chain_previous": False}], False)}
+        client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)}
     )
     epic = client.post(f"/api/v1/projects/{project['id']}/epics", json={"title": "Delivery"}).json()
     card = client.post(f"/api/v1/epics/{epic['id']}/cards", json={"title": "Setup auth"}).json()
