@@ -250,6 +250,7 @@ class ClaudeAdapter:
     allowed_env_keys: tuple[str, ...] = CLAUDE_ALLOWED_ENV_KEYS
     secret_env_keys: tuple[str, ...] = CLAUDE_SECRET_ENV_KEYS
     effort_levels: tuple[str, ...] = CLI_EFFORT_LEVELS
+    prompt_on_stdin: bool = False
 
     def is_available(self) -> bool:
         """Return whether the `claude` CLI is available on `PATH`."""
@@ -266,6 +267,7 @@ class ClaudeAdapter:
         discover: bool = False,
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
+        writable_dirs: Sequence[Path] = (),
     ) -> str:
         """Build the `claude` CLI command string for a step or discover turn."""
         if discover:

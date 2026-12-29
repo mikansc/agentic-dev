@@ -2,13 +2,22 @@
 
 import json
 import logging
+import re
 import shlex
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.harnesses.base import StderrBuffer, record_error_details, redact_text
+from agentic_runner.harnesses.base import (
+    OutputParser,
+    StderrBuffer,
+    binary_available,
+    record_error_details,
+    redact_text,
+    validate_effort,
+    validate_model_identifier,
+)
 from agentic_runner.tools.agent_output import (
     MAX_STEP_TOOLS,
     MAX_STEPS,
@@ -18,9 +27,21 @@ from agentic_runner.tools.agent_output import (
     _usage,
     build_steps_usage,
 )
+from agentic_runner.tools.command_policy import CommandPolicy
 from agentic_runner.tools.step_summary import describe_target
 
 logger = logging.getLogger(__name__)
+
+# Reasoning effort scale of `model_reasoning_effort`, in ascending order (D3). Not the scale of the other CLIs.
+CODEX_EFFORT_LEVELS: tuple[str, ...] = ("none", "minimal", "low", "medium", "high", "xhigh")
+
+# What `codex exec resume <id>` prints when the thread is gone (D15): the wording is not a stable contract, so the
+# adapter also treats a thread id that differs from the requested one as a lost session.
+_SESSION_NOT_FOUND_RE = re.compile(
+    r"no\s+(?:saved\s+)?(?:session|conversation|thread|rollout)s?\b[^\n]*(?:found|with)"
+    r"|(?:session|conversation|thread|rollout)\b[^\n]*not\s+found",
+    re.IGNORECASE,
+)
 
 # Longest reasoning summary line shown in the live log.
 MAX_REASONING_LOG_CHARS = 200
@@ -336,3 +357,97 @@ class CodexOutputParser:
             return target
         step["tools"].append({"name": name, "target": target})
         return target
+
+
+class CodexAdapter:
+    """Harness adapter for the OpenAI Codex CLI (`codex exec --json`)."""
+
+    id: str = "codex"
+    binary: str = "codex"
+    allowed_env_keys: tuple[str, ...] = ()
+    secret_env_keys: tuple[str, ...] = ()
+    effort_levels: tuple[str, ...] = CODEX_EFFORT_LEVELS
+    # The prompt is always `-`: it reaches the CLI on stdin, so no size limit applies (D1).
+    prompt_on_stdin: bool = True
+
+    def is_available(self) -> bool:
+        """Return whether the `codex` binary resolves on `PATH`."""
+        return binary_available(self.binary)
+
+    def build_command(
+        self,
+        step: dict[str, Any],
+        prompt: str,
+        policy: CommandPolicy,
+        *,
+        session_id: str | None = None,
+        force_read_only: bool = False,
+        discover: bool = False,
+        command_override: str | None = None,
+        system_prompt_file: Path | None = None,
+        writable_dirs: Sequence[Path] = (),
+    ) -> str:
+        """Build a shell-quoted `codex exec` invocation; the prompt is not part of it, it goes on stdin (`-`).
+
+        Without write access the sandbox is `read-only` (the `workspace_guard` undoes what still got through);
+        with it, `workspace-write` plus the dirs outside the worktree it must write to (a worktree's common gitdir)
+        and network access, so `git push` works (D5). The operator's command policy is not applied here."""
+        if step.get("command"):
+            return str(step["command"])
+        # FR-016: `--agent-command` / `discover_command` and the split system prompt are exclusive to `claude`; the
+        # prompt itself is on stdin, so it does not enter the command.
+        _ = prompt, policy, command_override, system_prompt_file
+        model = validate_model_identifier(step.get("model"))
+        effort = validate_effort(step.get("effort"), self.effort_levels)
+        if session_id and session_id.startswith("-"):
+            raise ValueError(f"Invalid session id {session_id!r}: it must not start with '-'")
+        args: list[str] = ["codex", "exec", "--json", "--skip-git-repo-check"]
+        if model:
+            args.extend(["-m", model])
+        args.extend(["-c", 'approval_policy="never"'])
+        if effort:
+            args.extend(["-c", f"model_reasoning_effort={effort}"])
+        if bool(step.get("can_write")) and not force_read_only and not discover:
+            args.extend(["--sandbox", "workspace-write"])
+            for directory in writable_dirs:
+                args.extend(["--add-dir", str(directory)])
+            args.extend(["-c", "sandbox_workspace_write.network_access=true"])
+        else:
+            args.extend(["--sandbox", "read-only"])
+        # Options go before `resume`: they are the `exec` command's, shared by both forms (D15).
+        if session_id:
+            args.extend(["resume", session_id])
+        args.append("-")
+        return shlex.join(args)
+
+    def supports_resume(
+        self,
+        step: dict[str, Any],
+        *,
+        command_override: str | None = None,
+    ) -> bool:
+        """`codex exec resume` is always available unless an explicit `step['command']` is set."""
+        _ = command_override
+        return not bool(step.get("command"))
+
+    def create_parser(
+        self,
+        cwd: Path,
+        *,
+        model: str | None = None,
+    ) -> OutputParser:
+        """Create a `CodexOutputParser` for the run's worktree and configured model."""
+        return CodexOutputParser(cwd, model=model)
+
+    def is_session_not_found(
+        self,
+        stderr: str,
+        parser: OutputParser | None,
+        requested_session_id: str | None,
+    ) -> bool:
+        """A missing thread: the CLI says so on stderr, or answers with a thread id other than the requested one."""
+        if not requested_session_id:
+            return False
+        if _SESSION_NOT_FOUND_RE.search(stderr):
+            return True
+        return parser is not None and parser.session_id is not None and parser.session_id != requested_session_id
