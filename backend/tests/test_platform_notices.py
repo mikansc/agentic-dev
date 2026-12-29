@@ -6,8 +6,9 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
-from app.models import Agent, CardHandoff, TaskCard
+from app.models import Agent, AgentRun, AgentRunContext, CardHandoff, TaskCard
 from tests.conftest import make_agent, make_project, receive_until, run_db, runner_online, set_column_pipelines
 from tests.test_epic_execution import card_finished, executing_epic, job_dispatches, move
 
@@ -101,3 +102,70 @@ def test_only_the_steps_that_write_receive_the_notice(client: TestClient) -> Non
         reply = receive_until(runner, "STEP_CONTEXT")
     assert reply["step_index"] == 1 and reply["context_text"] is None
     assert [n["kind"] for n in reply["platform_notices"]] == ["merge_conflict"]
+
+
+def test_multiple_writers_interleaved_with_reader_and_not_recorded_in_run_contexts(client: TestClient) -> None:
+    project = make_project(client)
+    dev = make_agent(client, project["id"], name="Dev")
+    writer_a = make_agent(client, project["id"], name="Writer A", can_write=True)
+    reader = make_agent(client, project["id"], name="Reader", can_write=False)
+    writer_b = make_agent(client, project["id"], name="Writer B", can_write=True)
+    set_column_pipelines(
+        client,
+        project["id"],
+        {
+            "doing": ([{"agent_id": dev["id"]}], False),
+            "review": (
+                [{"agent_id": writer_a["id"]}, {"agent_id": reader["id"]}, {"agent_id": writer_b["id"]}],
+                False,
+            ),
+        },
+    )
+    _restrict(project["id"])
+    with runner_online(client, project) as runner:
+        epic, _ = executing_epic(client, project, runner)
+        card = next(c for c in epic["cards"] if c["type"] != "epic")
+        [resolve] = _conflict(client, runner, card)
+        # Step 0 (writer A) receives the notice on JOB_DISPATCH.
+        assert [n["kind"] for n in resolve["platform_notices"]] == ["merge_conflict"]
+        notice_text = resolve["platform_notices"][0]["text"]
+
+        # Step 1 (reader) receives no notice.
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": resolve["job_id"],
+                "step_index": 0,
+                "agent_run_id": resolve["steps"][0]["agent_run_id"],
+                "status": "success",
+                "output": "ok",
+            }
+        )
+        step1 = receive_until(runner, "STEP_CONTEXT")
+        assert step1["step_index"] == 1 and step1["platform_notices"] == []
+
+        # Step 2 (writer B) receives the notice on STEP_CONTEXT.
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": resolve["job_id"],
+                "step_index": 1,
+                "agent_run_id": resolve["steps"][1]["agent_run_id"],
+                "status": "success",
+                "output": "ok",
+            }
+        )
+        step2 = receive_until(runner, "STEP_CONTEXT")
+        assert step2["step_index"] == 2 and [n["kind"] for n in step2["platform_notices"]] == ["merge_conflict"]
+
+    async def recorded_texts(session: AsyncSession) -> list[str | None]:
+        rows = await session.scalars(
+            select(AgentRunContext)
+            .join(AgentRun, AgentRun.id == AgentRunContext.agent_run_id)
+            .where(AgentRun.job_id == uuid.UUID(resolve["job_id"]))
+            .options(undefer(AgentRunContext.text))
+        )
+        return [r.text for r in rows]
+
+    texts = run_db(recorded_texts)
+    assert all(notice_text not in (t or "") for t in texts)
