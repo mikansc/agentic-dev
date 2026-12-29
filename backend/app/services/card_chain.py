@@ -14,10 +14,12 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AgentRun, AgentRunStatus, CardStatus, CardType, PipelineScope, PipelineStep, TaskCard
+from app.models import KanbanBoard, AgentRun, AgentRunStatus, CardStatus, CardType, PipelineScope, PipelineStep, TaskCard
 from app.schemas.agents import AgentRunRead, AgentSummary
 from app.schemas.card_chain import CardChainRead, ChainStepRead
 from app.services import boards as board_service
+from app.services import context_validation
+from app.services.context_validation import ChainReport
 from app.services.errors import (
     AgentNotRunningError,
     CardBusyError,
@@ -152,7 +154,13 @@ def restart_blocked_reason(card: TaskCard, steps: list[PipelineStep], latest: La
     return None
 
 
-def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, column_name: str) -> CardChainRead:
+def build_view(
+    card: TaskCard,
+    steps: list[PipelineStep],
+    latest: LatestRuns,
+    column_name: str,
+    report: ChainReport | None = None,
+) -> CardChainRead:
     items = []
     for i, step in enumerate(steps):
         run = valid_run(steps, latest, i)
@@ -165,6 +173,7 @@ def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, co
                 agent=AgentSummary.model_validate(step.agent),
                 agent_version=step.agent.version,
                 chain_previous=step.chain_previous and i > 0,
+                warnings=[] if report is None else report.for_step(card.column, i),
                 latest_run=None if run is None else AgentRunRead.model_validate(run),
                 status="not_run" if run is None else run.status,
                 can_restart=reason is None,
@@ -188,7 +197,11 @@ def build_view(card: TaskCard, steps: list[PipelineStep], latest: LatestRuns, co
 
 async def build_chain_view(session: AsyncSession, card: TaskCard) -> CardChainRead:
     steps, latest = await load_chain(session, card)
-    return build_view(card, steps, latest, await board_service.column_name(session, card.board_id, card.column))
+    board = await session.get(KanbanBoard, card.board_id)
+    report = None if board is None else await context_validation.validate_chain(session, board)
+    return build_view(
+        card, steps, latest, await board_service.column_name(session, card.board_id, card.column), report
+    )
 
 
 def previous_output_for(steps: list[PipelineStep], latest: LatestRuns, n: int) -> str | None:
