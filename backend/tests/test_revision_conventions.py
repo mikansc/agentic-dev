@@ -167,6 +167,88 @@ def violations(source: str) -> list[str]:
     return found
 
 
+NOT_LITERAL = object()
+
+
+def _module_literal(tree: ast.Module, name: str) -> tuple[bool, object]:
+    """(found, value) of the module-level `name = <literal>` / `name: T = <literal>`; value is NOT_LITERAL otherwise."""
+    for node in tree.body:
+        target, value = None, None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        if isinstance(target, ast.Name) and target.id == name:
+            try:
+                return True, ast.literal_eval(value)
+            except ValueError:
+                return True, NOT_LITERAL
+    return False, None
+
+
+def chain_violations(files: dict[str, str]) -> list[str]:
+    """Where the migrations (file name -> source) break the single linear Alembic chain (issue #632).
+
+    Rules: `revision` is a string literal, unique and equal to the file name prefix (`0068_x.py` -> "0068");
+    `down_revision` is a literal None, string or tuple of strings (merge) naming an existing revision; exactly one
+    root (down_revision None) and one head (revision no one points to); every revision reaches the head.
+    Not covered: `branch_labels` / `depends_on` and revisions computed at import time.
+    """
+    found: list[str] = []
+    owners: dict[str, list[str]] = {}
+    downs: dict[str, list[str]] = {}
+    for name, source in sorted(files.items()):
+        tree = ast.parse(source)
+        has_rev, revision = _module_literal(tree, "revision")
+        if not isinstance(revision, str) or not revision:
+            found.append(f"{name}: revision {'is not a string literal' if has_rev else 'is missing'}")
+            continue
+        owners.setdefault(revision, []).append(name)
+        if name.split("_", 1)[0] != revision:
+            found.append(f"{name}: file prefix does not match revision {revision!r}")
+        has_down, down = _module_literal(tree, "down_revision")
+        if down is NOT_LITERAL:
+            found.append(f"{name}: down_revision is not a literal")
+            continue
+        if not has_down:
+            found.append(f"{name}: down_revision is missing")
+            continue
+        parents = [down] if isinstance(down, str) else list(down) if isinstance(down, tuple) else []
+        if down is not None and (not parents or not all(isinstance(p, str) for p in parents)):
+            found.append(f"{name}: down_revision must be None, a string or a tuple of strings")
+            continue
+        downs[revision] = parents
+    for revision, names in owners.items():
+        if len(names) > 1:
+            found.append(f"duplicate revision {revision!r} in {', '.join(names)}")
+    for revision, parents in downs.items():
+        found += [f"{owners[revision][0]}: down_revision {p!r} does not exist" for p in parents if p not in owners]
+    roots = sorted(r for r, parents in downs.items() if not parents)
+    if len(roots) != 1 and downs:
+        found.append(f"expected exactly 1 root revision, found {len(roots)}: {roots}")
+    pointed = {p for parents in downs.values() for p in parents}
+    heads = sorted(r for r in downs if r not in pointed)
+    if len(heads) != 1 and downs:
+        found.append(f"expected exactly 1 head revision, found {len(heads)}: {heads}")
+    if len(heads) == 1:
+        reached: set[str] = set()
+        stack = [heads[0]]
+        while stack:
+            current = stack.pop()
+            if current not in reached:
+                reached.add(current)
+                stack.extend(p for p in downs.get(current, []) if p in downs)
+        if missing := sorted(set(downs) - reached):
+            found.append(f"revisions not reachable from the head {heads[0]!r}: {missing}")
+    return found
+
+
+def test_migrations_form_a_single_linear_chain() -> None:
+    files = {path.name: path.read_text(encoding="utf-8") for path in sorted(VERSIONS.glob("*.py"))}
+    assert files, "no migrations found in backend/alembic/versions"
+    assert chain_violations(files) == [], f"see {RULE}"
+
+
 def test_migrations_do_not_bind_json_dumps_into_untyped_text() -> None:
     files = sorted(VERSIONS.glob("*.py"))
     assert files, "no migrations found in backend/alembic/versions"
@@ -344,3 +426,45 @@ def upgrade():
 )
 def test_violations_detects_untyped_json_dumps_binds(source: str, count: int) -> None:
     assert len(violations(source)) == count
+
+
+def _rev(revision: str, down: str) -> str:
+    return f"revision: str = {revision!r}\ndown_revision = {down}\n"
+
+
+BASE = {"0067_base.py": _rev("0067", "None")}
+VALID_CHAIN = {**BASE, "0068_a.py": _rev("0068", "'0067'"), "0069_b.py": _rev("0069", "'0068'")}
+MERGE_CHAIN = {
+    **BASE,
+    "0068_a.py": _rev("0068", "'0067'"),
+    "0069_b.py": _rev("0069", "'0067'"),
+    "0070_merge.py": _rev("0070", "('0068', '0069')"),
+}
+
+
+@pytest.mark.parametrize("files", [BASE, VALID_CHAIN, MERGE_CHAIN], ids=["single", "linear", "merge-tuple"])
+def test_chain_violations_accepts_valid_chains(files: dict[str, str]) -> None:
+    assert chain_violations(files) == []
+
+
+@pytest.mark.parametrize(
+    ("files", "keyword"),
+    [
+        # The collision of PR #629: two files declaring revision "0068" off the same parent.
+        ({**BASE, "0068_context_manifest_rollout.py": _rev("0068", "'0067'"), "0068_platform_notices.py": _rev("0068", "'0067'")}, "duplicate revision"),
+        ({**BASE, "0068_a.py": _rev("0068", "'0067'"), "0069_b.py": _rev("0069", "'0067'")}, "1 head"),
+        ({**BASE, "0068_a.py": _rev("0068", "'0099'")}, "does not exist"),
+        ({**BASE, "0068_a.py": _rev("0068", "None")}, "1 root"),
+        ({**BASE, "0068_a.py": _rev("0068", "('0067', '0099')")}, "does not exist"),
+        ({**BASE, "0068_a.py": "down_revision = '0067'\n"}, "revision is missing"),
+        ({**BASE, "0068_a.py": "revision = make_id()\ndown_revision = '0067'\n"}, "not a string literal"),
+        ({**BASE, "0068_a.py": "revision = '0068'\n"}, "down_revision is missing"),
+        ({**BASE, "0068_a.py": "revision = '0068'\ndown_revision = prev\n"}, "down_revision is not a literal"),
+        ({**BASE, "0069_a.py": _rev("0068", "'0067'")}, "prefix"),
+        ({**BASE, "0068_a.py": _rev("0068", "'0067'"), "0069_b.py": _rev("0069", "'0070'"), "0070_c.py": _rev("0070", "'0069'")}, "not reachable"),
+    ],
+    ids=["pr-629-duplicate", "two-heads", "missing-parent", "second-root", "tuple-missing-parent", "no-revision",
+         "dynamic-revision", "no-down", "dynamic-down", "prefix-mismatch", "cycle"],
+)
+def test_chain_violations_are_found(files: dict[str, str], keyword: str) -> None:
+    assert any(keyword in v for v in chain_violations(files)), chain_violations(files)
