@@ -53,7 +53,7 @@ describe('AgentForm', () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={onClose} />, { route: '/' });
       return { create, update, onClose };
     }
 
@@ -103,7 +103,7 @@ describe('AgentForm', () => {
         actions: ['create_card', 'move_card'],
       });
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={vi.fn()} />, { route: '/' });
 
       expect(await screen.findByLabelText('Agente global')).toBeChecked();
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
@@ -120,7 +120,7 @@ describe('AgentForm', () => {
         effort: 'high',
       });
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} duplicate onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} duplicate onClose={vi.fn()} />, { route: '/' });
 
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -133,7 +133,7 @@ describe('AgentForm', () => {
         effort: 'max',
       });
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} duplicate onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} duplicate onClose={vi.fn()} />, { route: '/' });
 
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -153,7 +153,7 @@ describe('AgentForm', () => {
 
     it('keeps the edit form for the original agent', async () => {
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />, { route: '/' });
 
       expect(screen.getByRole('dialog', { name: 'Editar agente — [downstream] Desenvolvedor' })).toBeInTheDocument();
       expect(screen.getByLabelText('Nome')).toHaveValue('[downstream] Desenvolvedor');
@@ -167,7 +167,7 @@ describe('AgentForm', () => {
         effort: 'high',
       });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={effortAgent} onClose={vi.fn()} />, { route: '/' });
 
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
@@ -189,7 +189,7 @@ describe('AgentForm', () => {
     function renderForm(agent = null as ReturnType<typeof makeAgent> | null, duplicate = false) {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate={duplicate} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate={duplicate} onClose={vi.fn()} />, { route: '/' });
       return { create, update };
     }
 
@@ -336,7 +336,7 @@ describe('AgentForm', () => {
       ]);
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />, { route: '/' });
 
       await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Claude Sonnet · claude' });
       const select = screen.getByLabelText('Modelo') as HTMLSelectElement;
@@ -365,7 +365,7 @@ describe('AgentForm', () => {
     const noLevels = makeModel({ id: 'plain', title: 'Sem níveis', available_efforts: [] });
 
     async function renderNew() {
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
     }
 
     async function fillRequiredFields() {
@@ -435,7 +435,7 @@ describe('AgentForm', () => {
         effort: 'high',
       });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />, { route: '/' });
 
       await vi.waitFor(() => expect(list).toHaveBeenCalled());
       const effort = screen.getByLabelText('Esforço');
@@ -456,7 +456,7 @@ describe('AgentForm', () => {
       });
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, restricted]);
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={vi.fn()} />, { route: '/' });
 
       await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Restrito · claude' });
       expect(screen.getByLabelText('Esforço')).toHaveValue('high');
@@ -474,7 +474,7 @@ describe('AgentForm', () => {
         name: 'Revisor',
         prompt: '# Instruções\n\nRevise **todos** os arquivos:\n\n- Segurança\n- Testes',
       });
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />, { route: '/' });
 
       const promptTab = screen.getByRole('tab', { name: 'Prompt' });
       const previewTab = screen.getByRole('tab', { name: 'Preview' });
@@ -496,7 +496,7 @@ describe('AgentForm', () => {
     });
 
     it('shows an empty-state message in Preview when the prompt is blank and disables submit', async () => {
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
 
       await user.type(screen.getByLabelText('Nome'), 'Novo agente');
       await user.type(screen.getByRole('textbox', { name: 'Prompt' }), '   ');
@@ -511,7 +511,7 @@ describe('AgentForm', () => {
       const agent = makeAgent({ id: 'a1', name: 'Coder', prompt: 'Prompt inicial' });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...agent, usages: [] });
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={onClose} />, { route: '/' });
 
       const textarea = screen.getByRole('textbox', { name: 'Prompt' });
       await user.clear(textarea);
@@ -546,7 +546,7 @@ describe('AgentForm', () => {
     it('defaults Agente global to unchecked on creation and sends is_global: false', async () => {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />, { route: '/' });
 
       const toggle = screen.getByLabelText('Agente global');
       expect(toggle).not.toBeChecked();
@@ -565,7 +565,7 @@ describe('AgentForm', () => {
         .spyOn(api, 'createAgent')
         .mockResolvedValue({ ...makeAgent({ is_global: true, project_id: null }), usages: [] });
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={onClose} />, { route: '/' });
 
       await user.type(screen.getByLabelText('Nome'), 'Revisor Global');
       await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Revise o código');
@@ -586,7 +586,7 @@ describe('AgentForm', () => {
         .spyOn(api, 'updateAgent')
         .mockResolvedValue({ ...localAgent, is_global: true, project_id: null, usages: [] });
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={localAgent} onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={localAgent} onClose={onClose} />, { route: '/' });
 
       const toggle = screen.getByLabelText('Agente global');
       expect(toggle).not.toBeChecked();
@@ -608,7 +608,7 @@ describe('AgentForm', () => {
       const globalAgent = makeAgent({ id: 'a-global', project_id: null, is_global: true, name: 'Global' });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...globalAgent, usages: [] });
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} onClose={onClose} />, { route: '/' });
 
       const toggle = screen.getByLabelText('Agente global');
       expect(toggle).toBeChecked();
@@ -639,7 +639,7 @@ describe('AgentForm', () => {
       });
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={globalAgent} duplicate onClose={onClose} />, { route: '/' });
 
       const toggle = screen.getByLabelText('Agente global');
       expect(toggle).toBeChecked();
@@ -671,7 +671,7 @@ describe('AgentForm', () => {
         apiError(409, { detail: 'Já existe um agente global com o nome "Reviewer".', code: 'conflict' }),
       );
       const onClose = vi.fn();
-      renderWithProviders(<AgentForm projectId="p1" agent={localAgent} onClose={onClose} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={localAgent} onClose={onClose} />, { route: '/' });
 
       await user.click(screen.getByLabelText('Agente global'));
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
@@ -715,7 +715,7 @@ describe('AgentForm', () => {
     it('lists only CLI harness models, including another harness, and disables the explicit main model', async () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon, litellm]);
       const { create } = mockSaves();
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
 
       await within(fallbackSelect()).findByRole('option', { name: 'Gemini 4 Neon · agy' });
       expect(Array.from(fallbackSelect().options).map((o) => o.text)).toEqual([
@@ -747,7 +747,7 @@ describe('AgentForm', () => {
       });
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, codex, litellm]);
       const { create } = mockSaves();
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
 
       const primary = screen.getByLabelText('Modelo') as HTMLSelectElement;
       await within(primary).findByRole('option', { name: 'GPT-5 Codex · codex' });
@@ -788,6 +788,7 @@ describe('AgentForm', () => {
       const { update } = mockSaves();
       renderWithProviders(
         <AgentForm projectId="p1" agent={makeAgent({ id: 'a', model: codex, effort: 'none' })} onClose={vi.fn()} />,
+        { route: '/' },
       );
       await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Codex Mini · codex' });
       expect(screen.getByLabelText('Esforço')).toHaveValue('none');
@@ -798,7 +799,7 @@ describe('AgentForm', () => {
     });
 
     it('describes fallback scope, provider transfer and non-AI exclusion', () => {
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
 
       expect(fallbackSelect()).toHaveAccessibleDescription(
         /atua em cards do Kanban, Discover, refinamento técnico e geração de cards: em caso de falha elegível do modelo principal, o conteúdo da etapa será enviado ao modelo de fallback configurado, que pode pertencer a outro provedor\. Não se aplica a etapas sem inteligência artificial\./i,
@@ -808,7 +809,7 @@ describe('AgentForm', () => {
     it('shows the fallback effort only for a model that declares efforts and clears an incompatible one', async () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon, plain]);
       const { update } = mockSaves();
-      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />, { route: '/' });
 
       await within(fallbackSelect()).findByRole('option', { name: 'Opus Principal · claude' });
       expect(screen.getByLabelText('Esforço do fallback')).toHaveValue('max');
@@ -828,6 +829,7 @@ describe('AgentForm', () => {
       const { update } = mockSaves();
       renderWithProviders(
         <AgentForm projectId="p1" agent={withFallback({ is_global: true, project_id: null })} onClose={vi.fn()} />,
+        { route: '/' },
       );
 
       await within(fallbackSelect()).findByRole('option', { name: 'Opus Principal · claude' });
@@ -841,7 +843,7 @@ describe('AgentForm', () => {
     it('shows an error and blocks saving when the main model is set to the fallback, without clearing it', async () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon]);
       const { update } = mockSaves();
-      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />, { route: '/' });
 
       await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Gemini 4 Neon · agy' });
       expect(screen.queryByText(/deve ser diferente do modelo principal/i)).not.toBeInTheDocument();
@@ -860,7 +862,7 @@ describe('AgentForm', () => {
     it('hides the fallback and saves it empty once a custom command is filled', async () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, neon]);
       const { update } = mockSaves();
-      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={withFallback()} onClose={vi.fn()} />, { route: '/' });
 
       await within(fallbackSelect()).findByRole('option', { name: 'Opus Principal · claude' });
       await user.click(screen.getByRole('button', { name: /avançado/i }));
@@ -883,6 +885,7 @@ describe('AgentForm', () => {
       const stale = { id: 'neon', title: 'Gemini 4 Neon', identifier: 'gemini-4-neon', harness: 'agy' as const };
       renderWithProviders(
         <AgentForm projectId="p1" agent={withFallback({ model: null, fallback_model: stale })} onClose={vi.fn()} />,
+        { route: '/' },
       );
 
       await vi.waitFor(() => expect(models).toHaveBeenCalled());
@@ -900,6 +903,7 @@ describe('AgentForm', () => {
       const neonNoMax = { ...neon, available_efforts: ['low' as const, 'high' as const] };
       renderWithProviders(
         <AgentForm projectId="p1" agent={withFallback({ fallback_model: neonNoMax })} duplicate onClose={vi.fn()} />,
+        { route: '/' },
       );
 
       expect(fallbackSelect()).toHaveValue('neon');
@@ -912,6 +916,7 @@ describe('AgentForm', () => {
       const { create } = mockSaves();
       renderWithProviders(
         <AgentForm projectId="p1" agent={withFallback({ fallback_effort: 'high' })} duplicate onClose={vi.fn()} />,
+        { route: '/' },
       );
 
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
@@ -924,7 +929,7 @@ describe('AgentForm', () => {
     const agy = makeModel({ id: 'ag', title: 'Antigravity', harness: 'agy' });
 
     it('não mostra aviso de harness nem de comando para um agente no Claude', () => {
-      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: claude })} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: claude })} onClose={vi.fn()} />, { route: '/' });
 
       expect(screen.queryByText(/^Avisos/)).not.toBeInTheDocument();
       expect(screen.queryByText(HARNESS_NOTICE)).not.toBeInTheDocument();
@@ -932,7 +937,7 @@ describe('AgentForm', () => {
     });
 
     it('avisa do harness quando o modelo principal está fora do Claude', async () => {
-      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy })} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy })} onClose={vi.fn()} />, { route: '/' });
 
       const summary = screen.getByText('Avisos (1)');
       expect(summary.closest('details')).not.toHaveAttribute('open');
@@ -948,6 +953,7 @@ describe('AgentForm', () => {
           agent={makeAgent({ model: claude, fallback_model: agy, fallback_model_id: agy.id })}
           onClose={vi.fn()}
         />,
+        { route: '/' },
       );
 
       expect(screen.getByText(HARNESS_NOTICE)).toBeInTheDocument();
@@ -956,6 +962,7 @@ describe('AgentForm', () => {
     it('com comando personalizado mostra só o aviso de comando', () => {
       renderWithProviders(
         <AgentForm projectId="p1" agent={makeAgent({ model: agy, command: 'make test' })} onClose={vi.fn()} />,
+        { route: '/' },
       );
 
       expect(screen.getByText('Avisos (1)')).toBeInTheDocument();
@@ -964,7 +971,7 @@ describe('AgentForm', () => {
     });
 
     it('mostra o aviso de comando assim que o comando é digitado', async () => {
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
       expect(screen.queryByText(COMMAND_NOTICE)).not.toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: /avançado/i }));
@@ -975,14 +982,14 @@ describe('AgentForm', () => {
 
     it('nomeia a skill inexistente da versão atual', async () => {
       vi.spyOn(api, 'getAgent').mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Dev' }), usages: [], skills_not_found: ['ghost'] });
-      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a', name: 'Dev' })} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a', name: 'Dev' })} onClose={vi.fn()} />, { route: '/' });
 
       expect(await screen.findByText(/A skill "ghost" do agente "Dev" não foi encontrada/)).toBeInTheDocument();
     });
 
     it('não mostra skill inexistente quando o detalhe não traz nenhuma', async () => {
       const get = vi.spyOn(api, 'getAgent');
-      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a' })} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a' })} onClose={vi.fn()} />, { route: '/' });
 
       await waitFor(() => expect(get).toHaveBeenCalled());
       expect(screen.queryByText(/não foi encontrada/)).not.toBeInTheDocument();
@@ -990,7 +997,7 @@ describe('AgentForm', () => {
 
     it('não consulta nem mostra skill inexistente ao duplicar', () => {
       const get = vi.spyOn(api, 'getAgent').mockResolvedValue({ ...makeAgent(), usages: [], skills_not_found: ['ghost'] });
-      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a' })} duplicate onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ id: 'a' })} duplicate onClose={vi.fn()} />, { route: '/' });
 
       expect(get).not.toHaveBeenCalled();
       expect(screen.queryByText(/ghost/)).not.toBeInTheDocument();
@@ -1001,6 +1008,7 @@ describe('AgentForm', () => {
     it('shows the summary while the agent is still on the rollout version', () => {
       renderWithProviders(
         <AgentForm projectId="p1" agent={makeAgent({ version: 4, rollout_summary: summary })} onClose={vi.fn()} />,
+        { route: '/' },
       );
 
       const note = screen.getByTestId('rollout-note');
@@ -1012,16 +1020,16 @@ describe('AgentForm', () => {
 
     it('hides the note once the agent moved past the rollout version, and on duplicates and new agents', () => {
       const edited = makeAgent({ version: 5, rollout_summary: summary });
-      const { unmount } = renderWithProviders(<AgentForm projectId="p1" agent={edited} onClose={vi.fn()} />);
+      const { unmount } = renderWithProviders(<AgentForm projectId="p1" agent={edited} onClose={vi.fn()} />, { route: '/' });
       expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
       unmount();
 
       const current = makeAgent({ version: 4, rollout_summary: summary });
-      const duplicate = renderWithProviders(<AgentForm projectId="p1" agent={current} duplicate onClose={vi.fn()} />);
+      const duplicate = renderWithProviders(<AgentForm projectId="p1" agent={current} duplicate onClose={vi.fn()} />, { route: '/' });
       expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
       duplicate.unmount();
 
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
       expect(screen.queryByTestId('rollout-note')).not.toBeInTheDocument();
     });
   });
@@ -1054,7 +1062,7 @@ describe('AgentForm', () => {
 
     function renderNew() {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
       return { create };
     }
 
@@ -1096,7 +1104,7 @@ describe('AgentForm', () => {
     it('removes a tag from the draft and saves the empty set', async () => {
       const agent = makeAgent({ id: 'a', tags: [{ id: 't1', name: 'Revisão', color: 'violet' }] });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...agent, usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />, { route: '/' });
 
       await user.click(screen.getByRole('button', { name: 'Remover tag Revisão' }));
       expect(screen.queryByRole('list', { name: 'Tags selecionadas' })).not.toBeInTheDocument();
@@ -1169,7 +1177,7 @@ describe('AgentForm', () => {
     it('prefills the copy with the tags of the original', async () => {
       const agent = makeAgent({ id: 'a', tags: [{ id: 't1', name: 'Revisão', color: 'violet' }] });
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={vi.fn()} />);
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate onClose={vi.fn()} />, { route: '/' });
 
       expect(screen.getByRole('button', { name: 'Remover tag Revisão' })).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Salvar agente' }));
@@ -1190,7 +1198,7 @@ describe('AgentForm: manifesto de contexto', () => {
 
   it('creates a new agent with the default manifest: reads card, epic and every default field, delivers nothing', async () => {
     const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-    renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+    renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />, { route: '/' });
     expect(screen.getByRole('checkbox', { name: 'Card' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Épico' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Escopo' })).not.toBeChecked();
@@ -1211,7 +1219,7 @@ describe('AgentForm: manifesto de contexto', () => {
 
   it('does not send the manifest when an existing agent is saved without touching that section', async () => {
     const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ context_manifest: null })} onClose={vi.fn()} />);
+    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ context_manifest: null })} onClose={vi.fn()} />, { route: '/' });
     await user.type(screen.getByLabelText('Descrição'), 'x');
     await user.click(screen.getByRole('button', { name: /Salvar agente/ }));
     await waitFor(() => expect(update).toHaveBeenCalled());
@@ -1220,7 +1228,7 @@ describe('AgentForm: manifesto de contexto', () => {
 
   it('sends the edited manifest and counts extras against the contract limits', async () => {
     const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent()} onClose={vi.fn()} />);
+    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent()} onClose={vi.fn()} />, { route: '/' });
     expect(screen.getByText('0/8 extras · 0/24000 caracteres')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Adicionar extra' }));
     expect(screen.getByText('1/8 extras · 2000/24000 caracteres')).toBeInTheDocument();
@@ -1238,7 +1246,7 @@ describe('AgentForm: manifesto de contexto', () => {
 
   it('stores produce as null once the last delivered field is unchecked', async () => {
     const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent()} onClose={vi.fn()} />);
+    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent()} onClose={vi.fn()} />, { route: '/' });
     await user.click(screen.getByRole('checkbox', { name: 'Entregar resumo' }));
     await user.click(screen.getByRole('checkbox', { name: 'Entregar resumo' }));
     await user.type(screen.getByLabelText('Descrição'), 'x');
