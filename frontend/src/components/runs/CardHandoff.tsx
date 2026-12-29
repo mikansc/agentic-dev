@@ -400,6 +400,15 @@ export function CardHandoff({ card }: { card: TaskCard }) {
           Versão antiga (somente leitura).
         </Notice>
       )}
+      {shown.warnings && shown.warnings.length > 0 && (
+        <Notice $tone="warning" role="status" aria-label="Avisos da versão">
+          <BulletList $gap={1}>
+            {shown.warnings.map((w, i) => (
+              <li key={`${w.code}:${i}`}>{w.detail || w.code}</li>
+            ))}
+          </BulletList>
+        </Notice>
+      )}
       {raw ? (
         <CodeBlock data-testid="handoff-json" $maxHeight={320} $wrap>
           {JSON.stringify(shown.refs ? { content: shown.content, refs: shown.refs } : shown.content, null, 2)}

@@ -1413,6 +1413,8 @@ export interface CardHandoff {
   content: HandoffContent;
   /** null when the version has no references, and for versions saved before they existed. */
   refs: HandoffRefs | null;
+  /** Warnings emitted when saving this version (e.g. truncated or ignored extras). */
+  warnings?: { code: string; detail?: string; [key: string]: unknown }[] | null;
 }
 
 export interface CardHandoffVersionItem {

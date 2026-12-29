@@ -276,6 +276,38 @@ describe('CardHandoff', () => {
       await user.click(await screen.findByRole('button', { name: /Editar/ }));
       expect(screen.queryByRole('textbox', { name: /refer/i })).not.toBeInTheDocument();
     });
+
+    it('shows warnings of the displayed version and hides the notice when absent', async () => {
+      vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(
+        handoffs({
+          agents: [
+            agent({
+              latest: handoff({
+                warnings: [
+                  { code: 'handoff_extra_truncated', detail: 'Extras acima do limite do manifesto foram cortados.' },
+                  { code: 'handoff_refs_discarded' },
+                ],
+              }),
+            }),
+          ],
+        }),
+      );
+      renderWithProviders(<CardHandoff card={card} />);
+      const notice = await screen.findByRole('status', { name: 'Avisos da versão' });
+      expect(within(notice).getByText('Extras acima do limite do manifesto foram cortados.')).toBeInTheDocument();
+      expect(within(notice).getByText('handoff_refs_discarded')).toBeInTheDocument();
+    });
+
+    it('does not render the warnings notice when warnings is empty or null', async () => {
+      vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(
+        handoffs({
+          agents: [agent({ latest: handoff({ warnings: null }) })],
+        }),
+      );
+      renderWithProviders(<CardHandoff card={card} />);
+      expect(await screen.findByText('Login pronto')).toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Avisos da versão' })).not.toBeInTheDocument();
+    });
   });
 
   describe('references', () => {
