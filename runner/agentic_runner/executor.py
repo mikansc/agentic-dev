@@ -54,7 +54,8 @@ from agentic_runner.discover_worktree import (
 )
 from agentic_runner.fallback import FallbackTrigger, classify_failure, compose_failure, fallback_label
 from agentic_runner.handoff import (
-    HANDOFF_INSTRUCTION,
+    build_handoff_instruction,
+    step_produce,
     HANDOFF_NOTE_TRUNCATED,
     ExtractedHandoff,
     HandoffError,
@@ -573,6 +574,11 @@ def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
     return bool(job["steps"]) and step["step_index"] == job["steps"][-1]["step_index"]
 
 
+def job_step_produce(job: dict[str, Any], step: dict[str, Any]) -> dict[str, Any] | None:
+    """What `step` delivers in its handoff, or None when it is not a producer (epic 04edd5a0, D6/D7)."""
+    return step_produce(job, step, bool(job.get("produce_handoff")) and is_last_step(job, step))
+
+
 def render_epic_context(epic: dict[str, Any], base_branch: str) -> str:
     """The epic a card belongs to (feature 029): its title, the branch the card's PR targets and the decisions the
     card implements. The feature branch exists only in the repositories the epic prepared; a card of another
@@ -642,8 +648,8 @@ def split_card_prompt_parts(
     fixed: PromptSegments = [("agent", step.get("prompt") or f"You are {step['name']}.")]
     if step.get("can_write"):
         fixed.append(("instructions", WRITE_AGENT_INSTRUCTION))
-    if job.get("produce_handoff") and is_last_step(job, step):
-        fixed.append(("instructions", HANDOFF_INSTRUCTION))
+    if (produce := job_step_produce(job, step)) is not None:
+        fixed.append(("instructions", build_handoff_instruction(produce)))
     # Feature 039: every step learns the optional verdict block (any agent can stop the chain).
     fixed.append(("instructions", VERDICT_INSTRUCTION))
     variable: PromptSegments = [
@@ -945,7 +951,7 @@ def chained_input(previous: str, warnings: list[dict[str, str]]) -> str:
     return truncate_section(previous, warnings, "chain_input_truncated", "Previous answer")
 
 
-def build_handoff_retry_prompt(reason: str) -> str:
+def build_handoff_retry_prompt(reason: str, produce: dict[str, Any] | None = None) -> str:
     """Prompt of the read-only `--resume` retry when a producing column's last step returned an invalid handoff.
 
     `reason` names what is wrong: the text of the block or its references (the same single retry fixes both)."""
@@ -953,7 +959,7 @@ def build_handoff_retry_prompt(reason: str) -> str:
         f"Your previous reply had an invalid <handoff> block: {reason}.\n"
         "Do not edit any files or run write commands. Reply ONLY with the corrected <handoff>{...}</handoff> block "
         "(drop any reference you cannot fix):\n\n"
-        f"{HANDOFF_INSTRUCTION}"
+        f"{build_handoff_instruction(produce)}"
     )
 
 
@@ -1937,13 +1943,14 @@ class Executor:
         log: Log,
         parsers: list[OutputParser],
         extra_secrets: Sequence[str] = (),
+        produce: dict[str, Any] | None = None,
     ) -> OutputParser:
         """One read-only `--resume` turn to repair an invalid `<handoff>` block without modifying the worktree.
 
         `extra_secrets` are the step's other secrets (the other attempt's, D4), redacted from the retry too."""
         adapter = get_adapter(str(step.get("harness") or "claude"))
         secrets = [*_step_secrets(step, adapter), *extra_secrets]
-        prompt = build_handoff_retry_prompt(reason)
+        prompt = build_handoff_retry_prompt(reason, produce)
         try:
             command = adapter.build_command(
                 step,
@@ -2053,8 +2060,9 @@ class Executor:
         warnings: list[dict[str, str]],
         parsers: list[OutputParser],
         step_secrets: Sequence[str],
+        produce: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Extracts the last step's `<handoff>` and checks the agent's references, with at most one read-only
+        """Extracts the producing step's `<handoff>` and checks the agent's references, with at most one read-only
         `--resume` retry that fixes the text and the references together (D4, RF-12).
 
         Text that stays invalid is forwarded as `handoff=None` + `handoff_unparsed`. Invalid references that
@@ -2067,7 +2075,7 @@ class Executor:
         text_reason: str | None = None
         extracted: ExtractedHandoff | None = None
         try:
-            extracted = extract_handoff(parser.output)
+            extracted = extract_handoff(parser.output, produce)
         except HandoffError as exc:
             text_reason = str(exc)
         problems = [] if extracted is None else await self._ref_problems(extracted, cwd, system_refs)
@@ -2100,7 +2108,7 @@ class Executor:
                 )
             try:
                 retry_parser = await self._retry_handoff(
-                    step, session_id, retry_reason, cwd, log, parsers, extra_secrets=step_secrets
+                    step, session_id, retry_reason, cwd, log, parsers, extra_secrets=step_secrets, produce=produce
                 )
             except SessionNotFound:
                 await log("system", f"Session {session_id} not found; skipping handoff retry\n")
@@ -2112,7 +2120,7 @@ class Executor:
             else:
                 retried = True
                 try:
-                    retry_extracted = extract_handoff(retry_parser.output)
+                    retry_extracted = extract_handoff(retry_parser.output, produce)
                 except HandoffError as retry_exc:
                     last_reason = str(retry_exc)
                 else:
@@ -2126,7 +2134,7 @@ class Executor:
             self._handoff_warning(warnings, "handoff_retried", redact_secrets(text_reason or "", secrets))
             if retry_problems:
                 self._discard_refs(retry_problems, warnings, secrets, retried=True)
-                retry_extracted = ExtractedHandoff(retry_extracted.content)
+                retry_extracted = ExtractedHandoff(retry_extracted.content, warnings=retry_extracted.warnings)
                 await log("system", "⚠ Referências do agente descartadas após a nova tentativa\n")
             result = self._accept_handoff(retry_extracted, warnings)
             result["output"] = self._combined_output(parser, retry_extracted)
@@ -2140,7 +2148,7 @@ class Executor:
             return result
         self._discard_refs(retry_problems or problems, warnings, secrets, retried=retried)
         await log("system", "⚠ Referências do agente descartadas; o handoff segue só com o texto e as referências do sistema\n")
-        return self._accept_handoff(ExtractedHandoff(extracted.content), warnings)
+        return self._accept_handoff(ExtractedHandoff(extracted.content, warnings=extracted.warnings), warnings)
 
     @staticmethod
     def _combined_output(parser: OutputParser, extracted: ExtractedHandoff) -> str:
@@ -2153,6 +2161,8 @@ class Executor:
                 HANDOFF_NOTE_TRUNCATED,
                 "Notas das referências acima de 200 caracteres foram cortadas em 200.",
             )
+        for warning in extracted.warnings:
+            self._handoff_warning(warnings, warning["code"], warning["detail"])
         return {"handoff": extracted.payload()}
 
     def _discard_refs(
@@ -2184,7 +2194,7 @@ class Executor:
 
         Also surveys the system references once, when the last step ends well, into `collected["refs"]` (for
         JOB_FINISHED); a failure only adds the `handoff_system_refs_failed` warning (D2, RNF-01)."""
-        if not job.get("produce_handoff"):
+        if not job.get("produce_handoff") and not any(job_step_produce(job, s) for s in job.get("steps") or []):
             return None
         collected = collected if collected is not None else {}
 
@@ -2195,9 +2205,10 @@ class Executor:
             parsers: list[OutputParser],
             step_secrets: Sequence[str],
         ) -> dict[str, Any]:
-            if not is_last_step(job, step):
+            produce = job_step_produce(job, step)
+            if produce is None:
                 return {}
-            if "refs" not in collected:
+            if is_last_step(job, step) and "refs" not in collected:
                 try:
                     collected["refs"] = await self.collect_system_refs(job, cwd)
                 except Exception as exc:  # noqa: BLE001 - a survey failure never fails the column
@@ -2205,7 +2216,7 @@ class Executor:
                     logger.warning("System references of job %s not collected: %s", job.get("job_id"), detail)
                     warnings.append({"code": "handoff_system_refs_failed", "detail": detail})
                     await log("system", f"⚠ Referências do sistema não levantadas: {detail}\n")
-            return await self._finish_handoff(cwd, log, collected, step, parser, warnings, parsers, step_secrets)
+            return await self._finish_handoff(cwd, log, collected, step, parser, warnings, parsers, step_secrets, produce)
 
         return finish
 
