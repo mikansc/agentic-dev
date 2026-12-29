@@ -369,6 +369,8 @@ describe('NotesPage', () => {
       const text = await screen.findByText('Nota em foco');
       const card = text.closest('[data-view]');
       expect(card).toHaveAttribute('data-view', 'list');
+      expect(card?.tagName).toBe('LI');
+      expect(card?.parentElement?.tagName).toBe('UL');
       expect(screen.getByRole('radiogroup', { name: 'Visualizar notas' })).toBeInTheDocument();
       expect(screen.getByRole('radio', { name: 'Lista' })).toBeChecked();
       expect(screen.getByRole('radio', { name: /grade/i })).not.toBeChecked();

@@ -88,18 +88,17 @@ export function NotesList({
     <Stack $gap={3}>
       <CardGrid $view={view} $gap={3}>
         {notes.map((note) => (
-          <li key={note.id}>
-            <NoteCard
-              note={note}
-              projects={projects}
-              projectName={note.project_id ? projectNames.get(note.project_id) : undefined}
-              isBusy={busyNoteId === note.id}
-              view={view}
-              onUpdate={onUpdate}
-              onArchive={onArchive}
-              onReopen={onReopen}
-            />
-          </li>
+          <NoteCard
+            key={note.id}
+            note={note}
+            projects={projects}
+            projectName={note.project_id ? projectNames.get(note.project_id) : undefined}
+            isBusy={busyNoteId === note.id}
+            view={view}
+            onUpdate={onUpdate}
+            onArchive={onArchive}
+            onReopen={onReopen}
+          />
         ))}
       </CardGrid>
 

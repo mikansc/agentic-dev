@@ -65,7 +65,7 @@ export function NoteCard({
   });
 
   return (
-    <InsetCard data-view={view}>
+    <InsetCard as="li" data-view={view}>
       {editing ? (
         <form onSubmit={(event) => void handleSave(event)} noValidate>
           <Stack $gap={3}>
