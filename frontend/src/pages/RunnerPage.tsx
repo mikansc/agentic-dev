@@ -36,6 +36,12 @@ import { formatBytes } from '../utils/formatBytes';
 /** The choices of a machine's `max_parallel` (D6). */
 export const MAX_PARALLEL_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
 
+const HARNESS_TITLES: Record<string, string> = { codex: 'o Codex', agy: 'o Antigravity', claude: 'o Claude' };
+
+function harnessTitle(harness: string): string {
+  return HARNESS_TITLES[harness] ?? harness;
+}
+
 function lastContact(value: string | null): string {
   return value ? new Date(value).toLocaleString('pt-BR') : 'nunca';
 }
@@ -87,6 +93,7 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
       ? runner.clones
       : undefined;
   const removedClones = runner.removed_clones;
+  const unsupported = runner.unsupported_harnesses ?? [];
   const outdated =
     runner.online &&
     (clones
@@ -228,6 +235,15 @@ function RunnerCard({ runner }: { runner: RunnerMachine }) {
         </dd>
       </DescriptionList>
       {outdated && <Muted>Atualize o runner desta máquina para excluir clones.</Muted>}
+      {unsupported.length > 0 && (
+        <Notice $tone="warning" role="status" aria-label={`Runner desatualizado de ${runner.name}`}>
+          <strong>Runner desatualizado</strong>
+          <Muted>
+            Esta máquina ainda não suporta {unsupported.map(harnessTitle).join(', ')}. Atualize o Runner e reconecte
+            para usar agentes com essa ferramenta.
+          </Muted>
+        </Notice>
+      )}
       {removedClones && removedClones.length > 0 ? (
         <Notice $tone="warning" role="status" aria-label={`Clones removidos de ${runner.name}`}>
           <strong>Pastas removidas ou invalidadas fora da plataforma</strong>

@@ -168,6 +168,30 @@ describe('RunnerPage', () => {
     expect(within(machine).queryByText('Nenhum CLI detectado no PATH desta máquina.')).not.toBeInTheDocument();
   });
 
+  it('lists Codex among the detected tools and does not flag an up-to-date machine', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({ name: 'mac', harnesses: ['claude', 'codex'], unsupported_harnesses: [] }),
+    ]);
+    renderPage();
+
+    const machine = await screen.findByRole('region', { name: 'mac' });
+    const harnesses = within(machine).getByRole('list', { name: 'Harnesses CLI de mac' });
+    expect(within(harnesses).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['claude', 'codex']);
+    expect(within(machine).queryByRole('status', { name: 'Runner desatualizado de mac' })).not.toBeInTheDocument();
+  });
+
+  it('highlights, in text and not only color, a machine that cannot run Codex yet', async () => {
+    vi.spyOn(api, 'getMyRunners').mockResolvedValue([
+      makeRunner({ name: 'velho', harnesses: ['claude'], unsupported_harnesses: ['codex'] }),
+    ]);
+    renderPage();
+
+    const machine = await screen.findByRole('region', { name: 'velho' });
+    const notice = within(machine).getByRole('status', { name: 'Runner desatualizado de velho' });
+    expect(notice).toHaveTextContent('Runner desatualizado');
+    expect(notice).toHaveTextContent('ainda não suporta o Codex');
+  });
+
   it('shows empty-state message when no CLI harnesses are detected', async () => {
     vi.spyOn(api, 'getMyRunners').mockResolvedValue([
       makeRunner({ name: 'servidor', harnesses: [] }),

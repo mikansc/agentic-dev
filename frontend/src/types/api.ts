@@ -1506,6 +1506,8 @@ export interface RunnerMachine {
   version: string | null;
   /** v11 is the first protocol that understands CLONE_DELETE (D1); null when never reported. */
   protocol_version: number | null;
+  /** CLI tools with a catalog model that this live session is too old to run, e.g. `codex` below v23 (D7). */
+  unsupported_harnesses?: string[];
   /** Last message from the machine; the moment it went offline when it is offline. */
   last_seen_at: string | null;
   projects: RunnerProject[];
