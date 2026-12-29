@@ -30,10 +30,10 @@ def _error_detail(stdout: str, stderr: str) -> str:
 
 
 def _extract_pr_url(stdout: str, context: str) -> str:
-    match = _PR_URL_RE.search(stdout)
-    if match is None:
+    matches = [line for raw in stdout.splitlines() if (line := raw.strip()) and _PR_URL_RE.fullmatch(line)]
+    if len(matches) != 1:
         raise GitHubError(f"{context} did not return a GitHub PR URL: {stdout[:200]}")
-    return match.group(0)
+    return matches[0]
 
 
 def _require_gh() -> None:
@@ -96,7 +96,7 @@ async def edit_pull_request_body(repo: Path, branch: str, body: str) -> None:
 
 async def _merged_pull_request_url(repo: Path, branch: str) -> str | None:
     """URL of the branch's PR when it is already MERGED (e.g. merged by an agent); else None."""
-    code, out, _ = await run_capture_streams(["gh", "pr", "view", branch, "--json", "state,mergedAt,url"], repo)
+    code, out, _ = await run_capture_streams(["gh", "pr", "view", branch, "--json", "state,url"], repo)
     if code != 0 or not out:
         return None
     try:

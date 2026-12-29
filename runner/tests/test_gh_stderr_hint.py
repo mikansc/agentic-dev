@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_runner.tools.github import ensure_pull_request, merge_pull_request
+from agentic_runner.tools.github import GitHubError, _extract_pr_url, ensure_pull_request, merge_pull_request
 
 PR_URL = "https://github.com/acme/demo/pull/503"
 HINT = (
@@ -60,3 +60,19 @@ async def test_pr_already_merged_without_new_commits_is_reported(tmp_path: Path,
     url = await merge_pull_request(repo, "feature/x", "main")
 
     assert url == PR_URL
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        f"{PR_URL}foo\n",
+        f"{PR_URL}/files\n",
+        f"{PR_URL}?diff=split\n",
+        f"{PR_URL}\nhttps://github.com/acme/demo/pull/504\n",
+        "not-a-url\n",
+        "",
+    ],
+)
+def test_extract_pr_url_rejects_ambiguous_or_malformed_stdout(stdout: str) -> None:
+    with pytest.raises(GitHubError, match="did not return a GitHub PR URL"):
+        _extract_pr_url(stdout, "gh pr view")
