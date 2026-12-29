@@ -2,14 +2,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import userEvent, { type Options } from '@testing-library/user-event';
 import { useCallback, type ReactElement } from 'react';
-import { MemoryRouter, Route, Routes, useInRouterContext, useSearchParams } from 'react-router';
+import { useInRouterContext, useSearchParams } from 'react-router';
 import { ThemeProvider } from 'styled-components';
 import { ToastProvider } from '../components/ui';
 import { ProjectContext } from '../components/layout/ProjectContext';
 import { theme } from '../styles/theme';
 import type { Project, TaskCard } from '../types/api';
 import { makeProject } from './factories';
-import { LocationProbe } from './location';
+import { inRouter } from './router';
 
 /**
  * `userEvent.setup` with the inter-event delay removed: the default delay schedules a `setTimeout` per
@@ -22,7 +22,7 @@ export function setupUser(options: Options = {}) {
 
 interface RenderOptions {
   client?: QueryClient;
-  /** Wraps the tree in a MemoryRouter starting at this URL or location entry. */
+  /** Wraps the tree in a data router (`createMemoryRouter`) starting at this URL or location entry. */
   route?: string | { pathname: string; state?: unknown };
   /** Renders `ui` as the element of a route with this pattern (needs `route`). */
   path?: string;
@@ -31,25 +31,12 @@ interface RenderOptions {
 export function renderWithProviders(ui: ReactElement, options: QueryClient | RenderOptions = {}) {
   const opts = options instanceof QueryClient ? { client: options } : options;
   const client = opts.client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  let tree = ui;
-  if (opts.path) {
-    tree = (
-      <Routes>
-        <Route path={opts.path} element={ui} />
-        <Route path="*" element={null} />
-      </Routes>
-    );
-  }
   // The provider sits inside the router, as in the AppShell: the toast action is a router link.
-  tree = <ToastProvider>{tree}</ToastProvider>;
-  if (opts.route) {
-    tree = (
-      <MemoryRouter initialEntries={[opts.route]}>
-        {tree}
-        <LocationProbe />
-      </MemoryRouter>
-    );
-  }
+  const tree = opts.route ? (
+    inRouter(ui, opts.route, { path: opts.path, toasts: true, probe: true })
+  ) : (
+    <ToastProvider>{ui}</ToastProvider>
+  );
   return {
     client,
     ...render(
