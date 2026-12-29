@@ -183,3 +183,87 @@ async def test_pull_request_url_is_read_only(repo: Path, fake_gh: FakeGh) -> Non
     assert all(call[:2] == ["pr", "view"] for call in fake_gh.calls)
     fake_gh.update(fail={"pr view": "boom"})
     assert await github.pull_request_url(repo, "feature/x") is None
+
+
+async def test_no_commits_beyond_base_reports_already_merged_pr(
+    repo: Path, tmp_path: Path, remote: Path, other: Path, fake_gh: FakeGh  # noqa: F811 - fixtures
+) -> None:
+    git(other, "switch", "-q", "-c", FEATURE)
+    git(other, "push", "-q", "origin", FEATURE)
+    fake_gh.update(
+        prs={
+            CARD: {
+                "url": "https://github.com/acme/demo/pull/503",
+                "state": "MERGED",
+                "mergedAt": "2026-12-23T23:58:00Z",
+            }
+        }
+    )
+    _, finished = await run(repo, tmp_path, merge_job())
+
+    assert finished["status"] == "success", finished
+    assert finished["pr_merged"] is True
+    assert finished["pr_url"] == "https://github.com/acme/demo/pull/503"
+    assert not any(call[:2] in (["pr", "create"], ["pr", "merge"]) for call in fake_gh.calls)
+
+
+async def test_no_commits_beyond_base_ignores_open_pr(
+    repo: Path, tmp_path: Path, remote: Path, other: Path, fake_gh: FakeGh  # noqa: F811 - fixtures
+) -> None:
+    git(other, "switch", "-q", "-c", FEATURE)
+    git(other, "push", "-q", "origin", FEATURE)
+    fake_gh.update(
+        prs={
+            CARD: {
+                "url": "https://github.com/acme/demo/pull/504",
+                "state": "OPEN",
+                "mergedAt": None,
+            }
+        }
+    )
+    _, finished = await run(repo, tmp_path, merge_job())
+
+    assert finished["status"] == "success", finished
+    assert "pr_merged" not in finished and "pr_url" not in finished
+    assert not any(call[:2] in (["pr", "create"], ["pr", "merge"]) for call in fake_gh.calls)
+
+
+async def test_ensure_pull_request_rejects_invalid_pr_view_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from agentic_runner.tools import github
+
+    bin_dir = tmp_path / "bad-gh"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text("#!/bin/sh\necho 'not-a-pr-url'\nexit 0\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    with pytest.raises(github.GitHubError, match="did not return a GitHub PR URL"):
+        await github.ensure_pull_request(tmp_path, "feature/x", "main", "title", "body")
+
+
+async def test_ensure_pull_request_rejects_invalid_pr_create_output(
+    repo: Path, remote: Path, other: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811 - fixtures
+) -> None:
+    import os
+
+    from agentic_runner.tools import github
+
+    git(other, "switch", "-q", "-c", "feature/bad-create")
+    git(other, "push", "-q", "origin", "feature/bad-create")
+    bin_dir = repo.parent / "bad-create-gh"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1 $2" = "pr view" ]; then exit 1; fi\n'
+        'if [ "$1 $2" = "pr create" ]; then echo "created without url"; exit 0; fi\n'
+        "exit 1\n"
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    with pytest.raises(github.GitHubError, match="did not return a GitHub PR URL"):
+        await github.ensure_pull_request(other, "feature/bad-create", "main", "title", "body")

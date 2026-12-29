@@ -94,10 +94,30 @@ async def edit_pull_request_body(repo: Path, branch: str, body: str) -> None:
     await _gh(repo, "pr", "edit", branch, "--body", body)
 
 
+async def _merged_pull_request_url(repo: Path, branch: str) -> str | None:
+    """URL of the branch's PR when it is already MERGED (e.g. merged by an agent); else None."""
+    code, out, _ = await run_capture_streams(["gh", "pr", "view", branch, "--json", "state,mergedAt,url"], repo)
+    if code != 0 or not out:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("state") != "MERGED":
+        return None
+    url = data.get("url")
+    if not isinstance(url, str):
+        return None
+    stripped = url.strip()
+    return stripped if _PR_URL_RE.fullmatch(stripped) else None
+
+
 async def merge_pull_request(repo: Path, branch: str, base: str, title: str = "", body: str = "") -> str | None:
     """Merges the branch into `base` through its PR (feature 029, R9); returns the PR url.
 
-    A branch without commits beyond `origin/<base>` has nothing to merge: None, and no PR is created.
+    A branch without commits beyond `origin/<base>` has nothing new to merge: if its PR is already MERGED
+    (e.g. merged by an agent before this step), its URL is returned so the card records the merge; otherwise
+    None, and no PR is created.
     The method is the first one the repository allows (merge commit, squash, rebase). A PR that cannot be
     merged raises MergeConflictError.
     """
@@ -105,7 +125,7 @@ async def merge_pull_request(repo: Path, branch: str, base: str, title: str = ""
     await run_capture(["git", "fetch", "--quiet", "origin", base], repo)
     code, out = await run_capture(["git", "rev-list", "--count", f"origin/{base}..HEAD"], repo)
     if code == 0 and out.strip() == "0":
-        return None
+        return await _merged_pull_request_url(repo, branch)
     url = await ensure_pull_request(repo, branch, base, title or branch, body)
     out = await _gh(repo, "repo", "view", "--json", ",".join(field for field, _ in MERGE_METHODS))
     try:
