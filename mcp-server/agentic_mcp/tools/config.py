@@ -6,7 +6,17 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools._common import CLI_HARNESSES, DESTRUCTIVE, WRITE, AgentId, BoardRef, ColumnParam, ProjectId, RepositoryId, tool
+from agentic_mcp.tools._common import (
+    CLI_HARNESSES,
+    DESTRUCTIVE,
+    WRITE,
+    AgentId,
+    BoardRef,
+    ColumnParam,
+    ProjectId,
+    RepositoryId,
+    tool,
+)
 from agentic_mcp.tools.boards import resolve_board
 
 CONFIRM_DELETE = "confirme com confirm=true após verificar com o usuário"

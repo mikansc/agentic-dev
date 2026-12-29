@@ -7,7 +7,6 @@ from pydantic import Field
 
 from agentic_mcp.client import ApiClient, ToolError
 from agentic_mcp.results import LOG_LIMITS, paginate, truncate_fields
-from agentic_mcp.tools.boards import resolve_board, resolve_card
 from agentic_mcp.tools._common import (
     CLI_HARNESSES,
     READ_ONLY,
@@ -22,6 +21,7 @@ from agentic_mcp.tools._common import (
     ProjectId,
     tool,
 )
+from agentic_mcp.tools.boards import resolve_board, resolve_card
 
 PROJECT_FIELDS = ("id", "name", "description", "write_adrs", "repositories")
 MODEL_FIELDS = ("id", "title", "identifier", "harness", "instructor_mode", "available_efforts")
