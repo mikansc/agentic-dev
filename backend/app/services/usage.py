@@ -84,7 +84,7 @@ TOKENS_PER_PRICE_UNIT: Final = Decimal(1_000_000)
 def calculate_cost(
     input_tokens: int, output_tokens: int, input_price_per_mtok: Decimal, output_price_per_mtok: Decimal
 ) -> Decimal:
-    """USD cost of a model's tokens at the catalog prices (per million tokens); cache tokens are not charged (D7)."""
+    """USD cost of a model's tokens at the catalog prices (per million tokens); cache tokens are not charged (D7), except Codex callers that include `cache_read_tokens` in `input_tokens` (D10)."""
     return (
         Decimal(input_tokens) * input_price_per_mtok / TOKENS_PER_PRICE_UNIT
         + Decimal(output_tokens) * output_price_per_mtok / TOKENS_PER_PRICE_UNIT
@@ -292,10 +292,11 @@ async def record_usage(
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
+        effective_harness = harness_override or _snapshot_harness(snapshot)
         prices = await _catalog_prices(
             session,
             {model.model for model in usage.models},
-            harness=harness_override or _snapshot_harness(snapshot),
+            harness=effective_harness,
         )
         seen: set[str] = set()
         for model in usage.models:
@@ -305,7 +306,13 @@ async def record_usage(
             price = prices.get(model.model)
             if price is not None:
                 # Priced in the catalog: the cost is computed now, at today's price, and never recalculated (D7).
-                line_cost: Decimal | None = calculate_cost(model.input_tokens, model.output_tokens, *price)
+                # Codex separates cached input tokens from `input_tokens`; charge them at the input rate (D10).
+                billable_input = (
+                    model.input_tokens + model.cache_read_tokens
+                    if effective_harness == ModelHarness.CODEX.value
+                    else model.input_tokens
+                )
+                line_cost: Decimal | None = calculate_cost(billable_input, model.output_tokens, *price)
                 line_source = COST_CALCULATED
             else:
                 line_cost = _decimal(model.cost_usd) if reported_state == UsageState.COMPLETE else None
