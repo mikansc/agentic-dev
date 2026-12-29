@@ -60,6 +60,7 @@ jobs:
               # Only the fixtures the runner tests read; add new ones here.
               - 'contracts/fallback-cases.json'
               - 'contracts/workspace-folder-cases.json'
+              - 'contracts/run-warning-codes.json'
             frontend:
               - *workflow
               - 'contracts/**'
