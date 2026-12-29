@@ -1,3 +1,4 @@
+import { defaultManifest } from '../components/agents/contextManifest';
 import {
   DEFAULT_COLUMN_KEYS,
   DEFAULT_COLUMN_LABELS,
@@ -199,6 +200,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     fallback_model_id: fallbackModel?.id ?? null,
     fallback_model: fallbackModel,
     fallback_effort: null,
+    context_manifest: defaultManifest(),
     tags: [],
     version: 1,
     usage_count: 0,
