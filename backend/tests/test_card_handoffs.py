@@ -340,7 +340,9 @@ def test_latest_version_of_an_agent_is_the_highest_seq(client: TestClient) -> No
     newest = _agent_version(card["id"], "doing", a, "A", summary="nova")
 
     async def work(session: AsyncSession) -> CardHandoff | None:
-        return await handoff_service.latest_for_agent(session, uuid.UUID(card["id"]), a)
+        return await handoff_service.latest_for_agent(
+            session, uuid.UUID(card["id"]), a, board_id=uuid.UUID(card["board_id"])
+        )
 
     latest = run_db(work)
     assert latest is not None and latest.id == newest.id
