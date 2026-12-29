@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeAgent, makeAgentActionsCatalog, makeModel } from '../../test/factories';
-import type { AgentTag, RolloutSummary } from '../../types/api';
+import { modelLabel, type AgentTag, type RolloutSummary } from '../../types/api';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
 import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
@@ -733,6 +733,66 @@ describe('AgentForm', () => {
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(create.mock.calls[0]![1]).toMatchObject({ model_id: 'opus', fallback_model_id: 'neon', fallback_effort: 'max' });
+    });
+
+    it('lists Codex models as primary and fallback with the tool tag and saves without any runner online', async () => {
+      const codex = makeModel({
+        id: 'codex1',
+        title: 'GPT-5 Codex',
+        identifier: 'gpt-5-codex',
+        harness: 'codex',
+        available_efforts: ['none', 'minimal', 'high'],
+      });
+      vi.spyOn(api, 'listModels').mockResolvedValue([opus, codex, litellm]);
+      const { create } = mockSaves();
+      renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+
+      const primary = screen.getByLabelText('Modelo') as HTMLSelectElement;
+      await within(primary).findByRole('option', { name: 'GPT-5 Codex · codex' });
+      expect(Array.from(primary.options).map((o) => o.text)).toEqual([
+        modelLabel(null),
+        'Opus Principal · claude',
+        'GPT-5 Codex · codex',
+      ]);
+      expect(within(fallbackSelect()).getByRole('option', { name: 'GPT-5 Codex · codex' })).toBeEnabled();
+
+      await user.selectOptions(primary, 'codex1');
+      const effort = screen.getByLabelText('Esforço') as HTMLSelectElement;
+      expect(Array.from(effort.options).map((o) => o.text)).toEqual([
+        'Nenhum (padrão da CLI)',
+        'none (sem raciocínio)',
+        'minimal',
+        'high',
+      ]);
+      await user.selectOptions(effort, 'none');
+      await user.selectOptions(fallbackSelect(), 'opus');
+      await user.selectOptions(screen.getByLabelText('Esforço do fallback'), 'high');
+      await user.type(screen.getByLabelText('Nome'), 'Dev');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Implemente');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create.mock.calls[0]![1]).toMatchObject({
+        model_id: 'codex1',
+        effort: 'none',
+        fallback_model_id: 'opus',
+        fallback_effort: 'high',
+      });
+    });
+
+    it('clears the effort when the agent switches to a model that lacks it', async () => {
+      const codex = makeModel({ id: 'codex1', title: 'GPT-5 Codex', harness: 'codex', available_efforts: ['none', 'high'] });
+      const mini = makeModel({ id: 'codex2', title: 'Codex Mini', harness: 'codex', available_efforts: ['high'] });
+      vi.spyOn(api, 'listModels').mockResolvedValue([codex, mini]);
+      const { update } = mockSaves();
+      renderWithProviders(
+        <AgentForm projectId="p1" agent={makeAgent({ id: 'a', model: codex, effort: 'none' })} onClose={vi.fn()} />,
+      );
+      await within(screen.getByLabelText('Modelo')).findByRole('option', { name: 'Codex Mini · codex' });
+      expect(screen.getByLabelText('Esforço')).toHaveValue('none');
+      await user.selectOptions(screen.getByLabelText('Modelo'), 'codex2');
+      expect(screen.getByLabelText('Esforço')).toHaveValue('');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+      expect(update.mock.calls[0]![2]).toMatchObject({ model_id: 'codex2', effort: null });
     });
 
     it('describes fallback scope, provider transfer and non-AI exclusion', () => {

@@ -218,12 +218,15 @@ REQUIRED_URL_PROVIDERS = frozenset(
 class ModelHarness(StrEnum):
     CLAUDE = "claude"
     AGY = "agy"
+    CODEX = "codex"
     LITELLM = "litellm"
 
 
 class EffortLevel(StrEnum):
     """Reasoning effort levels a harness accepts, declared by the registry (epic f075e931, D1)."""
 
+    NONE = "none"
+    MINIMAL = "minimal"
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"

@@ -9,6 +9,7 @@ import { ToolUseWarning } from './ToolUseWarning';
 import {
   INSTRUCTOR_MODE_OPTIONS,
   compatibleProfiles,
+  effortLabel,
   effortLevels,
   getHarnessInfo,
   harnessOptions,
@@ -254,7 +255,7 @@ export function ModelFormDialog({
                     {levels.map((level) => (
                       <CheckboxField
                         key={level}
-                        label={level}
+                        label={effortLabel(level)}
                         checked={form.efforts.includes(level)}
                         disabled={busy}
                         onChange={() => toggleEffort(level)}
