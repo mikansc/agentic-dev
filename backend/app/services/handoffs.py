@@ -746,7 +746,10 @@ async def _producing_columns(session: AsyncSession, board_id: uuid.UUID) -> set[
 async def get_version(session: AsyncSession, card: TaskCard, column_key: str, version: int) -> CardHandoffRead:
     handoff = await session.scalar(
         select(CardHandoff).where(
-            CardHandoff.card_id == card.id, CardHandoff.column_key == column_key, CardHandoff.version == version
+            CardHandoff.card_id == card.id,
+            CardHandoff.board_id == card.board_id,
+            CardHandoff.column_key == column_key,
+            CardHandoff.version == version,
         )
     )
     if handoff is None:
