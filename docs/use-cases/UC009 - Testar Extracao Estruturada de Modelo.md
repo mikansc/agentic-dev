@@ -35,7 +35,7 @@
 |---|---|---|
 | `403 forbidden` | Usuário sem `settings.manage` | Recusa execução do diagnóstico. |
 | `404 not_found` | `model_id` inexistente | Informa modelo não encontrado. |
-| `422 validation_error` | Modelo sem Perfil de Provedor vinculado ou harness sem suporte a saída estruturada (`agy`) | Recusa diagnóstico antes de chamar o provedor. |
+| `422 validation_error` | Modelo sem Perfil de Provedor vinculado ou harness sem suporte a saída estruturada (`agy` ou `codex`) | Recusa diagnóstico antes de chamar o provedor. |
 | `400 provider_profile_unavailable` | Token do perfil não pode ser decifrado | Retorna erro genérico orientando reinformar o token do perfil. |
 | `200 OK` (`ok: false`) | Falha de rede, timeout (15s) ou recusa do provedor LLM | Retorna `ok: false` com `error` sanitizado sem expor credenciais. |
 
