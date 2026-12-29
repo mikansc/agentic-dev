@@ -113,7 +113,7 @@ def test_repeated_title_or_identifier_is_a_conflict(client: TestClient) -> None:
 def test_invalid_input_is_rejected(client: TestClient) -> None:
     model = make_model(client)
     bad: list[dict[str, Any]] = [
-        {"title": "A", "identifier": "x", "harness": "codex"},
+        {"title": "A", "identifier": "x", "harness": "unknown-cli"},
         {"title": "A", "identifier": "has space"},
         {"title": "A", "identifier": "-flag"},
         {"title": "A", "identifier": "tab\tchar"},

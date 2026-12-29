@@ -6,7 +6,12 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.harnesses import CLI_EFFORT_LEVELS, HARNESS_REGISTRY
+from app.core.harnesses import (
+    AGY_EFFORT_LEVELS,
+    CLAUDE_EFFORT_LEVELS,
+    CODEX_EFFORT_LEVELS,
+    HARNESS_REGISTRY,
+)
 from app.models import Agent, ModelCatalogEntry, ModelHarness, ProviderKind
 from app.models.enums import EffortLevel
 from app.schemas.agents import StepSpec
@@ -50,7 +55,7 @@ def test_get_harnesses_returns_registry_metadata_and_requires_auth(
     resp = client.get("/api/v1/harnesses")
     assert resp.status_code == 200, resp.text
     items = resp.json()
-    assert [item["id"] for item in items] == ["claude", "agy", "litellm"]
+    assert [item["id"] for item in items] == ["claude", "agy", "codex", "litellm"]
 
     by_id = {item["id"]: item for item in items}
     assert by_id["claude"] == {
@@ -76,6 +81,16 @@ def test_get_harnesses_returns_registry_metadata_and_requires_auth(
         "supports_structured_output": False,
         "effort_levels": ["low", "medium", "high", "xhigh", "max"],
     }
+    assert by_id["codex"] == {
+        "id": "codex",
+        "label": "CLI Codex (codex)",
+        "description": "Compatível com agentes CLI no Runner usando o login local da ferramenta codex.",
+        "kind": "cli",
+        "profile_policy": "none",
+        "allowed_providers": [],
+        "supports_structured_output": False,
+        "effort_levels": ["none", "minimal", "low", "medium", "high", "xhigh"],
+    }
     assert by_id["litellm"] == {
         "id": "litellm",
         "label": "Exclusivo da Plataforma (API)",
@@ -100,10 +115,16 @@ def test_harnesses_declare_effort_levels_in_canonical_order(client: TestClient) 
     canonical = ["low", "medium", "high", "xhigh", "max"]
     assert by_id["claude"]["effort_levels"] == canonical
     assert by_id["agy"]["effort_levels"] == canonical
+    assert by_id["codex"]["effort_levels"] == ["none", "minimal", "low", "medium", "high", "xhigh"]
     assert by_id["litellm"]["effort_levels"] == []
 
-    # The registry declares immutable tuples and the API keeps their canonical order without duplicates.
-    assert CLI_EFFORT_LEVELS == tuple(EffortLevel)
+    # Each CLI declares its own scale; Claude and Antigravity stay unchanged and Codex never offers `max`.
+    assert CLAUDE_EFFORT_LEVELS == AGY_EFFORT_LEVELS == tuple(EffortLevel(v) for v in canonical)
+    assert CODEX_EFFORT_LEVELS == tuple(
+        EffortLevel(v) for v in ("none", "minimal", "low", "medium", "high", "xhigh")
+    )
+    assert EffortLevel.MAX not in CODEX_EFFORT_LEVELS
+    assert [spec.min_protocol for spec in HARNESS_REGISTRY.values()] == [10, 10, 23, 0]
     assert [item["id"] for item in items] == [spec.id.value for spec in HARNESS_REGISTRY.values()]
     for spec in HARNESS_REGISTRY.values():
         assert isinstance(spec.effort_levels, tuple)
@@ -368,3 +389,4 @@ def test_attach_agent_env_resolves_by_harness_and_omits_for_agy(client: TestClie
         "ANTHROPIC_AUTH_TOKEN": "sk-gw-secret",
     }
     assert agy_env is None
+

@@ -7,13 +7,22 @@ from typing import Any, Literal
 
 from app.models.enums import EffortLevel, ModelHarness, ProviderKind
 
-# Canonical display and persistence order of the effort levels accepted by the CLI harnesses (D1).
-CLI_EFFORT_LEVELS: tuple[EffortLevel, ...] = (
+# Canonical display and persistence order of the effort levels each CLI harness accepts (D1, D3).
+CLAUDE_EFFORT_LEVELS: tuple[EffortLevel, ...] = (
     EffortLevel.LOW,
     EffortLevel.MEDIUM,
     EffortLevel.HIGH,
     EffortLevel.XHIGH,
     EffortLevel.MAX,
+)
+AGY_EFFORT_LEVELS: tuple[EffortLevel, ...] = CLAUDE_EFFORT_LEVELS
+CODEX_EFFORT_LEVELS: tuple[EffortLevel, ...] = (
+    EffortLevel.NONE,
+    EffortLevel.MINIMAL,
+    EffortLevel.LOW,
+    EffortLevel.MEDIUM,
+    EffortLevel.HIGH,
+    EffortLevel.XHIGH,
 )
 
 
@@ -30,6 +39,8 @@ class HarnessSpec:
     env_mapping: Mapping[str, str]
     supports_structured_output: bool
     effort_levels: tuple[EffortLevel, ...]
+    # Lowest runner protocol version that can run this harness (D13); 0 for platform-only harnesses.
+    min_protocol: int = 0
 
 
 HARNESS_REGISTRY: Mapping[str, HarnessSpec] = MappingProxyType(
@@ -51,7 +62,8 @@ HARNESS_REGISTRY: Mapping[str, HarnessSpec] = MappingProxyType(
                 }
             ),
             supports_structured_output=True,
-            effort_levels=CLI_EFFORT_LEVELS,
+            effort_levels=CLAUDE_EFFORT_LEVELS,
+            min_protocol=10,
         ),
         ModelHarness.AGY: HarnessSpec(
             id=ModelHarness.AGY,
@@ -62,7 +74,20 @@ HARNESS_REGISTRY: Mapping[str, HarnessSpec] = MappingProxyType(
             allowed_providers=frozenset(),
             env_mapping=MappingProxyType({}),
             supports_structured_output=False,
-            effort_levels=CLI_EFFORT_LEVELS,
+            effort_levels=AGY_EFFORT_LEVELS,
+            min_protocol=10,
+        ),
+        ModelHarness.CODEX: HarnessSpec(
+            id=ModelHarness.CODEX,
+            label="CLI Codex (codex)",
+            description="Compatível com agentes CLI no Runner usando o login local da ferramenta codex.",
+            kind="cli",
+            profile_policy="none",
+            allowed_providers=frozenset(),
+            env_mapping=MappingProxyType({}),
+            supports_structured_output=False,
+            effort_levels=CODEX_EFFORT_LEVELS,
+            min_protocol=23,
         ),
         ModelHarness.LITELLM: HarnessSpec(
             id=ModelHarness.LITELLM,

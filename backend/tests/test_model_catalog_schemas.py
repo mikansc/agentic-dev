@@ -24,10 +24,11 @@ def test_identifier_limit_is_inclusive() -> None:
     assert len(ModelCreate(title="T", identifier="x" * 200).identifier) == 200
 
 
-def test_only_the_claude_harness_is_accepted() -> None:
+def test_only_registered_harnesses_are_accepted() -> None:
     assert ModelCreate(title="T", identifier="x").harness == "claude"
+    assert ModelCreate(title="T", identifier="x", harness="codex").harness == "codex"
     with pytest.raises(ValidationError):
-        ModelCreate(title="T", identifier="x", harness="codex")
+        ModelCreate(title="T", identifier="x", harness="unknown-cli")
     with pytest.raises(ValidationError):
         ModelUpdate(harness="codex")  # type: ignore[call-arg]
 
