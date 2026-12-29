@@ -23,10 +23,13 @@ from agentic_mcp.tools._common import (
     tool,
 )
 
-HandoffColumn = Annotated[
-    str, Field(description="Chave da coluna que produziu o handoff (ex.: doing). Veja get_card_handoff.")
+HandoffAgentId = Annotated[
+    str, Field(description="ID (UUID) do agente produtor do handoff. Veja get_card_handoff ou get_agent.")
 ]
-HandoffItems = Annotated[list[str], Field(description="Itens da lista (texto não vazio cada); pode ser vazia.")]
+HandoffItems = Annotated[
+    list[str] | None,
+    Field(description="Itens da lista (texto não vazio cada); pode ser vazia ou omitida conforme o manifesto do agente."),
+]
 
 CONFIRM_DELETE = "excluir é definitivo; confirme com confirm=true após verificar com o usuário"
 NOT_EDITABLE = "só cards no Backlog, sem execução em andamento ou em fila; caso contrário a resposta é conflito/card_not_editable"
@@ -416,58 +419,79 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=READ_ONLY,
         description=(
             "Lê o handoff (resumo, decisões, pendências, riscos e extras) que os agentes deixaram para um card. "
-            "Sem column_key, devolve a versão mais recente de cada agente produtor (`agents`, com o histórico de "
-            "versões por seq e os extras editáveis) e os produtores do quadro; com column_key, a mais recente "
-            "salva nessa coluna; com column_key e version, aquela versão. "
-            "Cada versão traz `refs` (arquivos, commits, PR e checks), ou null quando não há referências; todos os "
-            "agentes da coluna consumidora recebem essa versão com as referências."
+            "Sem agent_id nem seq, devolve a versão mais recente de cada agente produtor (`agents`, com o histórico de "
+            "versões por seq e os extras editáveis) e os produtores do quadro; com seq, devolve aquela versão exata; "
+            "com agent_id, devolve a mais recente desse agente (ou a versão `version` desse agente). "
+            "Cada versão traz `refs` (arquivos, commits, PR e checks), ou null quando não há referências."
         ),
     )
     async def get_card_handoff(
         card_id: CardId,
         project_id: CardProjectId = None,
-        column_key: Annotated[str | None, Field(description="Chave da coluna de origem (ex.: doing).")] = None,
-        version: Annotated[int | None, Field(ge=1, description="Número da versão; exige column_key.")] = None,
+        agent_id: Annotated[str | None, Field(description="ID (UUID) do agente produtor do handoff.")] = None,
+        seq: Annotated[int | None, Field(ge=1, description="Número sequencial global (seq) da versão de handoff.")] = None,
+        version: Annotated[int | None, Field(ge=1, description="Número da versão do agente; exige agent_id.")] = None,
     ) -> dict[str, Any]:
-        if version is not None and column_key is None:
-            raise ToolError("validacao", "version exige column_key")
+        if seq is not None and version is not None:
+            raise ToolError("validacao", "use seq ou version, não os dois")
+        if version is not None and agent_id is None:
+            raise ToolError("validacao", "version exige agent_id")
         card_id = await resolve_card(client, card_id, project_id)
-        if version is not None:
-            found: dict[str, Any] = await client.get(f"/cards/{card_id}/handoffs/{column_key}/{version}")
+        if seq is not None:
+            found: dict[str, Any] = await client.get(f"/cards/{card_id}/handoff-versions/{seq}")
             return found
         handoffs: dict[str, Any] = await client.get(f"/cards/{card_id}/handoffs")
-        if column_key is None:
+        if agent_id is None:
             return handoffs
-        # Grouped by producing agent, the most recent first: the newest version saved in that column.
+        # Grouped by producing agent, the most recent first.
         for group in handoffs.get("agents", []):
-            if group.get("column_key") == column_key:
-                latest: dict[str, Any] = group["latest"]
-                return latest
-        raise ToolError("nao_encontrado", f"o card não tem handoff da coluna '{column_key}'")
+            if group.get("agent_id") == agent_id:
+                if version is None:
+                    latest: dict[str, Any] = group["latest"]
+                    return latest
+                for item in group.get("versions", []):
+                    if item.get("version") == version:
+                        by_seq: dict[str, Any] = await client.get(f"/cards/{card_id}/handoff-versions/{item['seq']}")
+                        return by_seq
+                raise ToolError(
+                    "nao_encontrado", f"o agente '{agent_id}' não tem versão {version} de handoff neste card"
+                )
+        raise ToolError("nao_encontrado", f"o card não tem handoff do agente '{agent_id}'")
 
     @tool(
         mcp,
         annotations=WRITE,
         description=(
-            "Grava uma nova versão do handoff de uma coluna do card (o card não pode estar em execução; senão, "
-            "conflito/card_running). A coluna precisa produzir handoff. A próxima coluna que consome handoff "
-            "recebe a versão mais recente. Também cria a primeira versão, destravando uma coluna consumidora. Não há "
-            "parâmetro de referências: a nova versão mantém as `refs` da versão anterior da coluna (sem "
-            "anterior, nasce sem) e enviá-las é recusado (validacao/handoff_refs_read_only)."
+            "Grava uma nova versão do handoff de um agente do card (o card não pode estar em execução; senão, "
+            "conflito/card_running). Os agentes consumidores recebem a versão mais recente conforme o manifesto de "
+            "contexto. Também cria a primeira versão do agente. Não há parâmetro de referências: a nova versão "
+            "mantém as `refs` da versão anterior do agente (sem anterior, nasce sem) e enviá-las é recusado "
+            "(validacao/handoff_refs_read_only)."
         ),
     )
     async def update_card_handoff(
         card_id: CardId,
-        column_key: HandoffColumn,
-        summary: Annotated[str, Field(description="Resumo da etapa, em poucas frases (não vazio).")],
-        decisions: HandoffItems,
-        pending: HandoffItems,
-        risks: HandoffItems,
+        agent_id: HandoffAgentId,
+        summary: Annotated[str | None, Field(description="Resumo da etapa, em poucas frases (não vazio).")] = None,
+        decisions: HandoffItems = None,
+        pending: HandoffItems = None,
+        risks: HandoffItems = None,
+        extras: Annotated[
+            dict[str, str] | None,
+            Field(description="Campos extras declarados no manifesto de contexto do agente (chave → texto não vazio)."),
+        ] = None,
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
         card_id = await resolve_card(client, card_id, project_id)
-        content = {"summary": summary, "decisions": decisions, "pending": pending, "risks": risks}
+        raw_content: dict[str, Any] = {
+            "summary": summary,
+            "decisions": decisions,
+            "pending": pending,
+            "risks": risks,
+            "extras": extras,
+        }
+        content = {key: value for key, value in raw_content.items() if value is not None}
         result: dict[str, Any] = await client.post(
-            f"/cards/{card_id}/handoffs", json={"column_key": column_key, "content": content}
+            f"/cards/{card_id}/handoffs", json={"agent_id": agent_id, "content": content}
         )
         return result
