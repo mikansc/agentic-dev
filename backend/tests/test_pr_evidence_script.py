@@ -60,6 +60,8 @@ def test_other_files_are_not_test_files(path: str) -> None:
         "Texto\r\n## Verificação negativa\r\n- ok\r\n## Outra",
         "## Verificação negativa\nNão se aplica: só refatoração de testes",
         "## Verificação negativa\n- [x] test_x falhou sem a correção",
+        "## Verificação negativa\n### test_x\n- removi a guarda; falhou\n## Outra",
+        "## Verificação negativa\n- Não se aplica: só refatoração",
     ],
 )
 def test_filled_section_is_accepted(body: str) -> None:
@@ -77,6 +79,8 @@ def test_filled_section_is_accepted(body: str) -> None:
         "## Verificação negativa\ntexto solto sem lista",
         "## Verificação negativa\n- \n- [ ]",
         "## Verificação negativa\nNão se aplica:",
+        "## Verificação negativa\n- Não se aplica:",
+        "## Verificação negativa\n### Subtítulo vazio\n## Outra\n- item",
         "### Verificação negativa\n- item",
         "# Verificação negativa\n- item",
         "## Outra\n- item\n## Verificação negativa\n## Fim\n- item",
@@ -139,3 +143,10 @@ def test_deleting_a_test_does_not_require_the_section(repo: Path, monkeypatch: p
     (repo / "backend/tests/test_old.py").unlink()
     _commit(repo)
     assert pr_evidence.main(["x", "main"]) == 0
+
+
+def test_non_ascii_test_path_requires_the_section(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PR_BODY", "sem seção")
+    (repo / "backend/tests/test_ação.py").write_text("y = 2\n")
+    _commit(repo)
+    assert pr_evidence.main(["x", "main"]) == 1

@@ -32,6 +32,7 @@ _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _FENCE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.DOTALL | re.MULTILINE)
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(\S.*)$")
+_NOT_APPLICABLE_PREFIX = re.compile(r"^\W*n[aã]o se aplica\s*:", re.IGNORECASE)
 _NOT_APPLICABLE = re.compile(r"^\W*n[aã]o se aplica\s*:\s*\S", re.IGNORECASE)
 
 
@@ -60,6 +61,8 @@ def has_negative_verification(body: str | None) -> bool:
     for line in text.split("\n"):
         heading = _HEADING.match(line)
         if heading:
+            if inside and len(heading.group(1)) > 2:
+                continue  # a sub-heading (###...) stays inside the section
             if inside:
                 return False
             inside = len(heading.group(1)) == 2 and _fold(heading.group(2).strip()) == target
@@ -68,9 +71,12 @@ def has_negative_verification(body: str | None) -> bool:
             continue
         item = _ITEM.match(line)
         content = item.group(1) if item else line.strip()
+        if _NOT_APPLICABLE_PREFIX.match(content):
+            # same verdict with or without a list marker: a reason is required
+            if _NOT_APPLICABLE.match(content):
+                return True
+            continue
         if item and content.strip(" \t[]xX*_`"):
-            return True
-        if _NOT_APPLICABLE.match(content):
             return True
     return False
 
@@ -78,12 +84,12 @@ def has_negative_verification(body: str | None) -> bool:
 def changed_test_files(base: str) -> list[str]:
     """Test files added/changed/renamed in `base...HEAD` (deletions do not count)."""
     out = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=d", f"{base}...HEAD"],
+        ["git", "diff", "--name-only", "-z", "--diff-filter=d", f"{base}...HEAD"],
         check=True,
         capture_output=True,
         text=True,
     ).stdout
-    return [p for p in out.splitlines() if is_test_file(p)]
+    return [p for p in out.split("\0") if p and is_test_file(p)]
 
 
 def main(argv: list[str]) -> int:
