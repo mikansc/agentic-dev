@@ -125,6 +125,20 @@ async def test_rules_forbid_each_prefix_with_its_rtk_form_and_go_away_with_the_p
     assert not (result.home / "rules" / "agentic-dev.rules").exists()
 
 
+async def test_invalid_write_deny_prefix_emits_a_warning_and_keeps_valid_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    supported(monkeypatch)
+    src = source(tmp_path, None)
+    result = await sync_codex_home(tmp_path / "run", source_home=src, write_deny=('git "unterminated', "rm"))
+
+    rules = (result.home / "rules" / "agentic-dev.rules").read_text()
+    assert 'pattern=["rm"], decision="forbidden"' in rules
+    assert 'pattern=["rtk", "rm"], decision="forbidden"' in rules
+    assert len(result.warnings) == 1
+    assert 'git "unterminated' in result.warnings[0]
+
+
 def test_helpers() -> None:
     assert parse_version("codex-cli 0.80.1") == (0, 80, 1) and parse_version("nope") is None
     assert 'decision="forbidden"' in render_rules(["a b"])
