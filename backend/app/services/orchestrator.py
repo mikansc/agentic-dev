@@ -1798,6 +1798,9 @@ class Orchestrator:
         self._add_effort_ignored_warnings(runs, ignored)
         session.add_all(runs)
         if runs:
+            # Insert the runs before the registry points at the first one: `AgentRun.context` is view-only, so no
+            # relationship orders this flush, and PostgreSQL refuses a registry inserted before its run.
+            await session.flush()
             handoff_service.record_context(session, runs[0].id, handoff, context_text)
         await session.commit()
         await self._broadcast_runs(card.project_id, runs)

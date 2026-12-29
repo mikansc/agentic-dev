@@ -6,10 +6,9 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import db
 from app.models import (
     DiscoverAuthor,
     DiscoverIdea,
@@ -622,27 +621,6 @@ def test_confirm_is_atomic(client: TestClient, monkeypatch: pytest.MonkeyPatch) 
         )
 
     assert run_db(count) == 0
-
-
-@pytest.fixture
-def foreign_keys(client: TestClient) -> Iterator[None]:
-    """Foreign keys enforced for the test: PostgreSQL always does; SQLite only on request.
-
-    The engine also serves the worker's next tests, so the listener goes away with this one."""
-    assert db.engine is not None
-    if db.engine.dialect.name != "sqlite":
-        yield
-        return
-    engine = db.engine.sync_engine
-
-    def enforce_foreign_keys(connection: Any, _record: Any) -> None:
-        connection.cursor().execute("PRAGMA foreign_keys=ON")
-
-    event.listen(engine, "connect", enforce_foreign_keys)
-    try:
-        yield
-    finally:
-        event.remove(engine, "connect", enforce_foreign_keys)
 
 
 def test_confirm_inserts_the_epic_before_pointing_the_idea_at_it(client: TestClient, foreign_keys: None) -> None:
