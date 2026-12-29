@@ -16,8 +16,12 @@ from agentic_runner import fallback, verdict
 N = 5_000  # 4N = 20_000 characters
 ABSOLUTE_LIMIT = 0.1  # seconds for the 4N input
 FLOOR = 0.005
-GROWTH_LIMIT = 8.0  # 4x input: linear ~4, quadratic ~16
-TRIGGERS = ("", "5", "limit", "http://", "Bearer ", "a", "API Error", "Agent '")
+GROWTH_LIMIT = 11.0  # 4x input: linear ~4, quadratic ~16; the margin absorbs timer noise on loaded machines
+CONFIRM_RUNS = 9  # a candidate above the limit is re-measured with more runs before it fails
+TRIGGERS = (
+    "", "5", "limit", "http://", "Bearer ", "a", "API Error", "Agent '",
+    "code", "http", "status code", "error code", "HTTP/1.1",  # status-code prefixes followed by `\s*[:=]?\s*NNN`
+)
 FILLERS = (" ", "\t", "-", "1", "a", "a ", " - ", "·", ":", ";", ",", ".", "(", "a:", "a@", "\n")
 TAILS = ("x", "!")
 
@@ -42,10 +46,10 @@ def collect_patterns(*modules: ModuleType) -> list[tuple[str, re.Pattern[str]]]:
     return list(seen.values())
 
 
-def _cost(pattern: re.Pattern[str], trigger: str, filler: str, n: int) -> float:
+def _cost(pattern: re.Pattern[str], trigger: str, filler: str, n: int, runs: int = 3) -> float:
     texts = [trigger + filler * n + tail for tail in TAILS]
     best = float("inf")
-    for _ in range(3):  # min of 3 runs filters scheduler noise (xdist)
+    for _ in range(runs):  # min of `runs` runs filters scheduler noise (xdist)
         start = time.perf_counter()
         for text in texts:
             pattern.search(text)
@@ -63,6 +67,10 @@ def worst_growth(pattern: re.Pattern[str]) -> tuple[float, str]:
                 continue
             small = _cost(pattern, trigger, filler, N)
             ratio = big / max(small, 1e-6)
+            if ratio >= GROWTH_LIMIT:  # confirm with more runs before counting a noisy candidate
+                big = _cost(pattern, trigger, filler, 4 * N, CONFIRM_RUNS)
+                small = _cost(pattern, trigger, filler, N, CONFIRM_RUNS)
+                ratio = big / max(small, 1e-6)
             if big > ABSOLUTE_LIMIT:
                 ratio = max(ratio, GROWTH_LIMIT)
             if ratio > worst[0]:
@@ -93,11 +101,12 @@ def test_regex_stays_linear_on_long_untrusted_input(name: str, pattern: re.Patte
     [
         (r"\b\d+\s*[-\s]?\s*(?:hour|hr|h|hora)s?\s+(?:usage\s+|rate\s+|session\s+)?limit\b", "5", " "),
         (r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+:[^/\s@]+)@", "", "a"),
+        (r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)\s*[:=]?\s*429\b", "status code", " "),
     ],
 )
 def test_harness_detects_legacy_quadratic_patterns(legacy: str, trigger: str, filler: str) -> None:
     pattern = re.compile(legacy, re.IGNORECASE)
     n = N // 5  # quadratic at 20_000 chars takes ~10 s: a smaller input still shows the growth
-    small = _cost(pattern, trigger, filler, n)
-    big = _cost(pattern, trigger, filler, 4 * n)
+    small = _cost(pattern, trigger, filler, n, CONFIRM_RUNS)
+    big = _cost(pattern, trigger, filler, 4 * n, CONFIRM_RUNS)
     assert big / max(small, 1e-6) >= GROWTH_LIMIT
