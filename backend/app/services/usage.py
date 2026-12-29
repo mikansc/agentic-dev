@@ -325,11 +325,20 @@ async def record_usage(
                     **{field: getattr(model, field) for field in TOKEN_FIELDS},
                 )
             )
-        if any(line.cost_source == COST_CALCULATED for line in record.models) and reported_state == UsageState.COMPLETE:
+        # Codex reports no cost: a model without a catalog price would count as 0 and understate the total (RF-25).
+        codex_has_unpriced = effective_harness == ModelHarness.CODEX.value and any(
+            line.cost_source != COST_CALCULATED for line in record.models
+        )
+        if (
+            any(line.cost_source == COST_CALCULATED for line in record.models)
+            and reported_state == UsageState.COMPLETE
+            and not codex_has_unpriced
+        ):
             # The record's own cost is only allowed when complete (`cost_only_when_complete`); then it is the lines' sum.
             record.cost_usd = sum((line.cost_usd or Decimal(0) for line in record.models), Decimal(0))
             record.cost_source = COST_CALCULATED
     # A complete run without a valid cost (neither CLI-reported nor catalog-calculated) cannot be told apart from a partial one.
+    # Mixed priced/unpriced Codex models also land here: no total is claimed, priced lines keep their calculated cost.
     if record.state == UsageState.COMPLETE and record.cost_usd is None:
         record.state = UsageState.PARTIAL
         for line in record.models:

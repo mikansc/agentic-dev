@@ -1599,6 +1599,33 @@ def test_codex_without_catalog_price_records_partial_estimate_with_tokens(client
     assert (record.input_tokens, record.output_tokens, record.cache_read_tokens) == (1_000_000, 500_000, 2_000_000)
 
 
+def test_codex_mixed_priced_and_unpriced_models_is_partial_without_total(client: TestClient) -> None:
+    """RF-25: a Codex run with only some models priced must not claim a (understated) total cost."""
+    add_priced_model("gpt-5-codex", "2", "10", harness=ModelHarness.CODEX)
+    project, _, job = card_run(client)
+
+    async def set_codex_snapshot(session: AsyncSession) -> None:
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        run.agent_snapshot = {**run.agent_snapshot, "harness": "codex"}
+        await session.commit()
+
+    run_db(set_codex_snapshot)
+    usage = _codex_usage(model="gpt-5-codex")
+    unpriced = _codex_usage(model="gpt-5-codex-unpriced")["models"][0]
+    usage["models"].append(unpriced)
+    usage["input_tokens"] *= 2
+    usage["output_tokens"] *= 2
+    usage["cache_read_tokens"] *= 2
+    finish_run(client, project["id"], job, usage=usage)
+    [record] = records()
+    by_model = {line.model: line for line in record.models}
+    assert (record.state, record.cost_usd) == ("partial", None)
+    assert by_model["gpt-5-codex"].cost_usd == Decimal(11)
+    assert by_model["gpt-5-codex-unpriced"].cost_usd is None
+    assert record.input_tokens == 2_000_000
+
+
 def test_non_codex_harness_does_not_charge_cache_read_tokens(client: TestClient) -> None:
     """D7 preserved: `agy` and `claude` still ignore `cache_read_tokens` even with the same payload shape."""
     add_priced_model("shared-model", "2", "10", harness=ModelHarness.CLAUDE)
