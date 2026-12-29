@@ -2,6 +2,7 @@
 
 import shutil
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -23,6 +24,15 @@ CLI_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 # and environment string at 128 KiB (MAX_ARG_STRLEN) and macOS caps argv + env at 1 MiB (ARG_MAX), so a larger
 # prompt (e.g. a Discover turn with a big `idea_context`) would make the exec fail with E2BIG: it goes on stdin.
 PROMPT_ARG_MAX_BYTES = 100_000
+
+
+@dataclass(frozen=True)
+class CodexRunContext:
+    """What the executor prepared for one Codex run (epic 0a700664, D4, D6): the Runner's `CODEX_HOME` and the
+    `agentic-dev` tools to disable by `-c`. `disabled_tools` is None when the MCP server is not in that home."""
+
+    home: Path
+    disabled_tools: tuple[str, ...] | None = None
 
 
 @runtime_checkable
@@ -83,6 +93,7 @@ class HarnessAdapter(Protocol):
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
         writable_dirs: Sequence[Path] = (),
+        harness_context: CodexRunContext | None = None,
     ) -> str: ...
 
     def supports_resume(
@@ -149,6 +160,7 @@ def binary_available(binary: str) -> bool:
 
 __all__ = [
     "CLI_EFFORT_LEVELS",
+    "CodexRunContext",
     "HarnessAdapter",
     "MAX_ERROR_DETAILS",
     "MAX_ERROR_DETAIL_CHARS",

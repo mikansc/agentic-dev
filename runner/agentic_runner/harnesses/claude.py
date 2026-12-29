@@ -9,6 +9,7 @@ from typing import Any
 
 from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
+    CodexRunContext,
     OutputParser,
     binary_available,
     prompt_via_stdin,
@@ -268,6 +269,7 @@ class ClaudeAdapter:
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
         writable_dirs: Sequence[Path] = (),
+        harness_context: CodexRunContext | None = None,
     ) -> str:
         """Build the `claude` CLI command string for a step or discover turn."""
         if discover:
