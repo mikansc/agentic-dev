@@ -1589,3 +1589,24 @@ def test_publish_again_in_prepare_failed_keeps_the_status_and_the_retry(client: 
         assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
         [again] = dispatches(runner)
         assert again["action"] == "generate_cards"
+
+
+def test_epic_finished_ignores_invalid_pr_url(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #504: an EPIC_FINISHED with an invalid pr_url logs a warning and does not store it."""
+    project = adrs_off_project(client)
+    hinted_url = (
+        "hint: if you need to wait for this pull request to be reviewed\n"
+        f"{PR_URL}"
+    )
+    with (
+        caplog.at_level(logging.WARNING, logger="app.services.epic_execution"),
+        runner_online(client, project) as runner,
+    ):
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        finish(runner, prepare, pr_url=hinted_url, pr_state="open")
+
+    state = repository_state(client, epic)
+    assert state["feature_pr_url"] is None
+    assert any("Ignoring invalid pr_url in EPIC_FINISHED" in r.message for r in caplog.records)
