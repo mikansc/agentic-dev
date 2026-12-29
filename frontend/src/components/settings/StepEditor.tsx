@@ -1,9 +1,10 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ExternalLink, GripVertical, Trash2 } from 'lucide-react';
+import { GripVertical, Trash2 } from 'lucide-react';
 import styled from 'styled-components';
 import { modelLabel, type Agent } from '../../types/api';
 import { Button, DragHandle, InsetCard, Muted, Notice, Row, Select, Text } from '../ui';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 import { formatManifestSummary } from '../agents/contextManifest';
 import { GlobalBadge, agentOptionLabel } from '../agents/GlobalBadge';
@@ -21,7 +22,7 @@ interface Props {
   agents: Agent[];
   onChange: (step: StepDraft) => void;
   onRemove: () => void;
-  onOpenAgent: () => void;
+  projectId: string;
   disabled?: boolean;
 }
 
@@ -38,7 +39,7 @@ const StepMetaRow = styled(Row)`
   padding-left: ${({ theme }) => theme.space(10)};
 `;
 
-export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgent, disabled = false }: Props) {
+export function StepEditor({ step, index, agents, onChange, onRemove, projectId, disabled = false }: Props) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: step.uid, disabled });
   const agent = agents.find((a) => a.id === step.agent_id);
   const label = agent?.name ?? 'agente';
@@ -79,9 +80,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
             ))}
           </Select>
         </AgentSelectBox>
-        <Button $variant="ghost" type="button" onClick={onOpenAgent} aria-label={`Abrir ${label}`} title="Abrir em Propriedades → Agentes">
-          <ExternalLink size={14} />
-        </Button>
+        <AgentEditLink variant="icon" projectId={projectId} agentId={agent?.id ?? null} name={agent?.name} />
         <Button $variant="ghost" type="button" onClick={onRemove} disabled={disabled} aria-label={`Remover ${label}`}>
           <Trash2 size={14} />
         </Button>

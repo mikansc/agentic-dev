@@ -46,6 +46,8 @@ export interface TooltipProps {
   content?: string | null;
   /** Elemento ancorado (tipicamente um ícone); o gatilho recebe foco por teclado. */
   children: ReactNode;
+  /** Quando `false`, o gatilho fica fora da ordem de Tab (ex.: controle desabilitado); o balão abre só por hover. */
+  focusable?: boolean;
 }
 
 /**
@@ -54,7 +56,7 @@ export interface TooltipProps {
  * e contido na janela, portanto nunca é cortado por contêineres com rolagem.
  * Substitui o atributo `title` nativo em controles que mostram só o ícone.
  */
-export function Tooltip({ content, children }: TooltipProps) {
+export function Tooltip({ content, children, focusable = true }: TooltipProps) {
   const id = useId();
   const triggerRef = useRef<HTMLSpanElement>(null);
   const bubbleRef = useRef<HTMLSpanElement>(null);
@@ -84,7 +86,7 @@ export function Tooltip({ content, children }: TooltipProps) {
     <>
       <Trigger
         ref={triggerRef}
-        tabIndex={0}
+        tabIndex={focusable ? 0 : undefined}
         aria-describedby={open ? id : undefined}
         onMouseEnter={show}
         onMouseLeave={hide}

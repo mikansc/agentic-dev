@@ -105,7 +105,7 @@ export function BoardColumnsEditor({
         onRemove={remove}
         onMove={(key, toIndex) => dispatch({ kind: 'moveColumn', key, toIndex })}
         onStepsChange={(columnKey, steps) => dispatch({ kind: 'setSteps', columnKey, steps })}
-        onOpenAgents={onOpenAgents}
+        projectId={projectId}
       />
       </Stack>
 
