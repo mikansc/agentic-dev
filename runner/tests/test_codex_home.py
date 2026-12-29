@@ -129,3 +129,28 @@ def test_helpers() -> None:
     assert parse_version("codex-cli 0.80.1") == (0, 80, 1) and parse_version("nope") is None
     assert 'decision="forbidden"' in render_rules(["a b"])
     assert render_config({"command": "x", "disabled_tools": ["y"]}) == '[mcp_servers.agentic-dev]\ncommand = "x"\n'
+
+
+async def test_toml_date_time_values_survive_the_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, date, datetime, time
+
+    supported(monkeypatch)
+    config = (
+        "[mcp_servers.agentic-dev]\n"
+        'command = "uvx"\n'
+        "updated_at = 2026-04-10T12:30:00Z\n"
+        "review_date = 2026-04-10\n"
+        "window_start = 09:15:00\n"
+    )
+    result = await sync_codex_home(tmp_path / "run", source_home=source(tmp_path, config))
+
+    assert result.mcp_included and not result.warnings
+    parsed = tomllib.loads((result.home / "config.toml").read_text())
+    assert parsed["mcp_servers"]["agentic-dev"] == {
+        "command": "uvx",
+        "updated_at": datetime(2026, 4, 10, 12, 30, 0, tzinfo=UTC),
+        "review_date": date(2026, 4, 10),
+        "window_start": time(9, 15, 0),
+    }
