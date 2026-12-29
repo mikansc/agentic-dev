@@ -23,6 +23,7 @@ from app.schemas.ws_messages import (
     JobDispatch,
     LogStreamMsg,
     runner_message_adapter,
+    valid_github_pr_url,
 )
 from app.services.connection_manager import manager
 from tests.conftest import (
@@ -853,3 +854,25 @@ def test_job_finished_ignores_invalid_pr_url_and_keeps_existing(
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert stored["pr_url"] == existing_url
     assert any("Ignoring invalid pr_url in JOB_FINISHED" in r.message for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://github.com/acme/demo/pull/503", "https://github.com/acme/demo/pull/503"),
+        ("  https://github.com/acme/demo/pull/503\n", "https://github.com/acme/demo/pull/503"),
+        (None, None),
+        ("", None),
+        ("   \t\n", None),
+        ("https://github.com/acme/demo/pull/503/", None),
+        ("https://github.com/acme/demo/pull/503/files", None),
+        ("https://github.com/acme/demo/pull/503?diff=split", None),
+        ("https://github.com/acme/demo/pull/503#issuecomment-1", None),
+        ("http://github.com/acme/demo/pull/503", None),
+        ("https://gitlab.com/acme/demo/pull/503", None),
+        ("https://github.com/acme/demo/pull/abc", None),
+        ("hint: wait\nhttps://github.com/acme/demo/pull/503", None),
+    ],
+)
+def test_valid_github_pr_url(value: str | None, expected: str | None) -> None:
+    assert valid_github_pr_url(value) == expected
