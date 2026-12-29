@@ -35,10 +35,15 @@ jobs:
           filters: |
             workflow: &workflow
               - '.github/workflows/tests.yml'
+            # backend/tests/test_pr_evidence_*.py read the PR evidence script and workflow.
+            pr-evidence: &pr-evidence
+              - 'scripts/**'
+              - '.github/workflows/pr-evidence.yml'
             # backend and mcp-server install each other as editable dependencies
             # and the mcp-server integration tests import the backend app.
             backend: &python-api
               - *workflow
+              - *pr-evidence
               - 'backend/**'
               - 'mcp-server/**'
               - 'contracts/**'
