@@ -116,12 +116,13 @@ async def test_an_invalid_personal_config_fails_closed_with_a_warning_that_leaks
 
 
 async def test_an_old_codex_leaves_the_server_out_and_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    supported(monkeypatch, (0, 69, 9))
+    supported(monkeypatch, (0, 77, 0))
     result = await sync_codex_home(tmp_path / "run", source_home=source(tmp_path, PERSONAL), write_deny=("git push",))
     assert not result.mcp_included and not result.rules_supported
     assert (result.home / "config.toml").read_text() == ""
     assert not (result.home / "rules" / "agentic-dev.rules").exists()
     assert "sem as ações da plataforma" in result.warnings[0]
+    assert "0.78.0" in result.warnings[0]
 
 
 async def test_rules_forbid_each_prefix_with_its_rtk_form_and_go_away_with_the_policy(

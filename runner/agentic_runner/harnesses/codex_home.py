@@ -35,9 +35,12 @@ logger = logging.getLogger(__name__)
 MCP_SERVER = "agentic-dev"
 CODEX_HOME_DIRNAME = "codex-home"
 RULES_FILE = Path("rules") / "agentic-dev.rules"
-# First Codex release taken to honor `mcp_servers.*.disabled_tools` and `prefix_rule` (decision D14: an older one
-# would load the MCP server without the blocks, so it is left out instead).
-MIN_CODEX_VERSION: tuple[int, int, int] = (0, 70, 0)
+# First Codex release that honors all features emitted here (decision D14):
+# - `mcp_servers.*.disabled_tools`: PR openai/codex#5367 (merged 2025-10-20)
+# - `rules/*.rules` path/extension: PR openai/codex#7888 (first in rust-v0.72.0)
+# - `prefix_rule(..., justification=...)`: PR openai/codex#8751 (first in rust-v0.78.0)
+# An older release would load the MCP server without the blocks or reject `justification=`.
+MIN_CODEX_VERSION: tuple[int, int, int] = (0, 78, 0)
 VERSION_TIMEOUT_SECONDS = 15.0
 # Shortest secret value worth redacting from logs: shorter ones would mangle unrelated text.
 MIN_SECRET_CHARS = 4
@@ -77,7 +80,7 @@ def personal_codex_home() -> Path:
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
-    """`codex-cli 0.70.1` → `(0, 70, 1)`; None when no version is in the text."""
+    """`codex-cli 0.78.0` → `(0, 78, 0)`; None when no version is in the text."""
     match = _VERSION_RE.search(text)
     return (int(match[1]), int(match[2]), int(match[3])) if match else None
 
