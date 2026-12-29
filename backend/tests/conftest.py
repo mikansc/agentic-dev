@@ -263,6 +263,29 @@ def client(database_url: str) -> Iterator[TestClient]:
     settings.runner_reconnect_grace_seconds = original[2]
 
 
+@pytest.fixture
+def foreign_keys(client: TestClient) -> Iterator[None]:
+    """Foreign keys enforced for the test: PostgreSQL always does; SQLite only on request.
+
+    For flushes that insert rows of models no writing relationship links: the unit of work does not order them, and
+    without this SQLite accepts a child row inserted before its parent that PostgreSQL refuses.
+    The engine also serves the worker's next tests, so the listener goes away with this one."""
+    assert db.engine is not None
+    if db.engine.dialect.name != "sqlite":
+        yield
+        return
+    engine = db.engine.sync_engine
+
+    def enforce_foreign_keys(connection: Any, _record: Any) -> None:
+        connection.cursor().execute("PRAGMA foreign_keys=ON")
+
+    event.listen(engine, "connect", enforce_foreign_keys)
+    try:
+        yield
+    finally:
+        event.remove(engine, "connect", enforce_foreign_keys)
+
+
 @pytest.fixture(autouse=True)
 def github_repo_access(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Grants every user access to every repository, so tests that are not about GitHub can create

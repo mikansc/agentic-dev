@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import db
-from app.models import AgentRun, CardStatus, Epic, EpicStatus, TaskCard
+from app.models import AgentRun, AgentRunContext, CardStatus, Epic, EpicStatus, TaskCard
 from app.models.mixins import utcnow
 from app.services.errors import ConflictError
 from app.services.orchestrator import orchestrator
@@ -189,6 +189,30 @@ def test_manual_run_clears_the_previous_error_when_it_waits_for_a_runner(client:
     assert response.status_code == 200, response.text
     stored = client.get(f"{API}/cards/{card['id']}").json()
     assert (stored["status"], stored["last_error"]) == ("queued", None)
+
+
+def test_manual_run_records_the_context_of_a_run_it_inserted(client: TestClient, foreign_keys: None) -> None:
+    """The dispatch adds the runs and the registry of the context the first one receives in one flush, and no writing
+    relationship orders them (`AgentRun.context` is view-only). PostgreSQL refused the registry inserted first, and
+    the run answered 500 with nothing dispatched."""
+    project = make_project(client)
+    make_chain(client, project["id"], ("Planner",), column="doing")
+    card = _create(client, project["id"], agentic_execution=False)
+    set_card(card["id"], column="doing", status="idle")
+
+    with client.websocket_connect("/ws/runners") as runner:
+        register_runner(runner, project["runner_token"])
+        response = client.post(f"{API}/cards/{card['id']}/run")
+        assert response.status_code == 200, response.text
+        [dispatch] = _dispatches(sync_runner(runner))
+
+    [run] = _runs(card["id"])
+    assert run.job_id == uuid.UUID(dispatch["job_id"])
+
+    async def registries(session: AsyncSession) -> list[uuid.UUID]:
+        return list((await session.scalars(select(AgentRunContext.agent_run_id))).all())
+
+    assert run_db(registries) == [run.id]
 
 
 # ---------- refusals: the card stays as it was ----------
