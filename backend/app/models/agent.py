@@ -89,7 +89,8 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     skills: Mapped[list[str]] = mapped_column(JSONType, default=list)
     # MCP operations the agent selected, by name from the catalog (epic 1cc2aba3, D4); empty by default.
     actions: Mapped[list[str]] = mapped_column(JSONType, default=list, server_default=text("'[]'"))
-    # Outcome of the rollout that filled the selection; read only, not an execution field (D12/D13).
+    # Outcome of the rollouts, read only, not an execution field: 0063 filled the selection (epic 1cc2aba3, D12/D13);
+    # 0068 converted the manifest (epic 04edd5a0, D12) and keeps the 0063 summary as `previous_summary`.
     rollout_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     # Optional explicit shell command for the runner instead of invoking the default agent CLI.
     command: Mapped[str | None] = mapped_column(Text, default=None)
