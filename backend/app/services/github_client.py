@@ -34,9 +34,10 @@ TIMEOUT = httpx.Timeout(10.0)
 API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 PAGE_SIZE = 100
 ISSUES_PAGE_SIZE = 30
-# `auto_init` is eventually consistent on GitHub: the first ref read may see an empty repository (404/409).
-REF_RETRY_ATTEMPTS = 3
-REF_RETRY_DELAY_SECONDS = 0.2
+# `auto_init` is eventually consistent on GitHub: the branch of a repository created a moment ago may answer
+# 404/409 for a couple of seconds (2 s in #489). The ref read waits between attempts with growing delays, about
+# 10 s in total, before giving up.
+REF_RETRY_DELAYS_SECONDS: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 2.0, 2.0, 2.0)
 SearchOrder = Literal["asc", "desc"]
 # Tokens of an App without "Expire user authorization tokens" never expire and come without a refresh token.
 NON_EXPIRING = timedelta(days=3650)
@@ -594,17 +595,17 @@ class GitHubClient:
         """Writes every file in one commit through the Git Data API (D4); None when there is nothing to write.
 
         `base_tree` keeps the `.gitignore` and `LICENSE` created by `auto_init`; a path in `files` (such as
-        `README.md`) replaces the initial file. The ref read retries briefly because `auto_init` is
-        eventually consistent.
+        `README.md`) replaces the initial file. The ref read retries for about 10 s because `auto_init` is
+        eventually consistent. A branch still missing after that (404/409) is a repository that is not ready,
+        not a missing permission: the App created it a moment ago, and an installation without access answers
+        403. Blaming the App would also make the caller delete the repository it just created (#489).
         """
         if not files:
             return None
         ref_path = f"/repos/{owner}/{repo}/git/ref/heads/{quote(branch, safe='/')}"
         head_sha = ""
-        last_status = 0
-        for attempt in range(REF_RETRY_ATTEMPTS):
+        for delay in (*REF_RETRY_DELAYS_SECONDS, None):
             response = await self._send("GET", token, ref_path)
-            last_status = response.status_code
             if response.status_code == 200:
                 data: dict[str, Any] = response.json()
                 target = data.get("object")
@@ -615,11 +616,9 @@ class GitHubClient:
                 self._api_failure(
                     response, as_app=as_app, action=f"read the branch of {owner}/{repo}", loc=["files"]
                 )
-            if attempt + 1 < REF_RETRY_ATTEMPTS:
-                await asyncio.sleep(REF_RETRY_DELAY_SECONDS)
+            if delay is not None:
+                await asyncio.sleep(delay)
         if not head_sha:
-            if as_app and last_status in (403, 404):
-                raise GitHubAppPermissionError()
             raise GitHubUnavailableError(f"The branch '{branch}' of {owner}/{repo} is not ready on GitHub")
 
         response = await self._send("GET", token, f"/repos/{owner}/{repo}/git/commits/{head_sha}")

@@ -1516,10 +1516,20 @@ def _documented_breakdown(text: str, marker: str) -> dict[str, int]:
     return {module: int(count) for module, count in BREAKDOWN_RE.findall(text[start : start + 600])}
 
 
-def _documented_count(text: str, pattern: str) -> int:
-    match = re.search(pattern, text)
-    assert match is not None, f"documented count not found with pattern {pattern}"
-    return int(match.group(1))
+TOTAL_COUNT_RE = re.compile(
+    r"\b(\d+)\s+(?:tools|operações)\b(?!\s+de\s)|\*\*Operações \((\d+)\)\.\*\*",
+    re.IGNORECASE,
+)
+
+
+def _documented_totals(path: Path, text: str) -> list[tuple[str, int, int]]:
+    """Every mention of the total tool count as (file, line, value); 'N tools de …' subsets are skipped."""
+    name = path.relative_to(REPO_ROOT).as_posix()
+    return [
+        (name, number, int(match.group(1) or match.group(2)))
+        for number, line in enumerate(text.splitlines(), start=1)
+        for match in TOTAL_COUNT_RE.finditer(line)
+    ]
 
 
 async def test_documented_tool_count_and_breakdown_match_the_catalog(mcp: Client) -> None:
@@ -1528,25 +1538,72 @@ async def test_documented_tool_count_and_breakdown_match_the_catalog(mcp: Client
     counts = _module_tool_counts()
     assert sum(counts.values()) == catalog_size
 
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    product = (REPO_ROOT / "PRODUCT.md").read_text(encoding="utf-8")
-    uc037 = (
-        REPO_ROOT
-        / "docs/use-cases/UC037 - Integrar Assistentes Externos via Servidor MCP Local ou Remoto.md"
-    ).read_text(encoding="utf-8")
-    us039 = (
-        REPO_ROOT / "docs/user-stories/US039 - Operar Plataforma via Assistentes Externos com Servidor MCP.md"
-    ).read_text(encoding="utf-8")
+    paths = {
+        "readme": REPO_ROOT / "README.md",
+        "product": REPO_ROOT / "PRODUCT.md",
+        "uc037": REPO_ROOT
+        / "docs/use-cases/UC037 - Integrar Assistentes Externos via Servidor MCP Local ou Remoto.md",
+        "us039": REPO_ROOT
+        / "docs/user-stories/US039 - Operar Plataforma via Assistentes Externos com Servidor MCP.md",
+    }
+    texts = {key: path.read_text(encoding="utf-8") for key, path in paths.items()}
+    readme, uc037 = texts["readme"], texts["uc037"]
 
-    documented = [
-        _documented_count(readme, r"\*\*Operações \((\d+)\)\.\*\*"),
-        _documented_count(product, r"(\d+) operações equivalentes"),
-        _documented_count(uc037, r"(\d+) tools"),
-        _documented_count(us039, r"(\d+) tools"),
-    ]
-    assert documented == [catalog_size] * len(documented)
+    for key, path in paths.items():
+        mentions = _documented_totals(path, texts[key])
+        assert mentions, f"{path.name}: no documented total tool count found"
+        for name, line, value in mentions:
+            assert value == catalog_size, f"{name}:{line}: {value} != {catalog_size}"
     assert _documented_breakdown(readme, "Distribuição por módulo:") == counts
     assert _documented_breakdown(uc037, "tools em") == counts
+
+
+LIVING_MCP_DOCS = (
+    "README.md",
+    "PRODUCT.md",
+    "mcp-server/README.md",
+    "docs/use-cases/UC037 - Integrar Assistentes Externos via Servidor MCP Local ou Remoto.md",
+    "docs/user-stories/US039 - Operar Plataforma via Assistentes Externos com Servidor MCP.md",
+)
+MCP_OPERATION_PREFIXES = (
+    "get", "list", "create", "update", "delete", "set", "run", "stop", "restart", "move",
+    "archive", "cancel", "close", "confirm", "discard", "start", "send", "answer", "submit",
+    "approve", "generate", "add", "unlink", "reopen", "retry",
+)  # fmt: skip
+MCP_OPERATION_TOKEN_RE = re.compile(rf"`((?:{'|'.join(MCP_OPERATION_PREFIXES)})_[a-z0-9_]+)(?:`|\()")
+# Backticked identifiers in living docs that look like an MCP operation but are not one.
+NON_MCP_DOC_IDENTIFIERS = {
+    "run_blocked_reason": "campo/código de bloqueio de execução (README), não uma tool",
+    "delete_repo": "permissão/escopo do GitHub citado no README, não uma tool",
+    "update_adrs": "ação interna do runner citada no README, não uma tool",
+    "generate_cards": "ação interna do runner citada no README, não uma tool",
+}
+# Tools removed from the server: living docs must never present them as active behavior.
+REMOVED_MCP_TOOLS = {"set_column_handoff"}
+
+
+def stale_mcp_tool_references(texts: dict[str, str], catalog: set[str]) -> list[str]:
+    """Return `file:line: name` for backticked operation tokens that are not in the catalog."""
+    stale: list[str] = []
+    for path, text in texts.items():
+        for number, line in enumerate(text.splitlines(), start=1):
+            for name in MCP_OPERATION_TOKEN_RE.findall(line):
+                if name not in catalog and name not in NON_MCP_DOC_IDENTIFIERS:
+                    stale.append(f"{path}:{number}: `{name}`")
+    return stale
+
+
+def living_mcp_doc_texts() -> dict[str, str]:
+    return {doc: (REPO_ROOT / doc).read_text(encoding="utf-8") for doc in LIVING_MCP_DOCS}
+
+
+async def test_living_docs_cite_only_existing_mcp_tools(mcp: Client) -> None:
+    """Living docs must not cite removed or nonexistent MCP tools (issue #635)."""
+    catalog = set(await tools(mcp))
+    assert not catalog & REMOVED_MCP_TOOLS
+    assert not set(NON_MCP_DOC_IDENTIFIERS) & catalog
+    assert not set(NON_MCP_DOC_IDENTIFIERS) & REMOVED_MCP_TOOLS
+    assert stale_mcp_tool_references(living_mcp_doc_texts(), catalog) == []
 
 
 def _index_rows(index: Path, prefix: str) -> list[tuple[str, str]]:
