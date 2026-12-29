@@ -19,6 +19,12 @@ a fonte de verdade; a especificação em prosa não prevalece sobre eles.
 
 - **Status HTTP e códigos de erro:** handler da rota (`backend/app/api/v1/`), `raise` no serviço
   (`backend/app/services/`) e teste de backend que afirma o comportamento.
+- **Dois 422 distintos:** `422 validation_error` vem de `ValidationFailed` (`status_code = 422`,
+  `code = "validation_error"` em `backend/app/services/errors.py`), serializado por
+  `domain_error_handler` em `backend/app/main.py`. O 422 nativo do FastAPI
+  (`RequestValidationError`, tratado por `validation_error_handler` em `backend/app/main.py`) devolve
+  `{"detail": [...]}` sem `code`. Documente cada um em linha própria e só atribua o código
+  `validation_error` ao primeiro.
 - **Campos de request/response:** builder real do chamador (`frontend/src/**`,
   `mcp-server/agentic_mcp/tools/*.py`) e schema Pydantic correspondente.
 - **Coluna física:** `mapped_column("...", ...)` no modelo SQLAlchemy e migração Alembic; não use
@@ -57,6 +63,9 @@ a fonte de verdade; a especificação em prosa não prevalece sobre eles.
 
 - Para cada endpoint/tool documentado, confrontar a tabela de exceções com os `raise` da
   rota/serviço e com os testes que os cobrem, inclusive nos contratos em `specs/**/contracts/`.
+- Para todo 422 documentado, identificar a origem: `ValidationFailed` (`validation_error`, com
+  `code`) ou `RequestValidationError` nativo do FastAPI (`{"detail": [...]}`, sem `code`); nunca
+  atribuir `validation_error` ao 422 nativo nem juntar os dois na mesma linha.
 - Para cada código de erro citado em `specs/**/contracts/`, conferir que existe em
   `backend/app/services/errors.py` e que o contrato descreve o comportamento atual.
 - Para cada payload, confrontar com o builder real do chamador.
