@@ -17,8 +17,15 @@ export const OTHERS_LABEL = 'Outros';
 export function agentLabel(
   agent: Pick<UsageAgentRow | UsageAgentOption, 'name' | 'project_name' | 'deleted' | 'is_global'>,
 ): string {
+  return `${agent.name}${agentScopeSuffix(agent)}`;
+}
+
+/** The " · Projeto" (or " · Global") part of the agent label, marked when deleted; shown beside the agent link. */
+export function agentScopeSuffix(
+  agent: Pick<UsageAgentRow | UsageAgentOption, 'project_name' | 'deleted' | 'is_global'>,
+): string {
   const scope = agent.project_name ?? (agent.is_global ? 'Global' : '?');
-  return `${agent.name} · ${scope}${agent.deleted ? ' (excluído)' : ''}`;
+  return ` · ${scope}${agent.deleted ? ' (excluído)' : ''}`;
 }
 
 export const STATE_LABELS: Record<UsageState, string> = { complete: 'completo', partial: 'parcial', none: 'sem dados' };

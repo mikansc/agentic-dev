@@ -18,13 +18,13 @@ export function StepList({
   entries,
   agents,
   onChange,
-  onOpenAgents,
+  projectId,
   disabled = false,
 }: {
   entries: StepDraft[];
   agents: Agent[];
   onChange: (entries: StepDraft[]) => void;
-  onOpenAgents: () => void;
+  projectId: string;
   disabled?: boolean;
 }) {
   const sensors = useSensors(useSensor(PointerSensor));
@@ -50,7 +50,7 @@ export function StepList({
                 disabled={disabled}
                 onChange={(step) => change(entries.map((e) => (e.uid === entry.uid ? step : e)))}
                 onRemove={() => change(entries.filter((e) => e.uid !== entry.uid))}
-                onOpenAgent={onOpenAgents}
+                projectId={projectId}
               />
             ))}
           </PlainList>

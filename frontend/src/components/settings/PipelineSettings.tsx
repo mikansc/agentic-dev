@@ -6,6 +6,7 @@ import type { PipelinesTab } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { Button, EmptyState, ErrorText, Label, Muted, Panel, Row, SectionHeader, Select, Stack, TabPanel, tabElementId } from '../ui';
 import { modelLabel, type Agent } from '../../types/api';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 import { GlobalBadge, agentOptionLabel } from '../agents/GlobalBadge';
 
@@ -133,26 +134,33 @@ export function PipelineSettings({ projectId, tab, tabs, onOpenAgents }: Props) 
         <Panel data-testid={`pipeline-${tab}`}>
           <Stack $gap={2} $maxWidth={560}>
             <SectionHeader level={3} title={config.title} description={config.help} />
-            <Label>
-              Agente
-              <Select
-                $fullWidth
-                aria-label={config.title}
-                value={value}
-                onChange={(e) => {
-                  setSelected({ ...selected, [tab]: e.target.value });
-                  setDirty(true);
-                }}
-              >
-                <option value="">Nenhum</option>
-                {options.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {agentOptionLabel(a)}
-                  </option>
-                ))}
-                {linked && !compatible(linked) && <option value={linked.id}>{agentOptionLabel(linked)} (incompatível)</option>}
-              </Select>
-            </Label>
+            <Row $align="flex-end" $wrap={false} $gap={2}>
+              <Stack $flex={1} $minWidth={0}>
+                <Label>
+                  Agente
+                  <Select
+                    $fullWidth
+                    aria-label={config.title}
+                    value={value}
+                    onChange={(e) => {
+                      setSelected({ ...selected, [tab]: e.target.value });
+                      setDirty(true);
+                    }}
+                  >
+                    <option value="">Nenhum</option>
+                    {options.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {agentOptionLabel(a)}
+                      </option>
+                    ))}
+                    {linked && !compatible(linked) && (
+                      <option value={linked.id}>{agentOptionLabel(linked)} (incompatível)</option>
+                    )}
+                  </Select>
+                </Label>
+              </Stack>
+              <AgentEditLink variant="icon" projectId={projectId} agentId={linked?.id ?? null} name={linked?.name} />
+            </Row>
             {linked && (
               <Row $gap={2}>
                 <Muted>

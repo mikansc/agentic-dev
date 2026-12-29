@@ -36,6 +36,26 @@ describe('UsageCallDetail', () => {
     expect(api.getAgentCall).toHaveBeenCalledWith('p1', 'c1');
   });
 
+  it('links the agent name in the title to its edit URL', async () => {
+    const agentId = '3f1c2a54-8d6e-4b7a-9c10-2e5f6a7b8c9d';
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(makeAgentCallDetail({ agent_id: agentId }));
+    render();
+    const title = await screen.findByRole('heading', { level: 2 });
+    expect(within(title).getByRole('link', { name: 'Editar agente Implementer' })).toHaveAttribute(
+      'href',
+      `/projects/p1/settings/agents?agent=${agentId}`,
+    );
+    expect(title).toHaveTextContent('Implementer v3');
+  });
+
+  it('keeps the agent name as text for platform calls', async () => {
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(makeAgentCallDetail({ agent_id: null, agent_name: 'Plataforma' }));
+    render();
+    const title = await screen.findByRole('heading', { level: 2 });
+    expect(title).toHaveTextContent('Plataforma');
+    expect(within(title).queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it('labels each step with who made it, and an unknown origin as unidentified', async () => {
     vi.spyOn(api, 'getAgentCall').mockResolvedValue(
       makeAgentCallDetail({

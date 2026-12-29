@@ -1,10 +1,11 @@
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { RouterHarness } from '../test/router';
 import { CALLS_PAGE_SIZE, useUsageFilters } from './useUsageFilters';
 
 const setup = (url = '/p') => {
-  const wrapper = ({ children }: { children: ReactNode }) => <MemoryRouter initialEntries={[url]}>{children}</MemoryRouter>;
+  const wrapper = ({ children }: { children: ReactNode }) => <RouterHarness route={url}>{children}</RouterHarness>;
   return renderHook(() => ({ usage: useUsageFilters('p1'), search: useLocation().search }), { wrapper });
 };
 

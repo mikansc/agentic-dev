@@ -51,6 +51,13 @@
 - **FA07 - Ações via API e MCP:**
   1. `GET /api/v1/agent-actions` e o MCP `list_agent_actions` devolvem o catálogo; `create_agent` e `update_agent` aceitam `actions` (nomes de operação, ordenados e sem repetição). Nome fora do catálogo ou bloqueado é recusado com `422 validation_error`, um erro por nome em `body.actions[i]` (`backend/app/services/agents.py`, `backend/tests/test_agent_actions_catalog.py`). `rollout_summary` é somente leitura e não existe em `create_agent` nem em `update_agent`.
 
+- **FA08 - Edição do agente pela URL (`?agent=<uuid>`) e atalhos de outras telas:**
+  1. A edição abre pelo parâmetro `agent=<uuid>` da rota de Agentes (ADR `docs/adr/1a0d3650-D1-edicao-do-agente-em-agent-uuid-na-pagina.md`); recarregar, compartilhar o link e o Voltar/Avançar do navegador reabrem ou fecham o modal, e os filtros `q`, `scope`, `tag`, `match` e `untagged` convivem na mesma query sem apagar `agent`. Criar e duplicar continuam em estado local.
+  2. Abrir pela lista empurra uma entrada no histórico (Voltar fecha o modal); abrir pela URL direta ou por link externo troca a entrada, de modo que sair leva um único passo.
+  3. Se o `agent` não corresponde a nenhum agente do catálogo do projeto (inexistente, de outro projeto ou UUID malformado), a tela exibe o aviso **Agente não encontrado**, sem abrir o formulário, e limpa o parâmetro com `replace`.
+  4. Com alterações não salvas, qualquer saída do modal (fechar, trocar de agente, links internos ou o **Voltar** do navegador, inclusive para Kanban ou Consumo) pede confirmação **Descartar alterações?**; cancelar mantém URL e histórico (`useBlocker` do data router, ADR `docs/adr/1a0d3650-D3-migrar-para-data-router-createbrowserrou.md`).
+  5. Atalhos que apontam para este contrato: Kanban (cadeia da coluna e lista de execuções do card), **Propriedades → Pipelines**, e os cinco painéis de **Propriedades → Consumo** (UC035/UC036).
+
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|

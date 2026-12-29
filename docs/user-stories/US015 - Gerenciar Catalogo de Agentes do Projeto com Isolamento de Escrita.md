@@ -46,6 +46,11 @@
 - **Quando** filtra por múltiplas tags (alternando entre **Todas as tags (E)** e **Qualquer uma (OU)**), ativa a opção exclusiva **Sem tag** ou combina com escopo (`scope`) e busca textual (`q`, restrita a nome, descrição, modelo e skills, sem pesquisar tags),
 - **Então** os filtros combinam-se em **E** com resposta imediata em memória na UI e persistem na URL via `useAgentFilters` (`q` com debounce de 300 ms, `scope`, `tag`, `match` e `untagged`, gravados com `replace: true`). Trocar de projeto limpa a query string; `untagged=1` com `tag=<uuid>` prioriza `untagged`; tags inexistentes no catálogo carregado são removidas da URL com `Notice` dispensável (`role="status"`); na API, combinar `untagged=true` com `tag_ids` retorna `422 validation_error`.
 
+### CA07 - Edição controlada pela URL, aviso de agente inexistente e confirmação de descarte
+- **Dado** um usuário em **Propriedades → Agentes** ou chegando por link de outra tela (Kanban, Pipelines, Consumo),
+- **Quando** abre ou recarrega `/projects/:projectId/settings/agents?agent=<uuid>`, usa Voltar/Avançar ou tenta sair do modal com alterações não salvas,
+- **Então** o modal de edição abre para o agente da URL (filtros na query são preservados); um `agent` sem correspondência no catálogo mostra **Agente não encontrado** e limpa o parâmetro; e sair com alterações pendentes pede **Descartar alterações?**, mantendo URL e histórico se cancelar.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** `can_write` inicia sempre `false`; habilitar exige consentimento explícito em **Pode gravar no repositório**.
 - **RN02:** Exclusão de agente não referenciado preserva registros históricos de `agent_runs` e `usage_records`.

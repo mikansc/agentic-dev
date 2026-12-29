@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { MemoryRouter } from 'react-router';
+import { RouterHarness } from '../../test/router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -168,11 +168,11 @@ describe('ButtonLink', () => {
           </Button>,
         );
         const link = normalizedCss(
-          <MemoryRouter>
+          <RouterHarness>
             <ButtonLink to="/destino" $variant={$variant} $size={$size}>
               Ação
             </ButtonLink>
-          </MemoryRouter>,
+          </RouterHarness>,
         );
         expect(link).toBe(button);
       });
@@ -181,20 +181,20 @@ describe('ButtonLink', () => {
 
   it('applies $block width on ButtonLink too', () => {
     const css = cssOf(
-      <MemoryRouter>
+      <RouterHarness>
         <ButtonLink to="/destino" $block>
           Ação
         </ButtonLink>
-      </MemoryRouter>,
+      </RouterHarness>,
     );
     expect(css).toContain('width:100%');
   });
 
   it('renders a router link with the Button visual', () => {
     renderUi(
-      <MemoryRouter>
+      <RouterHarness>
         <ButtonLink to="/projetos">Projetos</ButtonLink>
-      </MemoryRouter>,
+      </RouterHarness>,
     );
     expect(screen.getByRole('link', { name: 'Projetos' })).toHaveAttribute('href', '/projetos');
   });
@@ -211,9 +211,9 @@ describe('SmartLink', () => {
 
   it('uses the Router Link for internal routes inside a Router', () => {
     renderUi(
-      <MemoryRouter>
+      <RouterHarness>
         <SmartLink to="/projetos">Projetos</SmartLink>
-      </MemoryRouter>,
+      </RouterHarness>,
     );
     const link = screen.getByRole('link', { name: 'Projetos' });
     expect(link).toHaveAttribute('href', '/projetos');
@@ -222,9 +222,9 @@ describe('SmartLink', () => {
 
   it('opens http(s) URLs in a new tab with a safe rel', () => {
     renderUi(
-      <MemoryRouter>
+      <RouterHarness>
         <SmartLink href="https://example.com/docs">Documentação</SmartLink>
-      </MemoryRouter>,
+      </RouterHarness>,
     );
     const link = screen.getByRole('link', { name: 'Documentação' });
     expect(link).toHaveAttribute('href', 'https://example.com/docs');
@@ -242,11 +242,11 @@ describe('SmartLink', () => {
 
   it('honors external={true} for internal-looking destinations', () => {
     renderUi(
-      <MemoryRouter>
+      <RouterHarness>
         <SmartLink to="/projetos" external>
           Projetos
         </SmartLink>
-      </MemoryRouter>,
+      </RouterHarness>,
     );
     const link = screen.getByRole('link', { name: 'Projetos' });
     expect(link).toHaveAttribute('href', '/projetos');
@@ -290,9 +290,9 @@ describe('IconLink', () => {
 
   it('uses the Router Link for internal routes inside a Router', () => {
     renderUi(
-      <MemoryRouter>
+      <RouterHarness>
         <IconLink to="/projetos">Projetos</IconLink>
-      </MemoryRouter>,
+      </RouterHarness>,
     );
     expect(screen.getByRole('link', { name: 'Projetos' })).toHaveAttribute('href', '/projetos');
   });

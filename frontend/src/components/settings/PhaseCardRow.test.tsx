@@ -26,7 +26,7 @@ function setup(phases: RowItem[]) {
       onRemove={vi.fn()}
       onMove={vi.fn()}
       onStepsChange={vi.fn()}
-      onOpenAgents={vi.fn()}
+      projectId="p1"
     />,
   );
 }
@@ -54,7 +54,7 @@ describe('PhaseCardRow drag handle', () => {
         onRemove={vi.fn()}
         onMove={vi.fn()}
         onStepsChange={vi.fn()}
-        onOpenAgents={vi.fn()}
+        projectId="p1"
       />,
     );
     expect(card('doing').getByRole('button', { name: 'Reordenar doing' })).toHaveAttribute('aria-disabled', 'true');

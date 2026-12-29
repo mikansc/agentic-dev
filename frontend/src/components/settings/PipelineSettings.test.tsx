@@ -8,6 +8,7 @@ import { PipelinesPage } from '../../pages/PipelinesPage';
 import { emptyPipeline, makeAgent, makeAppSettings } from '../../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../../test/utils';
 import type { Pipeline } from '../../types/api';
+import { AGENT_EDIT_UNAVAILABLE } from '../agents/AgentEditLink';
 import { PipelineSettings } from './PipelineSettings';
 
 let user: ReturnType<typeof setupUser>;
@@ -121,6 +122,66 @@ describe('PipelineSettings', () => {
       discover: [],
       technical: [{ agent_id: 'rev' }],
       card_generation: [{ agent_id: 'dev' }],
+    });
+  });
+
+  describe('atalho para editar o agente', () => {
+    const ID_A = '11111111-1111-4111-8111-111111111111';
+    const ID_B = '22222222-2222-4222-8222-222222222222';
+    const agentA = makeAgent({ id: ID_A, name: 'Agente A' });
+    const agentB = makeAgent({ id: ID_B, name: 'Agente B' });
+    const ghostId = '33333333-3333-4333-8333-333333333333';
+
+    it.each([
+      ['discover', 'Agente de Discover'],
+      ['technical', 'Agente de refinamento técnico'],
+      ['card_generation', 'Agente de geração de cards'],
+    ])('aba %s: link real para ?agent=<uuid> ao lado do seletor', async (tab, title) => {
+      mockApi({ ...emptyPipeline(), [tab]: [{ agent_id: ID_A }] }, [agentA, agentB]);
+      renderPage(`/projects/p1/settings/pipelines/${tab}`);
+      await screen.findByLabelText(title);
+      expect(screen.getByRole('link', { name: 'Editar agente Agente A' })).toHaveAttribute(
+        'href',
+        `/projects/p1/settings/agents?agent=${ID_A}`,
+      );
+    });
+
+    it('atualiza o link ao trocar a seleção', async () => {
+      mockApi(emptyPipeline(), [agentA, agentB]);
+      renderPage('/projects/p1/settings/pipelines/discover');
+      await user.selectOptions(await screen.findByLabelText('Agente de Discover'), ID_B);
+      expect(screen.getByRole('link', { name: 'Editar agente Agente B' })).toHaveAttribute(
+        'href',
+        `/projects/p1/settings/agents?agent=${ID_B}`,
+      );
+    });
+
+    it('sem seleção: atalho visível e desabilitado com dica', async () => {
+      mockApi(emptyPipeline(), [agentA]);
+      renderPage('/projects/p1/settings/pipelines/discover');
+      await screen.findByLabelText('Agente de Discover');
+      expect(screen.queryByRole('link', { name: /editar agente/i })).not.toBeInTheDocument();
+      const button = screen.getByRole('button', { name: 'Editar agente' });
+      expect(button).toBeDisabled();
+      await user.hover(button.parentElement!);
+      expect(await screen.findByText(AGENT_EDIT_UNAVAILABLE)).toBeInTheDocument();
+    });
+
+    it('agente removido do catálogo: atalho desabilitado', async () => {
+      mockApi({ ...emptyPipeline(), discover: [{ agent_id: ghostId }] }, [agentA]);
+      renderPage('/projects/p1/settings/pipelines/discover');
+      await screen.findByLabelText('Agente de Discover');
+      expect(screen.queryByRole('link', { name: /editar agente/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Editar agente' })).toBeDisabled();
+    });
+
+    it('estado vazio: sem atalho e Cadastrar agente leva só à listagem', async () => {
+      mockApi(emptyPipeline(), []);
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: /cadastrar agente/i }));
+      expect(screen.queryByRole('link', { name: /editar agente/i })).not.toBeInTheDocument();
+      expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/settings/agents');
+      expect(screen.getByTestId('location')).not.toHaveTextContent('agent=');
     });
   });
 

@@ -53,6 +53,11 @@
 - **FA06 - Tamanho das partes do prompt (sem tela):**
   1. As tentativas de execuções de **card** gravam, em `usage_record_prompt_parts`, só o tamanho em caracteres das seis partes do prompt (`agent`, `card`, `epic`, `instructions`, `handoff`, `chained`), sem conteúdo. Nenhuma API ou tela lê esses dados; o consumidor é a análise de remedição em linha de comando (`python -m app.analysis.remeasure`, somente leitura).
 
+- **FA07 - Atalho para editar o agente em Consumo por agente e Métricas por coluna e passo:**
+  1. Em **Consumo por agente** (`UsageAgentTable`), o nome do agente é um link inline para `?agent=<uuid>` em `/projects/:projectId/settings/agents`, montado por `agentEditPath(projectId, agentId)` (`frontend/src/routes/paths.ts`) e renderizado por `AgentEditLink` (`frontend/src/components/agents/AgentEditLink.tsx`); o link fica ao lado do botão de expandir versões, nunca dentro dele, e o sufixo `· Projeto`/`· Global` segue como texto.
+  2. Em **Métricas por coluna e passo** (`HandoffMetricsPanel`), cada agente da coluna `Agentes` tem o nome como link, com versão e `(runs)` em texto, separados por vírgula; `Desconhecido` fica como texto.
+  3. UUID ausente ou inválido (`null`, `column:<key>`, agente excluído ou chamada interna da plataforma) mantém o nome como texto, sem link; linhas de agentes excluídos nunca viram link, mesmo com id.
+
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|

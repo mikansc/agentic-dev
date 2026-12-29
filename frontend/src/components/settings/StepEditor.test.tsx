@@ -14,13 +14,32 @@ function renderStep(agent: Agent, index = 0, onChange = vi.fn(), agents: Agent[]
       agents={agents}
       onChange={onChange}
       onRemove={vi.fn()}
-      onOpenAgent={vi.fn()}
+      projectId="p1"
     />,
   );
   return { onChange, step };
 }
 
 describe('StepEditor', () => {
+  it('links the step to the agent edit URL when the agent id is a UUID', () => {
+    const id = '3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b';
+    renderWithProviders(
+      <StepEditor step={{ uid: 's1', agent_id: id }} index={0} agents={[makeAgent({ id, name: 'Reviewer' })]} onChange={vi.fn()} onRemove={vi.fn()} projectId="p1" />,
+      { route: '/' },
+    );
+    expect(screen.getByRole('link', { name: 'Editar agente Reviewer' }).getAttribute('href')).toContain(`agent=${id}`);
+  });
+
+  it('keeps the shortcut disabled and the removed-agent option when the agent no longer exists', () => {
+    renderWithProviders(
+      <StepEditor step={{ uid: 's1', agent_id: '3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b' }} index={0} agents={[]} onChange={vi.fn()} onRemove={vi.fn()} projectId="p1" />,
+      { route: '/' },
+    );
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Editar agente' })).toBeDisabled();
+    expect(screen.getByRole('option', { name: 'Agente removido — escolha outro' })).toBeInTheDocument();
+  });
+
   it('shows the manifest warnings of the step without blocking its controls', () => {
     const agent = makeAgent({ id: 'a1', name: 'Reviewer' });
     const step: StepDraft = {
@@ -29,7 +48,7 @@ describe('StepEditor', () => {
       warnings: ['O comando fixo do agente "Reviewer" não usa {prompt}.'],
     };
     renderWithProviders(
-      <StepEditor step={step} index={0} agents={[agent]} onChange={vi.fn()} onRemove={vi.fn()} onOpenAgent={vi.fn()} />,
+      <StepEditor step={step} index={0} agents={[agent]} onChange={vi.fn()} onRemove={vi.fn()} projectId="p1" />,
     );
     expect(screen.getByText('O comando fixo do agente "Reviewer" não usa {prompt}.')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Agente do passo 1' })).toBeEnabled();
@@ -41,7 +60,7 @@ describe('StepEditor', () => {
     const onChange = vi.fn();
     const step: StepDraft = { uid: 's1', agent_id: 'a1', warnings: ['Alerta do Reviewer.'] };
     renderWithProviders(
-      <StepEditor step={step} index={0} agents={[first, second]} onChange={onChange} onRemove={vi.fn()} onOpenAgent={vi.fn()} />,
+      <StepEditor step={step} index={0} agents={[first, second]} onChange={onChange} onRemove={vi.fn()} projectId="p1" />,
     );
     await setupUser().selectOptions(screen.getByRole('combobox', { name: 'Agente do passo 1' }), 'a2');
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agent_id: 'a2', warnings: undefined }));
@@ -63,7 +82,7 @@ describe('StepEditor', () => {
 
     expect(screen.getByRole('button', { name: 'Reordenar Reviewer' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Agente do passo 1' })).toHaveValue('a1');
-    expect(screen.getByRole('button', { name: 'Abrir Reviewer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Editar agente Reviewer' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Remover Reviewer' })).toBeInTheDocument();
   });
 

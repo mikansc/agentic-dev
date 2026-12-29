@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { Fragment } from 'react';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import { Badge, Button, ErrorText, Muted, Panel, Row, Stack, Table, TableContainer, Td, Text, Th } from '../../components/ui';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
@@ -9,14 +11,24 @@ function formatCharsSummary(chars: HandoffChars): string {
   return `${Math.round(chars.median).toLocaleString('pt-BR')} / ${Math.round(chars.p90).toLocaleString('pt-BR')} (${chars.samples})`;
 }
 
-function formatAgents(step: HandoffStepMetrics): string {
-  if (step.agents.length === 0) return '—';
-  return step.agents
-    .map((a) => {
-      const version = a.agent_version !== null ? ` v${a.agent_version}` : '';
-      return `${a.agent_name ?? 'Desconhecido'}${version} (${a.runs})`;
-    })
-    .join(', ');
+/** Agents of a step: name as edit link (text when it has no valid id), version and runs as text, comma-separated. */
+function StepAgents({ step, projectId }: { step: HandoffStepMetrics; projectId: string }) {
+  if (step.agents.length === 0) return <>—</>;
+  return (
+    <>
+      {step.agents.map((a, i) => (
+        <Fragment key={`${a.agent_id ?? a.agent_name ?? 'unknown'}:${a.agent_version ?? 'none'}`}>
+          {i > 0 && ', '}
+          {a.agent_name === null ? (
+            'Desconhecido'
+          ) : (
+            <AgentEditLink variant="inline" projectId={projectId} agentId={a.agent_id} name={a.agent_name} />
+          )}
+          {a.agent_version !== null && ` v${a.agent_version}`} ({a.runs})
+        </Fragment>
+      ))}
+    </>
+  );
 }
 
 function formatVersions(step: HandoffStepMetrics): string {
@@ -26,7 +38,7 @@ function formatVersions(step: HandoffStepMetrics): string {
 }
 
 /** Per-column and per-step handoff & context metrics panel (epic 04edd5a0, D15). */
-export function HandoffMetricsPanel({ query }: { query: HandoffMetricsQuery }) {
+export function HandoffMetricsPanel({ query, projectId }: { query: HandoffMetricsQuery; projectId: string }) {
   const metrics = useQuery({
     queryKey: queryKeys.handoffMetrics(query),
     queryFn: () => api.getHandoffMetrics(query),
@@ -112,7 +124,7 @@ export function HandoffMetricsPanel({ query }: { query: HandoffMetricsQuery }) {
                       <Td $align="right" $numeric>{step.rework}</Td>
                       <Td $align="right" $numeric>{formatCharsSummary(step.pre_rollout_chars)}</Td>
                       <Td $align="right" $numeric>{formatCharsSummary(step.post_rollout_chars)}</Td>
-                      <Td>{formatAgents(step)}</Td>
+                      <Td><StepAgents step={step} projectId={projectId} /></Td>
                       <Td $align="right" $numeric>{formatVersions(step)}</Td>
                     </tr>
                   ))}

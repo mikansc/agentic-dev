@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Save } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
+import { useBlocker } from 'react-router';
 import styled from 'styled-components';
 import { useHarnesses, useModels } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
@@ -9,6 +10,7 @@ import { modelLabel, type Agent, type AgentInput, type ContextManifest } from '.
 import {
   Button,
   ChoiceCard,
+  ConfirmDialog,
   ErrorText,
   Fieldset,
   FormGrid,
@@ -33,6 +35,7 @@ import { AgentNotices } from './AgentNotices';
 import { AgentTagPicker } from './AgentTagPicker';
 import { RolloutNote } from './RolloutNote';
 import { defaultManifest, manifestErrors } from './contextManifest';
+import { agentFormSnapshot, parseSkills } from './agentFormSnapshot';
 import { duplicateEffort, duplicateFallback, duplicateName, duplicateSelection } from './agentDuplicate';
 
 const CommandLabel = styled(Label)`
@@ -78,6 +81,15 @@ function toInput(agent: Agent | null, duplicate: boolean): AgentInput {
   };
 }
 
+function initialManifest(agent: Agent | null): ContextManifest {
+  return agent?.context_manifest ?? defaultManifest();
+}
+
+function baselineSnapshot(agent: Agent | null, duplicate: boolean): string {
+  const input = toInput(agent, duplicate);
+  return agentFormSnapshot(input, input.skills.join(', '), initialManifest(agent));
+}
+
 interface Props {
   projectId: string;
   agent: Agent | null; // null creates a new agent
@@ -91,8 +103,22 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
   const [form, setForm] = useState<AgentInput>(() => toInput(agent, duplicate));
   const [skillsText, setSkillsText] = useState(form.skills.join(', '));
   // A legacy agent (null manifest) shows the RF-02 default; it is sent only once the section is edited (D18).
-  const [manifest, setManifest] = useState<ContextManifest>(() => agent?.context_manifest ?? defaultManifest());
+  const [manifest, setManifest] = useState<ContextManifest>(() => initialManifest(agent));
   const [manifestEdited, setManifestEdited] = useState(false);
+  // The baseline follows the agent's identity and version; a new version resets the form to it (D10).
+  const baselineKey = agent ? `${agent.id}:${agent.version}:${duplicate}` : 'new';
+  const [applied, setApplied] = useState(() => ({
+    key: baselineKey,
+    snapshot: baselineSnapshot(agent, duplicate),
+  }));
+  if (applied.key !== baselineKey) {
+    const next = toInput(agent, duplicate);
+    setApplied({ key: baselineKey, snapshot: baselineSnapshot(agent, duplicate) });
+    setForm(next);
+    setSkillsText(next.skills.join(', '));
+    setManifest(initialManifest(agent));
+    setManifestEdited(false);
+  }
   const [advanced, setAdvanced] = useState(Boolean(agent?.command));
   const set = <K extends keyof AgentInput>(key: K, value: AgentInput[K]) => setForm((f) => ({ ...f, [key]: value }));
   const harnesses = useHarnesses().data;
@@ -158,22 +184,53 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
   const isAlreadyGlobal = Boolean(agent && !duplicate && agent.is_global);
   const isPromoting = Boolean(agent && !duplicate && !agent.is_global && form.is_global);
 
+  // Dirty = the normalized current state differs from the one derived from the agent as loaded.
+  const isDirty =
+    agentFormSnapshot(form, skillsText, manifestEdited ? manifest : initialManifest(agent)) !== applied.snapshot;
+  // Refs let the blocker (a stable function) read the latest state without re-subscribing (D12).
+  const guard = useRef({ dirty: false, saving: false, skip: false });
+  const [discardAsked, setDiscardAsked] = useState(false);
+
   const save = useMutation({
     mutationFn: (body: Partial<AgentInput>) =>
       agent && !duplicate ? api.updateAgent(projectId, agent.id, body) : api.createAgent(projectId, body as AgentInput),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
+      // A successful save closes straight away: the blocker and requestClose both skip the prompt (D5).
+      guard.current.skip = true;
       onClose();
     },
   });
+  guard.current.dirty = isDirty;
+  guard.current.saving = save.isPending;
+
+  // Only editing is bound to the URL, so only it can be left by Voltar, a link or another ?agent= (D11).
+  const blocker = useBlocker(() => editing && guard.current.dirty && !guard.current.saving && !guard.current.skip);
+  const blocked = blocker.state === 'blocked';
+
+  /** Single exit for Esc, backdrop, X and Cancelar: asks first when there are unsaved edits. */
+  const requestClose = () => {
+    if (guard.current.dirty && !guard.current.saving && !guard.current.skip) setDiscardAsked(true);
+    else onClose();
+  };
+  const confirmDiscard = () => {
+    guard.current.skip = true;
+    setDiscardAsked(false);
+    if (blocked) blocker.proceed();
+    else onClose();
+  };
+  const cancelDiscard = () => {
+    setDiscardAsked(false);
+    if (blocked) blocker.reset();
+  };
 
   const manifestProblems = manifestErrors(manifest);
   const invalid = !form.name.trim() || !form.prompt.trim() || sameAsPrimary || manifestProblems.length > 0;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
-    const skills = skillsText.split(',').map((s) => s.trim()).filter(Boolean);
+    const skills = parseSkills(skillsText);
     // Without a model the API rejects an effort, so the field also saves empty (D12).
     const payload: Partial<AgentInput> = {
       ...form,
@@ -192,7 +249,8 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
   const title = agent ? `${duplicate ? 'Duplicar' : 'Editar'} agente — ${agent.name}` : 'Novo agente';
 
   return (
-    <Modal title={title} onClose={onClose}>
+    <>
+    <Modal title={title} onClose={requestClose}>
       <form onSubmit={submit} aria-label="Formulário de agente">
         <Stack $gap={3}>
           <FormGrid>
@@ -416,7 +474,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
           </div>
           {save.error && <ErrorText role="alert">{manifestErrorMessage(save.error)}</ErrorText>}
           <Row $justify="flex-end">
-            <Button type="button" onClick={onClose}>
+            <Button type="button" onClick={requestClose}>
               Cancelar
             </Button>
             <Button $variant="primary" type="submit" disabled={invalid || save.isPending}>
@@ -426,5 +484,16 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
         </Stack>
       </form>
     </Modal>
+      {(discardAsked || blocked) && (
+        <ConfirmDialog
+          title="Descartar alterações?"
+          message="Você tem alterações não salvas neste agente. Se sair agora, elas serão perdidas."
+          confirmLabel="Descartar alterações"
+          danger
+          onConfirm={confirmDiscard}
+          onCancel={cancelDiscard}
+        />
+      )}
+    </>
   );
 }

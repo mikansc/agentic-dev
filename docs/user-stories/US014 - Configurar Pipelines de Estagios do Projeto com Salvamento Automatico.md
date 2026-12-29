@@ -31,6 +31,11 @@
 - **Quando** o serviço é acionado,
 - **Então** o sistema busca vincular automaticamente o preset padrão compatível (`Discover`, `Arquiteto técnico` ou `Gerador de cards`), evitando quebra de fluxo.
 
+### CA04 - Atalho direto para o agente do passo
+- **Dado** um estágio com agente configurado em **Propriedades → Pipelines**,
+- **Quando** o usuário aciona o atalho de edição do passo,
+- **Então** navega para `?agent=<uuid>` em Propriedades → Agentes com o modal do agente aberto; sem agente válido o atalho fica desabilitado com dica.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Cada estágio (`discover`, `technical`, `card_generation`) aceita no máximo 1 passo com `can_write = false`.
 - **RN02:** `discover` e `technical` não aceitam agentes com `command` próprio porque dependem da retomada contínua de sessão (`--resume`).

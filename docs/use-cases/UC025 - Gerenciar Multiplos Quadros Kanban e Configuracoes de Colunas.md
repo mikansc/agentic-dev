@@ -35,6 +35,9 @@
 - **FA02 - Prefixo desconhecido na URL do Kanban:**
   1. Ao abrir `/projects/:id/board?board=INVALIDO`, `BoardPage` exibe o aviso `"Quadro não encontrado; exibindo o padrão"` e limpa o query param para o quadro padrão.
 
+- **FA03 - Atalho para editar o agente da cadeia da coluna:**
+  1. No editor de passos da coluna (`StepEditor`), cada passo exibe um atalho (ícone) para `?agent=<uuid>` em `/projects/:projectId/settings/agents`, montado por `agentEditPath(projectId, agentId)` (`frontend/src/routes/paths.ts`) e renderizado por `AgentEditLink` (`frontend/src/components/agents/AgentEditLink.tsx`); passo sem agente válido mostra o atalho desabilitado com a dica `Nenhum agente válido selecionado`.
+
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|

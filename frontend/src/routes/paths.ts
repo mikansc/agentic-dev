@@ -96,6 +96,16 @@ export function boardPath(projectId: string, prefix?: string | null): string {
   return prefix ? `${base}?board=${encodeURIComponent(prefix)}` : base;
 }
 
+/** Query parameter that opens one agent's edit modal in Properties › Agentes (epic 1a0d3650, D1). */
+export const AGENT_EDIT_PARAM = 'agent';
+
+/** Properties › Agentes with the edit modal of one agent open; `search` keeps the active filters (`?scope=…`). */
+export function agentEditPath(projectId: string, agentId: string, search = ''): string {
+  const params = new URLSearchParams(search);
+  params.set(AGENT_EDIT_PARAM, agentId);
+  return `${projectSettingsPath(projectId, 'agents')}?${params.toString()}`;
+}
+
 /** The Kanban of a board with one card open in the drawer (D5, D11): `?card=<key>` joins `?board=PREFIX`. */
 export function boardCardPath(projectId: string, cardKey: string, prefix?: string | null): string {
   const base = boardPath(projectId, prefix);
@@ -138,7 +148,8 @@ export function parseProjectPath(pathname: string): { projectId: string; section
 
 /** Same section and tab, other project. An idea belongs to its project, so Discover goes back to the idea list. */
 export function switchProjectPath(pathname: string, projectId: string): string {
-  const current = parseProjectPath(pathname);
+  // Query and hash belong to the project being left (`?agent=`, `?card=`), so they never travel to the other one.
+  const current = parseProjectPath(pathname.split(/[?#]/)[0] ?? '');
   if (!current) return projectPath(projectId);
   return projectPath(projectId, current.section, current.section === 'discover' ? null : current.tab);
 }

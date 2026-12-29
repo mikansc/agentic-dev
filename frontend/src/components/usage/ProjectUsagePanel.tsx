@@ -89,7 +89,7 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
               </Suspense>
               {originNote && <Muted as="p">{originNote}</Muted>}
               {originRows.length > 0 && <Muted as="p">{ORIGIN_TOTALS_NOTE}</Muted>}
-              <UsageAgentTable agents={data.agents} />
+              <UsageAgentTable agents={data.agents} projectId={projectId} />
               {data.by_repository && data.by_repository.length > 0 && (
                 <UsageRepositoryTable rows={data.by_repository} />
               )}
@@ -97,7 +97,7 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
             </>
           )}
           <UsageCandidates projectId={projectId} filters={filters} />
-          <HandoffMetricsPanel query={{ from: query.from, to: query.to, tz: query.tz, project_id: projectId }} />
+          <HandoffMetricsPanel projectId={projectId} query={{ from: query.from, to: query.to, tz: query.tz, project_id: projectId }} />
           <UsageCallList projectId={projectId} filters={filters} query={callQuery} onChange={update} />
         </>
       )}

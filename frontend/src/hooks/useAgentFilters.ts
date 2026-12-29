@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { AgentScopeFilter, AgentTagMode } from '../components/agents/agentSearch';
 import type { AgentTag } from '../types/api';
+import { isUuid } from '../utils/uuid';
 import { useDebouncedSearchParam } from './useDebouncedSearchParam';
 
 /** Atraso antes de gravar o termo de busca `q` na URL. */
@@ -15,7 +16,6 @@ export interface AgentFilterValues {
   untagged: boolean;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FILTER_KEYS = ['q', 'scope', 'tag', 'match', 'untagged'] as const;
 
 export interface ParsedAgentFilters {
@@ -53,7 +53,7 @@ export function parseAgentFilters(params: URLSearchParams): ParsedAgentFilters {
   const seen = new Set<string>();
   const parsedTagIds: string[] = [];
   for (const raw of rawTags) {
-    if (UUID.test(raw)) {
+    if (isUuid(raw)) {
       const normalized = raw.toLowerCase();
       if (seen.has(normalized)) {
         needsCleanup = true;

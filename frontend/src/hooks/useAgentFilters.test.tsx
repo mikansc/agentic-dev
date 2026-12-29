@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { RouterHarness } from '../test/router';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentTag } from '../types/api';
 import { AGENT_SEARCH_DEBOUNCE_MS, parseAgentFilters, useAgentFilters } from './useAgentFilters';
@@ -29,9 +30,9 @@ function createWrapper(initialEntry: string) {
   }
   function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <MemoryRouter initialEntries={[initialEntry]}>
+      <RouterHarness route={initialEntry}>
         <LocationObserver>{children}</LocationObserver>
-      </MemoryRouter>
+      </RouterHarness>
     );
   }
   return { Wrapper, getSearch: () => latestSearch };
@@ -215,5 +216,20 @@ describe('useAgentFilters', () => {
     });
     expect(getSearch()).toBe('');
     expect(result.current.hasActiveFilters).toBe(false);
+  });
+
+  it('preserva o parâmetro agent ao alterar filtros e ao limpá-los', () => {
+    const agentId = '44444444-4444-4444-8444-444444444444';
+    const { Wrapper, getSearch } = createWrapper(`/projects/p1/settings/agents?agent=${agentId}&scope=project`);
+    const { result } = renderHook(() => useAgentFilters(), { wrapper: Wrapper });
+
+    act(() => result.current.toggleTag(TAG_A));
+    expect(getSearch()).toBe(`?agent=${agentId}&scope=project&tag=${TAG_A}`);
+
+    act(() => result.current.setScope('all'));
+    expect(getSearch()).toBe(`?agent=${agentId}&tag=${TAG_A}`);
+
+    act(() => result.current.clear());
+    expect(getSearch()).toBe(`?agent=${agentId}`);
   });
 });

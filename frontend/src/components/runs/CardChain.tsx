@@ -4,6 +4,7 @@ import { queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import type { CardStatus, ChainStep, ChainStepStatus } from '../../types/api';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 import { formatManifestSummary } from '../agents/contextManifest';
 import { Button, ErrorText, InsetCard, Muted, Notice, PlainList, Row } from '../ui';
@@ -18,7 +19,7 @@ type StepAction = { kind: 'run' | 'restart' | 'stop'; step: ChainStep };
  * restart the chain from a succeeded/failed agent (feature 016, epic 76be5000). Which action each agent allows
  * comes from the server; restart is only shown for success/failed steps even when the API accepts cancelled ones
  * (D12). Play and restart never appear together. */
-export function CardChain({ cardId, readOnly = false }: { cardId: string; readOnly?: boolean }) {
+export function CardChain({ cardId, projectId, readOnly = false }: { cardId: string; projectId: string; readOnly?: boolean }) {
   const queryClient = useQueryClient();
   const chain = useQuery({ queryKey: queryKeys.cardChain(cardId), queryFn: () => api.getCardChain(cardId) });
   const action = useMutation({
@@ -57,7 +58,8 @@ export function CardChain({ cardId, readOnly = false }: { cardId: string; readOn
               <Row $justify="space-between" $gap={2}>
                 <Row $gap={2} $minWidth={0}>
                   <strong>
-                    {step.step_index + 1}. {step.agent.name}
+                    {step.step_index + 1}.{' '}
+                    <AgentEditLink variant="inline" projectId={projectId} agentId={step.agent_id} name={step.agent.name} />
                   </strong>
                   <Muted>v{step.agent_version}</Muted>
                   {ranVersion !== undefined && ranVersion !== step.agent_version && (

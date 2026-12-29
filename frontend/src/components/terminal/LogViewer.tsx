@@ -341,7 +341,7 @@ export function LogViewer({
       {card.description && <Markdown>{card.description}</Markdown>}
       {card.last_summary && <Muted>{card.last_summary}</Muted>}
       {card.last_error && <ErrorText>{card.last_error}</ErrorText>}
-      {!isEpic && <CardChain cardId={card.id} readOnly={card.is_archived} />}
+      {!isEpic && <CardChain cardId={card.id} projectId={card.project_id} readOnly={card.is_archived} />}
       <Tabs
         label="Detalhes do card"
         panelId="card-detail"
