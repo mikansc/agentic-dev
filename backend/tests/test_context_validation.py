@@ -142,6 +142,31 @@ def test_an_already_broken_chain_does_not_block_unrelated_edits(client: TestClie
     assert resp.status_code == 200, resp.text
 
 
+def test_saving_a_column_is_not_blocked_by_an_invalid_chain_in_another_column(client: TestClient) -> None:
+    project = make_project(client)
+    board = default_board(client, project["id"])
+    reader = make_agent(client, project["id"], name="Reader", context_manifest=PREVIOUS)
+    plain = make_agent(client, project["id"], name="Plain")
+
+    async def seed(session: AsyncSession) -> None:
+        session.add(
+            PipelineStep(
+                project_id=uuid.UUID(project["id"]),
+                board_id=uuid.UUID(board["id"]),
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                position=0,
+                agent_id=uuid.UUID(reader["id"]),
+            )
+        )
+
+    run_db(seed)
+    other = _pipeline(client, project, [{"agent_id": plain["id"]}], column="review")
+    assert other.status_code == 200, other.text
+    same = _pipeline(client, project, [{"agent_id": reader["id"]}], column="doing")
+    assert same.status_code == 422, same.text
+
+
 def test_agent_detail_warns_outside_kanban_and_command_without_prompt(client: TestClient) -> None:
     project = make_project(client)
     agent = make_agent(client, project["id"], name="Solo", command="run.sh", context_manifest={"read": {"scope": True}})

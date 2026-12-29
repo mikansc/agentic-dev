@@ -633,8 +633,10 @@ async def update_board_pipeline(
     report = await context_validation.validate_chain(
         session, board, {key: [s.agent_id for s in steps] for key, steps in data.columns.items()}
     )
-    if report.errors:
-        raise ChainInvalidError("Cadeia inválida", errors=[e.as_error() for e in report.errors])
+    # Only the columns being saved block: a chain already invalid in another column must not stop this save.
+    blocking = [e for e in report.errors if e.column in data.columns]
+    if blocking:
+        raise ChainInvalidError("Cadeia inválida", errors=[e.as_error() for e in blocking])
     for key, steps in data.columns.items():
         await session.execute(
             delete(PipelineStep).where(PipelineStep.board_id == board.id, PipelineStep.target == key)
