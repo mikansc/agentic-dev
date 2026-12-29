@@ -1406,6 +1406,8 @@ export interface HandoffContent {
   decisions: string[];
   pending: string[];
   risks: string[];
+  /** Free text by extra key, declared in the producing agent's manifest (epic 04edd5a0); absent without extras. */
+  extras?: Record<string, string>;
 }
 
 export type HandoffOrigin = 'agent' | 'human';
@@ -1449,25 +1451,62 @@ export interface CardHandoff {
   version: number;
   origin: HandoffOrigin;
   agent_run_id: string | null;
+  seq: number;
+  agent_id: string | null;
+  /** The agent's name when the version was saved (the epoch's, not the current one). */
+  agent_name: string | null;
+  agent_version: number | null;
   edited_by: { id: string; name: string | null; github_login: string | null } | null;
   created_at: string;
   content: HandoffContent;
   /** null when the version has no references, and for versions saved before they existed. */
   refs: HandoffRefs | null;
+  /** Warnings emitted when saving this version (e.g. truncated or ignored extras). */
+  warnings?: { code: string; detail?: string; [key: string]: unknown }[] | null;
 }
 
-export interface CardHandoffColumn {
+export interface CardHandoffVersionItem {
+  seq: number;
+  version: number;
+  origin: HandoffOrigin;
+  created_at: string;
+  agent_name: string | null;
+  agent_version: number | null;
+}
+
+/** An extra a human edit may fill, with its ceiling in characters. */
+export interface HandoffEditableExtra {
+  key: string;
+  max_chars: number;
+  declared: boolean;
+}
+
+/** The versions one producing agent left on the card (epic 04edd5a0, D13), newest first. */
+export interface CardHandoffAgent {
+  /** `agent_id`, or `column:<key>` for versions saved before the attribution. */
+  key: string;
+  agent_id: string | null;
+  agent_name: string | null;
   column_key: ColumnKey;
   column_name: string;
   latest: CardHandoff;
-  versions: { version: number; origin: HandoffOrigin; created_at: string }[];
+  versions: CardHandoffVersionItem[];
+  editable_extras: HandoffEditableExtra[];
+}
+
+export interface HandoffProducer {
+  key: ColumnKey;
+  name: string;
+  /** `null` for a producing column without steps. */
+  agent_id?: string | null;
+  agent_name?: string | null;
 }
 
 export interface CardHandoffs {
-  /** Active columns of the card's board that produce a handoff. */
-  producers: { key: ColumnKey; name: string }[];
-  /** One entry per column with a version, most recent first. */
-  columns: CardHandoffColumn[];
+  /** Producing steps of the active columns of the card's board. */
+  producers: HandoffProducer[];
+  /** One entry per producing agent with a version, most recent first. */
+  agents: CardHandoffAgent[];
 }
 
 export type ChainStepStatus = AgentRunStatus | 'not_run';
@@ -2214,6 +2253,99 @@ export interface UsageQuery {
   epic_id?: string;
   /** A repository link id or `none` (project-level planning usage). */
   repository_id?: string;
+}
+
+export interface HandoffMetricsQuery {
+  from: string;
+  to: string;
+  tz: string;
+  project_id?: string;
+  board_id?: string;
+}
+
+export interface HandoffChars {
+  samples: number;
+  median: number | null;
+  p90: number | null;
+  max: number | null;
+}
+
+export interface HandoffAgentVersions {
+  agent_id: string | null;
+  agent_name: string | null;
+  versions: number;
+}
+
+export interface HandoffDiscardReason {
+  reason: string;
+  count: number;
+}
+
+export interface HandoffStepAgent {
+  agent_id: string | null;
+  agent_name: string | null;
+  agent_version: number | null;
+  runs: number;
+}
+
+export interface HandoffConsumedVersion {
+  handoff_id: string;
+  agent_name: string | null;
+  agent_version: number | null;
+  seq: number | null;
+  column_key: string | null;
+  count: number;
+}
+
+export interface HandoffStepMetrics {
+  board_id: string | null;
+  column_key: string;
+  column_name: string;
+  step_index: number;
+  executions: number;
+  failures: number;
+  failures_per_100: number | null;
+  rework: number;
+  rework_per_card: number | null;
+  agents: HandoffStepAgent[];
+  consumed_versions: HandoffConsumedVersion[];
+  pre_rollout_chars: HandoffChars;
+  post_rollout_chars: HandoffChars;
+  missing_input_warnings: number;
+  extras_truncated: number;
+  handoff_invalid: number;
+  handoff_recoveries: number;
+}
+
+export interface HandoffColumnMetrics {
+  board_id: string | null;
+  column_key: string;
+  column_name: string;
+  executions: number;
+  failures: number;
+  failures_per_100: number | null;
+  rework: number;
+  rework_per_card: number | null;
+  versions: number;
+  versions_by_agent: HandoffAgentVersions[];
+  accepted_pct: number | null;
+  files_read_pct: number | null;
+  discards_by_reason: HandoffDiscardReason[];
+  retries: number;
+  unrecoverable: number;
+  consumed_chars: HandoffChars;
+  pre_rollout_chars: HandoffChars;
+  post_rollout_chars: HandoffChars;
+  missing_input_warnings: number;
+  extras_truncated: number;
+  handoff_invalid: number;
+  handoff_recoveries: number;
+}
+
+export interface HandoffMetricsRead {
+  range: { from: string; to: string; tz: string; granularity: UsageGranularity };
+  columns: HandoffColumnMetrics[];
+  steps: HandoffStepMetrics[];
 }
 
 export interface RunModelUsage {

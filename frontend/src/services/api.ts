@@ -46,6 +46,8 @@ import type {
   GitHubPatWrite,
   GitHubRepositoryList,
   GitHubRepoOptions,
+  HandoffMetricsQuery,
+  HandoffMetricsRead,
   HarnessInfo,
   Idea,
   IdeaConfirm,
@@ -518,14 +520,20 @@ export const api = {
     data<RunContextDetail>(http.get(`/cards/${cardId}/runs/${runId}/context`)),
   getCardChain: (cardId: string) => data<CardChain>(http.get(`/cards/${cardId}/chain`)),
   getCardHandoffs: (cardId: string) => data<CardHandoffs>(http.get(`/cards/${cardId}/handoffs`)),
-  getCardHandoffVersion: (cardId: string, columnKey: ColumnKey, version: number) =>
-    data<CardHandoff>(http.get(`/cards/${cardId}/handoffs/${columnKey}/${version}`)),
-  createCardHandoff: (cardId: string, columnKey: ColumnKey, content: HandoffContent) =>
-    data<CardHandoff>(http.post(`/cards/${cardId}/handoffs`, { column_key: columnKey, content })),
+  getCardHandoffVersion: (cardId: string, seq: number) =>
+    data<CardHandoff>(http.get(`/cards/${cardId}/handoff-versions/${seq}`)),
+  /** A new human version: `agent_id` of the producer (preferred) and/or the `column_key` of an unattributed one. */
+  createCardHandoff: (
+    cardId: string,
+    target: { agent_id?: string | null; column_key?: ColumnKey | null },
+    content: HandoffContent,
+  ) => data<CardHandoff>(http.post(`/cards/${cardId}/handoffs`, { ...target, content })),
 
   // Usage dashboard (feature 020): repeated `status` params, as FastAPI reads lists.
   getUsageSummary: (query: UsageQuery) =>
     data<UsageSummary>(http.get('/usage/summary', { params: query, paramsSerializer: { indexes: null } })),
+  getHandoffMetrics: (query: HandoffMetricsQuery) =>
+    data<HandoffMetricsRead>(http.get('/usage/handoff-metrics', { params: query })),
   getUsageAgents: (projectId?: string) =>
     data<UsageAgentOption[]>(http.get('/usage/agents', { params: projectId ? { project_id: projectId } : {} })),
   // Shell operating picture (feature 037): job counts, tokens today, recent activity.

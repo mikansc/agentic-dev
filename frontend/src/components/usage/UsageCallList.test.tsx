@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { api } from '../../services/api';
 import { makeProjectRepository } from '../../test/factories';
-import { makeAgentCall, makeAgentCallGroup, makeAgentCallPage, makeUsageSummary } from '../../test/usage';
+import { makeAgentCall, makeAgentCallGroup, makeAgentCallPage, makeHandoffMetrics, makeUsageSummary } from '../../test/usage';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { ProjectUsagePanel } from './ProjectUsagePanel';
 
@@ -24,6 +24,7 @@ describe('UsageCallList', () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
     vi.spyOn(api, 'listArchivedEpics').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+    vi.spyOn(api, 'getHandoffMetrics').mockResolvedValue(makeHandoffMetrics());
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
       items: [
         makeAgentCallGroup(),

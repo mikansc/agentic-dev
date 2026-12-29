@@ -3,8 +3,8 @@
 Drops `board_columns.handoff_produces`, `board_columns.handoff_consumes` and `pipeline_steps.chain_previous`
 after migration 0068 converted every use to per-agent `context_manifest`.
 
-Revision ID: 0069
-Revises: 0068
+Revision ID: 0071
+Revises: 0070
 Create Date: 2026-12-29
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0069"
-down_revision: str | None = "0068"
+revision: str = "0071"
+down_revision: str | None = "0070"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

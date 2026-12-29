@@ -175,12 +175,16 @@ class RunStep(BaseModel):
 MAX_PROMPT_PARTS_SCHEME = 32767  # SmallInteger
 MAX_PROMPT_PART_CHARS = 2**31 - 1  # Integer
 PROMPT_PART_FIELDS = ("agent", "card", "epic", "instructions", "handoff", "chained")
+PROMPT_PART_FIELDS_V2 = ("agent", "card", "epic", "instructions", "context", "platform_notices")
+ALL_PROMPT_PART_FIELDS = ("agent", "card", "epic", "instructions", "handoff", "chained", "context", "platform_notices")
 
 
 class RunPromptParts(BaseModel):
-    """Characters of each part of a card's prompt, as the runner delimits them under `scheme` (epic f8e061c6, D8).
+    """Characters of each part of a card's prompt, as the runner delimits them under `scheme` (epic f8e061c6, D8;
+    scheme 2 in epic 04edd5a0, D15).
 
-    Sizes only, never the content; a part that does not apply is 0."""
+    Sizes only, never the content; a part that does not apply is 0. Scheme 1 uses `handoff`/`chained`; scheme 2 uses
+    `context`/`platform_notices`."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -189,8 +193,10 @@ class RunPromptParts(BaseModel):
     card: int
     epic: int
     instructions: int
-    handoff: int
-    chained: int
+    handoff: int | None = None
+    chained: int | None = None
+    context: int | None = None
+    platform_notices: int | None = None
 
 
 def _in_range(value: Any, low: int, high: int) -> bool:
@@ -198,12 +204,15 @@ def _in_range(value: Any, low: int, high: int) -> bool:
 
 
 def _prompt_parts(value: Any) -> Any:
-    """The sizes only when every field is valid; otherwise unknown (None), never rejecting the message (ADR D10)."""
+    """The sizes only when every field required by its scheme is valid; otherwise unknown (None), never rejecting the
+    message (ADR D10)."""
     if isinstance(value, RunPromptParts):  # built in code, not off the wire: same checks over its fields
         value = value.model_dump()
     if not isinstance(value, dict) or not _in_range(value.get("scheme"), 1, MAX_PROMPT_PARTS_SCHEME):
         return None
-    if not all(_in_range(value.get(name), 0, MAX_PROMPT_PART_CHARS) for name in PROMPT_PART_FIELDS):
+    scheme = value["scheme"]
+    required = PROMPT_PART_FIELDS_V2 if scheme == 2 else PROMPT_PART_FIELDS
+    if not all(_in_range(value.get(name), 0, MAX_PROMPT_PART_CHARS) for name in required):
         return None
     return value
 
@@ -609,6 +618,14 @@ class DispatchEpic(BaseModel):
     decisions: list[DispatchDecision] = Field(default_factory=list)
 
 
+class PlatformNotice(BaseModel):
+    """An instruction of the platform for the agents of a card (epic 04edd5a0, D8): it reaches them whatever their
+    context manifest says, and it is not part of the recorded variable text."""
+
+    kind: Literal["merge_conflict"]
+    text: str
+
+
 class JobDispatch(_Msg):
     type: Literal["JOB_DISPATCH"] = "JOB_DISPATCH"
     # v8 (D5): the session serves many projects; v16 adds repository_id.
@@ -634,6 +651,9 @@ class JobDispatch(_Msg):
     # v23 (D5, D11): the rendered context of the first step of `steps` (a restart starts at its own index), composed by
     # the backend from the newest handoff versions; the next steps get theirs in STEP_CONTEXT. None: nothing to deliver.
     context_text: str | None = None
+    # v23 (D8): platform instructions for the first step of `steps` (only the steps that write in the column, or the
+    # first one when none does); the next steps get theirs in STEP_CONTEXT.
+    platform_notices: list[PlatformNotice] = Field(default_factory=list)
     # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
     setup_command: str | None = None
     # Feature 029: the card's epic, when it has one.
@@ -674,6 +694,8 @@ class StepContext(_Msg):
     step_index: int
     agent_run_id: uuid.UUID
     context_text: str | None = None
+    # D8: the platform instructions of this step (not recorded in `agent_run_contexts`).
+    platform_notices: list[PlatformNotice] = Field(default_factory=list)
 
 
 class EpicAdrFile(BaseModel):

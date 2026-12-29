@@ -533,7 +533,7 @@ KANBAN_CALLS = [
         body={"agent_id": A},
         prior={f"GET /projects/{P}/cards/by-key/SPEC-7": {"id": "c7"}},
     ),
-    Call("get_card_handoff", {"card_id": C}, "GET", f"/cards/{C}/handoffs", response={"columns": []}),
+    Call("get_card_handoff", {"card_id": C}, "GET", f"/cards/{C}/handoffs", response={"producers": [], "agents": []}),
     Call(
         "get_card_handoff",
         {"card_id": C, "column_key": "doing", "version": 2},
@@ -2479,7 +2479,7 @@ async def test_kanban_board_orders_by_the_columns_of_the_cards_board(mcp: Client
 
 async def test_get_card_handoff_picks_the_column(mcp: Client, mock_api: MockApi) -> None:
     latest = {"column_key": "doing", "version": 3, "content": {"summary": "S"}}
-    mock_api.respond(f"GET /cards/{C}/handoffs", {"producers": [], "columns": [{"column_key": "doing", "latest": latest}]})
+    mock_api.respond(f"GET /cards/{C}/handoffs", {"producers": [], "agents": [{"column_key": "doing", "latest": latest}]})
     is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "doing"})
     assert not is_error and json.loads(text)["version"] == 3
     is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "column_key": "review"})

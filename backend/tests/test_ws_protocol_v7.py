@@ -410,6 +410,7 @@ def test_a_step_with_origin_is_accepted_by_the_schema_of_an_instance_without_it(
 # ---------- usage.prompt_parts: additive (epic f8e061c6, D8/D10) ----------
 
 PARTS = {"scheme": 1, "agent": 10, "card": 20, "epic": 0, "instructions": 400, "handoff": 5, "chained": 7}
+PARTS_V2 = {"scheme": 2, "agent": 10, "card": 20, "epic": 0, "instructions": 400, "context": 55, "platform_notices": 0}
 
 
 def _parts(value: Any) -> RunPromptParts | None:
@@ -427,7 +428,15 @@ def test_usage_without_prompt_parts_is_still_valid() -> None:
 def test_prompt_parts_are_kept_and_unknown_fields_are_ignored() -> None:
     parts = _parts({**PARTS, "future": 1})
     assert parts is not None
-    assert parts.model_dump() == PARTS
+    assert parts.model_dump(exclude_none=True) == PARTS
+
+
+def test_prompt_parts_scheme_2_are_kept_and_unknown_fields_are_ignored() -> None:
+    parts = _parts({**PARTS_V2, "future": 1})
+    assert parts is not None
+    assert parts.model_dump(exclude_none=True) == PARTS_V2
+    assert _parts({k: v for k, v in PARTS_V2.items() if k != "context"}) is None
+    assert _parts({k: v for k, v in PARTS_V2.items() if k != "platform_notices"}) is None
 
 
 @pytest.mark.parametrize(
@@ -460,7 +469,7 @@ def test_prompt_parts_built_in_code_are_kept() -> None:
     from app.schemas.ws_messages import RunUsage
 
     usage = RunUsage(state="complete", prompt_parts=RunPromptParts(**PARTS))
-    assert usage.prompt_parts is not None and usage.prompt_parts.model_dump() == PARTS
+    assert usage.prompt_parts is not None and usage.prompt_parts.model_dump(exclude_none=True) == PARTS
     invalid = RunPromptParts(**{**PARTS, "card": -1})
     assert RunUsage(state="complete", prompt_parts=invalid).prompt_parts is None
 

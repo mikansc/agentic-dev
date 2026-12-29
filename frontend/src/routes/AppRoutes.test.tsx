@@ -338,6 +338,11 @@ describe('AppRoutes', () => {
     beforeEach(() => {
       vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
       vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+      vi.spyOn(api, 'getHandoffMetrics').mockResolvedValue({
+        range: { from: '2026-10-01', to: '2026-10-30', tz: 'America/Sao_Paulo', granularity: 'day' },
+        columns: [],
+        steps: [],
+      });
       vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
       vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [] });
     });

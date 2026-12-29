@@ -198,7 +198,9 @@ Todo o trabalho de uma ideia vive num **épico** (aba **Épicos**, `/projects/<i
    motivo e **Tentar de novo** repete o passo.
 5. **Execução**: os cards do épico partem da feature branch e os PRs deles apontam para ela. Ao chegar na
    coluna final, o PR do card é mergeado na feature branch (mesmo sem agentes na coluna). Um conflito devolve o
-   card à última coluna com agentes, com a pendência "resolver conflito com a feature branch" no handoff.
+   card à última coluna com agentes, com o aviso "resolver conflito com a feature branch" gravado no card
+   (`platform_notices`) e enviado como instrução de plataforma, independente do manifesto, aos passos com escrita da
+   coluna (ou ao primeiro passo, se nenhum escreve); o aviso é limpo quando o merge acontece.
 6. **Conclusão**: quando o último card ativo é concluído (ou excluído), o PR de feature recebe o relatório do
    épico e sai de rascunho; o épico fica **Aguardando merge**. O backend consulta o PR a cada 30 s (e quando um
    runner conecta): mergeado na main, o épico fica **Concluído**; fechado sem merge, continua aguardando.
@@ -1083,7 +1085,9 @@ os cards em execução ficam `runner_disconnected` (retentáveis). A versão 23 
 backend renderiza o contexto (`JOB_DISPATCH.context_text` no primeiro passo, `STEP_CONTEXT` nos seguintes), grava o handoff ao
 concluir cada agente (`AGENT_RUN_FINISHED` com `agent_run_id`, `handoff` e `handoff_system_refs`) e, se o handoff for inválido,
 encerra o job com `JOB_CANCEL(reason=HANDOFF_INVALID)`; o Runner espera até 10 minutos pelo contexto de cada passo e reenvia o
-`AGENT_RUN_FINISHED` sem resposta após reconectar. Jobs de card exigem o protocolo 23. Navegadores assinam `/ws/clients?project_id=…`.
+`AGENT_RUN_FINISHED` sem resposta após reconectar. `JOB_DISPATCH` e `STEP_CONTEXT` também carregam `platform_notices`
+(`[{kind: merge_conflict, text}]`), que o Runner injeta na parte de instruções do prompt, fora do texto de contexto registrado.
+Jobs de card exigem o protocolo 23. Navegadores assinam `/ws/clients?project_id=…`.
 
 ## Testes
 

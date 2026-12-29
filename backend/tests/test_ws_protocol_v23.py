@@ -57,6 +57,7 @@ def test_step_context_message_shape() -> None:
         "step_index": 1,
         "agent_run_id": str(run),
         "context_text": "x",
+        "platform_notices": [],
     }
 
 

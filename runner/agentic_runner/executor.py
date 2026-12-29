@@ -573,22 +573,37 @@ def job_step_produce(job: dict[str, Any], step: dict[str, Any]) -> dict[str, Any
     return step_produce(step)
 
 
-def render_epic_context(epic: dict[str, Any], base_branch: str) -> str:
-    """The epic a card belongs to (feature 029): its title, the branch the card's PR targets and the decisions the
-    card implements. The feature branch exists only in the repositories the epic prepared; a card of another
-    repository targets its base branch (epic 1e9a218d, D13)."""
+def render_pr_target(epic: dict[str, Any], base_branch: str) -> str:
+    """Where the card's PR goes (platform part, always sent: epic 04edd5a0, D8). The feature branch exists only in the
+    repositories the epic prepared; a card of another repository targets its base branch (epic 1e9a218d, D13)."""
     feature_branch = epic.get("feature_branch")
-    target = (
-        f"Seu PR aponta para a feature branch `{feature_branch}`."
-        if feature_branch
-        else f"O repositório deste card não tem a feature branch do épico: seu PR aponta para a branch base `{base_branch}`."
-    )
-    lines = [f"## Épico: {epic.get('title', '')}", f"Este card faz parte do épico. {target}"]
+    if feature_branch:
+        return f"Seu PR aponta para a feature branch `{feature_branch}`."
+    return f"O repositório deste card não tem a feature branch do épico: seu PR aponta para a branch base `{base_branch}`."
+
+
+def render_epic_details(epic: dict[str, Any]) -> str:
+    """The optional part of the epic block (`read.epic` of the manifest): its title and the decisions the card
+    implements (feature 029)."""
+    lines = [f"## Épico: {epic.get('title', '')}", "Este card faz parte do épico."]
     decisions = epic.get("decisions") or []
     if decisions:
         lines.append("Decisões técnicas que este card implementa:")
         lines += [f"- {d['key']}: {d.get('title', '')}" for d in decisions]
     return "\n".join(lines)
+
+
+def reads_epic(step: dict[str, Any]) -> bool:
+    """Whether the step's manifest asks for the epic's title and decisions; without a manifest, it does."""
+    manifest = step.get("context_manifest")
+    read = manifest.get("read") if isinstance(manifest, dict) else None
+    return not (isinstance(read, dict) and read.get("epic") is False)
+
+
+def render_platform_notices(notices: list[dict[str, Any]] | None) -> str:
+    """The platform's notices for a step (epic 04edd5a0, D8), as a section of the instructions part."""
+    texts = [str(n["text"]) for n in notices or [] if isinstance(n, dict) and n.get("text")]
+    return "\n".join(["## Avisos da plataforma", *(f"- {t}" for t in texts)]) if texts else ""
 
 
 def build_pr_body(description: str, github_issue_number: int | None) -> str:
@@ -619,12 +634,13 @@ class CardPrompt:
         return CardPrompt(self.fixed, "\n\n".join(p for p in (self.variable, extra) if p))
 
 
-# Delimitation of the card prompt's parts (epic f8e061c6, D8, `scheme: 1`). Each segment of the prompt belongs to one part:
-# the agent's own prompt (`agent`); the card's title, description and branch/column line (`card`); the epic context
-# (`epic`); the fixed instructions, the allowed skills, the handoff and verdict instructions (`instructions`); the
-# previous column's handoff (`handoff`); and the previous agent's output (`chained`). A section's heading counts in its part.
-PROMPT_PARTS_SCHEME = 1
-PROMPT_PART_NAMES = ("agent", "card", "epic", "instructions", "handoff", "chained")
+# Delimitation of the card prompt's parts (epic 04edd5a0, D15, `scheme: 2`). Each segment of the prompt belongs to one
+# part: the agent's own prompt (`agent`); the card's title, description and branch/column line (`card`); the epic
+# context (`epic`); the fixed instructions, the allowed skills, the handoff and verdict instructions (`instructions`);
+# the variable context composed by the backend, which includes handoffs (`context`); and platform notices
+# (`platform_notices`, 0 when absent). A section's heading counts in its part.
+PROMPT_PARTS_SCHEME = 2
+PROMPT_PART_NAMES = ("agent", "card", "epic", "instructions", "context", "platform_notices")
 
 PromptSegments = list[tuple[str, str]]
 
@@ -652,14 +668,20 @@ def split_card_prompt_parts(
         ("card", f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board})."),
     ]
     if job.get("epic"):
-        variable.append(("epic", render_epic_context(job["epic"], job["base_branch"])))
+        # The PR destination is a platform rule, always sent; the epic's title and decisions follow `read.epic` (D8).
+        variable.append(("card", render_pr_target(job["epic"], job["base_branch"])))
+        if reads_epic(step):
+            variable.append(("epic", render_epic_details(job["epic"])))
     # In Claude the listed skills are a rule of the CLI (D7), not a sentence of the prompt.
     if step.get("skills") and not skill_rule_applies(step):
         variable.append(("instructions", "Allowed skills: " + ", ".join(step["skills"])))
     # Epic 04edd5a0, D5, D11: the context of the step is composed and rendered by the backend (the first one comes in
     # JOB_DISPATCH, the next ones in STEP_CONTEXT) and goes in as received, without a cut.
     if context:
-        variable.append(("handoff", context))
+        variable.append(("context", context))
+    # The platform notices are not part of the recorded context text: they travel apart and go in as received (D8).
+    if notices := render_platform_notices(step.get("platform_notices")):
+        variable.append(("platform_notices", notices))
     return [seg for seg in fixed if seg[1]], [seg for seg in variable if seg[1]]
 
 
@@ -1318,8 +1340,11 @@ class Executor:
             logger.info("Resending AGENT_RUN_FINISHED of job %s step %s", message.get("job_id"), message.get("step_index"))
             await self.emit(message)
 
-    async def _wait_step_context(self, job_id: str, next_step: dict[str, Any]) -> str | None:
-        """The context of `next_step`, as the cloud composed it from the versions of the moment (RF-09)."""
+    async def _wait_step_context(
+        self, job_id: str, next_step: dict[str, Any]
+    ) -> tuple[str | None, list[dict[str, Any]]]:
+        """The context of `next_step`, as the cloud composed it from the versions of the moment (RF-09), and its
+        platform notices (D8)."""
         queue = self._step_contexts[job_id]
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.step_context_timeout
@@ -1336,7 +1361,11 @@ class Executor:
                 message.get("agent_run_id") in (None, next_step.get("agent_run_id"))
             ):
                 text = message.get("context_text")
-                return text if isinstance(text, str) and text else None
+                notices = message.get("platform_notices")
+                return (
+                    text if isinstance(text, str) and text else None,
+                    notices if isinstance(notices, list) else [],
+                )
 
     @staticmethod
     def _log_finished(result: dict[str, Any], target: str) -> None:
@@ -2255,13 +2284,14 @@ class Executor:
         the finished step's handoff is already saved by then (epic 04edd5a0, D5, D7)."""
         job_id = str(job["job_id"])
         context: str | None = job.get("context_text") if step_context else None
+        notices: list[dict[str, Any]] = (job.get("platform_notices") or []) if step_context else []
         steps = job["steps"]
         output = ""
         for position, step in enumerate(steps):
             has_next = step_context and position < len(steps) - 1
             output = await self._run_step(
                 job_id,
-                step,
+                {**step, "platform_notices": notices} if notices else step,
                 context,
                 build_prompt,
                 log,
@@ -2273,7 +2303,7 @@ class Executor:
             )
             if has_next:
                 try:
-                    context = await self._wait_step_context(job_id, steps[position + 1])
+                    context, notices = await self._wait_step_context(job_id, steps[position + 1])
                 finally:
                     self._awaiting_context.pop(job_id, None)
         return output

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AgentRun, AgentRunStatus, CardHandoff, HandoffOrigin, PipelineScope
+from app.models import AgentRun, AgentRunContext, AgentRunStatus, CardHandoff, HandoffOrigin, PipelineScope
 from app.models.enums import AgentRunOutcome
 from tests.conftest import default_board, make_agent, make_project, run_db
 
@@ -243,3 +243,117 @@ def test_many_cards_do_not_overflow_the_bound_parameters(client: TestClient, set
 
     run_db(work)
     assert metrics(client)["doing"]["executions"] == 33_000
+
+
+def test_step_metrics_group_by_column_and_step_across_agent_copies(client: TestClient, setup: dict[str, Any]) -> None:
+    """Copies of an agent share the same (board, column, step_index) bucket and are listed separately inside it."""
+    copy = make_agent(client, setup["project"]["id"], name="Coder Copy")
+    hid = str(uuid.uuid4())
+
+    async def work(session: AsyncSession) -> None:
+        # Pre-rollout run (no AgentRunContext) using consumed_handoff_chars.
+        pre_run = AgentRun(
+            project_id=uuid.UUID(setup["project"]["id"]),
+            job_id=uuid.uuid4(),
+            card_id=uuid.UUID(setup["cards"][0]["id"]),
+            board_id=uuid.UUID(setup["board"]["id"]),
+            scope=PipelineScope.COLUMN,
+            target="doing",
+            step_index=0,
+            agent_id=uuid.UUID(setup["agent"]["id"]),
+            agent_snapshot={"name": "Coder", "version": 1},
+            status=AgentRunStatus.SUCCESS,
+            consumed_handoff_chars=500,
+            warnings=[{"code": "handoff_normalized", "detail": "recovered"}],
+            created_at=DAY,
+        )
+        # Post-rollout run (with AgentRunContext) from the copied agent at the same column and step_index.
+        post_run = AgentRun(
+            project_id=uuid.UUID(setup["project"]["id"]),
+            job_id=uuid.uuid4(),
+            card_id=uuid.UUID(setup["cards"][1]["id"]),
+            board_id=uuid.UUID(setup["board"]["id"]),
+            scope=PipelineScope.COLUMN,
+            target="doing",
+            step_index=0,
+            agent_id=uuid.UUID(copy["id"]),
+            agent_snapshot={"name": "Coder Copy", "version": 2},
+            status=AgentRunStatus.FAILED,
+            error="Invalid handoff: missing summary",
+            consumed_handoff_chars=999,  # ignored in post-rollout series because AgentRunContext exists
+            warnings=[{"code": "handoff_extra_truncated", "detail": "cut"}],
+            created_at=DAY + timedelta(hours=1),
+        )
+        session.add_all([pre_run, post_run])
+        await session.flush()
+        session.add(
+            AgentRunContext(
+                agent_run_id=post_run.id,
+                sources=[{"handoff_id": hid, "agent_name": "Planner", "agent_version": 3, "seq": 1, "column_key": "todo"}],
+                fields={"received": ["summary"], "missing": ["risks"], "truncated": ["context_truncated"]},
+                chars=220,
+                warnings=[
+                    {"code": "context_section_missing", "section": "risks"},
+                    {"code": "context_truncated", "detail": "over cap"},
+                ],
+            )
+        )
+
+    run_db(work)
+
+    payload = client.get(URL, params=PERIOD).json()
+    [step] = payload["steps"]
+    assert (step["column_key"], step["step_index"], step["executions"]) == ("doing", 0, 2)
+    assert step["pre_rollout_chars"] == {"samples": 1, "median": 500, "p90": 500, "max": 500}
+    assert step["post_rollout_chars"] == {"samples": 1, "median": 220, "p90": 220, "max": 220}
+    assert step["missing_input_warnings"] == 1
+    assert step["extras_truncated"] == 2
+    assert step["handoff_invalid"] == 1
+    assert step["handoff_recoveries"] == 1
+    assert {(a["agent_name"], a["agent_version"], a["runs"]) for a in step["agents"]} == {
+        ("Coder", 1, 1),
+        ("Coder Copy", 2, 1),
+    }
+    assert step["consumed_versions"] == [
+        {"handoff_id": hid, "agent_name": "Planner", "agent_version": 3, "seq": 1, "column_key": "todo", "count": 1}
+    ]
+    [col] = payload["columns"]
+    assert col["pre_rollout_chars"] == {"samples": 1, "median": 500, "p90": 500, "max": 500}
+    assert col["post_rollout_chars"] == {"samples": 1, "median": 220, "p90": 220, "max": 220}
+    assert (col["missing_input_warnings"], col["extras_truncated"], col["handoff_invalid"], col["handoff_recoveries"]) == (
+        1, 2, 1, 1
+    )
+
+
+def test_step_metrics_count_failures_per_unique_job(client: TestClient, setup: dict[str, Any]) -> None:
+    """Multiple failed runs within the same job/step count as a single failed execution (R1)."""
+    job_id = uuid.uuid4()
+
+    async def work(session: AsyncSession) -> None:
+        for offset in (0, 1):
+            session.add(
+                AgentRun(
+                    project_id=uuid.UUID(setup["project"]["id"]),
+                    job_id=job_id,
+                    card_id=uuid.UUID(setup["cards"][0]["id"]),
+                    board_id=uuid.UUID(setup["board"]["id"]),
+                    scope=PipelineScope.COLUMN,
+                    target="doing",
+                    step_index=0,
+                    agent_id=uuid.UUID(setup["agent"]["id"]),
+                    agent_snapshot={"name": "Coder", "version": 1},
+                    status=AgentRunStatus.FAILED,
+                    outcome=None,
+                    error="crash",
+                    created_at=DAY + timedelta(minutes=offset),
+                )
+            )
+
+    run_db(work)
+
+    payload = client.get(URL, params=PERIOD).json()
+    [step] = payload["steps"]
+    [col] = payload["columns"]
+    assert (step["executions"], step["failures"], step["failures_per_100"]) == (1, 1, 100.0)
+    assert (col["executions"], col["failures"], col["failures_per_100"]) == (1, 1, 100.0)
+
