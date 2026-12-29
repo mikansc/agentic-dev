@@ -5,9 +5,9 @@ import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeCard, makeHandoffRefs } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import type { CardHandoff as Handoff, CardHandoffs } from '../../types/api';
+import type { CardHandoff as Handoff, CardHandoffAgent, CardHandoffs } from '../../types/api';
 import { REPORTED_BY_AGENT } from './HandoffReferences';
-import { CardHandoff, EMPTY_NO_HANDOFF, EMPTY_NO_PRODUCERS, REFS_KEPT, RUNNING_CONFLICT } from './CardHandoff';
+import { CardHandoff, EMPTY_NO_HANDOFF, OVER_LIMIT, EMPTY_NO_PRODUCERS, REFS_KEPT, RUNNING_CONFLICT } from './CardHandoff';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -23,6 +23,10 @@ function handoff(overrides: Partial<Handoff> = {}): Handoff {
     version: 2,
     origin: 'human',
     agent_run_id: null,
+    seq: 2,
+    agent_id: 'a1',
+    agent_name: 'Dev v1',
+    agent_version: 4,
     edited_by: { id: 'u1', name: 'Ana', github_login: 'ana' },
     created_at: '2026-10-30T14:02:00Z',
     content: { summary: 'Login pronto', decisions: ['JWT'], pending: ['Testes de UI'], risks: [] },
@@ -31,20 +35,27 @@ function handoff(overrides: Partial<Handoff> = {}): Handoff {
   };
 }
 
+function agent(overrides: Partial<CardHandoffAgent> = {}): CardHandoffAgent {
+  return {
+    key: 'a1',
+    agent_id: 'a1',
+    agent_name: 'Dev v1',
+    column_key: 'doing',
+    column_name: 'Doing',
+    latest: handoff(),
+    editable_extras: [],
+    versions: [
+      { seq: 2, version: 2, origin: 'human', created_at: '2026-10-30T14:02:00Z', agent_name: 'Dev v1', agent_version: 4 },
+      { seq: 1, version: 1, origin: 'agent', created_at: '2026-10-30T13:40:00Z', agent_name: 'Dev v1', agent_version: 4 },
+    ],
+    ...overrides,
+  };
+}
+
 function handoffs(overrides: Partial<CardHandoffs> = {}): CardHandoffs {
   return {
-    producers: [{ key: 'doing', name: 'Doing' }],
-    columns: [
-      {
-        column_key: 'doing',
-        column_name: 'Doing',
-        latest: handoff(),
-        versions: [
-          { version: 2, origin: 'human', created_at: '2026-10-30T14:02:00Z' },
-          { version: 1, origin: 'agent', created_at: '2026-10-30T13:40:00Z' },
-        ],
-      },
-    ],
+    producers: [{ key: 'doing', name: 'Doing', agent_id: 'a1', agent_name: 'Dev' }],
+    agents: [agent()],
     ...overrides,
   };
 }
@@ -88,7 +99,7 @@ describe('CardHandoff', () => {
     await user.click(await screen.findByRole('button', { name: 'Versões (2)' }));
     const list = screen.getByRole('list', { name: 'Versões do handoff' });
     await user.click(within(list).getByRole('button', { name: /v1 · agente/ }));
-    expect(getVersion).toHaveBeenCalledWith('card-1', 'doing', 1);
+    expect(getVersion).toHaveBeenCalledWith('card-1', 1);
     expect(await screen.findByText('Primeira')).toBeInTheDocument();
     expect(screen.getByText('Versão antiga (somente leitura).')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Editar/ })).not.toBeInTheDocument();
@@ -103,7 +114,7 @@ describe('CardHandoff', () => {
     await user.clear(item);
     await user.type(item, 'Testes E2E');
     await user.click(screen.getByRole('button', { name: 'Salvar' }));
-    expect(create).toHaveBeenCalledWith('card-1', 'doing', {
+    expect(create).toHaveBeenCalledWith('card-1', { agent_id: 'a1', column_key: 'doing' }, {
       summary: 'Login pronto',
       decisions: ['JWT'],
       pending: ['Testes E2E'],
@@ -135,7 +146,7 @@ describe('CardHandoff', () => {
 
   it('hides Editar and Criar handoff for an archived card', async () => {
     vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(
-      handoffs({ producers: [{ key: 'doing', name: 'Doing' }, { key: 'review', name: 'Review' }] }),
+      handoffs({ producers: [{ key: 'doing', name: 'Doing', agent_id: 'a1' }, { key: 'review', name: 'Review', agent_id: 'a2' }] }),
     );
     renderWithProviders(<CardHandoff card={{ ...card, is_archived: true }} />);
     expect(await screen.findByText('Login pronto')).toBeInTheDocument();
@@ -144,19 +155,19 @@ describe('CardHandoff', () => {
   });
 
   it('shows the empty states and creates the first handoff', async () => {
-    vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs({ columns: [] }));
+    vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs({ agents: [] }));
     const create = vi.spyOn(api, 'createCardHandoff').mockResolvedValue(handoff({ version: 1 }));
     renderWithProviders(<CardHandoff card={card} />);
     expect(await screen.findByText(EMPTY_NO_HANDOFF)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Criar handoff/ }));
-    expect(screen.getByRole('combobox', { name: 'Coluna do handoff' })).toHaveValue('doing');
+    expect(screen.getByRole('combobox', { name: 'Agente do handoff' })).toHaveDisplayValue('Dev · Doing');
     await user.type(screen.getByRole('textbox', { name: 'Resumo' }), 'Feito à mão');
     await user.click(screen.getByRole('button', { name: 'Salvar' }));
-    expect(create).toHaveBeenCalledWith('card-1', 'doing', { summary: 'Feito à mão', decisions: [], pending: [], risks: [] });
+    expect(create).toHaveBeenCalledWith('card-1', { agent_id: 'a1', column_key: 'doing' }, { summary: 'Feito à mão', decisions: [], pending: [], risks: [] });
   });
 
   it('explains when no column produces a handoff', async () => {
-    vi.spyOn(api, 'getCardHandoffs').mockResolvedValue({ producers: [], columns: [] });
+    vi.spyOn(api, 'getCardHandoffs').mockResolvedValue({ producers: [], agents: [] });
     renderWithProviders(<CardHandoff card={card} />);
     expect(await screen.findByText(EMPTY_NO_PRODUCERS)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Criar handoff/ })).not.toBeInTheDocument();
@@ -172,6 +183,99 @@ describe('CardHandoff', () => {
     });
     expect(get).toHaveBeenCalledTimes(2);
     expect(client.getQueryState(queryKeys.cardHandoffs('card-1'))).toBeDefined();
+  });
+
+
+  describe('by agent, with extras (epic 04edd5a0, D13)', () => {
+    const planned = (text = 'Passo 1', max = 20) =>
+      vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(
+        handoffs({
+          agents: [
+            agent({
+              latest: handoff({ content: { ...handoff().content, extras: { plano: text } } }),
+              editable_extras: [{ key: 'plano', max_chars: max, declared: true }],
+            }),
+            agent({
+              key: 'a2',
+              agent_id: 'a2',
+              agent_name: 'Revisor v1',
+              latest: handoff({ id: 'h9', seq: 1, agent_id: 'a2', agent_name: 'Revisor v1', content: { summary: 'Revisado', decisions: [], pending: [], risks: [] } }),
+            }),
+          ],
+        }),
+      );
+
+    it('lists the agents with their epoch name and shows the extras, plan included', async () => {
+      planned();
+      renderWithProviders(<CardHandoff card={card} />);
+      expect(await screen.findByText('Passo 1')).toBeInTheDocument();
+      expect(screen.getByText('plano')).toBeInTheDocument();
+      expect(screen.getAllByText('Dev v1').length).toBeGreaterThan(0);
+      const options = within(screen.getByRole('combobox', { name: 'Agente produtor' })).getAllByRole('option');
+      expect(options.map((o) => o.textContent)).toEqual(['Dev v1 · Doing', 'Revisor v1 · Doing']);
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Agente produtor' }), 'a2');
+      expect(await screen.findByText('Revisado')).toBeInTheDocument();
+      expect(screen.queryByText('Passo 1')).not.toBeInTheDocument();
+    });
+
+    it('edits an extra and sends it with the agent', async () => {
+      planned();
+      const create = vi.spyOn(api, 'createCardHandoff').mockResolvedValue(handoff({ version: 3 }));
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Editar/ }));
+      expect(screen.getByTestId('counter-plano')).toHaveTextContent('7 / 20');
+      const field = screen.getByRole('textbox', { name: 'Extra plano' });
+      await user.clear(field);
+      await user.type(field, 'Passo 2');
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      expect(create).toHaveBeenCalledWith(
+        'card-1',
+        { agent_id: 'a1', column_key: 'doing' },
+        { summary: 'Login pronto', decisions: ['JWT'], pending: ['Testes de UI'], risks: [], extras: { plano: 'Passo 2' } },
+      );
+    });
+
+    it('disables Salvar above the ceiling and enables it back, counting code points', async () => {
+      planned('ok', 3);
+      const create = vi.spyOn(api, 'createCardHandoff').mockResolvedValue(handoff({ version: 3 }));
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Editar/ }));
+      const field = screen.getByRole('textbox', { name: 'Extra plano' });
+      await user.clear(field);
+      await user.type(field, '😀😀😀');
+      expect(screen.getByTestId('counter-plano')).toHaveTextContent('3 / 3');
+      expect(screen.getByRole('button', { name: 'Salvar' })).toBeEnabled();
+      await user.type(field, 'x');
+      expect(screen.getByTestId('counter-plano')).toHaveTextContent('4 / 3');
+      expect(screen.getByRole('button', { name: 'Salvar' })).toBeDisabled();
+      expect(screen.getByRole('alert')).toHaveTextContent(OVER_LIMIT);
+      await user.type(field, '{Backspace}');
+      expect(screen.getByRole('button', { name: 'Salvar' })).toBeEnabled();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('shows the running conflict from the server for a stopped-looking card', async () => {
+      planned();
+      vi.spyOn(api, 'createCardHandoff').mockRejectedValue(conflict());
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Editar/ }));
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+      expect(await screen.findByText(RUNNING_CONFLICT)).toBeInTheDocument();
+    });
+
+    it.each(['queued', 'waiting_slot', 'waiting_clone'] as const)('hides Editar while the card is %s', async (status) => {
+      planned();
+      renderWithProviders(<CardHandoff card={{ ...card, status }} />);
+      expect(await screen.findByText('Passo 1')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Editar/ })).not.toBeInTheDocument();
+    });
+
+    it('keeps the references out of the edit form (read-only)', async () => {
+      planned();
+      renderWithProviders(<CardHandoff card={card} />);
+      await user.click(await screen.findByRole('button', { name: /Editar/ }));
+      expect(screen.queryByRole('textbox', { name: /refer/i })).not.toBeInTheDocument();
+    });
   });
 
   describe('references', () => {
@@ -193,7 +297,7 @@ describe('CardHandoff', () => {
 
     const withRefs = (r: typeof refs | null, extra: Partial<Handoff> = {}) =>
       vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(
-        handoffs({ columns: handoffs().columns.map((c) => ({ ...c, latest: handoff({ refs: r, ...extra }) })) }),
+        handoffs({ agents: handoffs().agents.map((c) => ({ ...c, latest: handoff({ refs: r, ...extra }) })) }),
       );
 
     it('is collapsed by default and shows every group when opened', async () => {
@@ -263,7 +367,7 @@ describe('CardHandoff', () => {
     });
 
     it('does not warn when creating a handoff from scratch', async () => {
-      vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs({ columns: [] }));
+      vi.spyOn(api, 'getCardHandoffs').mockResolvedValue(handoffs({ agents: [] }));
       renderWithProviders(<CardHandoff card={card} />);
       await user.click(await screen.findByRole('button', { name: /Criar handoff/ }));
       expect(screen.getByRole('textbox', { name: 'Resumo' })).toBeInTheDocument();
@@ -285,7 +389,7 @@ describe('CardHandoff', () => {
       );
       renderWithProviders(<CardHandoff card={{ ...card, is_archived: true }} />);
       await user.click(await screen.findByRole('button', { name: 'Versões (2)' }));
-      await user.click(within(screen.getByRole('list', { name: 'Versões do handoff' })).getByRole('button', { name: /v1/ }));
+      await user.click(within(screen.getByRole('list', { name: 'Versões do handoff' })).getByRole('button', { name: /v1 · agente/ }));
       const toggle = await screen.findByRole('button', { name: 'Referências (1)' });
       await user.click(toggle);
       expect(screen.getByRole('link', { name: 'https://github.com/a/b/pull/1' })).toBeInTheDocument();

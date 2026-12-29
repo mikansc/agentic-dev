@@ -4,7 +4,15 @@ import { useState } from 'react';
 import styled from 'styled-components';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
-import type { CardHandoff as Handoff, HandoffContent, TaskCard } from '../../types/api';
+import { contextLimits } from '../agents/contextLimits';
+import type {
+  CardHandoff as Handoff,
+  CardHandoffAgent,
+  HandoffContent,
+  HandoffEditableExtra,
+  HandoffProducer,
+  TaskCard,
+} from '../../types/api';
 import {
   Badge,
   BulletList,
@@ -38,8 +46,12 @@ export const SECTIONS: { field: ListField; title: string }[] = [
 
 export const RUNNING_CONFLICT = 'O card está em execução; tente quando terminar.';
 export const EMPTY_NO_PRODUCERS = 'Nenhuma coluna deste quadro produz handoff.';
+export const OVER_LIMIT = 'Reduza os textos acima do limite antes de salvar; nada é cortado.';
 export const EMPTY_NO_HANDOFF = 'Nenhum handoff ainda.';
 export const REFS_KEPT = 'As referências desta versão serão mantidas na nova versão; só os textos são editáveis.';
+
+/** The card is not stopped: a job runs or is about to (the server answers 409). */
+const BUSY_STATUSES: TaskCard['status'][] = ['running', 'queued', 'waiting_slot', 'waiting_clone'];
 
 const EMPTY: HandoffContent = { summary: '', decisions: [], pending: [], risks: [] };
 
@@ -84,33 +96,66 @@ function Formatted({ content }: { content: HandoffContent }) {
           )}
         </DividedSection>
       ))}
+      {Object.entries(content.extras ?? {}).map(([key, text]) => (
+        <DividedSection key={key} $gap={1}>
+          <Text as="h4" $size="md" $weight={600}>
+            {key}
+          </Text>
+          <Text as="p" $whiteSpace="pre-wrap">
+            {text}
+          </Text>
+        </DividedSection>
+      ))}
     </Stack>
   );
 }
 
+/** Characters as the server counts them (code points, not UTF-16 units). */
+export const charCount = (text: string): number => Array.from(text).length;
+
+/** Producers with no version yet: where "Criar handoff" can start. */
+export function missingProducers(producers: HandoffProducer[], agents: CardHandoffAgent[]): HandoffProducer[] {
+  return producers.filter((p) =>
+    p.agent_id ? !agents.some((a) => a.agent_id === p.agent_id) : !agents.some((a) => a.key === `column:${p.key}`),
+  );
+}
+
+const agentLabel = (agent: Pick<CardHandoffAgent, 'agent_name' | 'column_name'>) =>
+  [agent.agent_name ?? 'Sem agente', agent.column_name].join(' · ');
+
 /** Field-by-field form of a handoff; validates what the server would refuse (blank summary or items). */
 function HandoffForm({
   initial,
-  columns,
+  producers,
+  extras = [],
   refsKept = false,
   onCancel,
   onSave,
 }: {
   initial: HandoffContent;
-  /** Columns to choose from when creating a handoff; omitted when editing one column. */
-  columns?: { key: string; name: string }[];
+  /** Producers to choose from when creating a handoff; omitted when editing an agent's. */
+  producers?: HandoffProducer[];
+  /** Extras the edit may fill, with their ceilings; new ones are not created here. */
+  extras?: HandoffEditableExtra[];
   /** The version being edited has references: the new one keeps them (D7). */
   refsKept?: boolean;
   onCancel: () => void;
-  onSave: (columnKey: string | null, content: HandoffContent) => Promise<void>;
+  onSave: (producer: HandoffProducer | null, content: HandoffContent) => Promise<void>;
 }) {
   const [content, setContent] = useState<HandoffContent>(initial);
-  const [column, setColumn] = useState(columns?.[0]?.key ?? null);
+  const [producerIndex, setProducerIndex] = useState(0);
+  const [extraTexts, setExtraTexts] = useState<Record<string, string>>(
+    Object.fromEntries(extras.map((e) => [e.key, initial.extras?.[e.key] ?? ''])),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const setItem = (field: ListField, index: number, value: string) =>
     setContent((c) => ({ ...c, [field]: c[field].map((item, i) => (i === index ? value : item)) }));
+
+  const lengths = extras.map((e) => ({ extra: e, length: charCount(extraTexts[e.key] ?? '') }));
+  const total = lengths.reduce((sum, l) => sum + l.length, 0);
+  const overLimit = lengths.some((l) => l.length > l.extra.max_chars) || total > contextLimits.extrasTotalMaxChars;
 
   const submit = async () => {
     const cleaned: HandoffContent = {
@@ -119,6 +164,8 @@ function HandoffForm({
       pending: content.pending.map((s) => s.trim()),
       risks: content.risks.map((s) => s.trim()),
     };
+    const filled = extras.filter((e) => (extraTexts[e.key] ?? '').trim());
+    if (filled.length > 0) cleaned.extras = Object.fromEntries(filled.map((e) => [e.key, (extraTexts[e.key] ?? '').trim()]));
     if (!cleaned.summary) return setError('O resumo não pode ficar vazio.');
     if (SECTIONS.some(({ field }) => cleaned[field].some((item) => !item))) {
       return setError('Remova os itens vazios antes de salvar.');
@@ -126,7 +173,7 @@ function HandoffForm({
     setSaving(true);
     setError(null);
     try {
-      await onSave(column, cleaned);
+      await onSave(producers?.[producerIndex] ?? null, cleaned);
     } catch (e) {
       setError(errorCode(e) === 'card_running' ? RUNNING_CONFLICT : errorMessage(e));
     } finally {
@@ -137,13 +184,17 @@ function HandoffForm({
   return (
     <Stack as="form" $gap={2} aria-label="Editar handoff" onSubmit={(e) => (e.preventDefault(), void submit())}>
       {refsKept && <Notice $tone="info" role="status">{REFS_KEPT}</Notice>}
-      {columns && (
+      {producers && (
         <Label>
-          Coluna
-          <Select aria-label="Coluna do handoff" value={column ?? ''} onChange={(e) => setColumn(e.target.value)}>
-            {columns.map((c) => (
-              <option key={c.key} value={c.key}>
-                {c.name}
+          Agente
+          <Select
+            aria-label="Agente do handoff"
+            value={producerIndex}
+            onChange={(e) => setProducerIndex(Number(e.target.value))}
+          >
+            {producers.map((p, i) => (
+              <option key={`${p.key}:${p.agent_id ?? ''}`} value={i}>
+                {[p.agent_name ?? 'Sem agente', p.name].join(' · ')}
               </option>
             ))}
           </Select>
@@ -185,12 +236,43 @@ function HandoffForm({
           </div>
         </Label>
       ))}
+      {lengths.map(({ extra, length }) => (
+        <Label key={extra.key}>
+          {extra.key}
+          <TextArea
+            aria-label={`Extra ${extra.key}`}
+            rows={4}
+            value={extraTexts[extra.key] ?? ''}
+            onChange={(e) => setExtraTexts((t) => ({ ...t, [extra.key]: e.target.value }))}
+          />
+          {length > extra.max_chars ? (
+            <ErrorText data-testid={`counter-${extra.key}`}>
+              {length} / {extra.max_chars}
+            </ErrorText>
+          ) : (
+            <Muted data-testid={`counter-${extra.key}`}>
+              {length} / {extra.max_chars}
+            </Muted>
+          )}
+        </Label>
+      ))}
+      {extras.length > 0 &&
+        (total > contextLimits.extrasTotalMaxChars ? (
+          <ErrorText data-testid="counter-total">
+            Total dos extras: {total} / {contextLimits.extrasTotalMaxChars}
+          </ErrorText>
+        ) : (
+          <Muted data-testid="counter-total">
+            Total dos extras: {total} / {contextLimits.extrasTotalMaxChars}
+          </Muted>
+        ))}
+      {overLimit && <ErrorText role="alert">{OVER_LIMIT}</ErrorText>}
       {error && <ErrorText role="alert">{error}</ErrorText>}
       <Row $justify="flex-end">
         <Button type="button" $variant="ghost" onClick={onCancel}>
           Cancelar
         </Button>
-        <Button type="submit" $variant="primary" disabled={saving}>
+        <Button type="submit" $variant="primary" disabled={saving || overLimit}>
           Salvar
         </Button>
       </Row>
@@ -199,8 +281,9 @@ function HandoffForm({
 }
 
 /**
- * The "Handoff" tab of a card (feature 027, contracts/ui.md): newest version of each column, formatted or
- * as JSON, older versions read-only, and a form that saves a new human version while the card is idle.
+ * The "Handoff" tab of a card (epic 04edd5a0, D13): one entry per producing agent with its newest version, standard
+ * fields and extras, formatted or as JSON, older versions read-only, and a form that saves a new human version of
+ * that agent while the card is stopped. Limits come from `contracts/context-limits.json`; nothing is cut.
  */
 export function CardHandoff({ card }: { card: TaskCard }) {
   const queryClient = useQueryClient();
@@ -213,16 +296,15 @@ export function CardHandoff({ card }: { card: TaskCard }) {
 
   if (handoffs.isLoading) return <Muted>Carregando handoff…</Muted>;
   if (handoffs.error) return <ErrorText role="alert">{errorMessage(handoffs.error)}</ErrorText>;
-  const data = handoffs.data ?? { producers: [], columns: [] };
-  const editable = !card.is_archived && card.status !== 'running';
-  const missing = data.producers.filter((p) => !data.columns.some((c) => c.column_key === p.key));
-  const column = data.columns.find((c) => c.column_key === selected) ?? data.columns[0];
+  const data = handoffs.data ?? { producers: [], agents: [] };
+  const editable = !card.is_archived && !BUSY_STATUSES.includes(card.status);
+  const missing = missingProducers(data.producers, data.agents);
+  const group = data.agents.find((a) => a.key === selected) ?? data.agents[0];
 
-  const save = async (columnKey: string, content: HandoffContent) => {
-    await api.createCardHandoff(card.id, columnKey, content);
+  const afterSave = async (key: string | null) => {
     setMode('view');
     setOlder(null);
-    setSelected(columnKey);
+    setSelected(key);
     await queryClient.invalidateQueries({ queryKey: queryKeys.cardHandoffs(card.id) });
   };
 
@@ -230,9 +312,12 @@ export function CardHandoff({ card }: { card: TaskCard }) {
     return (
       <HandoffForm
         initial={EMPTY}
-        columns={missing}
+        producers={missing}
         onCancel={() => setMode('view')}
-        onSave={(key, content) => save(key!, content)}
+        onSave={async (producer, content) => {
+          await api.createCardHandoff(card.id, { agent_id: producer!.agent_id ?? null, column_key: producer!.key }, content);
+          await afterSave(producer!.agent_id ?? `column:${producer!.key}`);
+        }}
       />
     );
   }
@@ -243,7 +328,7 @@ export function CardHandoff({ card }: { card: TaskCard }) {
     </Button>
   );
 
-  if (!column) {
+  if (!group) {
     return (
       <Row $justify="space-between">
         <Muted>{data.producers.length === 0 ? EMPTY_NO_PRODUCERS : EMPTY_NO_HANDOFF}</Muted>
@@ -255,17 +340,21 @@ export function CardHandoff({ card }: { card: TaskCard }) {
   if (mode === 'edit') {
     return (
       <HandoffForm
-        initial={column.latest.content}
-        refsKept={column.latest.refs != null}
+        initial={group.latest.content}
+        extras={group.editable_extras}
+        refsKept={group.latest.refs != null}
         onCancel={() => setMode('view')}
-        onSave={(_, content) => save(column.column_key, content)}
+        onSave={async (_, content) => {
+          await api.createCardHandoff(card.id, { agent_id: group.agent_id, column_key: group.column_key }, content);
+          await afterSave(group.key);
+        }}
       />
     );
   }
 
-  const shown = older ?? column.latest;
-  const openVersion = async (version: number) => {
-    setOlder(version === column.latest.version ? null : await api.getCardHandoffVersion(card.id, column.column_key, version));
+  const shown = older ?? group.latest;
+  const openVersion = async (seq: number) => {
+    setOlder(seq === group.latest.seq ? null : await api.getCardHandoffVersion(card.id, seq));
   };
 
   return (
@@ -273,17 +362,18 @@ export function CardHandoff({ card }: { card: TaskCard }) {
       <Row $justify="space-between">
         <Row>
           <Select
-            aria-label="Coluna de origem"
-            value={column.column_key}
+            aria-label="Agente produtor"
+            value={group.key}
             onChange={(e) => (setSelected(e.target.value), setOlder(null))}
           >
-            {data.columns.map((c) => (
-              <option key={c.column_key} value={c.column_key}>
-                {c.column_name}
+            {data.agents.map((a) => (
+              <option key={a.key} value={a.key}>
+                {agentLabel(a)}
               </option>
             ))}
           </Select>
           <Badge $tone="primary">{versionLabel(shown)}</Badge>
+          {shown.agent_name && <Badge $tone="neutral">{shown.agent_name}</Badge>}
         </Row>
         <Row>
           <Button type="button" $variant="ghost" aria-pressed={raw} onClick={() => setRaw((r) => !r)}>
@@ -317,17 +407,18 @@ export function CardHandoff({ card }: { card: TaskCard }) {
       ) : (
         <Formatted content={shown.content} />
       )}
-      <HandoffReferences key={`${column.column_key}:${shown.version}`} refs={shown.refs} />
+      <HandoffReferences key={`${group.key}:${shown.seq}`} refs={shown.refs} />
       <div>
         <Button type="button" $variant="ghost" aria-expanded={showVersions} onClick={() => setShowVersions((v) => !v)}>
-          Versões ({column.versions.length})
+          Versões ({group.versions.length})
         </Button>
         {showVersions && (
           <ul aria-label="Versões do handoff">
-            {column.versions.map((v) => (
-              <li key={v.version}>
-                <Button type="button" $variant="ghost" onClick={() => void openVersion(v.version)}>
+            {group.versions.map((v) => (
+              <li key={v.seq}>
+                <Button type="button" $variant="ghost" onClick={() => void openVersion(v.seq)}>
                   {versionLabel(v)}
+                  {v.agent_name ? ` · ${v.agent_name}${v.agent_version ? ` v${v.agent_version}` : ''}` : ''}
                 </Button>
               </li>
             ))}

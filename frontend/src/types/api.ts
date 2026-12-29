@@ -1358,6 +1358,8 @@ export interface HandoffContent {
   decisions: string[];
   pending: string[];
   risks: string[];
+  /** Free text by extra key, declared in the producing agent's manifest (epic 04edd5a0); absent without extras. */
+  extras?: Record<string, string>;
 }
 
 export type HandoffOrigin = 'agent' | 'human';
@@ -1401,6 +1403,11 @@ export interface CardHandoff {
   version: number;
   origin: HandoffOrigin;
   agent_run_id: string | null;
+  seq: number;
+  agent_id: string | null;
+  /** The agent's name when the version was saved (the epoch's, not the current one). */
+  agent_name: string | null;
+  agent_version: number | null;
   edited_by: { id: string; name: string | null; github_login: string | null } | null;
   created_at: string;
   content: HandoffContent;
@@ -1408,18 +1415,48 @@ export interface CardHandoff {
   refs: HandoffRefs | null;
 }
 
-export interface CardHandoffColumn {
+export interface CardHandoffVersionItem {
+  seq: number;
+  version: number;
+  origin: HandoffOrigin;
+  created_at: string;
+  agent_name: string | null;
+  agent_version: number | null;
+}
+
+/** An extra a human edit may fill, with its ceiling in characters. */
+export interface HandoffEditableExtra {
+  key: string;
+  max_chars: number;
+  declared: boolean;
+}
+
+/** The versions one producing agent left on the card (epic 04edd5a0, D13), newest first. */
+export interface CardHandoffAgent {
+  /** `agent_id`, or `column:<key>` for versions saved before the attribution. */
+  key: string;
+  agent_id: string | null;
+  agent_name: string | null;
   column_key: ColumnKey;
   column_name: string;
   latest: CardHandoff;
-  versions: { version: number; origin: HandoffOrigin; created_at: string }[];
+  versions: CardHandoffVersionItem[];
+  editable_extras: HandoffEditableExtra[];
+}
+
+export interface HandoffProducer {
+  key: ColumnKey;
+  name: string;
+  /** `null` for a producing column without steps. */
+  agent_id?: string | null;
+  agent_name?: string | null;
 }
 
 export interface CardHandoffs {
-  /** Active columns of the card's board that produce a handoff. */
-  producers: { key: ColumnKey; name: string }[];
-  /** One entry per column with a version, most recent first. */
-  columns: CardHandoffColumn[];
+  /** Producing steps of the active columns of the card's board. */
+  producers: HandoffProducer[];
+  /** One entry per producing agent with a version, most recent first. */
+  agents: CardHandoffAgent[];
 }
 
 export type ChainStepStatus = AgentRunStatus | 'not_run';
