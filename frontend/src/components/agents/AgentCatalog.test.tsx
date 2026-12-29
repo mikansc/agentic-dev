@@ -1,4 +1,6 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +10,8 @@ import { readAgentCatalogView, writeAgentCatalogView } from '../../services/pref
 import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeMe, makeModel } from '../../test/factories';
 import { renderWithProviders as renderBase, setupUser } from '../../test/utils';
 import { RouterHarness } from '../../test/router';
+import { LocationProbe } from '../../test/location';
+import { ToastProvider } from '../ui';
 import type { ReactElement } from 'react';
 
 function renderWithProviders(ui: ReactElement, options?: { route?: string }) {
@@ -29,6 +33,15 @@ const summary: RolloutSummary = {
   filled: { actions: ['get_card', 'move_card'], skills: ['review'] },
   removed_forbidden: ['delete_card'],
   no_history: false,
+};
+
+/** Edit opens through `?agent=<uuid>`, so agents that get edited carry real UUIDs. */
+const REVIEWER_ID = '00000000-0000-4000-8000-00000000000a';
+const AGENT_IDS = {
+  a: '00000000-0000-4000-8000-00000000000a',
+  b: '00000000-0000-4000-8000-00000000000b',
+  c: '00000000-0000-4000-8000-00000000000c',
+  d: '00000000-0000-4000-8000-00000000000d',
 };
 
 let user: ReturnType<typeof setupUser>;
@@ -171,7 +184,7 @@ describe('AgentCatalog', () => {
     const sonnet = makeModel({ id: 'sonnet', title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5' });
     const opus = makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' });
 
-    async function openEdit(agent = makeAgent({ name: 'Reviewer', model: sonnet })) {
+    async function openEdit(agent = makeAgent({ id: REVIEWER_ID, name: 'Reviewer', model: sonnet })) {
       vi.spyOn(api, 'listAgents').mockResolvedValue([agent]);
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...agent, usages: [] });
       renderWithProviders(<AgentCatalog projectId="p1" />);
@@ -211,7 +224,7 @@ describe('AgentCatalog', () => {
 
     it('shows the tool use/MCP warning with the shared text, in the new and edit forms', async () => {
       vi.spyOn(api, 'listModels').mockResolvedValue([opus, sonnet]);
-      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ name: 'Reviewer', model: sonnet })]);
+      vi.spyOn(api, 'listAgents').mockResolvedValue([makeAgent({ id: REVIEWER_ID, name: 'Reviewer', model: sonnet })]);
       renderWithProviders(<AgentCatalog projectId="p1" />);
 
       await user.click(await screen.findByRole('button', { name: /novo agente/i }));
@@ -397,10 +410,10 @@ describe('AgentCatalog', () => {
     const opus = makeModel({ id: 'opus', title: 'Opus Principal', identifier: 'claude-opus-5-5' });
     const sonnet = makeModel({ id: 'sonnet', title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5' });
     const agents = () => [
-      makeAgent({ id: 'a', name: 'Revisor', description: 'revisa pull requests', model: opus, skills: ['review'] }),
-      makeAgent({ id: 'b', name: 'Implementador', model: sonnet, skills: ['code'] }),
-      makeAgent({ id: 'c', name: 'Testador', model: opus, skills: ['speckit-plan'] }),
-      makeAgent({ id: 'd', name: 'Revisão', model: opus, skills: [] }),
+      makeAgent({ id: AGENT_IDS.a, name: 'Revisor', description: 'revisa pull requests', model: opus, skills: ['review'] }),
+      makeAgent({ id: AGENT_IDS.b, name: 'Implementador', model: sonnet, skills: ['code'] }),
+      makeAgent({ id: AGENT_IDS.c, name: 'Testador', model: opus, skills: ['speckit-plan'] }),
+      makeAgent({ id: AGENT_IDS.d, name: 'Revisão', model: opus, skills: [] }),
     ];
     const allNames = ['Revisor', 'Implementador', 'Testador', 'Revisão'];
 
@@ -507,8 +520,8 @@ describe('AgentCatalog', () => {
 
     it('re-applies the term after the list is reloaded', async () => {
       const { list, search } = await renderCatalog();
-      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent({ id: 'a', name: 'Auditor' }), usages: [] });
-      list.mockResolvedValue([makeAgent({ id: 'a', name: 'Auditor', skills: [] }), ...agents().slice(1)]);
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent({ id: AGENT_IDS.a, name: 'Auditor' }), usages: [] });
+      list.mockResolvedValue([makeAgent({ id: AGENT_IDS.a, name: 'Auditor', skills: [] }), ...agents().slice(1)]);
 
       await user.type(search, 'revisor');
       await user.click(screen.getByRole('button', { name: 'Editar Revisor' }));
@@ -1068,6 +1081,217 @@ describe('AgentCatalog', () => {
 
       await waitFor(() => expect(screen.queryByTestId('agent-Dev')).not.toBeInTheDocument());
       expect(screen.getByTestId('agent-Other')).toBeInTheDocument();
+    });
+  });
+
+  describe('edição pela URL (?agent=)', () => {
+    const LIST = '/projects/p1/settings/agents';
+    const ALFA = '00000000-0000-4000-8000-0000000000a1';
+    const BETA = '00000000-0000-4000-8000-0000000000b2';
+    const GLOBAL = '00000000-0000-4000-8000-0000000000c3';
+    const MISSING = '00000000-0000-4000-8000-0000000000d4';
+    const FROM_LIST = { agentEditFromList: true };
+
+    const catalog = () => [
+      makeAgent({ id: ALFA, name: 'Alfa' }),
+      makeAgent({ id: BETA, name: 'Beta' }),
+      makeAgent({ id: GLOBAL, name: 'Global Dev', is_global: true }),
+    ];
+
+    function Root() {
+      return (
+        <ToastProvider>
+          <Outlet />
+          <LocationProbe />
+        </ToastProvider>
+      );
+    }
+
+    /** `entries` are the history stack, the last one being the current page. */
+    function renderCatalogRouter(entries: Array<string | { pathname: string; search?: string; state?: unknown }>, client?: QueryClient) {
+      const router = createMemoryRouter(
+        [
+          {
+            element: <Root />,
+            children: [
+              { path: '/projects/:projectId/settings/agents', element: <AgentCatalog projectId="p1" /> },
+              { path: '/elsewhere', element: <p>Outra tela</p> },
+            ],
+          },
+        ],
+        { initialEntries: entries, initialIndex: entries.length - 1 },
+      );
+      renderBase(<RouterProvider router={router} />, client);
+      return router;
+    }
+
+    const search = (router: ReturnType<typeof renderCatalogRouter>) => router.state.location.search;
+    const editDialog = (name: string) => screen.findByRole('dialog', { name: `Editar agente — ${name}` });
+
+    beforeEach(() => {
+      vi.spyOn(api, 'listAgents').mockResolvedValue(catalog());
+    });
+
+    it('abre a edição ao carregar a URL (recarregar ou colar o link)', async () => {
+      const router = renderCatalogRouter([`${LIST}?agent=${ALFA}`]);
+
+      expect(await editDialog('Alfa')).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${ALFA}`);
+    });
+
+    it('abrir pela listagem grava ?agent= e Voltar/Avançar fecham e reabrem o modal', async () => {
+      const router = renderCatalogRouter([LIST]);
+
+      await user.click(await screen.findByRole('button', { name: 'Editar Beta' }));
+      expect(await editDialog('Beta')).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${BETA}`);
+      expect(router.state.location.state).toEqual(FROM_LIST);
+
+      await act(() => router.navigate(-1));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(search(router)).toBe('');
+
+      await act(() => router.navigate(1));
+      expect(await editDialog('Beta')).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${BETA}`);
+    });
+
+    it('fechar pelo modal volta uma entrada quando a edição foi aberta pela listagem', async () => {
+      const router = renderCatalogRouter([LIST]);
+
+      await user.click(await screen.findByRole('button', { name: 'Editar Alfa' }));
+      await editDialog('Alfa');
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(router.state.location.pathname).toBe(LIST);
+      expect(search(router)).toBe('');
+      expect(router.state.historyAction).toBe('POP');
+    });
+
+    it('salvar fecha o modal e remove ?agent= ao voltar uma entrada', async () => {
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent({ id: ALFA, name: 'Alfa' }), usages: [] });
+      const router = renderCatalogRouter([LIST]);
+
+      await user.click(await screen.findByRole('button', { name: 'Editar Alfa' }));
+      await editDialog('Alfa');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(search(router)).toBe('');
+    });
+
+    it('chegando de outra tela, fechar substitui a entrada e um Voltar leva à tela anterior', async () => {
+      const router = renderCatalogRouter(['/elsewhere', `${LIST}?agent=${ALFA}`]);
+
+      await editDialog('Alfa');
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(search(router)).toBe('');
+      expect(router.state.historyAction).toBe('REPLACE');
+      await act(() => router.navigate(-1));
+      expect(router.state.location.pathname).toBe('/elsewhere');
+    });
+
+    it('salvar com a URL aberta de fora também substitui a entrada', async () => {
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent({ id: ALFA, name: 'Alfa' }), usages: [] });
+      const router = renderCatalogRouter(['/elsewhere', `${LIST}?agent=${ALFA}`]);
+
+      await editDialog('Alfa');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(router.state.historyAction).toBe('REPLACE');
+      expect(search(router)).toBe('');
+    });
+
+    it('Novo agente e Duplicar não alteram a URL', async () => {
+      const router = renderCatalogRouter([LIST]);
+
+      await user.click(await screen.findByRole('button', { name: /novo agente/i }));
+      expect(await screen.findByRole('dialog', { name: 'Novo agente' })).toBeInTheDocument();
+      expect(search(router)).toBe('');
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+      await user.click(screen.getByRole('button', { name: 'Duplicar Alfa' }));
+      expect(await screen.findByRole('dialog', { name: 'Duplicar agente — Alfa' })).toBeInTheDocument();
+      expect(search(router)).toBe('');
+    });
+
+    it('carrega o agente oculto pelos filtros e mantém os filtros ao fechar', async () => {
+      const router = renderCatalogRouter([`${LIST}?scope=global&agent=${ALFA}`]);
+
+      expect(await editDialog('Alfa')).toBeInTheDocument();
+      expect(screen.queryByTestId('agent-Alfa')).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(search(router)).toBe('?scope=global');
+      expect(screen.getByTestId('agent-Global Dev')).toBeInTheDocument();
+    });
+
+    it('abre agente global pela URL mesmo com scope=project', async () => {
+      const router = renderCatalogRouter([`${LIST}?scope=project&agent=${GLOBAL}`]);
+
+      expect(await editDialog('Global Dev')).toBeInTheDocument();
+      expect(api.getAgent).toHaveBeenCalledTimes(1); // only the form's own detail read, not the fallback
+      expect(search(router)).toBe(`?scope=project&agent=${GLOBAL}`);
+    });
+
+    it('UUID inválido mostra o toast, limpa agent com replace e mantém a listagem', async () => {
+      const router = renderCatalogRouter(['/elsewhere', `${LIST}?scope=project&agent=nao-e-uuid`]);
+
+      expect(await screen.findByTestId('toast')).toHaveTextContent('Agente não encontrado');
+      await waitFor(() => expect(search(router)).toBe('?scope=project'));
+      expect(router.state.historyAction).toBe('REPLACE');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(await screen.findByTestId('agent-Alfa')).toBeInTheDocument();
+      expect(api.getAgent).not.toHaveBeenCalled();
+    });
+
+    it('404 do detalhe mostra o toast, limpa agent com replace e preserva os filtros', async () => {
+      vi.spyOn(api, 'getAgent').mockRejectedValue(apiError(404, { detail: 'not found' }));
+      const router = renderCatalogRouter(['/elsewhere', `${LIST}?scope=project&agent=${MISSING}`]);
+
+      expect(await screen.findByTestId('toast')).toHaveTextContent('Agente não encontrado');
+      await waitFor(() => expect(search(router)).toBe('?scope=project'));
+      expect(router.state.historyAction).toBe('REPLACE');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(api.getAgent).toHaveBeenCalledTimes(1);
+      expect(await screen.findByTestId('agent-Alfa')).toBeInTheDocument();
+    });
+
+    it('falha temporária mantém a URL, oferece Tentar novamente e Fechar', async () => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: 1, retryDelay: 0, refetchOnWindowFocus: false } } });
+      const getAgent = vi
+        .spyOn(api, 'getAgent')
+        .mockRejectedValueOnce(apiError(500, { detail: 'Servidor indisponível' }))
+        .mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id, name: 'Recuperado' }), usages: [] }));
+      const router = renderCatalogRouter([`${LIST}?agent=${MISSING}`], client);
+
+      const errorDialog = await screen.findByRole('dialog', { name: 'Não foi possível carregar o agente' });
+      expect(within(errorDialog).getByRole('alert')).toHaveTextContent('Servidor indisponível');
+      expect(getAgent).toHaveBeenCalledTimes(1); // no automatic retry despite the client's retry: 1
+      expect(search(router)).toBe(`?agent=${MISSING}`);
+      expect(screen.queryByTestId('toast')).toBeNull();
+
+      await user.click(within(errorDialog).getByRole('button', { name: 'Tentar novamente' }));
+      expect(await editDialog('Recuperado')).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${MISSING}`);
+    });
+
+    it('Fechar no erro temporário remove agent com replace', async () => {
+      vi.spyOn(api, 'getAgent').mockRejectedValue(apiError(500, { detail: 'Servidor indisponível' }));
+      const router = renderCatalogRouter(['/elsewhere', `${LIST}?agent=${MISSING}`]);
+
+      const errorDialog = await screen.findByRole('dialog', { name: 'Não foi possível carregar o agente' });
+      // The modal's own X is also named "Fechar"; the text button is the one the user reads.
+      await user.click(within(errorDialog).getByText('Fechar'));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(search(router)).toBe('');
+      expect(router.state.historyAction).toBe('REPLACE');
     });
   });
 });
