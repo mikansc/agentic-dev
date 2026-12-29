@@ -417,9 +417,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=READ_ONLY,
         description=(
-            "Lê o handoff (resumo, decisões, pendências e riscos) que as colunas deixaram para um card. Sem "
-            "column_key, devolve a versão mais recente de cada coluna (com o histórico de versões) e as colunas "
-            "produtoras do quadro; com column_key, a mais recente dela; com column_key e version, aquela versão. "
+            "Lê o handoff (resumo, decisões, pendências, riscos e extras) que os agentes deixaram para um card. "
+            "Sem column_key, devolve a versão mais recente de cada agente produtor (`agents`, com o histórico de "
+            "versões por seq e os extras editáveis) e os produtores do quadro; com column_key, a mais recente "
+            "salva nessa coluna; com column_key e version, aquela versão. "
             "Cada versão traz `refs` (arquivos, commits, PR e checks), ou null quando não há referências; todos os "
             "agentes da coluna consumidora recebem essa versão com as referências."
         ),
@@ -439,9 +440,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         handoffs: dict[str, Any] = await client.get(f"/cards/{card_id}/handoffs")
         if column_key is None:
             return handoffs
-        for column in handoffs.get("columns", []):
-            if column.get("column_key") == column_key:
-                latest: dict[str, Any] = column["latest"]
+        # Grouped by producing agent, the most recent first: the newest version saved in that column.
+        for group in handoffs.get("agents", []):
+            if group.get("column_key") == column_key:
+                latest: dict[str, Any] = group["latest"]
                 return latest
         raise ToolError("nao_encontrado", f"o card não tem handoff da coluna '{column_key}'")
 
