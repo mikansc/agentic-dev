@@ -71,8 +71,9 @@ class ContextRead(BaseModel):
     card: bool = True
     epic: bool = True
     scope: bool = False
-    # Which agents' handoffs feed the default fields; the only source today is every producer of the card.
-    source: Literal["all_producers"] = "all_producers"
+    # Which agents' handoffs feed the default fields: every producer of the card, or only the agent right before
+    # in the column chain (epic 04edd5a0, D10/D11).
+    source: Literal["all_producers", "previous_step"] = "all_producers"
     default_fields: list[DefaultField] = Field(default_factory=lambda: list(DEFAULT_FIELDS))
     # Keys of extras of other agents this one subscribes to.
     extras: list[str] = Field(default_factory=list, max_length=READ_EXTRAS_MAX)

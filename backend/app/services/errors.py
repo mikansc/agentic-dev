@@ -514,6 +514,18 @@ class BoardNotFoundError(NotFoundError):
     code = "board_not_found"
 
 
+class ChainInvalidError(ValidationFailed):
+    """A column chain breaks a manifest rule (epic 04edd5a0, D10/D12); `errors` locate the offending steps."""
+
+    code = "chain_invalid"
+
+
+class ManifestBreaksChainError(ConflictError):
+    """Editing an agent's manifest would break a chain where it is used; `usages` lists where (D13)."""
+
+    code = "manifest_breaks_chain"
+
+
 class CardNotFoundError(NotFoundError):
     code = "card_not_found"
 
