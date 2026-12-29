@@ -89,7 +89,7 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
               </Suspense>
               {originNote && <Muted as="p">{originNote}</Muted>}
               {originRows.length > 0 && <Muted as="p">{ORIGIN_TOTALS_NOTE}</Muted>}
-              <UsageAgentTable agents={data.agents} />
+              <UsageAgentTable agents={data.agents} projectId={projectId} />
               {data.by_repository && data.by_repository.length > 0 && (
                 <UsageRepositoryTable rows={data.by_repository} />
               )}

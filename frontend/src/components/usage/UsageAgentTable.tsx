@@ -4,9 +4,11 @@ import styled from 'styled-components';
 import { Badge, Button, Muted, Panel, Table, TableContainer, Td, Th } from '../../components/ui';
 import type { UsageAgentRow } from '../../types/api';
 import { formatDuration, formatOriginTokens, formatTokens, formatUsd, tokenBreakdown } from '../../utils/formatUsage';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import { EstimateHint } from './UsageCards';
 import {
   agentLabel,
+  agentScopeSuffix,
   MAIN_ORIGIN_COLUMN,
   PARTIAL_ORIGIN_BADGE,
   PARTIAL_ORIGIN_HINT,
@@ -23,7 +25,7 @@ const VersionsTable = styled(Table)`
   margin-left: ${({ theme }) => theme.space(7)};
 `;
 
-export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
+export function UsageAgentTable({ agents, projectId }: { agents: UsageAgentRow[]; projectId: string }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (key: string) =>
     setOpen((current) => {
@@ -72,7 +74,13 @@ export function UsageAgentTable({ agents }: { agents: UsageAgentRow[] }) {
                       >
                         {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
                       </Button>
-                      {label}
+                      <AgentEditLink
+                        variant="inline"
+                        projectId={projectId}
+                        agentId={agent.deleted ? null : agent.agent_id}
+                        name={agent.name}
+                      />
+                      {agentScopeSuffix(agent)}
                     </Td>
                     <Td $align="right" $numeric>{formatUsd(agent.cost_usd)}</Td>
                     <Td
