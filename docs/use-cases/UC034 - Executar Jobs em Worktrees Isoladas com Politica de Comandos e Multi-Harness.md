@@ -8,7 +8,7 @@
 
 ## 2. Atores e Permissões
 - **Ator Principal:** Local Runner (em nome do usuário que disparou o trabalho).
-- **Atores Secundários:** CLI dos harnesses (`claude`, `agy`), Git, GitHub CLI (`gh`), Orquestrador Backend.
+- **Atores Secundários:** CLI dos harnesses (`claude`, `agy`, `codex`), Git, GitHub CLI (`gh`), Orquestrador Backend.
 - **Pré-condições de Permissão:**
   - Agentes são somente leitura por padrão (`can_write = false`): ferramentas de edição (`Edit`, `Write`, `NotebookEdit`) bloqueadas, política de leitura aplicada em `command_policy.py` e `WorkspaceGuard` revertendo qualquer alteração residual na worktree ao final do passo.
   - Agentes com escrita (`can_write = true`) liberam edições dentro da worktree e comandos shell (exceto lista `write.deny` de `permissions.toml`), falhando o passo caso ocorra negação de permissão.
@@ -32,8 +32,8 @@
 3. No runner, o `Executor` adquire vaga no `SlotLimiter` (quando aplicável), valida o clone em `<raiz>/<repo>` (enviando `CLONE_MISSING` se inválido) e prepara a git worktree isolada correspondente (desanexando o clone origem se limpo no mesmo branch).
 4. Se a worktree for recém-criada ou `worktree_setup_command` tiver mudado desde a última execução, o runner executa o comando de setup dentro da worktree (timeout 30 min, com `AGENTIC_WORKTREE` e `AGENTIC_ORIGIN_REPO`); em caso de erro, o job falha antes de rodar agentes.
 5. Para jobs de card, executa ações embutidas (`ensure_pull_request` na `review`, `merge_pull_request` na `production` para épicos).
-6. Para cada passo, seleciona o adaptador (`ClaudeAdapter`, `AgyAdapter` ou `command` customizado), valida eventuais `model` e `effort` contra `CLI_EFFORT_LEVELS` (recusando valores iniciados por `-` ou não suportados), injeta contexto de épico/handoff/`previous_output` (truncado em 100k chars se necessário com warning `chain_input_truncated`), expõe `AGENTIC_AGENT_EFFORT` (junto de `AGENTIC_AGENT_NAME` e `AGENTIC_AGENT_MODEL`), tira snapshot do `WorkspaceGuard` (se `!can_write`) e inicia o subprocesso (`--effort <nível>` logo após `--model <id>` nos adaptadores `claude` e `agy`) com streaming de `LOG_STREAM` em tempo real.
-7. O runner traduz a `CommandPolicy` (padrões + `<data-dir>/permissions.toml` / `AGENTIC_RUNNER_PERMISSIONS`) para as flags nativas do harness (`claude` usa `--allowedTools`/`--disallowedTools` e `--setting-sources project,local` em escrita; `agy` usa `--sandbox` ou `--mode accept-edits`).
+6. Para cada passo, seleciona o adaptador (`ClaudeAdapter`, `AgyAdapter`, `CodexAdapter` ou `command` customizado), valida eventuais `model` e `effort` contra `CLI_EFFORT_LEVELS` (recusando valores iniciados por `-` ou não suportados), injeta contexto de épico/handoff/`previous_output` (truncado em 100k chars se necessário com warning `chain_input_truncated`), expõe `AGENTIC_AGENT_EFFORT` (junto de `AGENTIC_AGENT_NAME` e `AGENTIC_AGENT_MODEL`), tira snapshot do `WorkspaceGuard` (se `!can_write`) e inicia o subprocesso (`--effort <nível>` logo após `--model <id>` nos adaptadores `claude` e `agy`) com streaming de `LOG_STREAM` em tempo real.
+7. O runner traduz a `CommandPolicy` (padrões + `<data-dir>/permissions.toml` / `AGENTIC_RUNNER_PERMISSIONS`) para as flags nativas do harness (`claude` usa `--allowedTools`/`--disallowedTools` e `--setting-sources project,local` em escrita; `agy` usa `--sandbox` ou `--mode accept-edits`; `codex` roda `codex exec --json` com `--sandbox read-only` ou `workspace-write` e `CODEX_HOME` próprio do Runner, que ignora as preferências pessoais e aplica à escrita as regras `forbidden` da política e os bloqueios fixos do MCP).
 8. Ao término do passo, coleta métricas de uso (`RunUsage` com `steps`), restaura eventuais mutações via `WorkspaceGuard` (emitindo warning `write_attempt` se houver), extrai `<handoff>` se necessário e envia `AGENT_RUN_FINISHED` e `JOB_FINISHED`.
 
 ## 6. Fluxos Alternativos
@@ -52,7 +52,7 @@
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|
-| Card `failed` (backend) | Nenhum runner online do usuário possui o harness exigido (`claude`/`agy`) | Falha imediata listando os harnesses ausentes e orientando clicar em **Verificar agora**. |
+| Card `failed` (backend) | Nenhum runner online do usuário possui o harness exigido (`claude`/`agy`/`codex`) | Falha imediata listando os harnesses ausentes e orientando clicar em **Verificar agora**. |
 | Step `failed` (runner) | Executável do harness ausente no `PATH` no momento da execução ou `effort` inválido/iniciado por `-` | Falha cedo sem iniciar processo (`"Harness '<id>' não encontrado..."` ou `ValueError` em `validate_effort`). |
 | Step `failed` (`can_write=true`) | Comando negado pela política (`write.deny` ou permissão) durante passo de escrita | Emite warning `permission_denied` e falha o passo para não avançar trabalho incompleto. |
 | Warning `permission_denied` (`can_write=false`) | Agente somente leitura tenta comando de `WRITE_ONLY_COMMANDS` | Emite aviso indicando `(exige agente com escrita)`. |
