@@ -53,6 +53,9 @@ jobs:
             fi
           fi
 
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           if [ -n "$prev_version" ] && [ "$head_version" != "$prev_version" ] && ! git rev-parse -q --verify "refs/tags/runner/v${head_version}" >/dev/null; then
             tag="runner/v${head_version}"
             echo "Version already bumped in commit (${prev_version} -> ${head_version}); tagging ${tag}."
@@ -87,8 +90,6 @@ jobs:
             exit 1
           fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add runner/pyproject.toml runner/uv.lock
           git commit -m "chore(runner): release v${new_version} [skip ci]"
           git tag -a "$tag" -m "agentic-runner v${new_version}"
