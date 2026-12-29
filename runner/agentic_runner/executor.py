@@ -568,11 +568,6 @@ def job_target(job: dict[str, Any]) -> str:
     return f"idea {job.get('idea_id')}"
 
 
-def is_last_step(job: dict[str, Any], step: dict[str, Any]) -> bool:
-    """A chain always runs to its end (restarts too), so the job's last step is the column's last agent."""
-    return bool(job["steps"]) and step["step_index"] == job["steps"][-1]["step_index"]
-
-
 def job_step_produce(job: dict[str, Any], step: dict[str, Any]) -> dict[str, Any] | None:
     """What `step` delivers in its handoff, or None when it is not a producer (epic 04edd5a0, D6/D7/D13)."""
     return step_produce(step)

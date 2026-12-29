@@ -79,7 +79,7 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 22 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
+juntos: o runner fala o protocolo 23 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
 na reconexão, o modelo de fallback em cards do Kanban, geração de cards, Discover e refinamento técnico, o contexto da ideia no Discover, as referências do handoff, a seleção de ações dos passos de card e o comentário único de ADRs no PR de feature no modo desligado) e runners abaixo do protocolo 19 são recusados; jobs de card só vão para runners no protocolo 20 ou superior, o protocolo 21 é necessário para publicar ou republicar comentários de ADRs quando `write_adrs` está desligado, e o fallback em Discover/refinamento técnico requer o protocolo 22 ou superior.
 
 ### Seed para testes locais
@@ -1071,7 +1071,11 @@ atualizar e são fechados com `4426`
 [`specs/029-epics-replace-deliveries/contracts/runner-protocol.md`](specs/029-epics-replace-deliveries/contracts/runner-protocol.md),
 [`specs/028-runner-worktree-jobs/contracts/runner-protocol.md`](specs/028-runner-worktree-jobs/contracts/runner-protocol.md) e em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
-os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.
+os cards em execução ficam `runner_disconnected` (retentáveis). A versão 23 (épico 04edd5a0, D5) entrega o contexto por passo: o
+backend renderiza o contexto (`JOB_DISPATCH.context_text` no primeiro passo, `STEP_CONTEXT` nos seguintes), grava o handoff ao
+concluir cada agente (`AGENT_RUN_FINISHED` com `agent_run_id`, `handoff` e `handoff_system_refs`) e, se o handoff for inválido,
+encerra o job com `JOB_CANCEL(reason=HANDOFF_INVALID)`; o Runner espera até 10 minutos pelo contexto de cada passo e reenvia o
+`AGENT_RUN_FINISHED` sem resposta após reconectar. Jobs de card exigem o protocolo 23. Navegadores assinam `/ws/clients?project_id=…`.
 
 ## Testes
 
