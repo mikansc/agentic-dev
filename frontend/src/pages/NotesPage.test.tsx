@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { queryKeys } from '../hooks/useWebSocket';
 import { api } from '../services/api';
-import { makeNote, makeProject } from '../test/factories';
+import { readNotesView, writeNotesView } from '../services/preferences';
+import { makeMe, makeNote, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser } from '../test/utils';
 import { NOTE_TEXT_MAX, type NoteListParams } from '../types/api';
 import { NotesPage } from './NotesPage';
@@ -10,7 +11,9 @@ let user: ReturnType<typeof setupUser>;
 
 describe('NotesPage', () => {
   beforeEach(() => {
+    localStorage.clear();
     user = setupUser();
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
     vi.spyOn(api, 'listProjects').mockResolvedValue([
       makeProject({ id: 'p1', name: 'Alpha' }),
       makeProject({ id: 'p2', name: 'Beta' }),
@@ -352,5 +355,117 @@ describe('NotesPage', () => {
     const cached = client.getQueryData<{ pages: unknown[] }>(queryKeys.notesList({ status: 'active' }));
     expect(cached?.pages.length ?? 0).toBeLessThanOrEqual(1);
     expect(screen.queryByText('Nota da página 2')).not.toBeInTheDocument();
+  });
+
+  describe('visualização em lista e grade', () => {
+    it('toggles between list and grid, defaulting to list', async () => {
+      vi.spyOn(api, 'listNotes').mockResolvedValue({
+        items: [makeNote({ id: 'n1', text: 'Nota em foco' })],
+        next_offset: null,
+      });
+
+      renderWithProviders(<NotesPage />, { route: '/notes' });
+
+      const text = await screen.findByText('Nota em foco');
+      const card = text.closest('[data-view]');
+      expect(card).toHaveAttribute('data-view', 'list');
+      expect(screen.getByRole('radiogroup', { name: 'Visualizar notas' })).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: 'Lista' })).toBeChecked();
+      expect(screen.getByRole('radio', { name: /grade/i })).not.toBeChecked();
+
+      const list = card!.closest('ul')!;
+      expect(list).toHaveStyle({ display: 'flex' });
+
+      await user.click(screen.getByRole('radio', { name: /grade/i }));
+      expect(screen.getByText('Nota em foco').closest('[data-view]')).toHaveAttribute('data-view', 'grid');
+      expect(screen.getByText('Nota em foco').closest('ul')).toHaveStyle({ display: 'grid' });
+      expect(screen.getByRole('radio', { name: /grade/i })).toBeChecked();
+
+      await user.click(screen.getByRole('radio', { name: 'Lista' }));
+      expect(screen.getByText('Nota em foco').closest('[data-view]')).toHaveAttribute('data-view', 'list');
+      expect(screen.getByText('Nota em foco').closest('ul')).toHaveStyle({ display: 'flex' });
+      expect(screen.getByRole('radio', { name: 'Lista' })).toBeChecked();
+    });
+
+    it('keeps the view toggle visible when there are no notes', async () => {
+      vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [], next_offset: null });
+
+      renderWithProviders(<NotesPage />, { route: '/notes' });
+      await screen.findByText('Nenhuma nota encontrada');
+
+      expect(screen.getByRole('radiogroup', { name: 'Visualizar notas' })).toBeInTheDocument();
+    });
+
+    it('restores the saved view', async () => {
+      writeNotesView('anonymous', 'grid');
+      vi.spyOn(api, 'listNotes').mockResolvedValue({
+        items: [makeNote({ id: 'n1', text: 'Nota salva' })],
+        next_offset: null,
+      });
+
+      renderWithProviders(<NotesPage />, { route: '/notes' });
+
+      const text = await screen.findByText('Nota salva');
+      expect(text.closest('[data-view]')).toHaveAttribute('data-view', 'grid');
+      expect(screen.getByRole('radio', { name: /grade/i })).toBeChecked();
+    });
+
+    it('saves the chosen view for the current user', async () => {
+      vi.spyOn(api, 'listNotes').mockResolvedValue({
+        items: [makeNote({ id: 'n1', text: 'Nota persistida' })],
+        next_offset: null,
+      });
+
+      renderWithProviders(<NotesPage />, { route: '/notes' });
+
+      await user.click(await screen.findByRole('radio', { name: /grade/i }));
+      expect(readNotesView('anonymous')).toBe('grid');
+
+      await user.click(screen.getByRole('radio', { name: 'Lista' }));
+      expect(readNotesView('anonymous')).toBe('list');
+    });
+
+    it('restores the saved view of the signed-in user', async () => {
+      vi.spyOn(api, 'getMe').mockResolvedValue(makeMe({ username: 'ana' }));
+      vi.spyOn(api, 'listNotes').mockResolvedValue({
+        items: [makeNote({ id: 'n1', text: 'Nota da Ana' })],
+        next_offset: null,
+      });
+      writeNotesView('ana', 'grid');
+      writeNotesView('bob', 'list');
+
+      renderWithProviders(<NotesPage />, { route: '/notes' });
+
+      await screen.findByText('Nota da Ana');
+      await waitFor(() =>
+        expect(screen.getByText('Nota da Ana').closest('[data-view]')).toHaveAttribute('data-view', 'grid'),
+      );
+    });
+
+    it('supports inline editing in grid mode', async () => {
+      writeNotesView('anonymous', 'grid');
+      const note = makeNote({ id: 'n1', text: 'Nota na grade', project_id: null, status: 'active' });
+      vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [note], next_offset: null });
+      const updateSpy = vi.spyOn(api, 'updateNote').mockResolvedValue({
+        ...note,
+        text: 'Nota editada na grade',
+        project_id: 'p1',
+      });
+
+      renderWithProviders(<NotesPage />, { route: '/notes' });
+      const text = await screen.findByText('Nota na grade');
+      expect(text.closest('[data-view]')).toHaveAttribute('data-view', 'grid');
+
+      await user.click(screen.getByRole('button', { name: 'Editar' }));
+      const editArea = screen.getByLabelText('Editar texto da nota');
+      await user.clear(editArea);
+      await user.type(editArea, 'Nota editada na grade');
+      await user.selectOptions(screen.getByLabelText('Editar projeto da nota'), 'p1');
+      await user.click(screen.getByRole('button', { name: 'Salvar' }));
+
+      await waitFor(() => {
+        expect(updateSpy).toHaveBeenCalledWith('n1', { text: 'Nota editada na grade', project_id: 'p1' });
+      });
+    });
   });
 });
