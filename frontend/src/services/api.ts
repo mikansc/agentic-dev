@@ -417,9 +417,6 @@ export const api = {
   listAgents: (projectId: string) => data<Agent[]>(http.get(`/projects/${projectId}/agents`)),
   getAgent: (projectId: string, agentId: string) =>
     data<AgentDetail>(http.get(`/projects/${projectId}/agents/${agentId}`)),
-  /** The project's "PR writer" agent, created from the preset when missing (feature 027). */
-  ensurePrWriterAgent: (projectId: string) =>
-    data<AgentDetail>(http.post(`/projects/${projectId}/agents/presets/pr-writer`)),
   createAgent: (projectId: string, body: AgentInput) =>
     data<AgentDetail>(http.post(`/projects/${projectId}/agents`, body)),
   updateAgent: (projectId: string, agentId: string, body: Partial<AgentInput>) =>
