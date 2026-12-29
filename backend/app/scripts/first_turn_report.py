@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import db
-from app.models import Agent, AgentRun, KanbanBoard, PipelineScope, TaskCard, UsageRecord, UsageRecordStep
+from app.models import Agent, AgentRun, KanbanBoard, PipelineScope, TaskCard, UsageRecord, UsageRecordPromptParts, UsageRecordStep
 from app.models.enums import AgentRunOutcome, AgentRunStatus, UsageSource, UsageState
 from app.services.errors import ValidationFailed
 from app.services.local_days import load_timezone, local_day_range
@@ -89,6 +89,7 @@ class Call:
     is_retry: bool
     harness: str | None
     first_step: tuple[int, int, int] | None  # (input, cache_read, cache_write) da posição 1
+    prompt_parts: dict[str, int] | None = None
 
     @property
     def first_turn_total(self) -> int | None:
@@ -182,10 +183,20 @@ async def load_calls(session: AsyncSession, project: uuid.UUID | None = None) ->
             first.cache_read_tokens,
             first.cache_write_tokens,
             first.id,
+            UsageRecordPromptParts.scheme,
+            UsageRecordPromptParts.agent_chars,
+            UsageRecordPromptParts.card_chars,
+            UsageRecordPromptParts.epic_chars,
+            UsageRecordPromptParts.instructions_chars,
+            UsageRecordPromptParts.handoff_chars,
+            UsageRecordPromptParts.chained_chars,
+            UsageRecordPromptParts.context_chars,
+            UsageRecordPromptParts.platform_notices_chars,
         )
         .select_from(UsageRecord)
         .outerjoin(AgentRun, AgentRun.id == UsageRecord.agent_run_id)
         .outerjoin(first, (first.usage_record_id == UsageRecord.id) & (first.position == 1))
+        .outerjoin(UsageRecordPromptParts, UsageRecordPromptParts.usage_record_id == UsageRecord.id)
         .where(UsageRecord.source == UsageSource.CARD)
         .order_by(UsageRecord.occurred_at, UsageRecord.id)
     )
@@ -196,7 +207,8 @@ async def load_calls(session: AsyncSession, project: uuid.UUID | None = None) ->
     for raw in (await session.execute(query)).all():
         row: tuple[Any, ...] = tuple(raw)
         (rec_id, run_id, project_id, name, version, attempt, run_status, state, cost, occurred, retry_of) = row[:11]
-        (run_pk, scope, card_id, snapshot, fallback, outcome, s_in, s_read, s_write, step_id) = row[11:]
+        (run_pk, scope, card_id, snapshot, fallback, outcome, s_in, s_read, s_write, step_id) = row[11:21]
+        (p_scheme, p_agent, p_card, p_epic, p_instr, p_handoff, p_chained, p_context, p_notices) = row[21:]
         if run_pk is None:
             excluded["sem execução (agent_run apagado)"] += 1
             continue
@@ -207,6 +219,28 @@ async def load_calls(session: AsyncSession, project: uuid.UUID | None = None) ->
         if harness != CLAUDE:
             excluded["harness diferente de claude"] += 1
             continue
+        prompt_parts: dict[str, int] | None = None
+        if p_scheme is not None:
+            if p_scheme == 2:
+                prompt_parts = {
+                    "scheme": 2,
+                    "agent": int(p_agent or 0),
+                    "card": int(p_card or 0),
+                    "epic": int(p_epic or 0),
+                    "instructions": int(p_instr or 0),
+                    "context": int(p_context or 0),
+                    "platform_notices": int(p_notices or 0),
+                }
+            else:
+                prompt_parts = {
+                    "scheme": int(p_scheme),
+                    "agent": int(p_agent or 0),
+                    "card": int(p_card or 0),
+                    "epic": int(p_epic or 0),
+                    "instructions": int(p_instr or 0),
+                    "handoff": int(p_handoff or 0),
+                    "chained": int(p_chained or 0),
+                }
         calls.append(
             Call(
                 record_id=rec_id,
@@ -224,6 +258,7 @@ async def load_calls(session: AsyncSession, project: uuid.UUID | None = None) ->
                 is_retry=retry_of is not None,
                 harness=harness,
                 first_step=(int(s_in or 0), int(s_read or 0), int(s_write or 0)) if step_id is not None else None,
+                prompt_parts=prompt_parts,
             )
         )
         if step_id is None:
@@ -797,6 +832,51 @@ def section_prompt_order() -> list[str]:
     ]
 
 
+def section_prompt_parts(pairs: Sequence[tuple[Period, Call]]) -> list[str]:
+    """Medianas das partes do prompt por período e scheme (1 e 2 nunca misturados)."""
+    by_scheme: dict[tuple[str, int], list[dict[str, int]]] = defaultdict(list)
+    for period, call in pairs:
+        if call.prompt_parts is not None:
+            by_scheme[(period.label, call.prompt_parts["scheme"])].append(call.prompt_parts)
+    if not by_scheme:
+        return []
+    lines = [
+        "## Tamanho das partes do prompt (caracteres)",
+        "",
+        "Medianas por período e `scheme` (schemes 1 e 2 não são misturados).",
+        "",
+    ]
+    for (label, scheme), items in sorted(by_scheme.items()):
+        if scheme == 2:
+            headers = ["Período", "scheme", "Execuções", "Agente", "Card", "Épico", "Instruções", "Contexto", "Avisos da plataforma"]
+            row = (
+                label,
+                scheme,
+                len(items),
+                _med([i["agent"] for i in items]),
+                _med([i["card"] for i in items]),
+                _med([i["epic"] for i in items]),
+                _med([i["instructions"] for i in items]),
+                _med([i["context"] for i in items]),
+                _med([i["platform_notices"] for i in items]),
+            )
+        else:
+            headers = ["Período", "scheme", "Execuções", "Agente", "Card", "Épico", "Instruções", "Handoff", "Saída encadeada"]
+            row = (
+                label,
+                scheme,
+                len(items),
+                _med([i["agent"] for i in items]),
+                _med([i["card"] for i in items]),
+                _med([i["epic"] for i in items]),
+                _med([i["instructions"] for i in items]),
+                _med([i["handoff"] for i in items]),
+                _med([i["chained"] for i in items]),
+            )
+        lines += _table(headers, [row])
+    return lines
+
+
 def render_report(loaded: Loaded, options: Options, extra: Sequence[list[str]] = ()) -> str:
     pairs = _selected(loaded.calls, options)
     lines = ["# Relatório do primeiro turno", ""]
@@ -808,6 +888,7 @@ def render_report(loaded: Loaded, options: Options, extra: Sequence[list[str]] =
     lines += section_cache_write(pairs)
     lines += section_runs(pairs)
     lines += section_first_turn(pairs)
+    lines += section_prompt_parts(pairs)
     for block in extra:
         lines += block
     lines += section_prompt_order()
