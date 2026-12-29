@@ -10,6 +10,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel
 
+from app.core.harnesses import HARNESS_REGISTRY, MissingHarnesses
 from app.models.enums import JobKind, ModelHarness
 from app.schemas.ws_messages import CloneDeleteResult, RunnerStatusEvent
 
@@ -306,20 +307,31 @@ class ConnectionManager:
             owner_id, harnesses, min_protocol=min_protocol
         )
 
-    def missing_harnesses(self, owner_id: uuid.UUID | None, harnesses: Iterable[str]) -> list[str]:
-        """Required harnesses missing across online dispatchable machines of `owner_id`."""
+    def missing_harnesses(self, owner_id: uuid.UUID | None, harnesses: Iterable[str]) -> MissingHarnesses:
+        """Why no online dispatchable machine of `owner_id` can run `harnesses`, by tool (D7, D11, D12).
+
+        A tool no machine reports is `outdated` when every machine is below its `min_protocol` (it could not
+        detect the tool at all) and `absent` otherwise; with every tool present somewhere but never together
+        on one machine, the whole set comes back as `combined`."""
         required = frozenset(harnesses)
         if not required:
-            return []
+            return MissingHarnesses()
         machines = self.dispatchable_runners(owner_id)
         if any(conn.supports(required) for conn in machines):
-            return []
+            return MissingHarnesses()
         available_anywhere = frozenset().union(*(conn.harnesses for conn in machines))
-        globally_missing = sorted(required - available_anywhere)
-        if globally_missing:
-            return globally_missing
-        # Each required harness exists on some machine, but no single machine supports all of them together.
-        return sorted(required)
+        absent: list[str] = []
+        outdated: list[str] = []
+        for harness in sorted(required - available_anywhere):
+            spec = HARNESS_REGISTRY.get(harness)
+            min_protocol = spec.min_protocol if spec is not None else 0
+            if machines and all(conn.protocol_version < min_protocol for conn in machines):
+                outdated.append(harness)
+            else:
+                absent.append(harness)
+        if absent or outdated:
+            return MissingHarnesses(absent=tuple(absent), outdated=tuple(outdated))
+        return MissingHarnesses(combined=tuple(sorted(required)))
 
     def candidates(
         self,
