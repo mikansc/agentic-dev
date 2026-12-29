@@ -2733,7 +2733,7 @@ def test_cli_harnesses_description_matches_backend_registry() -> None:
     """The hand-written harness list in model_id/fallback_model_id descriptions mirrors the backend registry."""
     from app.core.harnesses import cli_harnesses
 
-    from agentic_mcp.tools.config import CLI_HARNESSES
+    from agentic_mcp.tools._common import CLI_HARNESSES
 
     assert set(re.findall(r'harness="([^"]+)"', CLI_HARNESSES)) == set(cli_harnesses())
 
