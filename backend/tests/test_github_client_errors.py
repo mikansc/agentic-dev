@@ -2,7 +2,9 @@
 
 A 422 for a payload GitHub rejects and a 403 for a personal token without permission are the user's
 configuration problem, not a GitHub outage (D13, D14). A 403/404 for an organization still means the App
-installation lacks permissions (D22). GitHub is mocked with respx.
+installation lacks permissions (D22), except for the branch of a repository created a moment ago: `auto_init`
+publishes it some seconds later, so a missing branch is a repository that is not ready (#489). GitHub is mocked
+with respx.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from app.services.errors import (
     GitHubUnavailableError,
     ValidationFailed,
 )
+from app.services import github_client
 from app.services.github_client import GitHubClient
 
 pytestmark = pytest.mark.real_github
@@ -33,6 +36,33 @@ FILES = {"README.md": "# Widgets\n"}
 def github() -> Iterator[respx.MockRouter]:
     with respx.mock(assert_all_called=False) as router:
         yield router
+
+
+@pytest.fixture
+def recorded_waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The client's waits between ref reads, recorded instead of slept."""
+    waits: list[float] = []
+
+    async def no_wait(delay: float) -> None:
+        waits.append(delay)
+
+    monkeypatch.setattr(github_client.asyncio, "sleep", no_wait)
+    return waits
+
+
+def git_write_routes(github: respx.MockRouter, full_name: str) -> None:
+    github.get(f"{API}/repos/{full_name}/git/commits/commit-base").mock(
+        return_value=httpx.Response(200, json={"sha": "commit-base", "tree": {"sha": "tree-base"}})
+    )
+    github.post(f"{API}/repos/{full_name}/git/trees").mock(
+        return_value=httpx.Response(201, json={"sha": "tree-template", "tree": []})
+    )
+    github.post(f"{API}/repos/{full_name}/git/commits").mock(
+        return_value=httpx.Response(201, json={"sha": "commit-template"})
+    )
+    github.patch(f"{API}/repos/{full_name}/git/refs/heads/main").mock(
+        return_value=httpx.Response(200, json={"ref": "refs/heads/main"})
+    )
 
 
 def git_base_routes(github: respx.MockRouter, full_name: str) -> None:
@@ -149,3 +179,37 @@ def test_delete_repo_404_is_an_idempotent_success(
 
     assert asyncio.run(GitHubClient().delete_repo(token, owner, "widgets", as_app=as_app)) is None
 
+
+def test_commit_waits_for_the_branch_that_auto_init_publishes_seconds_later(
+    github: respx.MockRouter, recorded_waits: list[float]
+) -> None:
+    # #489: the repository was created at 00:15:31 and `auto_init` only published `main` at 00:15:33.
+    not_ready = httpx.Response(404, json={"message": "Not Found"})
+    ready = httpx.Response(200, json={"object": {"sha": "commit-base"}})
+    ref = github.get(f"{API}/repos/acme/widgets/git/ref/heads/main").mock(side_effect=[*[not_ready] * 4, ready])
+    git_write_routes(github, "acme/widgets")
+
+    sha = asyncio.run(
+        GitHubClient().commit_files("ghu_token", "acme", "widgets", "main", FILES, message="template", as_app=True)
+    )
+
+    assert sha == "commit-template"
+    assert ref.calls.call_count == 5
+    # It waited past the 2 s the branch took to appear.
+    assert sum(recorded_waits) >= 2
+
+
+def test_organization_branch_still_missing_is_not_ready_not_a_missing_app_permission(
+    github: respx.MockRouter, recorded_waits: list[float]
+) -> None:
+    github.get(f"{API}/repos/acme/widgets/git/ref/heads/main").mock(
+        return_value=httpx.Response(404, json={"message": "Not Found"})
+    )
+
+    with pytest.raises(GitHubUnavailableError, match="not ready"):
+        asyncio.run(
+            GitHubClient().commit_files("ghu_token", "acme", "widgets", "main", FILES, message="template", as_app=True)
+        )
+
+    # About 10 s in total (#489 asks for 8 to 10 s), so the request still ends in bounded time.
+    assert 8 <= sum(recorded_waits) <= 12
