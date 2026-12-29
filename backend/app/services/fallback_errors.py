@@ -173,7 +173,7 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
         (
             re.compile(
                 r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)"
-                r"\s*[:=]?\s*429\b",
+                r"(?:\s*[:=])?\s*429\b",
                 re.IGNORECASE,
             ),
             re.compile(r"\b429\s+(?:too\s+many\s+requests|rate[\s_-]?limit|quota)\b", re.IGNORECASE),
@@ -246,12 +246,12 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
         (
             re.compile(
                 r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)"
-                r"\s*[:=]?\s*401\b",
+                r"(?:\s*[:=])?\s*401\b",
                 re.IGNORECASE,
             ),
             re.compile(r"\b401\s+unauthorized\b", re.IGNORECASE),
             re.compile(
-                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)\s*[:=]?\s*403\b"
+                r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)(?:\s*[:=])?\s*403\b"
                 r"[^\n]{0,80}\b(?:auth(?:entication|orization)?|credential(?:s)?|api[\s_-]?key|"
                 r"token|oauth|login|logged\s+in|unauthoriz(?:ed)?|unauthenticat(?:ed)?|from\s+(?:the\s+)?provider)\b",
                 re.IGNORECASE,
@@ -296,7 +296,7 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
         (
             re.compile(
                 r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s+code)?|error(?:\s+code)?|code)"
-                r"\s*[:=]?\s*(?:500|502|503|504|529)\b",
+                r"(?:\s*[:=])?\s*(?:500|502|503|504|529)\b",
                 re.IGNORECASE,
             ),
             re.compile(
