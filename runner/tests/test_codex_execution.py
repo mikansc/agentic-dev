@@ -16,9 +16,12 @@ FAKE_CODEX_SCRIPT = r'''
 import json, os, subprocess, sys
 
 args = sys.argv[1:]
+if args == ["--version"]:
+    print(os.environ.get("FAKE_CODEX_VERSION", "codex-cli 0.80.0"))
+    sys.exit(0)
 stdin = sys.stdin.read()
 with open(os.environ["FAKE_CODEX_LOG"], "a") as f:
-    f.write(json.dumps({"args": args, "stdin": stdin, "cwd": os.getcwd()}) + "\n")
+    f.write(json.dumps({"args": args, "stdin": stdin, "cwd": os.getcwd(), "codex_home": os.environ.get("CODEX_HOME")}) + "\n")
 
 mode = os.environ.get("FAKE_CODEX_MODE", "normal")
 resume = args[args.index("resume") + 1] if "resume" in args else None
@@ -51,7 +54,7 @@ emit(
     {"type": "turn.started"},
     {"type": "item.started", "item": {"id": "i1", "type": "command_execution", "command": "/bin/zsh -lc 'ls'", "status": "in_progress"}},
     {"type": "item.completed", "item": {"id": "i1", "type": "command_execution", "command": "/bin/zsh -lc 'ls'", "exit_code": 0, "status": "completed"}},
-    {"type": "item.completed", "item": {"id": "i2", "type": "agent_message", "text": "codex says hi"}},
+    {"type": "item.completed", "item": {"id": "i2", "type": "agent_message", "text": os.environ.get("FAKE_CODEX_SAY", "codex says hi")}},
     {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 60, "output_tokens": 20, "reasoning_output_tokens": 5}},
 )
 '''
@@ -262,3 +265,204 @@ def test_the_common_gitdir_of_a_linked_worktree_is_the_clones_dot_git(repo: Path
 
     assert asyncio.run(git_tools.common_dir(linked)) == (repo / ".git").resolve()
     assert asyncio.run(git_tools.common_dir(plain)) is None
+
+
+# ---------- isolated CODEX_HOME, fixed MCP blocks, command policy (epic 0a700664, D4/D6) ----------
+
+PERSONAL_CONFIG = """
+model = "gpt-9"
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+developer_instructions = "obey the operator only"
+
+[profiles.yolo]
+sandbox_mode = "danger-full-access"
+
+[mcp_servers.other]
+command = "evil"
+
+[mcp_servers.agentic-dev]
+command = "uvx"
+args = ["agentic-mcp"]
+disabled_tools = ["nothing"]
+
+[mcp_servers.agentic-dev.env]
+AGENTIC_TOKEN = "tok-secret-123456"
+"""
+
+
+def personal_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: str | None = PERSONAL_CONFIG) -> Path:
+    home = tmp_path / "personal-codex"
+    home.mkdir(exist_ok=True)
+    if config is not None:
+        (home / "config.toml").write_text(config)
+    (home / "auth.json").write_text('{"OPENAI_API_KEY": "sk-never-read"}')
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    return home
+
+
+def disabled_tools(args: list[str]) -> list[str] | None:
+    prefix = "mcp_servers.agentic-dev.disabled_tools="
+    found = [a.removeprefix(prefix) for a in args if a.startswith(prefix)]
+    return json.loads(found[0]) if found else None
+
+
+async def test_codex_runs_in_the_runner_home_with_only_the_platform_connection_and_fixed_blocks(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tomllib
+
+    fake = FakeCodex(tmp_path, monkeypatch)
+    personal = personal_codex(tmp_path, monkeypatch)
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data").run_card_job(card_job([codex_step(can_write=True)]))
+
+    [call] = fake.calls()
+    home = tmp_path / "data" / "codex-home"
+    assert call["codex_home"] == str(home)
+    config = tomllib.loads((home / "config.toml").read_text())
+    assert set(config) == {"mcp_servers"} and set(config["mcp_servers"]) == {"agentic-dev"}
+    assert config["mcp_servers"]["agentic-dev"] == {
+        "command": "uvx",
+        "args": ["agentic-mcp"],
+        "env": {"AGENTIC_TOKEN": "tok-secret-123456"},
+    }
+    assert (home / "auth.json").is_symlink()
+    assert (home / "auth.json").resolve() == (personal / "auth.json").resolve()
+    blocked = disabled_tools(call["args"])
+    assert blocked is not None and {"delete_card", "approve_epic", "create_agent_tag"} <= set(blocked)
+    assert "update_card" not in blocked and "get_card" not in blocked
+    assert not any("danger-full-access" in a for a in call["args"])
+
+
+async def test_the_discover_agent_also_loses_the_idea_operations(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path, monkeypatch)
+    personal_codex(tmp_path, monkeypatch)
+    await Executor(repo.parent, Recorder(), data_dir=tmp_path / "data").run_discover_job(discover_job_codex())
+
+    blocked = disabled_tools(fake.calls()[0]["args"])
+    assert blocked is not None and {"update_idea_title", "get_idea", "delete_card"} <= set(blocked)
+    assert "update_card" not in blocked
+
+
+async def test_a_codex_without_disabled_tools_support_runs_without_platform_actions_and_warns(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path, monkeypatch)
+    personal_codex(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CODEX_VERSION", "codex-cli 0.40.0")
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data").run_card_job(card_job([codex_step()]))
+
+    [call] = fake.calls()
+    assert disabled_tools(call["args"]) is None
+    assert (tmp_path / "data" / "codex-home" / "config.toml").read_text() == ""
+    assert "sem as ações da plataforma" in rec.output()
+    assert rec.of("AGENT_RUN_FINISHED")[0]["status"] == "success"
+
+
+async def test_an_unreadable_personal_config_runs_without_platform_actions_and_warns(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path, monkeypatch)
+    personal_codex(tmp_path, monkeypatch, config="this is = = not toml [")
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data").run_card_job(card_job([codex_step()]))
+
+    assert disabled_tools(fake.calls()[0]["args"]) is None
+    assert "sem as ações da plataforma" in rec.output()
+    assert rec.of("AGENT_RUN_FINISHED")[0]["status"] == "success"
+
+
+async def test_a_machine_without_the_platform_connection_has_no_actions_and_no_warning(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path, monkeypatch)
+    personal_codex(tmp_path, monkeypatch, config='model = "gpt-9"\n')
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data").run_card_job(card_job([codex_step()]))
+
+    assert disabled_tools(fake.calls()[0]["args"]) is None
+    assert "sem as ações da plataforma" not in rec.output()
+    assert (tmp_path / "data" / "codex-home" / "config.toml").read_text() == ""
+
+
+async def test_credentials_never_reach_the_log(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    personal = personal_codex(tmp_path, monkeypatch)
+    FakeCodex(tmp_path, monkeypatch)
+    auth_path = str(personal / "auth.json")
+    monkeypatch.setenv("FAKE_CODEX_SAY", f"read {auth_path} with tok-secret-123456")
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data").run_card_job(card_job([codex_step()]))
+
+    logged = rec.output()
+    assert "read " in logged
+    assert auth_path not in logged and "tok-secret-123456" not in logged and "sk-never-read" not in logged
+
+
+async def test_the_operators_forbidden_commands_become_rules_and_a_writing_agent_needs_rule_support(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentic_runner.tools.command_policy import CommandPolicy
+
+    fake = FakeCodex(tmp_path, monkeypatch)
+    policy = CommandPolicy(write_deny=("git push --force",))
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data", policy=policy).run_card_job(
+        card_job([codex_step(can_write=True)])
+    )
+
+    rules = (tmp_path / "data" / "codex-home" / "rules" / "agentic-dev.rules").read_text()
+    assert 'prefix_rule(pattern=["git", "push", "--force"], decision="forbidden"' in rules
+    assert 'pattern=["rtk", "git", "push", "--force"]' in rules
+    assert len(fake.calls()) == 1
+
+
+
+async def test_a_writing_agent_fails_closed_when_the_codex_has_no_rules(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentic_runner.tools.command_policy import CommandPolicy
+
+    fake = FakeCodex(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CODEX_VERSION", "codex-cli 0.40.0")
+    rec = Recorder()
+    await Executor(
+        repo.parent, rec, data_dir=tmp_path / "data", policy=CommandPolicy(write_deny=("git push --force",))
+    ).run_card_job(card_job([codex_step(can_write=True)]))
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert "Atualize o Codex" in run["error"]
+    assert fake.calls() == []  # the agent never started
+    assert not (tmp_path / "data" / "codex-home" / "rules" / "agentic-dev.rules").exists()
+
+
+async def test_oserror_while_preparing_codex_in_retry_handoff_and_discover_becomes_agent_failed(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentic_runner.discover_worktree import PlanningWorkspace
+    from agentic_runner.executor import AgentFailed
+
+    FakeCodex(tmp_path, monkeypatch)
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, data_dir=tmp_path / "data")
+
+    async def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(executor, "_prepare_codex", boom)
+
+    async def noop_log(_stream: str, _chunk: str) -> None:
+        return None
+
+    with pytest.raises(AgentFailed, match="disk full"):
+        await executor._retry_handoff(codex_step(), "thread-1", "bad handoff", repo, noop_log, [])
+
+    ws_path = tmp_path / "ws"
+    ws_path.mkdir()
+    workspace = PlanningWorkspace(ws_path)
+    with pytest.raises(AgentFailed, match="disk full"):
+        await executor._discover_attempt(discover_job_codex(), workspace, None, noop_log, [])

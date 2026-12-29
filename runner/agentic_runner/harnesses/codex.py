@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from agentic_runner.harnesses.base import (
+    CodexRunContext,
     OutputParser,
     StderrBuffer,
     binary_available,
@@ -18,6 +19,7 @@ from agentic_runner.harnesses.base import (
     validate_effort,
     validate_model_identifier,
 )
+from agentic_runner.harnesses.codex_home import MCP_SERVER
 from agentic_runner.tools.agent_output import (
     MAX_STEP_TOOLS,
     MAX_STEPS,
@@ -386,6 +388,7 @@ class CodexAdapter:
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
         writable_dirs: Sequence[Path] = (),
+        harness_context: CodexRunContext | None = None,
     ) -> str:
         """Build a shell-quoted `codex exec` invocation; the prompt is not part of it, it goes on stdin (`-`).
 
@@ -405,6 +408,10 @@ class CodexAdapter:
         if model:
             args.extend(["-m", model])
         args.extend(["-c", 'approval_policy="never"'])
+        if harness_context is not None and harness_context.disabled_tools is not None:
+            # Fixed blocks of the platform connection (D6): by `-c`, so the shared config.toml never changes.
+            tools = json.dumps(list(harness_context.disabled_tools))
+            args.extend(["-c", f"mcp_servers.{MCP_SERVER}.disabled_tools={tools}"])
         if effort:
             args.extend(["-c", f"model_reasoning_effort={effort}"])
         if bool(step.get("can_write")) and not force_read_only and not discover:

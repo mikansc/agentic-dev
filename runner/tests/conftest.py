@@ -20,6 +20,14 @@ def default_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def isolated_personal_codex_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The operator's own Codex home (`$CODEX_HOME`) is an empty folder of the test, never the real `~/.codex`."""
+    path = tmp_path / "personal-codex"
+    monkeypatch.setenv("CODEX_HOME", str(path))
+    return path
+
+
 class _SilentSleepInhibitor:
     """A no-op inhibitor: tests must never spawn `caffeinate`/`systemd-inhibit` nor log unsupported-platform warnings."""
 
