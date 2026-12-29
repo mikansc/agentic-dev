@@ -59,6 +59,9 @@ Não existe teste automatizado de migração (regra do repositório). Ensaie em 
    da virada) com o que ele lê e entrega e as cópias criadas.
 3. Revise as regras sem cobertura: passos de colunas que nem produzem nem consomem handoff recebem card e épico e
    nenhum campo de handoff. Ajuste o manifesto do agente se ele precisar de mais.
+4. Revise colunas em que o agente `PR writer` anteceda um passo com `chain_previous=True`: a regra (d) prevalece
+   sobre (a) e (c), então o `PR writer` fica com `produce = None` e o passo seguinte lê `previous_step` sem produtor
+   direto.
 
 ## 5. Reversão
 

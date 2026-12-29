@@ -10,7 +10,8 @@ a frozen copy: this file never imports the app (same rule as 0063).
    (a) the last agent of a column that produces handoff delivers every default field;
    (b) agents of consuming columns read the card, the epic and the default fields of all producers;
    (c) a step with `chain_previous` reads `previous_step` and the agent right before it delivers every default field;
-   (d) the agent named "PR writer" reads (card and handoff, no epic) and never delivers.
+   (d) the agent named "PR writer" reads (card and handoff, no epic) and never delivers; (d) overrides (a) and (c),
+       so a "PR writer" right before a `chain_previous` step keeps `produce = None`.
    A step no rule covers reads the card and the epic and no handoff field (`default_fields = []`).
    An agent with no column use gets the RF-02 default, only when its manifest is still NULL.
 2. Agents with more than one distinct manifest across their uses keep the one with the most uses (tie: the oldest
