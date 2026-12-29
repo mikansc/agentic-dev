@@ -68,6 +68,41 @@ describe('CardChain', () => {
     vi.restoreAllMocks();
   });
 
+  it('links the agent name to its edit page and keeps the run actions (D9)', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain([step({ step_index: 0, agent_id: '0b6f1d2e-3c4a-4b5d-8e9f-1a2b3c4d5e6f', agent: { name: 'Planner', model: null, skills: [], can_write: false }, agent_version: 3, status: 'success', can_restart: true, restart_blocked_reason: null })]),
+    );
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
+    const row = await screen.findByTestId('chain-step-0');
+    expect(within(row).getByRole('link', { name: 'Editar agente Planner' })).toHaveAttribute(
+      'href',
+      '/projects/p1/settings/agents?agent=0b6f1d2e-3c4a-4b5d-8e9f-1a2b3c4d5e6f',
+    );
+    expect(within(row).getByText('v3')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Reiniciar agente' })).toBeInTheDocument();
+  });
+
+  it('shows the agent name as plain text when the id is not a valid UUID', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(chain([step({ step_index: 0, agent_id: 'agent-0' })]));
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
+    const row = await screen.findByTestId('chain-step-0');
+    expect(within(row).getByText('Agent 0')).toBeInTheDocument();
+    expect(within(row).queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('keeps the link in read-only mode (Finalizados) without action buttons', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain([step({ step_index: 0, agent_id: '0b6f1d2e-3c4a-4b5d-8e9f-1a2b3c4d5e6f', status: 'success', can_restart: true, restart_blocked_reason: null })]),
+    );
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" readOnly />);
+    const row = await screen.findByTestId('chain-step-0');
+    expect(within(row).getByRole('link', { name: 'Editar agente Agent 0' })).toHaveAttribute(
+      'href',
+      '/projects/p1/settings/agents?agent=0b6f1d2e-3c4a-4b5d-8e9f-1a2b3c4d5e6f',
+    );
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('shows the manifest warnings of each step', async () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue(
       chain([
@@ -75,7 +110,7 @@ describe('CardChain', () => {
         step({ step_index: 1 }),
       ]),
     );
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     const first = await screen.findByTestId('chain-step-0');
     expect(within(first).getByText('Comando sem {prompt} no passo 1.')).toBeInTheDocument();
     expect(within(screen.getByTestId('chain-step-1')).queryByText(/prompt/)).not.toBeInTheDocument();
@@ -110,7 +145,7 @@ describe('CardChain', () => {
         }),
       ]),
     );
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     const first = await screen.findByTestId('chain-step-0');
     expect(
       within(first).getByText(
@@ -138,7 +173,7 @@ describe('CardChain', () => {
       ),
     );
     const stop = vi.spyOn(api, 'stopCardStep').mockResolvedValue(makeCard({ status: 'cancelled' }));
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
     const running = await screen.findByTestId('chain-step-0');
     const button = within(running).getByRole('button', { name: 'Parar agente' });
@@ -154,11 +189,11 @@ describe('CardChain', () => {
   it('restarts a failed step and hides actions on blocked ones', async () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue(chain(FAILED_AT_SECOND));
     const restart = vi.spyOn(api, 'restartCardStep').mockResolvedValue(makeCard({ status: 'running' }));
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
     const failed = await screen.findByTestId('chain-step-1');
     expect(within(failed).getByText('Falhou')).toBeInTheDocument();
-    expect(within(failed).getByText('2. Coder')).toBeInTheDocument();
+    expect(within(failed).getByText('Coder')).toBeInTheDocument();
     expect(within(failed).queryByRole('button', { name: 'Parar agente' })).not.toBeInTheDocument();
     expect(within(failed).queryByRole('button', { name: 'Executar agente' })).not.toBeInTheDocument();
     expect(within(screen.getByTestId('chain-step-2')).queryByRole('button')).not.toBeInTheDocument();
@@ -174,7 +209,7 @@ describe('CardChain', () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue(
       chain([step({ status: 'failed', can_restart: true, restart_blocked_reason: null })]),
     );
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     expect(await screen.findByRole('button', { name: 'Reiniciar agente' })).toBeEnabled();
   });
 
@@ -184,7 +219,7 @@ describe('CardChain', () => {
       vi.spyOn(api, 'getCardChain').mockResolvedValue(
         chain([step({ status, can_restart: true, restart_blocked_reason: null })]),
       );
-      renderWithProviders(<CardChain cardId="card-1" />);
+      renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
       const item = await screen.findByTestId('chain-step-0');
       expect(within(item).getByRole('button', { name: 'Reiniciar agente' })).toBeInTheDocument();
@@ -208,7 +243,7 @@ describe('CardChain', () => {
         ]),
       );
       const runStep = vi.spyOn(api, 'runCardStep').mockResolvedValue(makeCard({ status: 'running' }));
-      renderWithProviders(<CardChain cardId="card-1" />);
+      renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
       const item = await screen.findByTestId('chain-step-0');
       const button = within(item).getByRole('button', { name: 'Executar agente' });
@@ -231,7 +266,7 @@ describe('CardChain', () => {
         { card_status: 'idle' },
       ),
     );
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
     expect(await screen.findAllByRole('button', { name: 'Executar agente' })).toHaveLength(2);
     expect(screen.getAllByText('Não executado')).toHaveLength(2);
@@ -244,7 +279,7 @@ describe('CardChain', () => {
       vi.spyOn(api, 'getCardChain').mockResolvedValue(
         chain([step({ status, can_restart: true, restart_blocked_reason: null })]),
       );
-      renderWithProviders(<CardChain cardId="card-1" />);
+      renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
       const item = await screen.findByTestId('chain-step-0');
       expect(within(item).queryByRole('button', { name: 'Reiniciar agente' })).not.toBeInTheDocument();
@@ -257,7 +292,7 @@ describe('CardChain', () => {
       chain([step({ can_run: true, run_blocked_reason: null })]),
     );
     const runStep = vi.spyOn(api, 'runCardStep').mockReturnValue(new Promise(() => {}));
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
     const button = await screen.findByRole('button', { name: 'Executar agente' });
     await user.click(button);
@@ -269,7 +304,7 @@ describe('CardChain', () => {
   it('disables the actions while a request is pending', async () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue(chain(FAILED_AT_SECOND));
     const restart = vi.spyOn(api, 'restartCardStep').mockReturnValue(new Promise(() => {}));
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
     const [first, second] = await screen.findAllByRole('button', { name: 'Reiniciar agente' });
     await user.click(second!);
@@ -283,7 +318,7 @@ describe('CardChain', () => {
     const load = vi.spyOn(api, 'getCardChain').mockResolvedValue(chain(FAILED_AT_SECOND));
     const message = 'A cadeia da coluna mudou desde a última leitura.';
     vi.spyOn(api, 'restartCardStep').mockRejectedValue(conflict(message, 'chain_changed'));
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
     const [, coder] = await screen.findAllByRole('button', { name: 'Reiniciar agente' });
     await user.click(coder!);
@@ -295,7 +330,7 @@ describe('CardChain', () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue(
       chain(FAILED_AT_SECOND, { card_status: 'queued', resume_step_index: 1 }),
     );
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     expect(await screen.findByText('Na fila: retoma a partir de Coder quando o runner conectar.')).toBeInTheDocument();
   });
 
@@ -305,7 +340,7 @@ describe('CardChain', () => {
       vi.spyOn(api, 'getCardChain').mockResolvedValue(
         chain(FAILED_AT_SECOND, { card_status, isolated_step_index: 1 }),
       );
-      renderWithProviders(<CardChain cardId="card-1" />);
+      renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
       expect(await screen.findByText('O agente 2 executa quando o runner conectar')).toBeInTheDocument();
     },
   );
@@ -318,7 +353,7 @@ describe('CardChain', () => {
         isolated_step_index: 1,
       }),
     );
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     expect(await screen.findByText('Na fila: retoma a partir de Planner quando o runner conectar.')).toBeInTheDocument();
     expect(screen.getByText('O agente 2 executa quando o runner conectar')).toBeInTheDocument();
   });
@@ -327,20 +362,20 @@ describe('CardChain', () => {
     const load = vi.spyOn(api, 'getCardChain').mockResolvedValueOnce(
       chain(FAILED_AT_SECOND, { card_status: 'running', current_job_id: 'job-1', isolated_step_index: 1 }),
     );
-    const { unmount } = renderWithProviders(<CardChain cardId="card-1" />);
+    const { unmount } = renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     await screen.findByTestId('chain-step-0');
     expect(screen.queryByText(/executa quando o runner conectar/)).not.toBeInTheDocument();
     unmount();
 
     load.mockResolvedValue(chain(FAILED_AT_SECOND, { card_status: 'queued', isolated_step_index: null }));
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     await screen.findByTestId('chain-step-0');
     expect(screen.queryByText(/executa quando o runner conectar/)).not.toBeInTheDocument();
   });
 
   it('renders nothing for a column without agents', async () => {
     const load = vi.spyOn(api, 'getCardChain').mockResolvedValue(chain([]));
-    const { container } = renderWithProviders(<CardChain cardId="card-1" />);
+    const { container } = renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     await vi.waitFor(() => expect(load).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
   });
@@ -350,7 +385,7 @@ describe('CardChain', () => {
     vi.spyOn(api, 'getCardChain')
       .mockResolvedValueOnce(chain([step({ status: 'cancelled', latest_run: run, can_restart: true })]))
       .mockResolvedValue(chain([step({ status: 'cancelled', latest_run: run, can_restart: true, agent_version: 2 })]));
-    const { client } = renderWithProviders(<CardChain cardId="card-1" />);
+    const { client } = renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
     expect(await screen.findByText('v1')).toBeInTheDocument();
 
     act(() => applyServerEvent(client, 'p1', { type: 'AGENTS_CHANGED', project_id: 'p1' }));
@@ -374,7 +409,7 @@ describe('CardChain', () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue(
       chain([step({ step_index: 0, status: 'success', latest_run: run, can_restart: true })]),
     );
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
     const item = await screen.findByTestId('chain-step-0');
     expect(within(item).queryByTestId('fallback-notice')).not.toBeInTheDocument();
