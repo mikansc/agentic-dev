@@ -1315,7 +1315,7 @@ describe('AgentForm: manifesto de contexto', () => {
       expect(confirm()).not.toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
       expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Prompt inicial novo');
-      expect(location()).toBe('?agent=a1');
+      await waitFor(() => expect(location()).toBe('?agent=a1'));
     });
 
     it('asks when the backdrop is clicked and closes on confirming the discard', async () => {
@@ -1368,15 +1368,15 @@ describe('AgentForm: manifesto de contexto', () => {
       await user.click(screen.getByRole('button', { name: 'voltar do navegador' }));
 
       expect(confirm()).toBeInTheDocument();
-      expect(location()).toBe('?agent=a1');
+      await waitFor(() => expect(location()).toBe('?agent=a1'));
       await user.click(within(confirm()!).getByRole('button', { name: 'Cancelar' }));
       expect(confirm()).not.toBeInTheDocument();
-      expect(location()).toBe('?agent=a1');
+      await waitFor(() => expect(location()).toBe('?agent=a1'));
       expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('Prompt inicial novo');
 
       await user.click(screen.getByRole('button', { name: 'voltar do navegador' }));
       await user.click(within(confirm()!).getByRole('button', { name: 'Descartar alterações' }));
-      expect(location()).toBe('');
+      await waitFor(() => expect(location()).toBe(''));
     });
 
     it('goes back without asking when nothing changed', async () => {
@@ -1384,7 +1384,7 @@ describe('AgentForm: manifesto de contexto', () => {
       await user.click(screen.getByRole('link', { name: 'abrir a1' }));
       await user.click(screen.getByRole('button', { name: 'voltar do navegador' }));
       expect(confirm()).not.toBeInTheDocument();
-      expect(location()).toBe('');
+      await waitFor(() => expect(location()).toBe(''));
     });
 
     it('asks before switching to another ?agent= with pending edits', async () => {
@@ -1393,9 +1393,9 @@ describe('AgentForm: manifesto de contexto', () => {
       await user.click(screen.getByRole('link', { name: 'abrir b2' }));
 
       expect(confirm()).toBeInTheDocument();
-      expect(location()).toBe('?agent=a1');
+      await waitFor(() => expect(location()).toBe('?agent=a1'));
       await user.click(within(confirm()!).getByRole('button', { name: 'Descartar alterações' }));
-      expect(location()).toBe('?agent=b2');
+      await waitFor(() => expect(location()).toBe('?agent=b2'));
     });
 
     it('does not guard navigation when creating a new agent', async () => {
@@ -1409,7 +1409,7 @@ describe('AgentForm: manifesto de contexto', () => {
       );
       await user.type(screen.getByLabelText('Nome'), 'Novo');
       await user.click(screen.getByRole('link', { name: 'abrir b2' }));
-      expect(location()).toBe('?agent=b2');
+      await waitFor(() => expect(location()).toBe('?agent=b2'));
     });
   });
 });
