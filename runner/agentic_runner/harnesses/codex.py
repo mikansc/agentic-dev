@@ -448,6 +448,8 @@ class CodexAdapter:
         """A missing thread: the CLI says so on stderr, or answers with a thread id other than the requested one."""
         if not requested_session_id:
             return False
-        if _SESSION_NOT_FOUND_RE.search(stderr):
-            return True
+        # Only a line naming the requested thread counts: tool logs in stderr may say "no thread found" about anything.
+        for line in stderr.splitlines():
+            if requested_session_id in line and _SESSION_NOT_FOUND_RE.search(line):
+                return True
         return parser is not None and parser.session_id is not None and parser.session_id != requested_session_id

@@ -95,6 +95,9 @@ def test_session_not_found_by_stderr_or_by_a_different_thread() -> None:
     assert adapter.is_session_not_found("Error: No saved session found with ID abc", parser, "abc") is True
     assert adapter.is_session_not_found("thread abc not found", None, "abc") is True
     assert adapter.is_session_not_found("some other failure", parser, "abc") is False
+    # Benign stderr from a tool's own log must not discard a successful answer.
+    assert adapter.is_session_not_found("grep: no thread found in the index", None, "abc") is False
+    assert adapter.is_session_not_found("no session found with ID other", None, "abc") is False
 
     parser.session_id = "abc"
     assert adapter.is_session_not_found("", parser, "abc") is False
