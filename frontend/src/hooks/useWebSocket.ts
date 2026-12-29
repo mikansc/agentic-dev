@@ -81,6 +81,7 @@ export const queryKeys = {
   agent: (projectId: string, agentId: string) => ['agents', projectId, agentId] as const,
   cardRuns: (cardId: string) => ['cardRuns', cardId] as const,
   cardRunFallbackLogs: (cardId: string, runId: string) => ['cardRunFallbackLogs', cardId, runId] as const,
+  cardRunContext: (cardId: string, runId: string) => ['cardRunContext', cardId, runId] as const,
   cardChain: (cardId: string) => ['cardChain', cardId] as const,
   cardHandoffs: (cardId: string) => ['cardHandoffs', cardId] as const,
   /** Ideas of the project; filters narrow the key, and the prefix without them reaches every variant. */
@@ -238,8 +239,9 @@ export const queryKeyInvalidationMatrix = {
   cardLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
   agents: { sources: ['agent', 'agentTag'], events: { AGENTS_CHANGED: 'invalidate', AGENT_TAGS_CHANGED: 'invalidate' } },
   agent: { sources: ['agent', 'agentTag'], events: { AGENTS_CHANGED: 'invalidate', AGENT_TAGS_CHANGED: 'invalidate' } },
-  cardRuns: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'set' } },
+  cardRuns: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'invalidate' } },
   cardRunFallbackLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
+  cardRunContext: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' }, reason: 'immutable registry of what the run received' },
   cardChain: {
     sources: ['card', 'agentRun', 'agent'],
     events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'invalidate', AGENTS_CHANGED: 'invalidate' },
@@ -277,10 +279,13 @@ export function boardShowsCard(key: readonly unknown[], card: TaskCard): boolean
   return !card.is_archived && boardId === card.board_id && (filter === 'all' || filter === card.epic_id);
 }
 
-/** Replaces a run in place, or appends it (the list component orders runs itself). */
+/** Replaces a run in place, or appends it (the list component orders runs itself). The broadcast never carries the
+ * context registry (D13), so a run that already has one keeps it instead of losing the summary. */
 function upsertRun(runs: AgentRun[] | undefined, run: AgentRun): AgentRun[] | undefined {
   if (!runs) return runs;
-  return runs.some((r) => r.id === run.id) ? runs.map((r) => (r.id === run.id ? run : r)) : [...runs, run];
+  const merge = (previous: AgentRun): AgentRun =>
+    run.context == null && previous.context != null ? { ...run, context: previous.context } : run;
+  return runs.some((r) => r.id === run.id) ? runs.map((r) => (r.id === run.id ? merge(r) : r)) : [...runs, run];
 }
 
 function upsert(cards: TaskCard[] | undefined, card: TaskCard, keep: boolean): TaskCard[] | undefined {
@@ -447,6 +452,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       client.removeQueries({ queryKey: queryKeys.cardLogs(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardRuns(event.card_id) });
       client.removeQueries({ queryKey: ['cardRunFallbackLogs', event.card_id] });
+      client.removeQueries({ queryKey: ['cardRunContext', event.card_id] });
       client.removeQueries({ queryKey: queryKeys.cardChain(event.card_id) });
       client.removeQueries({ queryKey: queryKeys.cardHandoffs(event.card_id) });
       for (const [key, cached] of client.getQueriesData<TaskCard>({ queryKey: ['cardByKey', projectId] })) {
@@ -493,7 +499,13 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'AGENT_RUN_UPDATED': {
       const { run } = event;
       if (run.card_id) {
+        const cached = client.getQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id));
         client.setQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id), (old) => upsertRun(old, run));
+        // The registry is written when the step is dispatched or finishes, after the broadcast row: refetch when the
+        // cached run still has none, so the summary appears without a reload (D13).
+        if (cached && run.context == null && !cached.some((r) => r.id === run.id && r.context != null)) {
+          void client.invalidateQueries({ queryKey: queryKeys.cardRuns(run.card_id) });
+        }
         void client.invalidateQueries({ queryKey: queryKeys.cardChain(run.card_id) });
       }
       if (run.epic_id && run.scope === 'card_generation') {

@@ -64,6 +64,7 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   agent: [PROJECT, 'a1'],
   cardRuns: [card.id],
   cardRunFallbackLogs: [card.id, 'run-1'],
+  cardRunContext: [card.id, 'run-1'],
   cardChain: [card.id],
   cardHandoffs: [card.id],
   ideas: [PROJECT, {}],

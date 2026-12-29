@@ -3,7 +3,7 @@ import { act, render } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeCard, makeRun } from '../test/factories';
-import type { Epic, TaskCard } from '../types/api';
+import type { AgentRun, Epic, TaskCard } from '../types/api';
 import { logStore, taskLogKey } from './logStore';
 import { discoverLogStore, MAX_DISCOVER_LOG_LINES } from './useDiscoverLog';
 import { applyRunnerEvent, applyServerEvent, queryKeys, useWebSocket } from './useWebSocket';
@@ -310,6 +310,35 @@ describe('applyServerEvent', () => {
 
     applyServerEvent(client, 'p1', { type: 'CARD_DELETED', card_id: 'card-1', epic_id: null });
     expect(client.getQueryData(queryKeys.cardChain('card-1'))).toBeUndefined();
+  });
+
+  it('keeps the context summary of a cached run when the broadcast row carries none (D13)', () => {
+    const client = new QueryClient();
+    const context = {
+      consumed: [],
+      fields_report: { received: ['summary'], missing: [], missing_unexpected: [], truncated: false },
+      warnings: [],
+      total_chars: 9,
+      recorded_at: null,
+    };
+    client.setQueryData(queryKeys.cardRuns('card-1'), [makeRun({ id: 'r1', card_id: 'card-1', context })]);
+
+    applyServerEvent(client, 'p1', {
+      type: 'AGENT_RUN_UPDATED',
+      run: makeRun({ id: 'r1', card_id: 'card-1', status: 'success', context: null }),
+    });
+
+    const [run] = client.getQueryData<AgentRun[]>(queryKeys.cardRuns('card-1'))!;
+    expect(run!.status).toBe('success');
+    expect(run!.context?.total_chars).toBe(9);
+    expect(client.getQueryState(queryKeys.cardRuns('card-1'))?.isInvalidated).toBe(false);
+  });
+
+  it('refetches the runs when the cached run still has no context (D13)', () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.cardRuns('card-1'), [makeRun({ id: 'r1', card_id: 'card-1' })]);
+    applyServerEvent(client, 'p1', { type: 'AGENT_RUN_UPDATED', run: makeRun({ id: 'r1', card_id: 'card-1' }) });
+    expect(client.getQueryState(queryKeys.cardRuns('card-1'))?.isInvalidated).toBe(true);
   });
 
   it('streams live logs', () => {
