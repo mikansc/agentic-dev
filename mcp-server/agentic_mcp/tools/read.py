@@ -372,7 +372,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Lista o catálogo de agentes disponíveis para o projeto (locais do projeto e agentes globais com is_global=true e project_id nulo; project_id continua obrigatório na chamada): "
             "nome, descrição, modelo (model_id e o objeto model, nulos no modelo padrão), modelo de fallback e esforço dele "
-            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), tags, skills e actions (a seleção é regra: só o que está listado), se pode escrever, is_global, project_id e quantos usos tem no projeto. "
+            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), context_manifest, tags, skills e actions (a seleção é regra: só o que está listado), se pode escrever, is_global, project_id e quantos usos tem no projeto. "
             "Aceita filtros opcionais: scope (all, project ou global), q (busca textual), tag_ids (UUIDs), tag_mode (and ou or) e untagged (somente agentes sem tags; não combina com tag_ids)."
         ),
     )
@@ -422,7 +422,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Detalhes de um agente (local ou global, com is_global e project_id nulo quando global; project_id continua obrigatório na chamada), "
             "com o prompt completo, o modelo (model_id e o objeto model, nulos no modelo padrão), o modelo de fallback e o esforço dele "
-            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), as tags vinculadas (tags), as skills e as actions selecionadas (a lista é regra) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
+            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), o manifesto de contexto (context_manifest), alertas não bloqueantes (warnings), as tags vinculadas (tags), as skills e as actions selecionadas (a lista é regra) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
         ),
     )
     async def get_agent(project_id: ProjectId, agent_id: AgentId) -> dict[str, Any]:

@@ -97,6 +97,17 @@ TagIds = Annotated[
         )
     ),
 ]
+ContextManifest = Annotated[
+    dict[str, Any] | None,
+    Field(
+        description=(
+            "Manifesto de contexto (schema_version=1, read, produce) que define o que o agente lê e produz de handoff "
+            "nos cards. Em create_agent, omitido aplica o padrão (lê card, épico e todos os campos padrão; sem produção). "
+            "Em update_agent, omitido mantém o atual; validação e alertas não bloqueantes (warnings) vêm da API, e "
+            "quebrar a cadeia de uma coluna retorna conflito com code=manifest_breaks_chain e usages."
+        )
+    ),
+]
 Command = Annotated[str | None, Field(description="Comando customizado que o runner executa no lugar do padrão.")]
 
 
@@ -326,6 +337,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             f"can_write=true permite que o agente altere arquivos e faça commits; model_id aceita apenas modelos com {CLI_HARNESSES}. "
             "fallback_model_id e fallback_effort definem o modelo de fallback e o esforço dele, validados pela API como na interface web. "
             "tag_ids vincula tags do catálogo global (list_agent_tags) sem afetar a execução. "
+            "context_manifest define o que o agente lê e produz de handoff (omitido, usa o padrão); a resposta traz warnings não bloqueantes. "
             "skills e actions são regra: o agente usa só o que está listado, e um agente novo nasce sem nenhuma ação nem skill."
         ),
     )
@@ -340,6 +352,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         command: Command = None,
         fallback_model_id: FallbackModelId = None,
         fallback_effort: FallbackEffort = None,
+        context_manifest: ContextManifest = None,
         can_write: Annotated[bool, Field(description="true para o agente poder escrever no repositório.")] = False,
         is_global: Annotated[
             bool,
@@ -357,6 +370,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "command": command,
             "fallback_model_id": fallback_model_id,
             "fallback_effort": fallback_effort,
+            "context_manifest": context_manifest,
             "can_write": can_write,
             "is_global": is_global,
             "tag_ids": tag_ids,
@@ -374,6 +388,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "fallback_model_id/fallback_effort trocam o modelo de fallback e o esforço dele; clear_fallback_model=true e "
             "clear_fallback_effort=true os removem. As regras do fallback são validadas pela API como na interface web. "
             "tag_ids substitui as tags vinculadas (omitido mantém as atuais e [] remove todas), sem criar nova versão do agente. "
+            "context_manifest edita o manifesto de contexto (omitido mantém o atual); se a alteração quebrar uma cadeia em uso, a API retorna conflito/manifest_breaks_chain com usages; a resposta traz warnings não bloqueantes. "
             "skills e actions são regra e valem para todos os projetos em agente global; alterá-las cria nova versão do agente, e actions=[] limpa a seleção."
         ),
     )
@@ -399,6 +414,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         clear_fallback_effort: Annotated[
             bool, Field(description="true para remover o esforço do fallback (não combina com fallback_effort).")
         ] = False,
+        context_manifest: ContextManifest = None,
         can_write: Annotated[bool | None, Field(description="Permite (true) ou impede (false) a escrita.")] = None,
         is_global: Annotated[
             bool | None,
@@ -435,6 +451,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "command": command,
             "fallback_model_id": fallback_model_id,
             "fallback_effort": fallback_effort,
+            "context_manifest": context_manifest,
             "can_write": can_write,
             "is_global": is_global,
             "tag_ids": tag_ids,
