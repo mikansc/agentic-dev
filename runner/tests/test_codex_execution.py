@@ -443,8 +443,8 @@ async def test_a_writing_agent_fails_closed_when_the_codex_has_no_rules(
 async def test_oserror_while_preparing_codex_in_retry_handoff_and_discover_becomes_agent_failed(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from agentic_runner.discover_worktree import PlanningWorkspace
     from agentic_runner.executor import AgentFailed
-    from agentic_runner.workspace_planning import PlanningWorkspace
 
     FakeCodex(tmp_path, monkeypatch)
     rec = Recorder()
@@ -461,7 +461,8 @@ async def test_oserror_while_preparing_codex_in_retry_handoff_and_discover_becom
     with pytest.raises(AgentFailed, match="disk full"):
         await executor._retry_handoff(codex_step(), "thread-1", "bad handoff", repo, noop_log, [])
 
-    workspace = PlanningWorkspace(path=tmp_path / "ws", folders_map={})
-    workspace.path.mkdir()
+    ws_path = tmp_path / "ws"
+    ws_path.mkdir()
+    workspace = PlanningWorkspace(ws_path)
     with pytest.raises(AgentFailed, match="disk full"):
         await executor._discover_attempt(discover_job_codex(), workspace, None, noop_log, [])
