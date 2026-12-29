@@ -1,4 +1,5 @@
 import uuid
+from typing import Literal
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, func, or_, select
@@ -12,19 +13,48 @@ from app.models import (
     PROJECT_SCOPE_TARGETS,
     Agent,
     AgentRun,
+    AgentTag,
     BoardColumn,
     KanbanBoard,
     ModelCatalogEntry,
     PipelineScope,
     PipelineStep,
     Project,
+    agent_tag_links,
 )
 from app.models.agent import EXECUTION_FIELDS
+from app.schemas.agent_tags import normalize_tag_name
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
 from app.services.errors import ConflictError, NotFoundError, ValidationFailed
 
+AgentScopeFilter = Literal["all", "project", "global"]
+AgentTagMode = Literal["and", "or"]
 
-async def list_agents(session: AsyncSession, project_id: uuid.UUID) -> list[AgentRead]:
+
+def _agent_matches_query(agent: Agent, needle: str) -> bool:
+    """Case- and accent-insensitive match restricted to name, description, model label and skills."""
+    model_label = agent.model.title if agent.model is not None else "modelo padrão"
+    fields = [agent.name, agent.description, model_label, *agent.skills]
+    return any(needle in normalize_tag_name(field) for field in fields)
+
+
+async def list_agents(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    scope: AgentScopeFilter = "all",
+    q: str | None = None,
+    tag_ids: list[uuid.UUID] | None = None,
+    tag_mode: AgentTagMode = "and",
+    untagged: bool = False,
+) -> list[AgentRead]:
+    unique_tag_ids = list(dict.fromkeys(tag_ids or []))
+    if untagged and unique_tag_ids:
+        raise ValidationFailed(
+            "Cannot combine untagged with tag_ids",
+            errors=[{"loc": ["query", "untagged"], "msg": "cannot be combined with tag_ids"}],
+        )
+
     counts = dict(
         (
             await session.execute(
@@ -34,13 +64,41 @@ async def list_agents(session: AsyncSession, project_id: uuid.UUID) -> list[Agen
             )
         ).all()
     )
+
+    conditions: list[ColumnElement[bool]] = []
+    if scope == "project":
+        conditions.append(Agent.project_id == project_id)
+    elif scope == "global":
+        conditions.append(Agent.project_id.is_(None))
+    else:
+        conditions.append(or_(Agent.project_id == project_id, Agent.project_id.is_(None)))
+
+    if untagged:
+        conditions.append(~Agent.tags.any())
+    elif unique_tag_ids:
+        if tag_mode == "or":
+            conditions.append(Agent.tags.any(AgentTag.id.in_(unique_tag_ids)))
+        else:
+            matching_ids = (
+                select(agent_tag_links.c.agent_id)
+                .where(agent_tag_links.c.tag_id.in_(unique_tag_ids))
+                .group_by(agent_tag_links.c.agent_id)
+                .having(func.count(func.distinct(agent_tag_links.c.tag_id)) == len(unique_tag_ids))
+            )
+            conditions.append(Agent.id.in_(matching_ids))
+
     agents = (
         await session.scalars(
             select(Agent)
-            .where(or_(Agent.project_id == project_id, Agent.project_id.is_(None)))
+            .where(*conditions)
             .order_by(func.lower(Agent.name), Agent.name, Agent.project_id.is_not(None))
         )
     ).all()
+
+    needle = normalize_tag_name(q) if q is not None else ""
+    if needle:
+        agents = [a for a in agents if _agent_matches_query(a, needle)]
+
     return [AgentRead.model_validate(a).model_copy(update={"usage_count": counts.get(a.id, 0)}) for a in agents]
 
 
@@ -253,6 +311,22 @@ def _validate_actions(actions: list[str]) -> None:
         raise ValidationFailed("Invalid actions", errors=errors)
 
 
+async def _find_tags(session: AsyncSession, tag_ids: list[uuid.UUID]) -> list[AgentTag]:
+    """The catalog tags of `tag_ids`; each unknown id is an error located at its index (epic b88e5fc2, D4)."""
+    if not tag_ids:
+        return []
+    found = {t.id: t for t in (await session.scalars(select(AgentTag).where(AgentTag.id.in_(tag_ids)))).all()}
+    errors = [
+        {"loc": ["body", "tag_ids", index], "msg": f"tag not found: {tag_id}"}
+        for index, tag_id in enumerate(tag_ids)
+        if tag_id not in found
+    ]
+    if errors:
+        raise ValidationFailed("Unknown tags", errors=errors)
+    # Alphabetical like the relationship's order_by, as the loaded collection keeps the assigned order.
+    return sorted(found.values(), key=lambda t: (t.name_key, t.name, t.id))
+
+
 async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: AgentCreate) -> Agent:
     target_project_id = None if data.is_global else project_id
     await _ensure_name_free(session, target_project_id, data.name)
@@ -278,9 +352,12 @@ async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: Agent
     fallback_entry = await _find_model(session, data.fallback_model_id, field="fallback_model_id")
     _validate_effort(fallback_entry, data.fallback_effort, field="fallback_effort")
     _validate_fallback_against_primary(data.model_id, data.fallback_model_id)
-    payload = data.model_dump(exclude={"is_global"})
+    tags = await _find_tags(session, data.tag_ids)
+    payload = data.model_dump(exclude={"is_global", "tag_ids"})
     payload["command"] = command
-    agent = Agent(project_id=target_project_id, version=1, model=entry, fallback_model=fallback_entry, **payload)
+    agent = Agent(
+        project_id=target_project_id, version=1, model=entry, fallback_model=fallback_entry, tags=tags, **payload
+    )
     session.add(agent)
     await _commit_or_conflict(session)
     return agent
@@ -289,6 +366,8 @@ async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: Agent
 async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -> Agent:
     changes = data.model_dump(exclude_unset=True)
     is_global = changes.pop("is_global", None)
+    tag_ids = changes.pop("tag_ids", None)
+    new_tags = await _find_tags(session, tag_ids) if tag_ids is not None else None
     if is_global is False and agent.is_global:
         raise ValidationFailed(
             "Global agents cannot be demoted to project-scoped",
@@ -367,6 +446,8 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
         agent.fallback_model = new_fallback_model
     for key, value in changes.items():
         setattr(agent, key, value)
+    if new_tags is not None:
+        agent.tags = new_tags
     if promoting:
         agent.project_id = None
         agent.project = None

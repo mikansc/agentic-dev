@@ -683,3 +683,18 @@ class TemplateProtectedError(ConflictError):
     """Built-in repository template cannot be deleted or renamed (D1, D15)."""
 
     code = "template_protected"
+
+
+# ---------- agent tags (epic b88e5fc2, D1, D3) ----------
+
+
+class TagNameConflictError(ConflictError):
+    """Another tag already has an equivalent name (same `name_key`: ignoring edge spaces, case and accents)."""
+
+    code = "tag_name_conflict"
+
+
+class TagInUseError(ConflictError):
+    """The tag is linked to agents and the deletion was not confirmed; carries the real impact."""
+
+    code = "tag_in_use"

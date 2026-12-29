@@ -570,6 +570,69 @@ def test_global_agent_changes_broadcast_to_all_connected_projects(client: TestCl
         assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
 
 
+def test_agent_tag_link_changes_broadcast_agent_tags_changed(client: TestClient) -> None:
+    proj_a = make_project(client, name="Tags WS A")
+    proj_b = make_project(client, name="Tags WS B")
+    tag_1 = client.post("/api/v1/agent-tags", json={"name": "api"}).json()
+    tag_2 = client.post("/api/v1/agent-tags", json={"name": "ui"}).json()
+
+    with (
+        client.websocket_connect(f"/ws/clients?project_id={proj_a['id']}") as ws_a,
+        client.websocket_connect(f"/ws/clients?project_id={proj_b['id']}") as ws_b,
+    ):
+        ws_a.receive_json()  # RUNNER_STATUS
+        ws_b.receive_json()  # RUNNER_STATUS
+
+        # Creating a local agent with tags emits AGENTS_CHANGED (A) + AGENT_TAGS_CHANGED (A and B).
+        created = client.post(
+            f"/api/v1/projects/{proj_a['id']}/agents",
+            json={"name": "Tagged", "prompt": "p", "tag_ids": [tag_1["id"]]},
+        ).json()
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Updating only description does NOT emit AGENT_TAGS_CHANGED (just AGENTS_CHANGED on A).
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"description": "no tag change"},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+
+        # Sending the exact same tag_ids does NOT emit AGENT_TAGS_CHANGED.
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"tag_ids": [tag_1["id"]]},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+
+        # Changing tag_ids emits AGENTS_CHANGED (A) + AGENT_TAGS_CHANGED (A and B).
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"tag_ids": [tag_2["id"]]},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Promoting a local agent with tags to global emits AGENTS_CHANGED + AGENT_TAGS_CHANGED to A and B.
+        client.patch(
+            f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}",
+            json={"is_global": True},
+        )
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+        # Deleting a global agent with tags emits AGENTS_CHANGED + AGENT_TAGS_CHANGED to A and B.
+        client.delete(f"/api/v1/projects/{proj_a['id']}/agents/{created['id']}")
+        assert ws_a.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENTS_CHANGED", "project_id": proj_b["id"]}
+        assert ws_a.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_a["id"]}
+        assert ws_b.receive_json() == {"type": "AGENT_TAGS_CHANGED", "project_id": proj_b["id"]}
+
+
 def test_global_agent_multi_project_usages_and_scoped_usage_count(client: TestClient) -> None:
     from app.models import PipelineScope, PipelineStep
 
@@ -1271,3 +1334,210 @@ def test_skills_not_found_ignores_runs_of_other_projects(client: TestClient) -> 
 
     assert client.get(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").json()["skills_not_found"] == []
     assert client.get(f"/api/v1/projects/{other['id']}/agents/{agent['id']}").json()["skills_not_found"] == ["ghost"]
+
+
+# ---------- tags (epic b88e5fc2, D4) ----------
+
+
+def _tag(client: TestClient, name: str, color: str = "teal") -> dict[str, Any]:
+    response = client.post("/api/v1/agent-tags", json={"name": name, "color": color})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _agents_url(project_id: str) -> str:
+    return f"/api/v1/projects/{project_id}/agents"
+
+
+def test_agent_tags_are_listed_alphabetically_in_read_and_detail(client: TestClient) -> None:
+    project = make_project(client)
+    zeta, alpha, accent = _tag(client, "zeta"), _tag(client, "beta"), _tag(client, "Álamo")
+    response = client.post(
+        _agents_url(project["id"]),
+        json={"name": "A", "prompt": "p", "tag_ids": [zeta["id"], alpha["id"], accent["id"]]},
+    )
+    assert response.status_code == 201, response.text
+    expected = [
+        {"id": accent["id"], "name": "Álamo", "color": "teal"},
+        {"id": alpha["id"], "name": "beta", "color": "teal"},
+        {"id": zeta["id"], "name": "zeta", "color": "teal"},
+    ]
+    assert response.json()["tags"] == expected
+    agent_id = response.json()["id"]
+    assert client.get(f"{_agents_url(project['id'])}/{agent_id}").json()["tags"] == expected
+    assert client.get(_agents_url(project["id"])).json()[0]["tags"] == expected
+
+
+def test_agent_without_tag_ids_has_no_tags(client: TestClient) -> None:
+    project = make_project(client)
+    assert make_agent(client, project["id"])["tags"] == []
+
+
+def test_tag_ids_are_rejected_when_unknown_repeated_or_too_many(client: TestClient) -> None:
+    project = make_project(client)
+    url = _agents_url(project["id"])
+    tag = _tag(client, "x")
+    unknown = str(uuid.uuid4())
+    base = {"name": "A", "prompt": "p"}
+    assert client.post(url, json={**base, "tag_ids": [unknown]}).status_code == 422
+    assert client.post(url, json={**base, "tag_ids": [tag["id"], tag["id"]]}).status_code == 422
+    assert client.post(url, json={**base, "tag_ids": [str(uuid.uuid4()) for _ in range(21)]}).status_code == 422
+    agent = make_agent(client, project["id"], name="B")
+    target = f"{url}/{agent['id']}"
+    assert client.patch(target, json={"tag_ids": [unknown]}).status_code == 422
+    assert client.patch(target, json={"tag_ids": [tag["id"], tag["id"]]}).status_code == 422
+    assert client.patch(target, json={"tag_ids": [str(uuid.uuid4()) for _ in range(21)]}).status_code == 422
+    assert client.patch(target, json={"tag_ids": None}).status_code == 422
+    assert client.get(target).json()["tags"] == []
+
+
+def test_twenty_tag_ids_are_accepted(client: TestClient) -> None:
+    project = make_project(client)
+    ids = [_tag(client, f"t{i:02d}")["id"] for i in range(20)]
+    response = client.post(_agents_url(project["id"]), json={"name": "A", "prompt": "p", "tag_ids": ids})
+    assert response.status_code == 201, response.text
+    assert len(response.json()["tags"]) == 20
+
+
+def test_patch_tag_ids_omit_preserves_replace_and_clear_without_version_bump(client: TestClient) -> None:
+    project = make_project(client)
+    url = _agents_url(project["id"])
+    one, two = _tag(client, "one"), _tag(client, "two")
+    agent = client.post(url, json={"name": "A", "prompt": "p", "tag_ids": [one["id"]]}).json()
+    target = f"{url}/{agent['id']}"
+
+    renamed = client.patch(target, json={"description": "d"}).json()
+    assert [t["id"] for t in renamed["tags"]] == [one["id"]]
+
+    replaced = client.patch(target, json={"tag_ids": [two["id"]]}).json()
+    assert [t["id"] for t in replaced["tags"]] == [two["id"]]
+    assert replaced["version"] == agent["version"]
+
+    cleared = client.patch(target, json={"tag_ids": []}).json()
+    assert cleared["tags"] == []
+    assert cleared["version"] == agent["version"]
+    assert client.get(target).json()["tags"] == []
+
+    both = client.patch(target, json={"tag_ids": [one["id"]], "prompt": "new"}).json()
+    assert [t["id"] for t in both["tags"]] == [one["id"]]
+    assert both["version"] == agent["version"] + 1
+
+
+def test_promoting_a_local_agent_keeps_its_tags(client: TestClient) -> None:
+    project = make_project(client)
+    url = _agents_url(project["id"])
+    tag = _tag(client, "keep")
+    agent = client.post(url, json={"name": "A", "prompt": "p", "tag_ids": [tag["id"]]}).json()
+    promoted = client.patch(f"{url}/{agent['id']}", json={"is_global": True}).json()
+    assert promoted["is_global"] is True
+    assert [t["id"] for t in promoted["tags"]] == [tag["id"]]
+    other = make_project(client, name="Other")
+    listed = {a["id"]: a for a in client.get(_agents_url(other["id"])).json()}
+    assert [t["id"] for t in listed[agent["id"]]["tags"]] == [tag["id"]]
+
+
+def test_list_agents_filters_by_scope_query_and_tags(client: TestClient) -> None:
+    project = make_project(client)
+    url = _agents_url(project["id"])
+    fast = make_model(client, title="Sonnet Rápido", identifier="claude-sonnet-5-5")
+    t_backend = _tag(client, "backend")
+    t_review = _tag(client, "revisão")
+    t_sec = _tag(client, "segurança")
+
+    def create(name: str, **overrides: Any) -> dict[str, Any]:
+        payload: dict[str, Any] = {"name": name, "prompt": "segredo-prompt", "command": "cmd-xyz", **overrides}
+        res = client.post(url, json=payload)
+        assert res.status_code == 201, res.text
+        return res.json()
+
+    create("Local AB", description="Revisão de API", model_id=fast["id"], skills=["fastapi"], tag_ids=[t_backend["id"], t_review["id"]])
+    create("Local B", description="Código", skills=["pytest"], tag_ids=[t_review["id"]])
+    create("Global AB", is_global=True, description="Global backend", tag_ids=[t_backend["id"], t_review["id"]])
+    create("Global Untag", is_global=True, description="Sem tag", tag_ids=[])
+    create("Local Untag", description="Livre", tag_ids=[])
+
+    # Without params, keeps the full list (including the seeded stage defaults).
+    all_names = [a["name"] for a in client.get(url).json()]
+    assert {"Local AB", "Local B", "Global AB", "Global Untag", "Local Untag"}.issubset(all_names)
+    assert "Arquiteto técnico" in all_names
+
+    # Scope filtering
+    assert {a["name"] for a in client.get(url, params={"scope": "global"}).json()} == {"Global AB", "Global Untag"}
+    assert "Global AB" not in {a["name"] for a in client.get(url, params={"scope": "project"}).json()}
+    assert "Local AB" in {a["name"] for a in client.get(url, params={"scope": "project"}).json()}
+
+    # Text search (case- and accent-insensitive) across name, description, model label and skills
+    assert [a["name"] for a in client.get(url, params={"q": "REVISAO"}).json()] == ["Local AB"]
+    assert [a["name"] for a in client.get(url, params={"q": "rapido"}).json()] == ["Local AB"]
+    assert client.get(url, params={"q": "claude-sonnet"}).json() == []
+    default_model_names = {a["name"] for a in client.get(url, params={"q": "padrao"}).json()}
+    assert {"Local B", "Global AB", "Global Untag", "Local Untag"}.issubset(default_model_names)
+    assert "Local AB" not in default_model_names
+    assert [a["name"] for a in client.get(url, params={"q": "fastapi"}).json()] == ["Local AB"]
+    # Blank q returns the full list
+    assert len(client.get(url, params={"q": "   "}).json()) == len(all_names)
+    # Does NOT search tag names, prompt or command
+    assert client.get(url, params={"q": "segurança"}).json() == []
+    assert [a["name"] for a in client.get(url, params={"q": "backend"}).json()] == ["Global AB"]  # matches description, not tag
+    assert client.get(url, params={"q": "segredo-prompt"}).json() == []
+    assert client.get(url, params={"q": "cmd-xyz"}).json() == []
+    # Does NOT match across field boundaries ("Local AB" + "Revisão de API")
+    assert client.get(url, params={"q": "ABRevisao"}).json() == []
+
+    # Tags: default mode is AND
+    assert [a["name"] for a in client.get(url, params={"tag_ids": [t_backend["id"], t_review["id"]]}).json()] == [
+        "Global AB",
+        "Local AB",
+    ]
+    # Duplicate tag_ids in AND mode are deduplicated
+    assert [a["name"] for a in client.get(url, params={"tag_ids": [t_backend["id"], t_backend["id"]]}).json()] == [
+        "Global AB",
+        "Local AB",
+    ]
+    # Tag mode OR
+    assert [
+        a["name"]
+        for a in client.get(url, params={"tag_ids": [t_backend["id"], t_review["id"]], "tag_mode": "or"}).json()
+    ] == ["Global AB", "Local AB", "Local B"]
+    # Unused tag returns []
+    assert client.get(url, params={"tag_ids": [t_sec["id"]]}).json() == []
+    # Unknown valid UUID returns []
+    assert client.get(url, params={"tag_ids": [str(uuid.uuid4())]}).json() == []
+
+    # Untagged filter
+    untagged_names = {a["name"] for a in client.get(url, params={"untagged": "true"}).json()}
+    assert {"Global Untag", "Local Untag"}.issubset(untagged_names)
+    assert untagged_names.isdisjoint({"Local AB", "Local B", "Global AB"})
+
+    # Combined AND: scope + q + tags
+    assert [
+        a["name"]
+        for a in client.get(
+            url,
+            params={"scope": "project", "q": "api", "tag_ids": [t_backend["id"], t_review["id"]], "tag_mode": "and"},
+        ).json()
+    ] == ["Local AB"]
+    assert [
+        a["name"] for a in client.get(url, params={"scope": "global", "untagged": "true"}).json()
+    ] == ["Global Untag"]
+    assert (
+        client.get(
+            url,
+            params={"scope": "global", "q": "revisao", "tag_ids": [t_backend["id"]]},
+        ).json()
+        == []
+    )
+
+
+def test_list_agents_rejects_untagged_with_tag_ids_and_invalid_params(client: TestClient) -> None:
+    project = make_project(client)
+    url = _agents_url(project["id"])
+    tag = _tag(client, "backend")
+
+    conflict = client.get(url, params={"untagged": "true", "tag_ids": [tag["id"]]})
+    assert conflict.status_code == 422
+    assert conflict.json()["code"] == "validation_error"
+
+    assert client.get(url, params={"scope": "invalid"}).status_code == 422
+    assert client.get(url, params={"tag_mode": "xor"}).status_code == 422
+    assert client.get(url, params={"tag_ids": ["not-a-uuid"]}).status_code == 422

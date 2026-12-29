@@ -105,6 +105,10 @@
       "group": "consulta"
     },
     {
+      "name": "list_agent_tags",
+      "group": "consulta"
+    },
+    {
       "name": "get_agent",
       "group": "consulta"
     },
@@ -295,6 +299,11 @@
       "reason": "irreversivel"
     },
     {
+      "name": "delete_agent_tag",
+      "blocked": true,
+      "reason": "irreversivel"
+    },
+    {
       "name": "archive_epic",
       "blocked": true,
       "reason": "irreversivel"
@@ -331,6 +340,16 @@
     },
     {
       "name": "update_agent",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "create_agent_tag",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
+      "name": "update_agent_tag",
       "blocked": true,
       "reason": "configuracao"
     },

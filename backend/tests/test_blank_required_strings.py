@@ -120,3 +120,18 @@ def test_key_fields_strip_surrounding_whitespace() -> None:
     assert CardMove(column="  doing ").column == "doing"
     assert ReviewItem(key=" D1 ").key == "D1"
     assert CardHandoffCreate(column_key=" doing ", content=_content()).column_key == "doing"
+
+
+@pytest.mark.parametrize("blank", BLANKS, ids=["spaces", "newline_tab"])
+def test_create_agent_tag_rejects_blank_name(client: TestClient, blank: str) -> None:
+    response = client.post("/api/v1/agent-tags", json={"name": blank})
+    assert response.status_code == 422, response.text
+    assert client.get("/api/v1/agent-tags").json() == []
+
+
+@pytest.mark.parametrize("blank", BLANKS, ids=["spaces", "newline_tab"])
+def test_update_agent_tag_rejects_blank_name(client: TestClient, blank: str) -> None:
+    tag = client.post("/api/v1/agent-tags", json={"name": "backend"}).json()
+    response = client.patch(f"/api/v1/agent-tags/{tag['id']}", json={"name": blank})
+    assert response.status_code == 422, response.text
+    assert client.get("/api/v1/agent-tags").json()[0]["name"] == "backend"

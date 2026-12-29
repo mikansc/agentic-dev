@@ -27,7 +27,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
-from sqlalchemy import func, inspect, select, text
+from sqlalchemy import func, insert, inspect, select, text
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +37,8 @@ from app.core.crypto import encrypt
 from app.core.database import Base, db
 from app.core.security import generate_personal_token, generate_session_token
 from app.models import (
+    AgentTag,
+    agent_tag_links,
     CARD_GENERATION_TARGET,
     DISCOVER_TARGET,
     FINAL_KEY,
@@ -170,6 +172,8 @@ RESET_ORDER: tuple[str, ...] = (
     "audit_events",
     "board_columns",
     "kanban_boards",
+    "agent_tag_links",
+    "agent_tags",
     "agents",
     "project_repositories",
     "projects",
@@ -1020,6 +1024,15 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
     session.add_all(agents.values())
     await session.flush()
     context.agents = agents
+
+    # Catálogo global de tags de exemplo (épico b88e5fc2): uma em uso e outra livre.
+    tag_review = AgentTag(name="Revisão", name_key="revisao", color="violet")
+    tag_unused = AgentTag(name="Experimental", name_key="experimental", color="coral")
+    session.add_all([tag_review, tag_unused])
+    await session.flush()
+    await session.execute(
+        insert(agent_tag_links).values(agent_id=agents["p1:reviewer"].id, tag_id=tag_review.id)
+    )
 
     session.add_all(
         [

@@ -176,5 +176,5 @@ class ApiClient:
     async def patch(self, path: str, *, json: dict[str, Any] | None = None, keep_null: Collection[str] = ()) -> Any:
         return await self.request("PATCH", path, json=json, keep_null=keep_null)
 
-    async def delete(self, path: str) -> Any:
-        return await self.request("DELETE", path)
+    async def delete(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
+        return await self.request("DELETE", path, params=params)

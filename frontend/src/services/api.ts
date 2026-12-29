@@ -84,6 +84,9 @@ import type {
   ProjectFromTemplateResult,
   ProjectRepositoryFromTemplateCreate,
   ProjectRepositoryFromTemplateResult,
+  AgentTag,
+  AgentTagCreate,
+  AgentTagUpdate,
   RepoTemplate,
   RepoTemplateCreate,
   RepoTemplateUpdate,
@@ -222,6 +225,14 @@ export const api = {
   listGitHubOwners: () => data<GitHubOwnerList>(http.get('/github/owners')),
   /** `.gitignore` templates and licenses accepted by GitHub, with a curated fallback (D5). */
   getGitHubRepoOptions: () => data<GitHubRepoOptions>(http.get('/github/repo-options')),
+  /** Global agent tag catalog, alphabetical, with the usage counts (epic b88e5fc2, D3). */
+  listAgentTags: () => data<AgentTag[]>(http.get('/agent-tags')),
+  createAgentTag: (body: AgentTagCreate) => data<AgentTag>(http.post('/agent-tags', body)),
+  /** Renames or recolors a tag; an equivalent name answers 409 tag_name_conflict. */
+  updateAgentTag: (id: string, body: AgentTagUpdate) => data<AgentTag>(http.patch(`/agent-tags/${id}`, body)),
+  /** A tag in use answers 409 tag_in_use with its counts unless `confirm` is true, which unlinks the agents. */
+  deleteAgentTag: (id: string, confirm = false) =>
+    http.delete(`/agent-tags/${id}`, { params: { confirm } }).then(() => undefined),
   /** Global repository template catalog (RF-01, D5). */
   listRepoTemplates: () => data<RepoTemplate[]>(http.get('/repo-templates')),
   /** Adds a custom template to the global catalog (RF-03, D6). */

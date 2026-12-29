@@ -35,6 +35,19 @@ export const theme = {
       bug: { text: '#f0abfc', background: 'rgba(240, 171, 252, 0.16)' },
       study: { text: '#5eead4', background: 'rgba(94, 234, 212, 0.16)' },
     },
+    // Paleta fixa de 8 cores categóricas das tags de agentes (D2): a chave é o valor gravado pela API
+    // (`TAG_COLORS` em `backend/app/schemas/agent_tags.py`). Tons claros de alto contraste, fora de `primary`
+    // (Blueprint Cobalt), das cores operacionais e das cores de `cardType`.
+    agentTag: {
+      slate: { label: 'Ardósia', text: '#cbd5e1', background: 'rgba(203, 213, 225, 0.1)' },
+      violet: { label: 'Violeta', text: '#d8b4fe', background: 'rgba(216, 180, 254, 0.1)' },
+      indigo: { label: 'Índigo', text: '#c7d2fe', background: 'rgba(199, 210, 254, 0.1)' },
+      teal: { label: 'Turquesa', text: '#99f6e4', background: 'rgba(153, 246, 228, 0.1)' },
+      pink: { label: 'Rosa', text: '#f9a8d4', background: 'rgba(249, 168, 212, 0.1)' },
+      fuchsia: { label: 'Fúcsia', text: '#f5d0fe', background: 'rgba(245, 208, 254, 0.1)' },
+      coral: { label: 'Coral', text: '#ffb4a2', background: 'rgba(255, 180, 162, 0.1)' },
+      lime: { label: 'Lima', text: '#d9f99d', background: 'rgba(217, 249, 157, 0.1)' },
+    },
   },
   radii: { sm: '6px', md: '10px', lg: '14px', pill: '999px', full: '50%' },
   breakpoints,

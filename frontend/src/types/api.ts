@@ -1,3 +1,5 @@
+import type { AgentTagColor } from '../components/ui/badge';
+
 /** Key of a column of a board: a default key below, or `c_<8 hex>` for columns added later (feature 026). */
 export type ColumnKey = string;
 
@@ -218,6 +220,15 @@ export interface AgentInput {
   /** One of the fallback model's `available_efforts`; `null` runs with the CLI default (epic f80aaa16, D1). */
   fallback_effort: EffortLevel | null;
   is_global?: boolean;
+  /** Organizational tags of the global catalog; they never restrict execution nor change the version (epic b88e5fc2, D4). */
+  tag_ids: string[];
+}
+
+/** A tag as carried by an agent (`AgentTagRef`): the catalog entry without the usage counts. */
+export interface AgentTagRef {
+  id: string;
+  name: string;
+  color: AgentTagColor;
 }
 
 /** A selectable group of MCP operations in the agent form (GET /agent-actions, epic 1cc2aba3, D4). */
@@ -258,7 +269,7 @@ export interface RolloutSummary {
   no_history: boolean;
 }
 
-export interface Agent extends AgentInput {
+export interface Agent extends Omit<AgentInput, 'tag_ids'> {
   id: string;
   project_id: string | null;
   is_global: boolean;
@@ -266,6 +277,8 @@ export interface Agent extends AgentInput {
   fallback_model: ModelRef | null;
   /** Read only: written by the rollout, never by the API. */
   rollout_summary?: RolloutSummary | null;
+  /** Alphabetical by name. */
+  tags: AgentTagRef[];
   version: number;
   usage_count: number;
   created_at: string;
@@ -898,6 +911,38 @@ export interface RepoTemplateUpdate {
   name?: string;
   description?: string | null;
   definition?: TemplateDefinition;
+}
+
+/** A tag of the global agent catalog, shared by every project (epic b88e5fc2, D1, D3). */
+export interface AgentTag {
+  id: string;
+  name: string;
+  color: AgentTagColor;
+  /** Agents linked to the tag, how many are global, and the projects where it shows up (all of them if global). */
+  agent_count: number;
+  global_agent_count: number;
+  project_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Body of POST /agent-tags: an omitted `color` lets the API pick the least used one. */
+export interface AgentTagCreate {
+  name: string;
+  color?: AgentTagColor;
+}
+
+/** Body of PATCH /agent-tags/{id}: omitted fields keep their value. */
+export interface AgentTagUpdate {
+  name?: string;
+  color?: AgentTagColor;
+}
+
+/** Impact reported by the `409 tag_in_use` of DELETE /agent-tags/{id} (D3). */
+export interface AgentTagUsage {
+  agent_count: number;
+  global_agent_count: number;
+  project_count: number;
 }
 
 export type RepositoryAccess = 'granted' | 'denied' | 'unknown';
@@ -1652,6 +1697,7 @@ export type ServerEvent =
   | { type: 'CARD_DELETED'; card_id: string; epic_id: string | null }
   | { type: 'AGENT_RUN_UPDATED'; run: AgentRun }
   | { type: 'AGENTS_CHANGED'; project_id: string }
+  | { type: 'AGENT_TAGS_CHANGED'; project_id: string }
   | { type: 'BOARDS_UPDATED'; project_id: string }
   | { type: 'CARD_HANDOFF'; card_id: string; column_key: ColumnKey; version: number }
   | SlotQueueEvent

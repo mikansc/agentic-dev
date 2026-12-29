@@ -1656,3 +1656,126 @@ async def test_discover_title_refusals_use_the_same_codes_as_the_web(env: Env) -
     await env.write.call("discard_idea", idea_id=idea["id"], confirm=True)
     closed = await env.write.fail("update_idea_title", idea_id=idea["id"], title="Novo", expected_title=idea["title"])
     assert (closed.categoria, closed.payload["code"]) == ("conflito", "idea_not_refining")
+
+
+# ---------- agent tags ----------
+
+
+async def test_agent_tags_crud_and_delete_conflict_flow(env: Env) -> None:
+    project = await env.project()
+    tag = await env.write.call("create_agent_tag", name="Backend", color="indigo")
+    assert (tag["name"], tag["color"], tag["agent_count"], tag["project_count"]) == ("Backend", "indigo", 0, 0)
+
+    # Read token can list tags, cannot mutate.
+    listed = await env.read.call("list_agent_tags")
+    assert [item["id"] for item in listed["items"]] == [tag["id"]]
+    ro_fail = await env.read.fail("create_agent_tag", name="Blocked")
+    assert (ro_fail.categoria, ro_fail.payload["code"]) == ("sem_permissao", "token_read_only")
+
+    updated = await env.write.call("update_agent_tag", tag_id=tag["id"], name="API", color="teal")
+    assert (updated["name"], updated["color"]) == ("API", "teal")
+
+    agent = await env.write.call(
+        "create_agent",
+        project_id=project["id"],
+        name="Coder",
+        prompt="Implement.",
+        tag_ids=[tag["id"]],
+    )
+    assert [t["id"] for t in agent["tags"]] == [tag["id"]]
+    detail = await env.read.call("get_agent", project_id=project["id"], agent_id=agent["id"])
+    assert [t["name"] for t in detail["tags"]] == ["API"]
+
+    # Deleting a tag in use without confirm=True returns conflito with counts.
+    conflict = await env.write.fail("delete_agent_tag", tag_id=tag["id"])
+    assert (conflict.categoria, conflict.payload["code"]) == ("conflito", "tag_in_use")
+    assert conflict.payload["detalhes"]["agent_count"] == 1
+    assert conflict.payload["detalhes"]["project_count"] == 1
+
+    # Omitting tag_ids preserves existing tags; passing [] clears all.
+    kept = await env.write.call(
+        "update_agent",
+        project_id=project["id"],
+        agent_id=agent["id"],
+        description="Preserves tags",
+    )
+    assert [t["id"] for t in kept["tags"]] == [tag["id"]]
+
+    cleared = await env.write.call(
+        "update_agent",
+        project_id=project["id"],
+        agent_id=agent["id"],
+        tag_ids=[],
+    )
+    assert cleared["tags"] == []
+
+    # Unused tag deletes directly without confirm=True.
+    await env.write.call("delete_agent_tag", tag_id=tag["id"])
+    assert (await env.read.call("list_agent_tags"))["items"] == []
+
+    # Tag in use can be deleted with confirm=True.
+    tag2 = await env.write.call("create_agent_tag", name="Temp")
+    await env.write.call("update_agent", project_id=project["id"], agent_id=agent["id"], tag_ids=[tag2["id"]])
+    await env.write.call("delete_agent_tag", tag_id=tag2["id"], confirm=True)
+    assert (await env.read.call("get_agent", project_id=project["id"], agent_id=agent["id"]))["tags"] == []
+
+
+async def test_list_agents_filters_by_scope_q_tags_and_untagged(env: Env) -> None:
+    project = await env.project()
+    tag_a = await env.write.call("create_agent_tag", name="Alpha")
+    tag_b = await env.write.call("create_agent_tag", name="Beta")
+
+    local_ab = await env.write.call(
+        "create_agent",
+        project_id=project["id"],
+        name="Local AB",
+        prompt="Run.",
+        tag_ids=[tag_a["id"], tag_b["id"]],
+    )
+    global_a = await env.write.call(
+        "create_agent",
+        project_id=project["id"],
+        name="Global A",
+        prompt="Run.",
+        is_global=True,
+        tag_ids=[tag_a["id"]],
+    )
+    untagged = await env.write.call(
+        "create_agent",
+        project_id=project["id"],
+        name="Plain Agent",
+        prompt="Run.",
+    )
+
+    assert {a["id"] for a in (await env.read.call("list_agents", project_id=project["id"], scope="global"))["items"]} == {
+        global_a["id"]
+    }
+    project_ids = {a["id"] for a in (await env.read.call("list_agents", project_id=project["id"], scope="project"))["items"]}
+    assert {local_ab["id"], untagged["id"]} <= project_ids
+    assert global_a["id"] not in project_ids
+    assert {a["id"] for a in (await env.read.call("list_agents", project_id=project["id"], q="plain"))["items"]} == {
+        untagged["id"]
+    }
+    assert {
+        a["id"]
+        for a in (
+            await env.read.call(
+                "list_agents", project_id=project["id"], tag_ids=[tag_a["id"], tag_b["id"]], tag_mode="and"
+            )
+        )["items"]
+    } == {local_ab["id"]}
+    assert {
+        a["id"]
+        for a in (
+            await env.read.call(
+                "list_agents", project_id=project["id"], tag_ids=[tag_a["id"], tag_b["id"]], tag_mode="or"
+            )
+        )["items"]
+    } == {local_ab["id"], global_a["id"]}
+    untagged_ids = {a["id"] for a in (await env.read.call("list_agents", project_id=project["id"], untagged=True))["items"]}
+    assert untagged["id"] in untagged_ids
+    assert local_ab["id"] not in untagged_ids
+    assert global_a["id"] not in untagged_ids
+
+    bad = await env.read.fail("list_agents", project_id=project["id"], untagged=True, tag_ids=[tag_a["id"]])
+    assert bad.categoria == "validacao"

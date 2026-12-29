@@ -46,13 +46,20 @@ export function duplicateFallback(
 }
 
 /**
- * Selection and scope of the copy: the exact list of actions and the skills of the original, and a copy of a
- * global agent is born global (epic 1cc2aba3, D13). Lists are copied, so editing the form never touches the original.
+ * Selection and scope of the copy: the exact list of actions and the skills of the original, its tags, and a copy
+ * of a global agent is born global (epic 1cc2aba3, D13; epic b88e5fc2, D4). Lists are copied, so editing the form
+ * never touches the original.
  */
-export function duplicateSelection(agent: Pick<Agent, 'actions' | 'skills' | 'is_global'>): {
+export function duplicateSelection(agent: Pick<Agent, 'actions' | 'skills' | 'is_global' | 'tags'>): {
   actions: string[];
   skills: string[];
   is_global: boolean;
+  tag_ids: string[];
 } {
-  return { actions: [...agent.actions], skills: [...agent.skills], is_global: agent.is_global };
+  return {
+    actions: [...agent.actions],
+    skills: [...agent.skills],
+    is_global: agent.is_global,
+    tag_ids: agent.tags.map((tag) => tag.id),
+  };
 }

@@ -33,6 +33,8 @@ export const queryKeys = {
   myRunners: ['myRunners'] as const,
   /** Global repository template catalog (/templates, RF-01). */
   repoTemplates: ['repoTemplates'] as const,
+  /** The global agent tag catalog (epic b88e5fc2, D1). */
+  agentTags: ['agentTags'] as const,
   /** Unified GitHub owner selector (/templates, D3). */
   githubOwners: ['githubOwners'] as const,
   /** `.gitignore` templates and licenses for a new repository (/templates, D5). */
@@ -163,6 +165,10 @@ export const queryKeyInvalidationMatrix = {
   githubPat: { sources: ['githubPat'], events: {}, reason: OWN_MUTATIONS },
   myRunners: { sources: ['runner', 'clone'], events: { RUNNER_STATUS: 'invalidate', CLONE_STATE: 'invalidate' } },
   repoTemplates: { sources: ['repoTemplate'], events: {}, reason: OWN_MUTATIONS },
+  agentTags: {
+    sources: ['agentTag', 'agent'],
+    events: { AGENT_TAGS_CHANGED: 'invalidate', AGENTS_CHANGED: 'invalidate' },
+  },
   githubOwners: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
   githubRepoOptions: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
   operationsSummary: {
@@ -230,8 +236,8 @@ export const queryKeyInvalidationMatrix = {
   },
   epicRunFallbackLogs: { sources: ['epic', 'agentRun'], events: { EPIC_DELETED: 'remove' } },
   cardLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
-  agents: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
-  agent: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
+  agents: { sources: ['agent', 'agentTag'], events: { AGENTS_CHANGED: 'invalidate', AGENT_TAGS_CHANGED: 'invalidate' } },
+  agent: { sources: ['agent', 'agentTag'], events: { AGENTS_CHANGED: 'invalidate', AGENT_TAGS_CHANGED: 'invalidate' } },
   cardRuns: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove', AGENT_RUN_UPDATED: 'set' } },
   cardRunFallbackLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
   cardChain: {
@@ -504,10 +510,16 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       break;
     case 'AGENTS_CHANGED':
       void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
+      void client.invalidateQueries({ queryKey: queryKeys.agentTags });
       void client.invalidateQueries({ queryKey: queryKeys.pipeline(projectId) });
       void client.invalidateQueries({ queryKey: ['boardPipeline'] });
       // Agent versions and the column chains shown in an open card change too.
       void client.invalidateQueries({ queryKey: ['cardChain'] });
+      break;
+    case 'AGENT_TAGS_CHANGED':
+      // Tag catalog counts and agent tag badges change without affecting pipelines or card chains.
+      void client.invalidateQueries({ queryKey: queryKeys.agentTags });
+      void client.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       break;
     case 'DISCOVER_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
@@ -614,6 +626,8 @@ export function useWebSocket(projectId: string | undefined): { connected: boolea
         void queryClient.invalidateQueries({ queryKey: queryKeys.archivedCardFilters(projectId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.slotQueue(projectId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.myRunners });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.agentTags });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.agents(projectId) });
       },
       onEvent: (event) => applyServerEvent(queryClient, projectId, event),
     });
