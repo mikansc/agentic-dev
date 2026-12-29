@@ -25,8 +25,11 @@ export function AgentContextManifestField({ manifest, errors, onChange }: Props)
   const extras = produce?.extras ?? [];
   const total = totalExtraChars(extras);
   const setRead = (patch: Partial<ContextManifest['read']>) => onChange({ ...manifest, read: { ...read, ...patch } });
-  const setProduce = (patch: Partial<typeof EMPTY_PRODUCE>) =>
-    onChange({ ...manifest, produce: { ...(produce ?? EMPTY_PRODUCE), ...patch } });
+  const setProduce = (patch: Partial<typeof EMPTY_PRODUCE>) => {
+    const next = { ...(produce ?? EMPTY_PRODUCE), ...patch };
+    // No field and no extra means "delivers no handoff", stored as null (same as a new agent).
+    onChange({ ...manifest, produce: next.default_fields.length === 0 && next.extras.length === 0 ? null : next });
+  };
   const setExtra = (index: number, patch: Partial<ContextExtra>) =>
     setProduce({ extras: extras.map((extra, i) => (i === index ? { ...extra, ...patch } : extra)) });
 

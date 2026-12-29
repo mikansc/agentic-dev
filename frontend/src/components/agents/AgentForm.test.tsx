@@ -1175,4 +1175,15 @@ describe('AgentForm: manifesto de contexto', () => {
       { key: 'plano', description: '', max_chars: 2000 },
     ]);
   });
+
+  it('stores produce as null once the last delivered field is unchecked', async () => {
+    const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent()} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('checkbox', { name: 'Entregar resumo' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Entregar resumo' }));
+    await user.type(screen.getByLabelText('Descrição'), 'x');
+    await user.click(screen.getByRole('button', { name: /Salvar agente/ }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0]?.[2].context_manifest?.produce).toBeNull();
+  });
 });
