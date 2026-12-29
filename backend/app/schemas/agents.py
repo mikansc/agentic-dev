@@ -15,6 +15,7 @@ from pydantic import (
 from sqlalchemy import inspect as sa_inspect
 
 from app.models.enums import AgentRunOutcome, AgentRunStatus, ModelHarness, PipelineScope
+from app.schemas.context_manifest import ContextManifest
 from app.schemas.model_catalog import ModelRef
 from app.schemas.usage import RunUsageRead
 from app.services.fallback_errors import FallbackReasonCode
@@ -78,6 +79,8 @@ class AgentCreate(BaseModel):
     # Optional single fallback model (any CLI harness) and its reasoning effort (epic f80aaa16, D1).
     fallback_model_id: uuid.UUID | None = None
     fallback_effort: str | None = None
+    # Omitted: the service applies the RF-02 default (epic 04edd5a0, D1).
+    context_manifest: ContextManifest | None = None
     is_global: bool = False
     # Organizational tags of the global catalog; existence is checked by the service (epic b88e5fc2, D4).
     tag_ids: list[uuid.UUID] = Field(default_factory=list)
@@ -107,6 +110,8 @@ class AgentUpdate(BaseModel):
     # Accepted as null to clear the fallback model or effort (epic f80aaa16, D1).
     fallback_model_id: uuid.UUID | None = None
     fallback_effort: str | None = None
+    # Omitted keeps the current manifest; null is rejected.
+    context_manifest: ContextManifest | None = None
     is_global: bool | None = None
     # Omitted keeps the current tags; a list replaces them (`[]` clears); null is rejected.
     tag_ids: list[uuid.UUID] | None = None
@@ -117,6 +122,13 @@ class AgentUpdate(BaseModel):
         if value is None:
             raise ValueError("must not be null")
         return _unique_tag_ids(value)
+
+    @field_validator("context_manifest")
+    @classmethod
+    def _manifest(cls, value: ContextManifest | None) -> ContextManifest:
+        if value is None:
+            raise ValueError("must not be null")
+        return value
 
     @field_validator("name", "prompt")
     @classmethod
@@ -179,6 +191,8 @@ class AgentRead(BaseModel):
     fallback_effort: str | None
     # Read only: written by the rollout, never by the API (epic 1cc2aba3, D12).
     rollout_summary: dict[str, Any] | None = None
+    # NULL for agents saved before migration 0067.
+    context_manifest: ContextManifest | None = None
     tags: list[AgentTagRef] = Field(default_factory=list)
     version: int
     usage_count: int = 0

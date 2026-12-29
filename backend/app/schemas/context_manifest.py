@@ -4,7 +4,7 @@ A versioned JSON document stored in `agents.context_manifest`. The numeric ceili
 `contracts/context-limits.json` (D2), shared with the agent form.
 """
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -122,6 +122,6 @@ class ContextManifest(BaseModel):
     produce: ContextProduce | None = None
 
 
-def default_manifest() -> dict:
+def default_manifest() -> dict[str, Any]:
     """The RF-02 default as stored JSON: reads card, epic and every default field of all producers; no produce."""
     return ContextManifest().model_dump(mode="json")

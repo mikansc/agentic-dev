@@ -31,7 +31,12 @@ def upgrade() -> None:
         batch.add_column(sa.Column("context_manifest", JSON_TYPE, nullable=True))
     with op.batch_alter_table("card_handoffs") as batch:
         batch.add_column(
-            sa.Column("agent_id", sa.Uuid(), sa.ForeignKey("agents.id", ondelete="SET NULL", name="fk_card_handoffs_agent_id"), nullable=True)
+            sa.Column(
+                "agent_id",
+                sa.Uuid(),
+                sa.ForeignKey("agents.id", ondelete="SET NULL", name="fk_card_handoffs_agent_id"),
+                nullable=True,
+            )
         )
         batch.add_column(sa.Column("agent_version", sa.Integer(), nullable=True))
         batch.add_column(sa.Column("agent_name", sa.String(length=200), nullable=True))
