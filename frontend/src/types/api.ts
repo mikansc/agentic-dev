@@ -100,10 +100,10 @@ export type ProviderKind =
   | 'ollama'
   | 'openai_compatible';
 
-export type ModelHarness = 'claude' | 'agy' | 'litellm';
+export type ModelHarness = 'claude' | 'agy' | 'codex' | 'litellm';
 
 /** Reasoning effort levels, in the canonical order declared by the backend harness registry. */
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type EffortLevel = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export type HarnessKind = 'cli' | 'api';
 export type HarnessProfilePolicy = 'none' | 'optional' | 'required';

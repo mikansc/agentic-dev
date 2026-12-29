@@ -58,7 +58,7 @@ AgentName = Annotated[str, Field(description="Nome do agente, único no projeto 
 Prompt = Annotated[str, Field(description="Instruções (prompt) que o agente recebe a cada execução.")]
 Description = Annotated[str | None, Field(description="Descrição curta do que o agente faz.")]
 # Harnesses with kind="cli" in the backend registry (app/core/harnesses.py); litellm is API-only.
-CLI_HARNESSES = 'harness de CLI (harness="claude" ou harness="agy")'
+CLI_HARNESSES = 'harness de CLI (harness="claude", harness="agy" ou harness="codex")'
 ModelId = Annotated[
     str | None,
     Field(description=f"ID (UUID) de um modelo do catálogo com {CLI_HARNESSES} (list_models); omitido, o padrão do runner."),

@@ -46,6 +46,16 @@ export const DEFAULT_HARNESSES: HarnessInfo[] = [
     effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   {
+    id: 'codex',
+    label: 'CLI Codex (codex)',
+    description: 'Compatível com agentes CLI no Runner usando o login local da ferramenta codex.',
+    kind: 'cli',
+    profile_policy: 'none',
+    allowed_providers: [],
+    supports_structured_output: false,
+    effort_levels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+  },
+  {
     id: 'litellm',
     label: 'Exclusivo da Plataforma (API)',
     description:
@@ -154,6 +164,11 @@ export function effortLevels(harness: ModelHarness | string, harnesses?: Harness
 /** Only a CLI harness with levels declared by the registry accepts effort levels (RF-07, D1). */
 export function supportsEfforts(harness: ModelHarness, harnesses?: HarnessInfo[]): boolean {
   return isCliHarness(harness, harnesses) && effortLevels(harness, harnesses).length > 0;
+}
+
+/** Display label of an effort level: `none` means the model runs without reasoning (Codex). */
+export function effortLabel(level: EffortLevel): string {
+  return level === 'none' ? 'none (sem raciocínio)' : level;
 }
 
 /** Keeps the selected levels that `harness` accepts, in the registry order. */
@@ -396,7 +411,7 @@ export function modelWriteErrors(error: unknown): ModelFormErrors {
   }
   const message = errorMessage(error);
   if (message === 'Model title already in use') return { title: 'Já existe um modelo com este título.' };
-  if (message === 'Model identifier already in use') return { identifier: 'Já existe um modelo com este identificador.' };
+  if (message === 'Model identifier already in use') return { identifier: 'Já existe um modelo deste tipo de execução com este identificador.' };
   if (message === 'Model title or identifier already in use') {
     return { general: 'Já existe um modelo com este título ou identificador.' };
   }

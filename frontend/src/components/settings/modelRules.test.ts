@@ -6,6 +6,7 @@ import {
   HARNESS_OPTIONS,
   INSTRUCTOR_MODE_OPTIONS,
   compatibleProfiles,
+  effortLabel,
   effortLevels,
   formatEfforts,
   formatPrice,
@@ -156,7 +157,7 @@ describe('modelWriteErrors', () => {
       title: 'Já existe um modelo com este título.',
     });
     expect(modelWriteErrors(apiError(409, { detail: 'Model identifier already in use', code: 'conflict' }))).toEqual({
-      identifier: 'Já existe um modelo com este identificador.',
+      identifier: 'Já existe um modelo deste tipo de execução com este identificador.',
     });
   });
 
@@ -357,6 +358,7 @@ describe('harness, instructor_mode, settings conflicts and probe formatting', ()
     expect(HARNESS_OPTIONS).toEqual([
       { value: 'claude', label: 'CLI Claude + Plataforma' },
       { value: 'agy', label: 'CLI Antigravity (agy)' },
+      { value: 'codex', label: 'CLI Codex (codex)' },
       { value: 'litellm', label: 'Exclusivo da Plataforma (API)' },
     ]);
     expect(INSTRUCTOR_MODE_OPTIONS).toEqual([
@@ -415,7 +417,7 @@ describe('harness, instructor_mode, settings conflicts and probe formatting', ()
         supports_structured_output: true,
       },
       {
-        ...DEFAULT_HARNESSES[2]!,
+        ...DEFAULT_HARNESSES[3]!,
         kind: 'cli',
       },
     ];
@@ -529,5 +531,45 @@ describe('deleteImpact and changeImpact', () => {
         'quem o usa como fallback passa a usar o identificador claude-sonnet-5 quando o fallback for acionado, ' +
         'e todos têm a versão incrementada.',
     );
+  });
+});
+
+describe('Codex harness in the catalog rules', () => {
+  const CODEX_LEVELS: EffortLevel[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+
+  it('declares the Codex scale, without profile or structured extraction, and leaves Claude and agy unchanged', () => {
+    expect(effortLevels('codex')).toEqual(CODEX_LEVELS);
+    expect(effortLevels('claude')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(effortLevels('agy')).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(supportsEfforts('codex')).toBe(true);
+    expect(supportsStructuredOutput('codex')).toBe(false);
+    expect(isCliHarness('codex')).toBe(true);
+    expect(compatibleProfiles([makeProviderProfile({ provider: 'anthropic' })], 'codex')).toEqual([]);
+    expect(providerProfileError('codex', 'pp1')).toBe('Este harness não aceita perfil de provedor.');
+  });
+
+  it('keeps only Codex levels and orders them by the registry; max is dropped', () => {
+    expect(keepEfforts(['xhigh', 'max', 'none', 'minimal'], 'codex')).toEqual(['none', 'minimal', 'xhigh']);
+    expect(keepEfforts(['none', 'minimal', 'low'], 'claude')).toEqual(['low']);
+    expect(formatEfforts(['high', 'none', 'minimal'], 'codex')).toBe('none, minimal, high');
+  });
+
+  it('labels none as "none (sem raciocínio)" and leaves the other levels as they are', () => {
+    expect(effortLabel('none')).toBe('none (sem raciocínio)');
+    expect(effortLabel('minimal')).toBe('minimal');
+    expect(effortLabel('xhigh')).toBe('xhigh');
+  });
+
+  it('explains an identifier conflict as per execution type', () => {
+    const error = new AxiosError('Request failed', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status: 409,
+      statusText: '',
+      data: { detail: 'Model identifier already in use', code: 'conflict' },
+      headers: new AxiosHeaders(),
+      config: { headers: new AxiosHeaders() },
+    });
+    expect(modelWriteErrors(error)).toEqual({
+      identifier: 'Já existe um modelo deste tipo de execução com este identificador.',
+    });
   });
 });
