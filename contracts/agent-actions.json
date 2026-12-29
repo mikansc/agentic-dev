@@ -395,11 +395,6 @@
       "reason": "configuracao"
     },
     {
-      "name": "set_column_handoff",
-      "blocked": true,
-      "reason": "configuracao"
-    },
-    {
       "name": "set_board_default_repository",
       "blocked": true,
       "reason": "configuracao"
