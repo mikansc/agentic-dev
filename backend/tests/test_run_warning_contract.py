@@ -30,12 +30,25 @@ def _literal_codes() -> set[str]:
     return set(typing.get_args(literal))
 
 
+def _module_constants(tree: ast.Module) -> dict[str, str]:
+    consts: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            consts.update({t.id: node.value.value for t in node.targets if isinstance(t, ast.Name)})
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            consts[node.target.id] = node.value.value
+    return consts
+
+
 def _constants() -> dict[str, str]:
     consts: dict[str, str] = {}
     for path in APP.rglob("*.py"):
-        for node in ast.parse(path.read_text(encoding="utf-8")).body:
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                consts.update({t.id: node.value.value for t in node.targets if isinstance(t, ast.Name)})
+        consts.update(_module_constants(ast.parse(path.read_text(encoding="utf-8"))))
     return consts
 
 
@@ -54,8 +67,10 @@ def _emitted_codes(trees: list[ast.Module], constants: dict[str, str]) -> set[st
                 for key, value in zip(node.keys, node.values):
                     if isinstance(key, ast.Constant) and key.value == "code" and (code := resolve(value)):
                         codes.add(code)
-            elif isinstance(node, ast.Call) and getattr(node.func, "id", None) == "RunWarning":
-                codes.update(code for kw in node.keywords if kw.arg == "code" and (code := resolve(kw.value)))
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute | ast.Name):
+                name = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
+                if name == "RunWarning":
+                    codes.update(code for kw in node.keywords if kw.arg == "code" and (code := resolve(kw.value)))
     return codes
 
 
@@ -72,5 +87,10 @@ def test_the_platform_emits_only_codes_in_the_fixture() -> None:
 
 
 def test_an_unknown_code_is_caught_by_the_scan() -> None:
-    tree = ast.parse('w = RunWarning(code="novo_codigo")\nd = {"code": "outro_novo"}\n')
-    assert _emitted_codes([tree], {}) == {"novo_codigo", "outro_novo"}
+    tree = ast.parse(
+        'CODE: Final = "codigo_anotado"\n'
+        'w = RunWarning(code="novo_codigo")\n'
+        'q = agents.RunWarning(code=CODE)\n'
+        'd = {"code": "outro_novo"}\n'
+    )
+    assert _emitted_codes([tree], _module_constants(tree)) == {"novo_codigo", "codigo_anotado", "outro_novo"}
