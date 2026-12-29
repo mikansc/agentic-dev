@@ -445,6 +445,10 @@ async def flush_log(log: Log) -> None:
         await log.flush()
 
 
+def _missing_binary_message(adapter: HarnessAdapter) -> str:
+    return f"Harness '{adapter.id}' não encontrado nesta máquina (executável '{adapter.binary}' ausente no PATH)"
+
+
 def _resolve_step_adapter(step: Mapping[str, Any]) -> HarnessAdapter | None:
     """Resolve the `HarnessAdapter` for `step`, or `None` when an explicit `step['command']` is set."""
     if step.get("command"):
@@ -1474,9 +1478,18 @@ class Executor:
             else (self.agent_command != DEFAULT_AGENT_COMMAND)
         )
         if not custom_claude_override and not adapter.is_available():
-            raise AgentFailed(
-                f"Harness '{adapter.id}' não encontrado nesta máquina (executável '{adapter.binary}' ausente no PATH)"
-            )
+            raise AgentFailed(_missing_binary_message(adapter))
+
+    @staticmethod
+    async def _writable_dirs(
+        adapter: HarnessAdapter, step: Mapping[str, Any], cwd: Path, force_read_only: bool
+    ) -> list[Path]:
+        """Folders outside the worktree a writing agent must reach: the common git dir of a linked worktree, where
+        its commits, index and refs live (D5). Only for harnesses that sandbox writes (`codex`); empty otherwise."""
+        if adapter.id != "codex" or not step.get("can_write") or force_read_only or step.get("command"):
+            return []
+        common = await git.common_dir(cwd)
+        return [common] if common is not None else []
 
     def _splits_prompt(self, step: dict[str, Any], adapter: HarnessAdapter | None, prompt: "CardPrompt") -> bool:
         """Whether the fixed part goes to the system prompt (D10, D11): a Claude step without a command of its own,
@@ -1529,7 +1542,11 @@ class Executor:
         # A message too large for argv (E2BIG on exec) reaches the agent on stdin; the harness left it out of the
         # command (`claude -p` reads stdin, `agy` refuses it before the exec). `AGENTIC_PROMPT` always carries the
         # whole text, and is empty when that does not fit the environment.
-        stdin_prompt = prompt_via_stdin(message)
+        # A harness that always takes it on stdin (`codex exec -`) gets it there, whatever its size, unless the step
+        # runs a command of its own.
+        stdin_prompt = prompt_via_stdin(message) or bool(
+            adapter is not None and adapter.prompt_on_stdin and not step.get("command")
+        )
         # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
             **step_env,
@@ -1585,6 +1602,7 @@ class Executor:
                             force_read_only=force_read_only,
                             command_override=self._command_override(adapter),
                             system_prompt_file=system_prompt_file,
+                            writable_dirs=await self._writable_dirs(adapter, step, cwd, force_read_only),
                         )
                     except (ValueError, OSError) as exc:
                         raise AgentFailed(
@@ -1607,6 +1625,9 @@ class Executor:
             # The file lives only as long as the run: it holds the agent's text, outside the worktree (D10).
             if system_prompt_file is not None:
                 system_prompt_file.unlink(missing_ok=True)
+        if code == 127 and adapter is not None and not step.get("command") and not adapter.is_available():
+            # The shell could not find the CLI: it was removed after the detection and the check before the exec.
+            raise AgentFailed(_missing_binary_message(adapter), parser)
         if code != 0:
             raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
         if parser.is_error:

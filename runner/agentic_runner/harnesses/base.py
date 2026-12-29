@@ -66,6 +66,8 @@ class HarnessAdapter(Protocol):
     allowed_env_keys: tuple[str, ...]
     secret_env_keys: tuple[str, ...]
     effort_levels: tuple[str, ...]
+    # Whether the prompt always reaches the CLI on stdin (`codex exec -`), not only when too large for argv.
+    prompt_on_stdin: bool
 
     def is_available(self) -> bool: ...
 
@@ -80,6 +82,7 @@ class HarnessAdapter(Protocol):
         discover: bool = False,
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
+        writable_dirs: Sequence[Path] = (),
     ) -> str: ...
 
     def supports_resume(

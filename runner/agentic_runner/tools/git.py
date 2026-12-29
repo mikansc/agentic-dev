@@ -135,6 +135,12 @@ async def worktree_origin(path: Path) -> Path | None:
     return common.parent if common.name == ".git" else None
 
 
+async def common_dir(path: Path) -> Path | None:
+    """The git directory a worktree shares with its clone (the clone's `.git`); None outside a repository."""
+    code, out = await run_capture(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], path)
+    return Path(out) if code == 0 and out else None
+
+
 def checked_out_at(stderr: str) -> Path | None:
     """Where git says a branch is already checked out, from a failed `worktree add`; None for other errors."""
     match = _CHECKED_OUT_AT.search(stderr)

@@ -1,0 +1,14 @@
+{"type":"thread.started","thread_id":"0199a213-81c0-7800-8aa1-bbab2a035a53"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Inspecting the repository"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'cat src/app.py'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'cat src/app.py'","aggregated_output":"print('hi')\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Vou editar o arquivo."}}
+{"type":"item.completed","item":{"id":"item_3","type":"file_change","changes":[{"path":"/work/repo/src/app.py","kind":"update"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_4","type":"mcp_tool_call","server":"agentic-dev","tool":"get_card","arguments":{"card_id":"X-1"},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_4","type":"mcp_tool_call","server":"agentic-dev","tool":"get_card","arguments":{"card_id":"X-1"},"result":{"content":[]},"error":null,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_5","type":"web_search","query":"python shlex split"}}
+{"type":"item.completed","item":{"id":"item_6","type":"todo_list","items":[{"text":"x","completed":true}]}}
+{"type":"future.event","payload":{"anything":true}}
+{"type":"item.completed","item":{"id":"item_7","type":"agent_message","text":"Feito: app.py atualizado."}}
+{"type":"turn.completed","usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":300,"reasoning_output_tokens":100}}
