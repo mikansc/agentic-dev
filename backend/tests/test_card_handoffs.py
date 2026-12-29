@@ -16,7 +16,7 @@ from app.services import handoffs as handoff_service
 from tests.conftest import get_user, run_db, set_card
 from tests.test_handoff_dispatch import CONTENT, _setup
 
-FLAGS = {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}}
+PRODUCERS = ("doing",)
 
 
 def _post(client: TestClient, card: dict[str, Any], column: str = "doing", **content: Any) -> Any:
@@ -26,13 +26,13 @@ def _post(client: TestClient, card: dict[str, Any], column: str = "doing", **con
 
 
 def test_empty_card_lists_producers_only(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     data = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()
     assert data == {"producers": [{"key": "doing", "name": "Doing"}], "columns": []}
 
 
 def test_create_versions_and_list_them_newest_first(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first = _post(client, card)
     assert first.status_code == 201, first.text
     created = first.json()
@@ -51,7 +51,7 @@ def test_create_versions_and_list_them_newest_first(client: TestClient) -> None:
 
 
 def test_read_one_version(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     _post(client, card)
     _post(client, card, summary="Second")
     old = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1")
@@ -61,21 +61,21 @@ def test_read_one_version(client: TestClient) -> None:
 
 
 def test_running_card_refuses_edits(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     set_card(card["id"], column="doing", status="running")
     response = _post(client, card)
     assert (response.status_code, response.json()["code"]) == (409, "card_running")
 
 
 def test_only_active_producing_columns_take_versions(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     for column in ("review", "nope"):
         response = _post(client, card, column)
         assert (response.status_code, response.json()["code"]) == (422, "handoff_column_not_producer")
 
 
 def test_invalid_content_is_refused(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert _post(client, card, summary="  ").status_code == 422
     assert _post(client, card, risks=[""]).status_code == 422
     response = client.post(
@@ -85,7 +85,7 @@ def test_invalid_content_is_refused(client: TestClient) -> None:
 
 
 def test_human_version_unblocks_a_consumer_and_is_broadcast(client: TestClient) -> None:
-    project, card = _setup(client, FLAGS)
+    project, card = _setup(client, PRODUCERS)
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
         assert _post(client, card).status_code == 201
         for _ in range(10):
@@ -136,7 +136,7 @@ def _stored(handoff_id: uuid.UUID) -> tuple[object, str | None]:
 
 
 def test_handoff_without_refs_reads_null(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert _post(client, card).json()["refs"] is None
     latest = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["columns"][0]["latest"]
     assert latest["refs"] is None
@@ -144,7 +144,7 @@ def test_handoff_without_refs_reads_null(client: TestClient) -> None:
 
 
 def test_refs_are_saved_and_read(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     saved = _save(card["id"], parse_refs(REFS), "accepted")
     stored, status = _stored(saved)
     parsed = parse_refs(REFS)
@@ -157,14 +157,14 @@ def test_refs_are_saved_and_read(client: TestClient) -> None:
 
 
 def test_empty_refs_are_stored_as_null(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     saved = _save(card["id"], HandoffRefs(), "absent")
     assert _stored(saved) == (None, "absent")
     assert client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()["refs"] is None
 
 
 def test_dispatch_carries_refs(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     _save(card["id"], parse_refs(REFS), None)
 
     async def dispatched(session: AsyncSession) -> HandoffRefs | None:
@@ -183,13 +183,13 @@ def test_dispatch_carries_refs(client: TestClient) -> None:
 
 
 def test_valid_agent_refs_status_is_stored(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     for status in ("accepted", "discarded", "absent", "recovered", None):
         assert _stored(_save(card["id"], None, status))[1] == status
 
 
 def test_invalid_agent_refs_status_is_rejected(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     for status in ("bogus", "", "ACCEPTED"):
         with pytest.raises(ValueError, match="agent_refs_status"):
             _save(card["id"], None, status)  # type: ignore[arg-type]
@@ -213,7 +213,7 @@ def test_commit_url_normalizes_repo_url(repo_url: str | None, expected: str | No
 
 
 def test_commit_read_carries_url_of_card_repository(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     _save(card["id"], parse_refs(REFS), "accepted")
     read = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()
     [commit] = read["refs"]["commits"]
@@ -222,7 +222,7 @@ def test_commit_read_carries_url_of_card_repository(client: TestClient) -> None:
 
 
 def test_human_edit_inherits_refs_and_keeps_the_previous_version(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     _save(card["id"], parse_refs(REFS), "accepted")
     created = _post(client, card, summary="Edited").json()
     assert (created["version"], created["origin"]) == (2, "human")
@@ -239,13 +239,13 @@ def test_human_edit_inherits_refs_and_keeps_the_previous_version(client: TestCli
 
 
 def test_human_edit_without_refs_stays_without_refs(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert _post(client, card).json()["refs"] is None
     assert _post(client, card, summary="Edited").json()["refs"] is None
 
 
 def test_human_edit_inherits_only_from_the_same_column(client: TestClient) -> None:
-    _, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_produces": True}})
+    _, card = _setup(client, ("doing", "review"))
     _save(card["id"], parse_refs(REFS), "accepted")
     assert _post(client, card, column="review").json()["refs"] is None
 
@@ -262,7 +262,7 @@ def _stored_by_version(card_id: str, version: int) -> tuple[object, str | None]:
 
 
 def test_refs_in_the_body_are_refused(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     url = f"/api/v1/cards/{card['id']}/handoffs"
     bodies = [
         {"column_key": "doing", "content": CONTENT, "refs": REFS},
@@ -279,7 +279,7 @@ def test_refs_in_the_body_are_refused(client: TestClient) -> None:
 
 
 def test_other_extra_content_fields_stay_ignored(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert _post(client, card, extra="x").status_code == 201
 
 
@@ -313,7 +313,7 @@ def _agent_version(card_id: str, column: str, agent_id: uuid.UUID, name: str, **
 
 
 def test_seq_is_monotonic_per_card_across_columns_and_agents(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     a, b = uuid.uuid4(), uuid.uuid4()
     rows = [
         _agent_version(card["id"], "doing", a, "A"),
@@ -327,7 +327,7 @@ def test_seq_is_monotonic_per_card_across_columns_and_agents(client: TestClient)
 
 
 def test_latest_version_of_an_agent_is_the_highest_seq(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     a, b = uuid.uuid4(), uuid.uuid4()
     _agent_version(card["id"], "doing", a, "A", summary="velha")
     _agent_version(card["id"], "doing", b, "B")
@@ -341,7 +341,7 @@ def test_latest_version_of_an_agent_is_the_highest_seq(client: TestClient) -> No
 
 
 def test_human_edit_takes_the_author_and_refs_of_the_agents_latest_version(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     a = uuid.uuid4()
     saved = _agent_version(card["id"], "doing", a, "A")
     run_db(lambda session: _set_refs(session, saved.id))
@@ -366,7 +366,7 @@ async def _set_refs(session: AsyncSession, handoff_id: uuid.UUID) -> None:
 
 
 def test_dispatch_without_a_manifest_reads_the_previous_step_by_highest_seq(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     a, b = uuid.uuid4(), uuid.uuid4()
     _agent_version(card["id"], "doing", a, "A", decisions=["x"], risks=["ra"])
     _agent_version(card["id"], "doing", b, "B", decisions=["x", "y"], risks=["rb"])
@@ -387,7 +387,7 @@ def test_dispatch_without_a_manifest_reads_the_previous_step_by_highest_seq(clie
 
 
 def test_version_saved_without_summary_can_be_read_and_composed(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     partial = HandoffContent.model_validate({"decisions": ["d1"]}, context={"produce": {"decisions"}})
 
     async def save(session: AsyncSession) -> CardHandoff:

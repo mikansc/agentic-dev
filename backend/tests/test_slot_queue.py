@@ -291,9 +291,7 @@ def test_auto_advance_inherits_the_freed_slot(client: TestClient) -> None:
 
 
 def test_produced_handoff_reaches_the_auto_advanced_card_with_a_full_queue(client: TestClient) -> None:
-    project, card = _setup(
-        client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}}, auto_advance=("doing",)
-    )
+    project, card = _setup(client, ("doing",), auto_advance=("doing",))
     _limit(client, project["id"], 1)
     with runner_online(client, project) as runner:
         _move(client, card)
@@ -317,7 +315,7 @@ def test_produced_handoff_reaches_the_auto_advanced_card_with_a_full_queue(clien
 
 
 def test_card_waiting_in_a_consuming_column_gets_the_handoff_of_the_dispatch_moment(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    project, card = _setup(client, ("doing",))
     _limit(client, project["id"], 1)
     with runner_online(client, project) as runner:
         _, blocker = _running(client, runner, project["id"], "Blocker")
@@ -332,7 +330,7 @@ def test_card_waiting_in_a_consuming_column_gets_the_handoff_of_the_dispatch_mom
 
 
 def test_consuming_column_without_handoff_enters_the_queue_like_any_card(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    project, card = _setup(client, ("doing",))
     _limit(client, project["id"], 1)
     with runner_online(client, project) as runner:
         _running(client, runner, project["id"], "Blocker")

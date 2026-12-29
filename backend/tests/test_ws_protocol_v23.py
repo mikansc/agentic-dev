@@ -104,7 +104,7 @@ def _finish_step(runner: Any, dispatch: dict[str, Any], index: int, **extra: Any
 
 
 def test_a_runner_below_23_keeps_the_card_queued_with_a_notice(client: TestClient) -> None:
-    project, card = _setup(client, {})
+    project, card = _setup(client)
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"], protocol_version=22)
         assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).status_code == 200
@@ -115,7 +115,7 @@ def test_a_runner_below_23_keeps_the_card_queued_with_a_notice(client: TestClien
 
 
 def test_the_chain_runs_in_one_job_and_each_step_gets_the_latest_context(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True, "handoff_consumes": True}}, agents=("doing",))
+    project, card = _setup(client, ("doing",), agents=("doing",))
     with runner_online(client, project) as runner:
         doing = _move(client, runner, card, "doing")
         assert doing is not None and doing["context_text"] is None
@@ -135,7 +135,7 @@ def test_the_chain_runs_in_one_job_and_each_step_gets_the_latest_context(client:
 
 
 def test_a_producer_in_the_middle_saves_its_version_and_the_next_step_receives_it(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True, "handoff_consumes": True}}, agents=("doing",))
+    project, card = _setup(client, ("doing",), agents=("doing",))
     # Without the column default, the first agent produces when its manifest says so.
     agents = client.get(f"/api/v1/projects/{project['id']}/agents").json()
     first = next(a for a in agents if a["name"] == "doing-first")
@@ -164,7 +164,7 @@ def _latest_handoff(card_id: str) -> Any:
 
 
 def test_a_producer_without_a_usable_handoff_fails_the_run_and_the_card_and_cancels_the_job(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))
+    project, card = _setup(client, ("doing",), agents=("doing",))
     with runner_online(client, project) as runner:
         doing = _move(client, runner, card, "doing")
         assert doing is not None
@@ -185,7 +185,7 @@ def test_a_producer_without_a_usable_handoff_fails_the_run_and_the_card_and_canc
 
 
 def test_a_resent_agent_run_finished_gets_the_recorded_context_again(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True, "handoff_consumes": True}}, agents=("doing",))
+    project, card = _setup(client, ("doing",), agents=("doing",))
     with runner_online(client, project) as runner:
         doing = _move(client, runner, card, "doing")
         assert doing is not None
@@ -201,7 +201,7 @@ def test_a_resent_agent_run_finished_gets_the_recorded_context_again(client: Tes
 
 
 def test_the_handoff_stays_when_the_next_step_fails(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))
+    project, card = _setup(client, ("doing",), agents=("doing",))
     agents = client.get(f"/api/v1/projects/{project['id']}/agents").json()
     first = next(a for a in agents if a["name"] == "doing-first")
     manifest = {**first["context_manifest"], "produce": {"default_fields": ["summary", "decisions", "pending", "risks"]}}
@@ -229,7 +229,7 @@ def test_the_handoff_stays_when_the_next_step_fails(client: TestClient) -> None:
 
 @pytest.mark.parametrize("step", [0, 1])
 def test_every_run_has_exactly_one_immutable_registry_row(client: TestClient, step: int) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True, "handoff_consumes": True}}, agents=("doing",))
+    project, card = _setup(client, ("doing",), agents=("doing",))
     with runner_online(client, project) as runner:
         doing = _move(client, runner, card, "doing")
         assert doing is not None
