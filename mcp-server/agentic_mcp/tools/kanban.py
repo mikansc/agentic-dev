@@ -343,9 +343,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "Reinicia a cadeia a partir deste agente e segue até o fim, como no fluxo automático: recebe a saída do "
             "agente anterior, usa a configuração atual dos agentes e aplica o avanço automático da coluna. Os "
             "agentes anteriores não rodam de novo. Só vale se nada estiver rodando no card e todos os agentes "
-            "anteriores concluíram com sucesso; sem runner, o card fica na fila. Em coluna que consome handoff, cada "
-            "agente da cadeia recebe o handoff com as referências; sem handoff, o passo falha com 'Handoff "
-            "indisponível'. Para executar só este agente "
+            "anteriores concluíram com sucesso; sem runner, o card fica na fila. Cada agente da cadeia recebe o "
+            "contexto definido no seu manifesto (`context_manifest`). Para executar só este agente "
             "(Play), use run_card_agent; para rodar a cadeia inteira desde o início, use retry_card ou run_card. "
             "Cards type=epic nunca executam agentes (conflito/epic_card_agent_forbidden)."
         ),
@@ -382,9 +381,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         annotations=WRITE,
         description=(
             "Executa só este agente da cadeia do card (Play), com a configuração atual e independentemente da "
-            "Execução Agêntica: os agentes anteriores e os seguintes não rodam. Em coluna que consome handoff, o "
-            "agente recebe o handoff com as referências; sem handoff, o passo falha com 'Handoff indisponível'. Só "
-            "vale para passo que não rodou, "
+            "Execução Agêntica: os agentes anteriores e os seguintes não rodam. O agente recebe o contexto definido "
+            "no seu manifesto (`context_manifest`). Só vale para passo que não rodou, "
             "foi pulado ou foi cancelado (can_run em get_card_chain) e com o card sem execução ativa; sem runner, "
             "o card fica na fila. Para reiniciar a partir deste agente e seguir até o fim da cadeia, use "
             "restart_card_agent; para rodar a cadeia inteira, use run_card ou retry_card. Cards type=epic nunca "
