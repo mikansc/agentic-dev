@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from app.core.agent_actions import denied_actions
 from app.core.config import get_settings
 from app.core.database import db
-from app.core.harnesses import required_harnesses
+from app.core.harnesses import get_harness, required_harnesses
 from app.models import (
     CARD_GENERATION_TARGET,
     Agent,
@@ -424,6 +424,29 @@ async def _record_run_usage(session: AsyncSession, run: AgentRun, msg: AgentRunF
     if first is not None and isinstance(run.fallback_info, dict):
         # A new dict: the JSON column only tracks reassignment.
         run.fallback_info = {**run.fallback_info, "primary_usage_record_id": str(first.id)}
+
+
+RUNNER_UNAWARE_OF_HARNESS_DETAIL = "não executado: o Runner desta máquina não reconhece o {tool}. Atualize o Runner."
+
+
+def _runner_unaware_of_fallback_harness(
+    conn: RunnerConnection, info: dict[str, Any], run_error: str | None
+) -> tuple[dict[str, Any], str | None]:
+    """The reported `fallback_info` and step error, with the reason of a fallback the machine's Runner could not
+    even try for lack of the harness (epic 0a700664, D8): a Runner below the harness' `min_protocol` reports
+    `unavailable_harness` as an unknown tool, so the cloud says what to do: update the Runner. The primary's failure
+    stays in its own attempt. Anything else is returned as reported."""
+    if info.get("status") != "unavailable_harness" or not info.get("harness"):
+        return info, run_error
+    try:
+        spec = get_harness(str(info["harness"]))
+    except ValueError:
+        return info, run_error
+    if conn.protocol_version >= spec.min_protocol:
+        return info, run_error
+    detail = RUNNER_UNAWARE_OF_HARNESS_DETAIL.format(tool=spec.display_name)
+    composed = fallback_errors.compose_failure(info.get("primary_error"), fallback_errors.fallback_label(info), detail)
+    return {**info, "error": detail}, composed
 
 
 def _outdated_runner_fallback(conn: RunnerConnection, run: AgentRun, msg: AgentRunFinished) -> dict[str, Any] | None:
@@ -2767,7 +2790,11 @@ class Orchestrator:
                 logs, truncated = _primary_logs(msg)
                 # Deferred column: written here, read only by the fallback-logs endpoint (D5).
                 run.fallback_primary_logs = logs
-                run.fallback_info = _fallback_info(run, msg, logs_available=logs is not None, logs_truncated=truncated)
+                run.fallback_info, run.error = _runner_unaware_of_fallback_harness(
+                    conn,
+                    _fallback_info(run, msg, logs_available=logs is not None, logs_truncated=truncated),
+                    run.error,
+                )
             elif (outdated := _outdated_runner_fallback(conn, run, msg)) is not None:
                 # A pre-v17 runner cannot run the fallback: the step fails with both reasons (D2, RF-14).
                 run.fallback_info = outdated
@@ -3792,8 +3819,10 @@ class Orchestrator:
                 logs, truncated = _primary_logs(msg)
                 # Deferred column: written here, never loaded in turn listings (D5).
                 turn.fallback_primary_logs = logs
-                turn.fallback_info = _turn_fallback_info(
-                    turn, msg, logs_available=logs is not None, logs_truncated=truncated
+                turn.fallback_info, error = _runner_unaware_of_fallback_harness(
+                    conn,
+                    _turn_fallback_info(turn, msg, logs_available=logs is not None, logs_truncated=truncated),
+                    error,
                 )
             elif (outdated := _outdated_runner_turn_fallback(conn, turn, msg)) is not None:
                 # A runner below v22 cannot run the fallback: the turn fails with both reasons (D2, RF-11).
