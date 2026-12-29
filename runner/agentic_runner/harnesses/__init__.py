@@ -12,6 +12,7 @@ from agentic_runner.harnesses.base import (
     validate_model_identifier,
 )
 from agentic_runner.harnesses.claude import ClaudeAdapter, ClaudeOutputParser
+from agentic_runner.harnesses.codex import CodexAdapter, CodexOutputParser
 from agentic_runner.harnesses.registry import (
     HARNESS_ADAPTERS,
     HARNESS_EFFORT_LEVELS,
@@ -25,6 +26,8 @@ __all__ = [
     "AgyOutputParser",
     "ClaudeAdapter",
     "ClaudeOutputParser",
+    "CodexAdapter",
+    "CodexOutputParser",
     "HARNESS_ADAPTERS",
     "HARNESS_EFFORT_LEVELS",
     "HarnessAdapter",

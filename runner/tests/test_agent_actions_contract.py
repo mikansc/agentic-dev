@@ -61,3 +61,23 @@ def test_update_idea_title_is_denied_to_the_discover_agent_in_both_harnesses() -
     # The rule is specific to idea tools: a tool without "idea" in the name is not caught by it.
     assert not any(fnmatchcase(f"{CLAUDE_PREFIX}update_card", rule) for rule in DISCOVER_MCP_DENIED)
     assert not any(fnmatchcase(f"{AGY_PREFIX}update_card{AGY_SUFFIX}", rule) for rule in AGY_DISCOVER_MCP_DENIED)
+
+
+def _catalog_names() -> set[str]:
+    actions = json.loads(CATALOG.read_text(encoding="utf-8"))["actions"]
+    return {action["name"] for action in actions}
+
+
+def test_codex_idea_list_is_every_catalog_operation_with_idea_in_the_name() -> None:
+    from agentic_runner.harnesses.blocked_actions import IDEA_ACTIONS
+
+    assert len(IDEA_ACTIONS) == len(set(IDEA_ACTIONS)) == 17
+    assert set(IDEA_ACTIONS) == {name for name in _catalog_names() if "idea" in name}
+
+
+def test_codex_legacy_list_is_the_irreversible_three_of_agy() -> None:
+    from agentic_runner.harnesses.agy import AGY_LEGACY_MCP_DENIED
+    from agentic_runner.harnesses.blocked_actions import LEGACY_BLOCKED_ACTIONS
+
+    assert {f"mcp(agentic-dev:{op})" for op in LEGACY_BLOCKED_ACTIONS} == set(AGY_LEGACY_MCP_DENIED)
+    assert set(LEGACY_BLOCKED_ACTIONS) <= set(BLOCKED_ACTIONS)

@@ -6,7 +6,12 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.harnesses import CLI_EFFORT_LEVELS, HARNESS_REGISTRY
+from app.core.harnesses import (
+    AGY_EFFORT_LEVELS,
+    CLAUDE_EFFORT_LEVELS,
+    CODEX_EFFORT_LEVELS,
+    HARNESS_REGISTRY,
+)
 from app.models import Agent, ModelCatalogEntry, ModelHarness, ProviderKind
 from app.models.enums import EffortLevel
 from app.schemas.agents import StepSpec
@@ -50,7 +55,7 @@ def test_get_harnesses_returns_registry_metadata_and_requires_auth(
     resp = client.get("/api/v1/harnesses")
     assert resp.status_code == 200, resp.text
     items = resp.json()
-    assert [item["id"] for item in items] == ["claude", "agy", "litellm"]
+    assert [item["id"] for item in items] == ["claude", "agy", "codex", "litellm"]
 
     by_id = {item["id"]: item for item in items}
     assert by_id["claude"] == {
@@ -76,6 +81,16 @@ def test_get_harnesses_returns_registry_metadata_and_requires_auth(
         "supports_structured_output": False,
         "effort_levels": ["low", "medium", "high", "xhigh", "max"],
     }
+    assert by_id["codex"] == {
+        "id": "codex",
+        "label": "CLI Codex (codex)",
+        "description": "Compatível com agentes CLI no Runner usando o login local da ferramenta codex.",
+        "kind": "cli",
+        "profile_policy": "none",
+        "allowed_providers": [],
+        "supports_structured_output": False,
+        "effort_levels": ["none", "minimal", "low", "medium", "high", "xhigh"],
+    }
     assert by_id["litellm"] == {
         "id": "litellm",
         "label": "Exclusivo da Plataforma (API)",
@@ -100,10 +115,16 @@ def test_harnesses_declare_effort_levels_in_canonical_order(client: TestClient) 
     canonical = ["low", "medium", "high", "xhigh", "max"]
     assert by_id["claude"]["effort_levels"] == canonical
     assert by_id["agy"]["effort_levels"] == canonical
+    assert by_id["codex"]["effort_levels"] == ["none", "minimal", "low", "medium", "high", "xhigh"]
     assert by_id["litellm"]["effort_levels"] == []
 
-    # The registry declares immutable tuples and the API keeps their canonical order without duplicates.
-    assert CLI_EFFORT_LEVELS == tuple(EffortLevel)
+    # Each CLI declares its own scale; Claude and Antigravity stay unchanged and Codex never offers `max`.
+    assert CLAUDE_EFFORT_LEVELS == AGY_EFFORT_LEVELS == tuple(EffortLevel(v) for v in canonical)
+    assert CODEX_EFFORT_LEVELS == tuple(
+        EffortLevel(v) for v in ("none", "minimal", "low", "medium", "high", "xhigh")
+    )
+    assert EffortLevel.MAX not in CODEX_EFFORT_LEVELS
+    assert [spec.min_protocol for spec in HARNESS_REGISTRY.values()] == [10, 10, 24, 0]
     assert [item["id"] for item in items] == [spec.id.value for spec in HARNESS_REGISTRY.values()]
     for spec in HARNESS_REGISTRY.values():
         assert isinstance(spec.effort_levels, tuple)
@@ -368,3 +389,100 @@ def test_attach_agent_env_resolves_by_harness_and_omits_for_agy(client: TestClie
         "ANTHROPIC_AUTH_TOKEN": "sk-gw-secret",
     }
     assert agy_env is None
+
+
+def _codex(client: TestClient, title: str = "Codex GPT-5", identifier: str = "gpt-5-codex", **extra: Any) -> dict[str, Any]:
+    return _create_model(client, title=title, identifier=identifier, harness="codex", **extra)
+
+
+def test_codex_model_rejects_provider_profile_and_extra_efforts(client: TestClient) -> None:
+    profile = _create_profile(client)
+    with_profile = client.post(
+        "/api/v1/models",
+        json={"title": "Codex Bad", "identifier": "gpt-5", "harness": "codex", "provider_profile_id": profile["id"]},
+    )
+    assert with_profile.status_code == 422
+    assert "provider_profile_id" in with_profile.text
+
+    resp = client.post(
+        "/api/v1/models",
+        json={"title": "Codex Max", "identifier": "gpt-5", "harness": "codex", "available_efforts": ["max"]},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["errors"][0]["loc"] == ["body", "available_efforts"]
+
+    # `none` and `minimal` belong to Codex only: Claude refuses them.
+    claude = client.post(
+        "/api/v1/models",
+        json={"title": "Claude None", "identifier": "c", "harness": "claude", "available_efforts": ["none"]},
+    )
+    assert claude.status_code == 422
+
+    created = _codex(client, available_efforts=["xhigh", "none", "high", "minimal", "none"])
+    assert created["available_efforts"] == ["none", "minimal", "high", "xhigh"]
+
+
+def test_codex_and_claude_share_an_identifier_but_a_repeated_pair_is_refused(client: TestClient) -> None:
+    _create_model(client, title="Claude Shared", identifier="shared-id", harness="claude")
+    codex = _codex(client, title="Codex Shared", identifier="shared-id")
+    assert codex["harness"] == "codex"
+
+    repeated = client.post(
+        "/api/v1/models",
+        json={"title": "Codex Shared Again", "identifier": "shared-id", "harness": "codex"},
+    )
+    assert repeated.status_code == 409
+    assert "identifier" in repeated.text.lower() or "identificador" in repeated.text.lower()
+
+    same_title = client.post(
+        "/api/v1/models",
+        json={"title": "Codex Shared", "identifier": "another-id", "harness": "codex"},
+    )
+    assert same_title.status_code == 409
+
+
+def test_codex_agents_validate_effort_and_clear_it_when_the_level_or_model_goes_away(client: TestClient) -> None:
+    project = make_project(client)
+    codex = _codex(client, available_efforts=["none", "low", "high"])
+    other = _codex(client, title="Codex Mini", identifier="gpt-5-mini", available_efforts=["low"])
+    url = f"/api/v1/projects/{project['id']}/agents"
+
+    rejected = client.post(url, json={"name": "A", "prompt": "x", "model_id": codex["id"], "effort": "xhigh"})
+    assert rejected.status_code == 422
+    assert rejected.json()["errors"][0]["loc"] == ["body", "effort"]
+
+    none_agent = make_agent(client, project["id"], name="None", model_id=codex["id"], effort="none")
+    high_agent = make_agent(client, project["id"], name="High", model_id=codex["id"], effort="high")
+    assert none_agent["effort"] == "none"
+    assert none_agent["model"]["harness"] == "codex"
+
+    # Switching to a model without the chosen level clears the effort.
+    switched = client.patch(
+        f"{url}/{none_agent['id']}", json={"model_id": other["id"]}
+    ).json()
+    assert (switched["model"]["harness"], switched["effort"]) == ("codex", None)
+
+    # Removing a level clears the effort of affected agents and reports how many.
+    patched = client.patch(f"/api/v1/models/{codex['id']}", json={"available_efforts": ["none", "low"]})
+    assert patched.status_code == 200
+    assert patched.json()["adjusted_agents"] == 1
+    assert client.get(f"{url}/{high_agent['id']}").json()["effort"] is None
+
+
+def test_codex_model_stays_out_of_structured_output(client: TestClient) -> None:
+    codex = _codex(client)
+    put_resp = client.put("/api/v1/settings", json=settings_body(structured_output_model_id=codex["id"]))
+    assert put_resp.status_code == 422
+    assert put_resp.json()["errors"][0]["loc"] == ["body", "structured_output_model_id"]
+    probe = client.post("/api/v1/settings/structured-output/test", json={"model_id": codex["id"]})
+    assert probe.status_code == 422
+
+    async def work(session: AsyncSession) -> None:
+        session.add(ModelCatalogEntry(title="Claude Same", identifier="gpt-5-codex", harness=ModelHarness.CLAUDE))
+        await session.commit()
+        resolved = await resolve_structured_model(
+            session, agent_model_identifier="gpt-5-codex", agent_harness=ModelHarness.CODEX
+        )
+        assert resolved is None
+
+    run_db(work)

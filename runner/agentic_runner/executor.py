@@ -72,7 +72,15 @@ from agentic_runner.verdict import (
     find_trailing_secret,
 )
 from agentic_runner.harnesses.claude import SYSTEM_PROMPT_PLACEHOLDER
-from agentic_runner.harnesses.base import HarnessAdapter, OutputParser, filter_agent_env, prompt_via_stdin
+from agentic_runner.harnesses.base import (
+    CodexRunContext,
+    HarnessAdapter,
+    OutputParser,
+    filter_agent_env,
+    prompt_via_stdin,
+)
+from agentic_runner.harnesses.blocked_actions import BLOCKED_ACTIONS, IDEA_ACTIONS, LEGACY_BLOCKED_ACTIONS
+from agentic_runner.harnesses.codex_home import NO_RULES_MESSAGE, codex_home_path, sync_codex_home
 from agentic_runner.harnesses.claude import (
     AGENTIC_MCP_ALLOWED as AGENTIC_MCP_ALLOWED,
     AGENTIC_MCP_DENIED as AGENTIC_MCP_DENIED,
@@ -443,6 +451,39 @@ async def flush_log(log: Log) -> None:
     """Flushes a coalescing log before a control event; a plain callable has nothing buffered."""
     if isinstance(log, LogCoalescer):
         await log.flush()
+
+
+def _missing_binary_message(adapter: HarnessAdapter) -> str:
+    return f"Harness '{adapter.id}' não encontrado nesta máquina (executável '{adapter.binary}' ausente no PATH)"
+
+
+CODEX_LOGIN_MESSAGE = (
+    "O Codex desta máquina está sem login ou com o login expirado. Rode `codex login` nesta máquina e tente de novo."
+)
+FALLBACK_CODEX_NOT_INSTALLED = (
+    "não executado: o Codex não está instalado nesta máquina. Instale o Codex e clique em 'Verificar agora'."
+)
+
+
+def _codex_login_failure(
+    adapter: HarnessAdapter | None, parser: OutputParser, message: str, secrets: Sequence[str]
+) -> str:
+    """The failure text of a run: for a Codex run that failed on its login (auth category of the fallback
+    classifier), the actionable PT-BR message with the redacted original as detail (D9); otherwise `message`."""
+    if adapter is None or adapter.id != "codex":
+        return message
+    trigger = classify_failure(parser=parser, error_message=message, secrets=secrets)
+    if trigger is None or trigger.reason_code != "auth_invalid_or_expired":
+        return message
+    detail = redact_secrets(parser.error_text or message, secrets)
+    return f"{CODEX_LOGIN_MESSAGE}\nDetalhe: {detail}"
+
+
+def _fallback_unavailable_detail(exc: BaseException, adapter_id: str, secrets: Sequence[str]) -> str:
+    """Why the fallback did not run: the Codex absent from the machine has its own actionable text (D8)."""
+    if adapter_id == "codex" and isinstance(exc, AgentFailed) and "ausente no PATH" in str(exc):
+        return FALLBACK_CODEX_NOT_INSTALLED
+    return f"não executado: {redact_secrets(str(exc), secrets)}"
 
 
 def _resolve_step_adapter(step: Mapping[str, Any]) -> HarnessAdapter | None:
@@ -984,6 +1025,10 @@ class Executor:
         self._job_worktrees: dict[str, JobWorktrees] = {}
         # Git origin locks keyed by resolved clone path, shared across repository_ids using the same clone.
         self._origin_locks: dict[Path, asyncio.Lock] = {}
+        # The Runner's CODEX_HOME is synced on every Codex run; runs never sync it at the same time (D10).
+        self._codex_home_lock = asyncio.Lock()
+        # Values of the Codex setup to redact from logs: the `auth.json` path and the MCP entry's `env` values (D6).
+        self._codex_secrets: list[str] = []
         # Clones already pruned in this run: stale worktree registrations go away on first use (FR-040).
         self._pruned: set[Path] = set()
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -1522,9 +1567,50 @@ class Executor:
             else (self.agent_command != DEFAULT_AGENT_COMMAND)
         )
         if not custom_claude_override and not adapter.is_available():
-            raise AgentFailed(
-                f"Harness '{adapter.id}' não encontrado nesta máquina (executável '{adapter.binary}' ausente no PATH)"
-            )
+            raise AgentFailed(_missing_binary_message(adapter))
+
+    async def _prepare_codex(
+        self,
+        adapter: HarnessAdapter | None,
+        step: Mapping[str, Any],
+        emit_log: Log,
+        *,
+        force_read_only: bool = False,
+        discover: bool = False,
+    ) -> CodexRunContext | None:
+        """Sync the Runner's CODEX_HOME for a Codex run and tell the adapter what to block (epic 0a700664, D4, D6).
+
+        None for any other harness and for a step with a command of its own. Fails closed: a writing agent does not
+        run when the operator forbids commands and this Codex has no rules to apply that; without `disabled_tools`
+        support, or a readable personal entry, the agent runs without the platform's actions, with a warning."""
+        if adapter is None or adapter.id != "codex" or step.get("command"):
+            return None
+        writes = bool(step.get("can_write")) and not force_read_only and not discover
+        async with self._codex_home_lock:
+            result = await sync_codex_home(self.data_dir, write_deny=self.policy.write_deny, binary=adapter.binary)
+        self._codex_secrets.extend(s for s in result.secrets if s not in self._codex_secrets)
+        for warning in result.warnings:
+            await emit_log("system", f"⚠ {redact_secrets(warning, self._codex_secrets)}\n")
+        if writes and self.policy.write_deny and not result.rules_supported:
+            raise AgentFailed(NO_RULES_MESSAGE)
+        if not result.mcp_included:
+            return CodexRunContext(result.home)
+        if discover:
+            blocked: tuple[str, ...] = (*LEGACY_BLOCKED_ACTIONS, *IDEA_ACTIONS)
+        else:
+            blocked = BLOCKED_ACTIONS if step.get("card_job") else LEGACY_BLOCKED_ACTIONS
+        return CodexRunContext(result.home, tuple(dict.fromkeys(blocked)))
+
+    @staticmethod
+    async def _writable_dirs(
+        adapter: HarnessAdapter, step: Mapping[str, Any], cwd: Path, force_read_only: bool
+    ) -> list[Path]:
+        """Folders outside the worktree a writing agent must reach: the common git dir of a linked worktree, where
+        its commits, index and refs live (D5). Only for harnesses that sandbox writes (`codex`); empty otherwise."""
+        if adapter.id != "codex" or not step.get("can_write") or force_read_only or step.get("command"):
+            return []
+        common = await git.common_dir(cwd)
+        return [common] if common is not None else []
 
     def _splits_prompt(self, step: dict[str, Any], adapter: HarnessAdapter | None, prompt: "CardPrompt") -> bool:
         """Whether the fixed part goes to the system prompt (D10, D11): a Claude step without a command of its own,
@@ -1577,7 +1663,11 @@ class Executor:
         # A message too large for argv (E2BIG on exec) reaches the agent on stdin; the harness left it out of the
         # command (`claude -p` reads stdin, `agy` refuses it before the exec). `AGENTIC_PROMPT` always carries the
         # whole text, and is empty when that does not fit the environment.
-        stdin_prompt = prompt_via_stdin(message)
+        # A harness that always takes it on stdin (`codex exec -`) gets it there, whatever its size, unless the step
+        # runs a command of its own.
+        stdin_prompt = prompt_via_stdin(message) or bool(
+            adapter is not None and adapter.prompt_on_stdin and not step.get("command")
+        )
         # `AGENTIC_*` go last so they win over `agent_env` on a collision.
         env = {
             **step_env,
@@ -1588,6 +1678,9 @@ class Executor:
             "AGENTIC_PROMPT": "" if prompt_via_stdin(joined) else joined,
             "AGENTIC_CAN_WRITE": "1" if step.get("can_write") and not force_read_only else "0",
         }
+        if adapter is not None and adapter.id == "codex" and not step.get("command"):
+            # Codex reads its settings from the Runner's own home, never the operator's (D4).
+            env["CODEX_HOME"] = str(codex_home_path(self.data_dir))
         # The caller may own the parser, so a cancelled run still reports what it consumed.
         if parser is None:
             parser = (
@@ -1597,7 +1690,7 @@ class Executor:
             )
         # Secrets never reach a log or a failure message (D6). `extra_secrets` carries the other attempt's of a
         # step with a fallback, so neither model's token leaks through the other's logs (epic f80aaa16, D4).
-        secrets = [*_step_secrets(step, adapter), *extra_secrets]
+        secrets = [*_step_secrets(step, adapter), *extra_secrets, *self._codex_secrets]
         # The coalescer re-applies redaction to the joined text, covering a secret split across chunks (D12).
         if isinstance(emit_log, LogCoalescer):
             emit_log.set_secrets(secrets)
@@ -1626,6 +1719,12 @@ class Executor:
                     try:
                         if split and isinstance(prompt, CardPrompt):
                             system_prompt_file = self._write_system_prompt(prompt.fixed)
+                        codex_context = await self._prepare_codex(
+                            adapter, step, log, force_read_only=force_read_only
+                        )
+                        secrets.extend(s for s in self._codex_secrets if s not in secrets)
+                        if isinstance(emit_log, LogCoalescer):
+                            emit_log.set_secrets(secrets)
                         command = adapter.build_command(
                             step,
                             message,
@@ -1633,7 +1732,11 @@ class Executor:
                             force_read_only=force_read_only,
                             command_override=self._command_override(adapter),
                             system_prompt_file=system_prompt_file,
+                            writable_dirs=await self._writable_dirs(adapter, step, cwd, force_read_only),
+                            harness_context=codex_context,
                         )
+                    except AgentFailed as exc:
+                        raise AgentFailed(str(exc), parser) from exc
                     except (ValueError, OSError) as exc:
                         raise AgentFailed(
                             f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}",
@@ -1655,11 +1758,22 @@ class Executor:
             # The file lives only as long as the run: it holds the agent's text, outside the worktree (D10).
             if system_prompt_file is not None:
                 system_prompt_file.unlink(missing_ok=True)
+        if code == 127 and adapter is not None and not step.get("command") and not adapter.is_available():
+            # The shell could not find the CLI: it was removed after the detection and the check before the exec.
+            raise AgentFailed(_missing_binary_message(adapter), parser)
         if code != 0:
-            raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
+            raise AgentFailed(
+                _codex_login_failure(adapter, parser, f"Agent '{step['name']}' exited with code {code}", secrets),
+                parser,
+            )
         if parser.is_error:
             raise AgentFailed(
-                f"Agent '{step['name']}' reported an error: {redact_secrets(parser.output[:500], secrets)}",
+                _codex_login_failure(
+                    adapter,
+                    parser,
+                    f"Agent '{step['name']}' reported an error: {redact_secrets(parser.output[:500], secrets)}",
+                    secrets,
+                ),
                 parser,
             )
         await log("system", f"✔ Agent '{step['name']}' finished\n")
@@ -1943,7 +2057,9 @@ class Executor:
             adapter = get_adapter(fallback_step["harness"])
             self._ensure_adapter_available(adapter)
         except (ValueError, AgentFailed) as exc:
-            raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
+            raise unavailable(
+                "unavailable_harness", _fallback_unavailable_detail(exc, str(fallback_step["harness"]), secrets)
+            ) from exc
         # Same logical input as the primary; its warnings (e.g. truncation) were already recorded.
         built = build_prompt(fallback_step, context, [])
         prompt, fallback_parts = built.prompt, built.parts
@@ -1995,6 +2111,8 @@ class Executor:
         secrets = [*_step_secrets(step, adapter), *extra_secrets]
         prompt = build_handoff_retry_prompt(reason, produce)
         try:
+            codex_context = await self._prepare_codex(adapter, step, log, force_read_only=True)
+            secrets.extend(s for s in self._codex_secrets if s not in secrets)
             command = adapter.build_command(
                 step,
                 prompt,
@@ -2002,8 +2120,9 @@ class Executor:
                 session_id=session_id,
                 force_read_only=True,
                 command_override=self._command_override(adapter),
+                harness_context=codex_context,
             )
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}") from exc
         self._ensure_adapter_available(adapter)
         try:
@@ -2724,6 +2843,8 @@ class Executor:
             parser: OutputParser = AgentOutputParser(cwd)
         else:
             try:
+                codex_context = await self._prepare_codex(adapter, step, log, force_read_only=True, discover=True)
+                secrets.extend(s for s in self._codex_secrets if s not in secrets)
                 command = adapter.build_command(
                     step,
                     prompt,
@@ -2732,8 +2853,9 @@ class Executor:
                     force_read_only=True,
                     discover=True,
                     command_override=self._command_override(adapter, discover=True),
+                    harness_context=codex_context,
                 )
-            except ValueError as exc:
+            except (ValueError, OSError) as exc:
                 raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}") from exc
             self._ensure_adapter_available(adapter, discover=True)
             parser = adapter.create_parser(cwd, model=step.get("model"))
@@ -2830,7 +2952,9 @@ class Executor:
             adapter = get_adapter(fallback_step["harness"])
             self._ensure_adapter_available(adapter, discover=True)
         except (ValueError, AgentFailed) as exc:
-            raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
+            raise unavailable(
+                "unavailable_harness", _fallback_unavailable_detail(exc, str(fallback_step["harness"]), secrets)
+            ) from exc
         try:
             parser = await self._discover_attempt(
                 job,

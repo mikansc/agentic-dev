@@ -473,5 +473,75 @@
     "error_text": "limite de uso atingido",
     "expected": null,
     "cancelled": true
+  },
+  {
+    "id": "codex_quota_usage_limit",
+    "error_text": "You've hit your usage limit. Upgrade to Pro or try again at 3:00 PM.",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "codex_quota_turn_failed_429",
+    "error_text": "exceeded retry limit, last status: 429 Too Many Requests",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "codex_auth_not_logged_in",
+    "error_text": "Not logged in. Run `codex login` to authenticate.",
+    "expected": "auth_invalid_or_expired"
+  },
+  {
+    "id": "codex_auth_refresh_token",
+    "error_text": "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+    "expected": "auth_invalid_or_expired"
+  },
+  {
+    "id": "codex_auth_401",
+    "error_text": "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header",
+    "expected": "auth_invalid_or_expired"
+  },
+  {
+    "id": "codex_model_not_supported",
+    "error_text": "The 'gpt-5-codex' model is not supported when using Codex with a ChatGPT account.",
+    "expected": "model_unavailable_or_no_access"
+  },
+  {
+    "id": "codex_model_no_access",
+    "error_text": "The model `gpt-9` does not exist or you do not have access to it.",
+    "expected": "model_unavailable_or_no_access"
+  },
+  {
+    "id": "codex_provider_stream_disconnected",
+    "error_text": "stream disconnected before completion",
+    "expected": "provider_or_model_unavailable"
+  },
+  {
+    "id": "codex_provider_at_capacity",
+    "error_text": "Selected model is at capacity. Please try a different model.",
+    "expected": "provider_or_model_unavailable"
+  },
+  {
+    "id": "codex_provider_503",
+    "error_text": "exceeded retry limit, last status: 503 Service Unavailable",
+    "expected": "provider_or_model_unavailable"
+  },
+  {
+    "id": "codex_neg_unrecognized_text",
+    "error_text": "O Codex falhou por um motivo qualquer",
+    "expected": null
+  },
+  {
+    "id": "codex_neg_malformed_output",
+    "error_text": "Saída inesperada do Codex: esperava eventos JSONL de `codex exec --json`, recebeu: HTTP 429 Too Many Requests",
+    "expected": null
+  },
+  {
+    "id": "codex_neg_missing_binary",
+    "error_text": "Harness 'codex' não encontrado nesta máquina (executável 'codex' ausente no PATH)",
+    "expected": null
+  },
+  {
+    "id": "codex_neg_policy_refusal_with_rate_limit",
+    "error_text": "refusal: rate limit",
+    "expected": null
   }
 ]

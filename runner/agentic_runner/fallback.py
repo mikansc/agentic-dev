@@ -132,7 +132,9 @@ EXCLUSION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"worktree\s+(?:error|failed)|"
             r"no\s+space\s+left\s+on\s+device|"
             r"enospc"
-            r")\b",
+            r")\b|"
+            r"n[ãa]o\s+encontrado\s+nesta\s+m[áa]quina|"
+            r"ausente\s+no\s+path",
             re.IGNORECASE,
         ),
     ),
@@ -145,7 +147,8 @@ EXCLUSION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"\bmalformed\s+handoff\b|"
             r"\binvalid\s+handoff\b|"
             r"\bunexpected\s+output\s+format\b|"
-            r"\bschema\s+validation\s+failed\b"
+            r"\bschema\s+validation\s+failed\b|"
+            r"sa[ií]da\s+inesperada\s+do\s+codex"
             r")",
             re.IGNORECASE,
         ),
@@ -222,6 +225,9 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
             re.compile(r"\bunknown\s+model\b", re.IGNORECASE),
             re.compile(r"\bunsupported\s+model\b", re.IGNORECASE),
             re.compile(r"\bmodel\s+access\s+denied\b", re.IGNORECASE),
+            # Codex CLI: "The 'x' model is not supported when using Codex with a ChatGPT account".
+            re.compile(r"\bmodel\s+is\s+not\s+supported\b", re.IGNORECASE),
+            re.compile(r"\bmodel\b[^\n]{0,80}\bdo\s+not\s+have\s+access\b", re.IGNORECASE),
         ),
     ),
     (
@@ -264,6 +270,14 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
             re.compile(r"\bnot\s+logged\s+in\b", re.IGNORECASE),
             re.compile(r"\bunauthenticated\b", re.IGNORECASE),
             re.compile(r"\boauth\s+(?:error|expired|invalid|token\s+expired)\b", re.IGNORECASE),
+            # Codex CLI (ChatGPT login): `codex login`, a refresh token that cannot be renewed, "log in again".
+            re.compile(r"\bcodex\s+login\b", re.IGNORECASE),
+            re.compile(
+                r"\b(?:refresh|access)\s+token\b[^\n]{0,80}"
+                r"\b(?:expired|revoked|invalid|already\s+used|could\s+not\s+be\s+refreshed)\b",
+                re.IGNORECASE,
+            ),
+            re.compile(r"\b(?:log|sign)[\s-]?in\s+again\b", re.IGNORECASE),
         ),
     ),
     (
@@ -292,6 +306,10 @@ ALLOWLIST_PATTERNS: tuple[tuple[FallbackReasonCode, tuple[re.Pattern[str], ...]]
             re.compile(r"\bconnection\s+reset(?:\s+by\s+peer)?\b", re.IGNORECASE),
             re.compile(r"\b(?:etimedout|econnreset)\b", re.IGNORECASE),
             re.compile(r"\btemporarily\s+unavailable\b", re.IGNORECASE),
+            # Codex CLI: dropped stream, model at capacity, high demand.
+            re.compile(r"\bstream\s+disconnected\s+before\s+completion\b", re.IGNORECASE),
+            re.compile(r"\bmodel\s+is\s+at\s+capacity\b", re.IGNORECASE),
+            re.compile(r"\bexperiencing\s+high\s+demand\b", re.IGNORECASE),
         ),
     ),
 )

@@ -84,7 +84,10 @@ MIN_RUNNER_PROTOCOL_VERSION = 19
 CARD_ACTIONS_PROTOCOL_VERSION = 20
 ADR_COMMENT_PROTOCOL_VERSION = 21
 CARD_CONTEXT_PROTOCOL_VERSION = 23
-RUNNER_PROTOCOL_VERSION = 23
+
+# v24 adds no message field (epic 0a700664, D7/D12): it only marks the runners able to detect and run the Codex CLI
+# (`HarnessSpec.min_protocol`). Additive: a runner at 19 to 23 stays connected and keeps running Claude and agy.
+RUNNER_PROTOCOL_VERSION = 24
 
 HANDOFF_INVALID = "HANDOFF_INVALID"
 

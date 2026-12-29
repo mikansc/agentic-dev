@@ -3,10 +3,12 @@
 from agentic_runner.harnesses.agy import AgyAdapter
 from agentic_runner.harnesses.base import HarnessAdapter
 from agentic_runner.harnesses.claude import ClaudeAdapter
+from agentic_runner.harnesses.codex import CodexAdapter
 
 HARNESS_ADAPTERS: dict[str, HarnessAdapter] = {
     "claude": ClaudeAdapter(),
     "agy": AgyAdapter(),
+    "codex": CodexAdapter(),
 }
 
 # Effort levels each registered harness accepts, in canonical order (D10).

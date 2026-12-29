@@ -57,6 +57,7 @@ describe('ModelFormDialog', () => {
       expect(Array.from(createHarness.options).map((o) => o.text)).toEqual([
         'CLI Claude + Plataforma',
         'CLI Antigravity (agy)',
+        'CLI Codex (codex)',
         'Exclusivo da Plataforma (API)',
       ]),
     );
@@ -159,7 +160,7 @@ describe('ModelFormDialog', () => {
     await user.type(screen.getByLabelText('Título'), 'Sonnet');
     await user.type(screen.getByLabelText('Identificador do modelo'), 'claude-sonnet-5');
     await save();
-    expect(await screen.findByText('Já existe um modelo com este identificador.')).toBeInTheDocument();
+    expect(await screen.findByText('Já existe um modelo deste tipo de execução com este identificador.')).toBeInTheDocument();
   });
 
   it('shows any other failure as an alert', async () => {
@@ -230,7 +231,7 @@ describe('ModelFormDialog', () => {
       vi.spyOn(api, 'listHarnesses').mockResolvedValue([
         DEFAULT_HARNESSES[0]!,
         { ...DEFAULT_HARNESSES[1]!, effort_levels: [] },
-        DEFAULT_HARNESSES[2]!,
+        DEFAULT_HARNESSES[3]!,
       ]);
       renderForm();
       await user.selectOptions(await screen.findByLabelText('Tipo de execução'), 'agy');
@@ -241,7 +242,7 @@ describe('ModelFormDialog', () => {
       vi.spyOn(api, 'listHarnesses').mockResolvedValue([
         DEFAULT_HARNESSES[0]!,
         { ...DEFAULT_HARNESSES[1]!, effort_levels: ['high'] },
-        DEFAULT_HARNESSES[2]!,
+        DEFAULT_HARNESSES[3]!,
       ]);
       const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel({ harness: 'agy' }));
       renderForm();
@@ -399,7 +400,7 @@ describe('ModelFormDialog', () => {
       await save();
       await user.click(within(await impactDialog()).getByRole('button', { name: 'Confirmar alteração' }));
 
-      expect(await screen.findByText('Já existe um modelo com este identificador.')).toBeInTheDocument();
+      expect(await screen.findByText('Já existe um modelo deste tipo de execução com este identificador.')).toBeInTheDocument();
       expect(screen.getAllByRole('dialog')).toHaveLength(1);
       expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
       expect(onClose).not.toHaveBeenCalled();
@@ -642,6 +643,63 @@ describe('ModelFormDialog', () => {
 
       await user.selectOptions(select, 'agy');
       expect(screen.getByText('Descrição dinâmica vinda da API.')).toBeInTheDocument();
+    });
+
+    it('registers a Codex model: no profile, no structured extraction, levels in the Codex order', async () => {
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel({ harness: 'codex' }));
+      const { onClose } = renderForm();
+
+      await user.selectOptions(screen.getByLabelText('Tipo de execução'), 'codex');
+      expect(screen.getByText(DEFAULT_HARNESSES[2]!.description)).toBeInTheDocument();
+      expect(screen.queryByLabelText('Perfil de provedor')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Modo de extração estruturada')).not.toBeInTheDocument();
+
+      const levels = within(screen.getByRole('group', { name: 'Níveis de esforço' })).getAllByRole('checkbox');
+      expect(levels.map((box) => (box as HTMLInputElement).labels?.[0]?.textContent)).toEqual([
+        'none (sem raciocínio)',
+        'minimal',
+        'low',
+        'medium',
+        'high',
+        'xhigh',
+      ]);
+      expect(screen.queryByRole('checkbox', { name: 'max' })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('checkbox', { name: 'high' }));
+      await user.click(screen.getByRole('checkbox', { name: 'none (sem raciocínio)' }));
+      await user.type(screen.getByLabelText('Título'), 'GPT-5 Codex');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'gpt-5-codex');
+      await save();
+
+      expect(create).toHaveBeenCalledWith({
+        title: 'GPT-5 Codex',
+        identifier: 'gpt-5-codex',
+        harness: 'codex',
+        instructor_mode: 'auto',
+        available_efforts: ['none', 'high'],
+      });
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('drops a Claude-only level (max) when switching the type to Codex and keeps the type read-only on edit', async () => {
+      const create = vi.spyOn(api, 'createModel').mockResolvedValue(makeModel({ harness: 'codex' }));
+      const { unmount } = renderForm();
+      await user.click(await screen.findByRole('checkbox', { name: 'max' }));
+      await user.click(screen.getByRole('checkbox', { name: 'low' }));
+      await user.selectOptions(screen.getByLabelText('Tipo de execução'), 'codex');
+      expect(screen.getByRole('checkbox', { name: 'low' })).toBeChecked();
+      expect(screen.queryByRole('checkbox', { name: 'max' })).not.toBeInTheDocument();
+      await user.type(screen.getByLabelText('Título'), 'GPT-5 Codex');
+      await user.type(screen.getByLabelText('Identificador do modelo'), 'gpt-5-codex');
+      await save();
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({ harness: 'codex', available_efforts: ['low'] }));
+      unmount();
+
+      renderForm(makeModel({ harness: 'codex', available_efforts: ['none'] }));
+      expect(screen.getByLabelText('Tipo de execução')).toBeDisabled();
+      expect(screen.getByLabelText('Tipo de execução')).toHaveValue('codex');
+      expect(screen.queryByLabelText('Perfil de provedor')).not.toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'none (sem raciocínio)' })).toBeChecked();
     });
   });
 });

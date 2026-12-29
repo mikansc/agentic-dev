@@ -25,7 +25,7 @@ import {
   Tabs,
   TextArea,
 } from '../ui';
-import { isCliHarness } from '../settings/modelRules';
+import { effortLabel, isCliHarness } from '../settings/modelRules';
 import { ToolUseWarning } from '../settings/ToolUseWarning';
 import { AgentActionsField } from './AgentActionsField';
 import { AgentContextManifestField } from './AgentContextManifestField';
@@ -221,10 +221,10 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
                 onChange={(e) => set('effort', (e.target.value || null) as AgentInput['effort'])}
               >
                 <option value="">Nenhum (padrão da CLI)</option>
-                {orphanEffort !== null && <option value={orphanEffort}>{orphanEffort}</option>}
+                {orphanEffort !== null && <option value={orphanEffort}>{effortLabel(orphanEffort)}</option>}
                 {levels.map((level) => (
                   <option key={level} value={level}>
-                    {level}
+                    {effortLabel(level)}
                   </option>
                 ))}
               </Select>
@@ -270,10 +270,10 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
                 onChange={(e) => set('fallback_effort', (e.target.value || null) as AgentInput['fallback_effort'])}
               >
                 <option value="">Nenhum (padrão da CLI)</option>
-                {orphanFallbackEffort !== null && <option value={orphanFallbackEffort}>{orphanFallbackEffort}</option>}
+                {orphanFallbackEffort !== null && <option value={orphanFallbackEffort}>{effortLabel(orphanFallbackEffort)}</option>}
                 {fallbackLevels.map((level) => (
                   <option key={level} value={level}>
-                    {level}
+                    {effortLabel(level)}
                   </option>
                 ))}
               </Select>

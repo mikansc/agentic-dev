@@ -119,6 +119,75 @@ def _setup_agent_with_fallback(client: TestClient, project: dict[str, Any]) -> t
     return primary, fallback
 
 
+def _setup_agent_with_codex_fallback(client: TestClient, project: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    primary = _create_model(
+        client, title="Claude Sonnet", identifier="claude-sonnet-4", harness="claude", input_price="1.00", output_price="10.00"
+    )
+    fallback = _create_model(
+        client, title="GPT Codex", identifier="gpt-5.4", harness="codex", input_price="2.00", output_price="20.00"
+    )
+    agent = make_agent(client, project["id"], name="Dev", model_id=primary["id"], effort="high", fallback_model_id=fallback["id"], fallback_effort="low")
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    return primary, fallback
+
+
+def _finish_with_unavailable_codex(ws: Any, dispatch: dict[str, Any], primary: dict[str, Any], fallback: dict[str, Any], reason: str) -> None:
+    _finish_step(
+        ws,
+        dispatch,
+        status="failed",
+        error=f"Modelo principal: Agent 'Dev' exited with code 1\nModelo de fallback (GPT Codex): {reason}",
+        fallback={
+            "status": "unavailable_harness",
+            "model": fallback["identifier"],
+            "title": fallback["title"],
+            "harness": "codex",
+            "error": reason,
+        },
+        primary_attempt={
+            "model": primary["identifier"],
+            "harness": "claude",
+            "error": "Agent 'Dev' exited with code 1",
+            "reason_code": "quota_or_rate_limit",
+        },
+    )
+
+
+def test_codex_fallback_on_a_runner_below_protocol_24_is_not_executed_with_an_update_runner_reason(
+    client: TestClient,
+) -> None:
+    project = make_project(client)
+    primary, fallback = _setup_agent_with_codex_fallback(client, project)
+    token = issue_token(client, name="v22")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=23)
+        card, dispatch = _dispatch_card(client, project, ws)  # the work is dispatched: the fallback never blocks it
+        _finish_with_unavailable_codex(ws, dispatch, primary, fallback, "não executado: Unknown harness: 'codex'")
+
+    [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    reason = "não executado: o Runner desta máquina não reconhece o Codex. Atualize o Runner."
+    assert run["fallback"]["status"] == "unavailable_harness"
+    assert run["fallback"]["error"] == reason
+    assert run["fallback"]["primary_error"] == "Agent 'Dev' exited with code 1"
+    assert run["error"] == f"Modelo principal: Agent 'Dev' exited with code 1\nModelo de fallback (GPT Codex): {reason}"
+
+
+def test_codex_fallback_on_a_v24_runner_keeps_the_reason_the_runner_reported(client: TestClient) -> None:
+    project = make_project(client)
+    primary, fallback = _setup_agent_with_codex_fallback(client, project)
+    token = issue_token(client, name="v23")["token"]
+    reason = "não executado: o Codex não está instalado nesta máquina. Instale o Codex e clique em 'Verificar agora'."
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"])
+        card, dispatch = _dispatch_card(client, project, ws)
+        _finish_with_unavailable_codex(ws, dispatch, primary, fallback, reason)
+
+    [run] = client.get(f"/api/v1/cards/{card['id']}/runs").json()
+    assert run["fallback"]["status"] == "unavailable_harness"
+    assert run["fallback"]["error"] == reason
+    assert run["error"].endswith(f"Modelo de fallback (GPT Codex): {reason}")
+
+
 def _usage_payload(model: str, input_tokens: int, output_tokens: int) -> dict[str, Any]:
     return {
         "state": "complete",

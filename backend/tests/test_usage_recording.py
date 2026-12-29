@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models import (
     ModelCatalogEntry,
+    ModelHarness,
     AgentRun,
     AgentRunStatus,
     DiscoverIdea,
@@ -583,12 +584,18 @@ async def _run_id(session: AsyncSession, job: uuid.UUID) -> uuid.UUID:
 # ---------- calculated cost (D7) ----------
 
 
-def add_priced_model(identifier: str, price_in: str | None, price_out: str | None) -> None:
+def add_priced_model(
+    identifier: str,
+    price_in: str | None,
+    price_out: str | None,
+    harness: ModelHarness = ModelHarness.CLAUDE,
+) -> None:
     async def work(session: AsyncSession) -> None:
         session.add(
             ModelCatalogEntry(
                 title=identifier,
                 identifier=identifier,
+                harness=harness,
                 input_price_per_mtok=None if price_in is None else Decimal(price_in),
                 output_price_per_mtok=None if price_out is None else Decimal(price_out),
             )
@@ -1528,4 +1535,172 @@ def test_discover_turn_records_usage_per_attempt_and_is_idempotent(client: TestC
         (turn_id, 1, "failed"),
         (turn_id, 2, "success"),
     ]
+
+
+# ---------- Codex usage pricing & partial estimate (D10) ----------
+
+
+def _codex_usage(
+    model: str = "gpt-5-codex",
+    *,
+    input_tokens: int = 1_000_000,
+    output_tokens: int = 500_000,
+    cache_read_tokens: int = 2_000_000,
+) -> dict[str, Any]:
+    """Usage payload shaped like `runner/agentic_runner/harnesses/codex.py` emits: complete, no cost, cached input split."""
+    return {
+        "state": "complete",
+        "cost_usd": None,
+        "duration_ms": 1200,
+        "num_turns": 2,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cache_read_tokens": cache_read_tokens,
+        "cache_write_tokens": 0,
+        "models": [
+            {
+                "model": model,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cache_read_tokens": cache_read_tokens,
+                "cache_write_tokens": 0,
+                "cost_usd": None,
+            }
+        ],
+    }
+
+
+def test_codex_priced_model_charges_cache_read_tokens_as_input(client: TestClient) -> None:
+    """D10: Codex separates cached input tokens; when priced in the catalog they are billed at the input rate."""
+    add_priced_model("gpt-5-codex", "2", "10", harness=ModelHarness.CODEX)
+    project, _, job = card_run(client)
+
+    async def set_codex_snapshot(session: AsyncSession) -> None:
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        run.agent_snapshot = {**run.agent_snapshot, "harness": "codex"}
+        await session.commit()
+
+    run_db(set_codex_snapshot)
+    finish_run(client, project["id"], job, usage=_codex_usage())
+    [record] = records()
+    [line] = record.models
+    # (1M input + 2M cache_read) * $2/M + 0.5M output * $10/M = $6 + $5 = $11
+    assert (record.state, record.cost_usd, record.cost_source) == ("complete", Decimal(11), "calculated")
+    assert (line.model, line.cost_usd, line.cost_source) == ("gpt-5-codex", Decimal(11), "calculated")
+    assert (record.input_tokens, record.output_tokens, record.cache_read_tokens, record.cache_write_tokens) == (
+        1_000_000,
+        500_000,
+        2_000_000,
+        0,
+    )
+
+
+def test_codex_without_catalog_price_records_partial_estimate_with_tokens(client: TestClient) -> None:
+    """D10: without catalog prices, a complete Codex run keeps all tokens and becomes `partial` with cost=None."""
+    project, _, job = card_run(client)
+
+    async def set_codex_snapshot(session: AsyncSession) -> None:
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        run.agent_snapshot = {**run.agent_snapshot, "harness": "codex"}
+        await session.commit()
+
+    run_db(set_codex_snapshot)
+    finish_run(client, project["id"], job, usage=_codex_usage(model="gpt-5-codex-unpriced"))
+    [record] = records()
+    [line] = record.models
+    assert (record.state, record.cost_usd) == ("partial", None)
+    assert (line.model, line.cost_usd) == ("gpt-5-codex-unpriced", None)
+    assert (record.input_tokens, record.output_tokens, record.cache_read_tokens) == (1_000_000, 500_000, 2_000_000)
+
+
+def test_codex_mixed_priced_and_unpriced_models_is_partial_without_total(client: TestClient) -> None:
+    """RF-25: a Codex run with only some models priced must not claim a (understated) total cost."""
+    add_priced_model("gpt-5-codex", "2", "10", harness=ModelHarness.CODEX)
+    project, _, job = card_run(client)
+
+    async def set_codex_snapshot(session: AsyncSession) -> None:
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        run.agent_snapshot = {**run.agent_snapshot, "harness": "codex"}
+        await session.commit()
+
+    run_db(set_codex_snapshot)
+    usage = _codex_usage(model="gpt-5-codex")
+    unpriced = _codex_usage(model="gpt-5-codex-unpriced")["models"][0]
+    usage["models"].append(unpriced)
+    usage["input_tokens"] *= 2
+    usage["output_tokens"] *= 2
+    usage["cache_read_tokens"] *= 2
+    finish_run(client, project["id"], job, usage=usage)
+    [record] = records()
+    by_model = {line.model: line for line in record.models}
+    assert (record.state, record.cost_usd) == ("partial", None)
+    assert by_model["gpt-5-codex"].cost_usd == Decimal(11)
+    assert by_model["gpt-5-codex-unpriced"].cost_usd is None
+    assert record.input_tokens == 2_000_000
+
+
+def test_non_codex_harness_does_not_charge_cache_read_tokens(client: TestClient) -> None:
+    """D7 preserved: `agy` and `claude` still ignore `cache_read_tokens` even with the same payload shape."""
+    add_priced_model("shared-model", "2", "10", harness=ModelHarness.CLAUDE)
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage=_codex_usage(model="shared-model"))
+    [record] = records()
+    # 1M input * $2/M + 0.5M output * $10/M = $2 + $5 = $7 (2M cache_read ignored)
+    assert (record.state, record.cost_usd, record.cost_source) == ("complete", Decimal(7), "calculated")
+
+
+def test_codex_fallback_attempts_are_recorded_separately_and_grouped_by_model(client: TestClient) -> None:
+    """D10: primary (claude) and fallback (codex) are recorded as separate attempts and grouped by model."""
+    from datetime import UTC, datetime
+
+    add_priced_model("claude-primary", "3", "15", harness=ModelHarness.CLAUDE)
+    add_priced_model("gpt-5-codex", "2", "10", harness=ModelHarness.CODEX)
+    project, _, job = card_run(client)
+    at = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
+
+    async def work(session: AsyncSession) -> None:
+        run = await session.scalar(select(AgentRun).where(AgentRun.job_id == job))
+        assert run is not None
+        run.started_at = at
+        await usage_service.record_usage(
+            session,
+            run_status="failed",
+            usage=RunUsage.model_validate(_codex_usage(model="claude-primary")),
+            run=run,
+            attempt_index=1,
+            harness_override="claude",
+        )
+        await usage_service.record_usage(
+            session,
+            run_status="success",
+            usage=RunUsage.model_validate(_codex_usage(model="gpt-5-codex")),
+            run=run,
+            attempt_index=2,
+            harness_override="codex",
+        )
+        await session.commit()
+
+    run_db(work)
+    attempt1, attempt2 = sorted(records(), key=lambda r: r.attempt_index)
+    # Attempt 1 (claude): 1M*$3 + 0.5M*$15 = $10.50 (2M cache_read ignored)
+    assert (attempt1.attempt_index, attempt1.run_status, attempt1.cost_usd) == (1, "failed", Decimal("10.5"))
+    # Attempt 2 (codex): (1M+2M)*$2 + 0.5M*$10 = $11.00 (2M cache_read charged as input)
+    assert (attempt2.attempt_index, attempt2.run_status, attempt2.cost_usd) == (2, "success", Decimal(11))
+
+    summary = client.get(
+        "/api/v1/usage/summary",
+        params={"from": "2026-10-01", "to": "2026-10-30", "tz": "America/Sao_Paulo", "project_id": project["id"]},
+    )
+    assert summary.status_code == 200, summary.text
+    body = summary.json()
+    assert body["totals"]["runs"] == 2
+    assert body["totals"]["cost_usd"] == 21.5
+    by_model = {row["model"]: row for row in body["models"]}
+    assert set(by_model) == {"claude-primary", "gpt-5-codex"}
+    assert (by_model["claude-primary"]["cost_usd"], by_model["claude-primary"]["cost_source"]) == (10.5, "calculated")
+    assert (by_model["gpt-5-codex"]["cost_usd"], by_model["gpt-5-codex"]["cost_source"]) == (11.0, "calculated")
+    assert "harness" not in by_model["gpt-5-codex"]
 

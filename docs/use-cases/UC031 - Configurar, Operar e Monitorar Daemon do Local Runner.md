@@ -14,7 +14,7 @@
 ## 3. Pré-condições
 - Sistema operacional macOS ou Linux (Windows não suportado para daemon).
 - Token pessoal com escopo `runner` emitido em `/settings/tokens` (UC005).
-- `gh` autenticado e ao menos um CLI de harness (`claude`, `agy`) instalado no `PATH`, além de pasta raiz local existente para clones.
+- `gh` autenticado e ao menos um CLI de harness (`claude`, `agy`, `codex`) instalado no `PATH` (o `codex` também exige `codex login`; o `setup` não pergunta nada sobre harness), além de pasta raiz local existente para clones.
 
 ## 4. Pós-condições
 - **Em caso de sucesso:**

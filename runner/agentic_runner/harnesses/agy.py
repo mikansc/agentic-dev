@@ -10,6 +10,7 @@ from typing import Any
 
 from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
+    CodexRunContext,
     PROMPT_ARG_MAX_BYTES,
     OutputParser,
     StderrBuffer,
@@ -378,6 +379,7 @@ class AgyAdapter:
     allowed_env_keys: tuple[str, ...] = ()
     secret_env_keys: tuple[str, ...] = ()
     effort_levels: tuple[str, ...] = CLI_EFFORT_LEVELS
+    prompt_on_stdin: bool = False
 
     def is_available(self) -> bool:
         """Return whether the `agy` binary resolves on `PATH`."""
@@ -394,6 +396,8 @@ class AgyAdapter:
         discover: bool = False,
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
+        writable_dirs: Sequence[Path] = (),
+        harness_context: CodexRunContext | None = None,
     ) -> str:
         """Build a shell-quoted `agy` invocation with best-effort `--settings` permissions."""
         if step.get("command"):

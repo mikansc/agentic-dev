@@ -13,6 +13,7 @@ from agentic_runner.executor import Executor
 from agentic_runner.harnesses.agy import AgyAdapter
 from agentic_runner.harnesses.base import CLI_EFFORT_LEVELS, validate_effort
 from agentic_runner.harnesses.claude import ClaudeAdapter
+from agentic_runner.harnesses.codex import CODEX_EFFORT_LEVELS, CodexAdapter
 from agentic_runner.harnesses.registry import (
     HARNESS_ADAPTERS,
     HARNESS_EFFORT_LEVELS,
@@ -151,11 +152,16 @@ def test_registry_lookup_and_detection(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(HARNESS_ADAPTERS["agy"], AgyAdapter)
     assert get_adapter("claude") is HARNESS_ADAPTERS["claude"]
     assert get_adapter("agy") is HARNESS_ADAPTERS["agy"]
-    with pytest.raises(ValueError, match="Unknown CLI harness 'codex'"):
-        get_adapter("codex")
+    assert isinstance(HARNESS_ADAPTERS["codex"], CodexAdapter)
+    assert get_adapter("codex") is HARNESS_ADAPTERS["codex"]
+    with pytest.raises(ValueError, match="Unknown CLI harness 'gemini'"):
+        get_adapter("gemini")
 
-    monkeypatch.setattr("agentic_runner.harnesses.base.shutil.which", lambda b: f"/bin/{b}" if b in {"claude", "agy"} else None)
-    assert detect_available_harnesses() == ["agy", "claude"]
+    monkeypatch.setattr("agentic_runner.harnesses.base.shutil.which", lambda b: f"/bin/{b}" if b in {"claude", "agy", "codex"} else None)
+    assert detect_available_harnesses() == ["agy", "claude", "codex"]
+
+    monkeypatch.setattr("agentic_runner.harnesses.base.shutil.which", lambda b: "/bin/codex" if b == "codex" else None)
+    assert detect_available_harnesses() == ["codex"]
 
     monkeypatch.setattr("agentic_runner.harnesses.base.shutil.which", lambda b: "/bin/agy" if b == "agy" else None)
     assert detect_available_harnesses() == ["agy"]
@@ -164,10 +170,10 @@ def test_registry_lookup_and_detection(monkeypatch: pytest.MonkeyPatch) -> None:
     assert detect_available_harnesses() == []
 
 
-def test_effort_levels_are_shared_by_the_cli_harnesses() -> None:
-    # D10: both CLI harnesses accept the same canonical list as the backend registry.
+def test_effort_levels_are_shared_by_claude_and_agy_and_codex_has_its_own() -> None:
+    # D10: claude and agy accept the same canonical list as the backend registry; Codex declares its scale (D3).
     assert CLI_EFFORT_LEVELS == ("low", "medium", "high", "xhigh", "max")
-    assert HARNESS_EFFORT_LEVELS == {"claude": CLI_EFFORT_LEVELS, "agy": CLI_EFFORT_LEVELS}
+    assert HARNESS_EFFORT_LEVELS == {"claude": CLI_EFFORT_LEVELS, "agy": CLI_EFFORT_LEVELS, "codex": CODEX_EFFORT_LEVELS}
     assert HARNESS_ADAPTERS["claude"].effort_levels == CLI_EFFORT_LEVELS
     assert HARNESS_ADAPTERS["agy"].effort_levels == CLI_EFFORT_LEVELS
 

@@ -29,3 +29,28 @@ BLOCKED_ACTIONS: tuple[str, ...] = (
     "discard_idea",
     "close_technical_refinement",
 )
+
+# Non-card jobs keep blocking only the irreversible three (epic 1cc2aba3, D6); Codex's `disabled_tools` takes no globs.
+LEGACY_BLOCKED_ACTIONS: tuple[str, ...] = ("delete_card", "delete_agent", "archive_epic")
+
+# Operations with `idea` in the name, blocked to the Discover agent (what `mcp(agentic-dev:*idea*)` matches in agy);
+# `disabled_tools` accepts no globs, so the names are spelled out (epic 0a700664, D6).
+IDEA_ACTIONS: tuple[str, ...] = (
+    "list_ideas",
+    "get_idea",
+    "get_idea_file",
+    "create_idea",
+    "update_idea_text",
+    "update_idea_title",
+    "add_idea_files",
+    "delete_idea_file",
+    "add_idea_link",
+    "delete_idea_link",
+    "start_idea_refinement",
+    "send_idea_message",
+    "answer_idea_questions",
+    "cancel_idea_turn",
+    "close_idea",
+    "confirm_idea",
+    "discard_idea",
+)
