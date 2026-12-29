@@ -19,7 +19,9 @@ a frozen copy: this file never imports the app (same rule as 0063).
    the same scope (a global stays global), prompt, model, skills, actions, command, tags and flags, version 1. The
    pipeline steps of that use are repointed to the copy; chains keep working because they are those steps.
 3. `agents.rollout_summary` of every converted or created agent receives the rollout note (`rollout = '0068'`); the
-   0063 summary, when there is one, moves to `previous_summary`. The version goes up when the manifest changes.
+   0063 summary, when there is one, moves to `previous_summary`. When an agent with column uses already had a non-null
+   `context_manifest`, the previous value is saved in `previous_manifest` for audit/manual rollback. The version goes
+   up when the manifest changes.
 4. `card_handoffs` (active and archived cards): `seq` follows `created_at` per card; authorship comes from the
    snapshot of the run (`agent_run_id`), remapped to the copy when its step was copied. Human versions and versions
    without a run go to the last agent of the column's pipeline, or to `agent_id = NULL` named "Coluna <key> (legado)".
@@ -395,7 +397,10 @@ def upgrade() -> None:
                 cloned_step_agent[key] = agent_id
         manifest_changed = agent.context_manifest != manifest_of(keep_spec)
         new_version = previous_version + 1 if manifest_changed else previous_version
-        summary = _note("converted", new_version, keep_spec, agent.rollout_summary, keep_uses, clones=clones)
+        summary_extra: dict[str, Any] = {"clones": clones}
+        if agent.context_manifest is not None:
+            summary_extra["previous_manifest"] = agent.context_manifest
+        summary = _note("converted", new_version, keep_spec, agent.rollout_summary, keep_uses, **summary_extra)
         conn.execute(
             agents.update()
             .where(agents.c.id == agent_id)
