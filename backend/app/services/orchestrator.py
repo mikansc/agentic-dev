@@ -62,7 +62,7 @@ from app.models import (
 from app.models.enums import AgentRunOutcome, JobKind, ModelHarness
 from app.models.mixins import utcnow
 from app.schemas.agents import AgentRunRead, FallbackInfo, FallbackSpec, RunWarning, StepSpec
-from app.schemas.handoff import AgentHandoffRefs, HandoffContent
+from app.schemas.handoff import AgentHandoffRefs, HandoffContent, apply_produce
 from app.schemas.slot_queue import SlotQueueItem, SlotQueueRead
 from app.schemas.task_card import TaskCardRead
 from app.schemas.ws_messages import (
@@ -2770,7 +2770,18 @@ class Orchestrator:
             if msg.handoff is not None and msg.status == "success":
                 # The runner validated the block; the cloud does not trust it blindly (feature 027, R4).
                 try:
-                    produced = HandoffContent.model_validate(msg.handoff).model_dump()
+                    # The manifest's ceilings are checked again here (epic 04edd5a0, D6): the cloud does not trust the
+                    # runner's cuts either. Codes the runner already warned about are not repeated.
+                    extra_codes: list[str] = []
+                    produced = apply_produce(
+                        HandoffContent.model_validate(msg.handoff),
+                        await handoff_service.agent_produce(session, run.agent_id),
+                        extra_codes,
+                    ).model_dump()
+                    run.warnings = [
+                        *(run.warnings or []),
+                        *handoff_service.extra_warnings(extra_codes, known={w.code for w in msg.warnings}),
+                    ]
                     # The agent's references ride along until the column ends, when the system's are merged in
                     # (epic 3d19367b, D15); an invalid block drops them, never the handoff (D16).
                     # The runner may already have dropped them (`handoff_refs_discarded` warning, D4/D8).
@@ -3036,6 +3047,7 @@ class Orchestrator:
                         await self.broadcast_card(card)
                         return
                     agent_model_id, agent_model_identifier = await self._resolve_run_agent_model(session, last_run)
+                    recovery_codes: list[str] = []
                     normalized_handoff, detail = await handoff_service.normalize_handoff_output(
                         session,
                         raw_output=last_run.output or "",
@@ -3043,6 +3055,8 @@ class Orchestrator:
                         epic_id=card.epic_id,
                         agent_model_id=agent_model_id,
                         agent_model_identifier=agent_model_identifier,
+                        produce=await handoff_service.agent_produce(session, last_run.agent_id),
+                        warnings=recovery_codes,
                     )
                     if normalized_handoff is None:
                         if (
@@ -3074,6 +3088,7 @@ class Orchestrator:
                     last_run.warnings = [
                         *list(last_run.warnings or []),
                         {"code": "handoff_normalized", "detail": handoff_service.HANDOFF_NORMALIZED_DETAIL},
+                        *handoff_service.extra_warnings(recovery_codes),
                     ]
                     produced = last_run
                     normalized_run = last_run

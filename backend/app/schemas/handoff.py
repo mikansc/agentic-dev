@@ -20,12 +20,14 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     StringConstraints,
     ValidationInfo,
+    SerializerFunctionWrapHandler,
     field_validator,
     model_serializer,
     model_validator,
 )
 
 from app.models.enums import COLUMN_KEY_MAX, HandoffOrigin
+from app.schemas.context_manifest import DEFAULT_FIELDS, ContextProduce
 from app.services.errors import HandoffRefsReadOnlyError
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -38,10 +40,16 @@ HANDOFF_BLOCK = re.compile(r"<handoff>(.*?)</handoff>", re.S)
 STANDARD_FIELDS = ("summary", "decisions", "pending", "risks")
 EXTRA_KEY_MAX = 64
 HandoffExtraKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=EXTRA_KEY_MAX)]
+HANDOFF_EXTRA_TRUNCATED = "handoff_extra_truncated"
+HANDOFF_EXTRA_IGNORED = "handoff_extra_ignored"
 
 
 class HandoffContentBase(BaseModel):
-    """Fields and serialization of a handoff's content, without required-field checks (used when reading persisted rows)."""
+    """Fields and serialization of a handoff's content, without required-field checks (used when reading persisted rows).
+
+    `extras` (epic 04edd5a0, D3/D18) holds the free fields of the producing agent's manifest, by key. It is left out of
+    the dump when empty, so a handoff without extras keeps the stored shape it always had. Which keys are declared and
+    how long each may be depends on the manifest: `apply_produce` enforces it."""
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
@@ -51,6 +59,14 @@ class HandoffContentBase(BaseModel):
     risks: list[NonEmptyStr] = []
     # Free text by extra key, declared in the producer's manifest.
     extras: dict[HandoffExtraKey, NonEmptyStr] = {}
+
+    @field_validator("extras", mode="before")
+    @classmethod
+    def _drop_blank_extras(cls, value: Any) -> Any:
+        """A blank extra is an absent one, as in the Runner; anything that is not text still fails the strict type."""
+        if not isinstance(value, dict):
+            return value
+        return {k: v for k, v in value.items() if not (isinstance(v, str) and not v.strip())}
 
     @model_serializer(mode="wrap")
     def _omit_empty_extras(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -77,6 +93,32 @@ class HandoffContent(HandoffContentBase):
         if missing:
             raise ValueError(f"missing required handoff fields: {', '.join(missing)}")
         return self
+
+
+def apply_produce(content: HandoffContent, produce: ContextProduce | None, warnings: list[str] | None = None) -> HandoffContent:
+    """Brings `content` to what the manifest's `produce` delivers, the same rules as the Runner's `extract_handoff`:
+    extras that are not declared are dropped (`handoff_extra_ignored`), text above its `max_chars` is cut
+    (`handoff_extra_truncated`) and lists that are not declared become empty. `None` means the default produce
+    (every default field, no extras). Warning codes are appended to `warnings`, once each."""
+    found: list[str] = warnings if warnings is not None else []
+    fields = produce.default_fields if produce is not None else list(DEFAULT_FIELDS)
+    declared = {e.key: e.max_chars for e in produce.extras} if produce is not None else {}
+    kept: dict[str, str] = {}
+    for key in sorted(content.extras):
+        text = content.extras[key]
+        if key not in declared:
+            code = HANDOFF_EXTRA_IGNORED
+        elif len(text) > declared[key]:
+            kept[key], code = text[: declared[key]], HANDOFF_EXTRA_TRUNCATED
+        else:
+            kept[key], code = text, ""
+        if code and code not in found:
+            found.append(code)
+    update: dict[str, Any] = {"extras": kept}
+    for name in ("decisions", "pending", "risks"):
+        if name not in fields:
+            update[name] = []
+    return content.model_copy(update=update)
 
 
 REF_NOTE_MAX = 200

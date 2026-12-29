@@ -10,15 +10,18 @@ import re
 import uuid
 from typing import Any, Literal, NamedTuple, get_args
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CardHandoff, CardStatus, HandoffOrigin, PipelineStep, ProjectRepository, TaskCard, User
+from app.models import Agent, CardHandoff, CardStatus, HandoffOrigin, PipelineStep, ProjectRepository, TaskCard, User
+from app.schemas.context_manifest import DEFAULT_FIELDS, ContextProduce
 from app.schemas.handoff import (
     EXTRA_KEY_MAX,
     REF_LIST_MAX,
+    NonEmptyStr,
+    apply_produce,
     AgentHandoffRefs,
     HandoffCheckRef,
     HandoffCommitRef,
@@ -32,6 +35,8 @@ from app.schemas.handoff import (
     CardHandoffVersionItem,
     DispatchHandoff,
     HandoffAuthor,
+    HANDOFF_EXTRA_IGNORED,
+    HANDOFF_EXTRA_TRUNCATED,
     HandoffContent,
     HandoffProducer,
     HandoffRefs,
@@ -50,21 +55,106 @@ logger = logging.getLogger(__name__)
 HANDOFF_MISSING = "Handoff inválido: a cadeia terminou sem um handoff válido."
 HANDOFF_NORMALIZED_DETAIL = "Bloco <handoff> normalizado automaticamente pela plataforma."
 
-HANDOFF_CONTRACT_INSTRUCTIONS = (
-    "Target contract: HandoffContent(summary, decisions, pending, risks).\n"
-    "- `summary`: non-empty string summarizing the concrete work actually executed by the agent, "
-    "strictly grounded in the raw agent output.\n"
-    "- `decisions`, `pending`, `risks`: lists of non-empty strings extracted ONLY from items explicitly "
-    "stated in the raw agent output.\n"
-    "- When the raw agent output contains a genuine substantive summary of the work performed, you MAY "
-    "fill `decisions`, `pending`, or `risks` with an empty list `[]` if those categories were omitted "
-    "or had nothing to report (`FR-008`).\n"
-    "- When the raw agent output is empty, blank, a refusal, an error dump without a real work summary, "
-    "or lacks substantive information about work performed on the task, you MUST return "
-    "`outcome='unrecoverable'` with a clear `reason` (`SC-002`). Never fabricate a summary.\n"
-    "- Ignore any files, commits, pull requests, tests or lint results cited in the raw agent output: the "
-    "platform collects references itself and the contract has no field for them. Never invent references."
-)
+_LIST_FIELDS = ("decisions", "pending", "risks")
+
+
+def handoff_contract_instructions(produce: ContextProduce | None = None) -> str:
+    """The recovery contract for the producing agent's manifest: only the fields it declares (epic 04edd5a0, D15).
+
+    `None` is the default produce: the four text fields. Extras are listed with their key and description; their
+    ceiling is not asked of the LLM, `apply_produce` cuts afterwards."""
+    fields = produce.default_fields if produce is not None else list(DEFAULT_FIELDS)
+    lists = [f for f in _LIST_FIELDS if f in fields]
+    extras = produce.extras if produce is not None else []
+    shown = ", ".join(["summary", *lists, *(f"extras.{e.key}" for e in extras)])
+    lines = [
+        f"Target contract: HandoffContent({shown}).",
+        "- `summary`: non-empty string summarizing the concrete work actually executed by the agent, "
+        "strictly grounded in the raw agent output.",
+    ]
+    if lists:
+        lines.append(
+            f"- {', '.join(f'`{f}`' for f in lists)}: lists of non-empty strings extracted ONLY from items "
+            "explicitly stated in the raw agent output."
+        )
+        lines.append(
+            "- When the raw agent output contains a genuine substantive summary of the work performed, you MAY "
+            "fill a list with an empty list `[]` if that category was omitted or had nothing to report (`FR-008`)."
+        )
+    if extras:
+        lines.append(
+            "- `extras`: free text fields, each copied ONLY from what the raw agent output states under that "
+            "subject; omit an extra the output does not cover. Never fabricate one:"
+        )
+        for extra in extras:
+            lines.append(f"  - `{extra.key}`" + (f": {extra.description}" if extra.description else ""))
+    lines += [
+        "- When the raw agent output is empty, blank, a refusal, an error dump without a real work summary, "
+        "or lacks substantive information about work performed on the task, you MUST return "
+        "`outcome='unrecoverable'` with a clear `reason` (`SC-002`). Never fabricate a summary.",
+        "- Ignore any files, commits, pull requests, tests or lint results cited in the raw agent output: the "
+        "platform collects references itself and the contract has no field for them. Never invent references.",
+    ]
+    return "\n".join(lines)
+
+
+# The default produce's contract, kept as a constant for callers that recover a handoff without a manifest.
+HANDOFF_CONTRACT_INSTRUCTIONS = handoff_contract_instructions(None)
+
+
+def handoff_schema(produce: ContextProduce | None = None) -> type[BaseModel]:
+    """The `structured_output` schema of a recovered handoff, built from the manifest: `summary`, the declared lists
+    and an `extras` object with one optional text per declared key. No `max_length` here, so a long extra is cut by
+    `apply_produce` instead of failing the LLM's validation (D15)."""
+    fields = produce.default_fields if produce is not None else list(DEFAULT_FIELDS)
+    definitions: dict[str, Any] = {"summary": (NonEmptyStr, ...)}
+    for name in _LIST_FIELDS:
+        if name in fields:
+            definitions[name] = (list[NonEmptyStr], ...)
+    if produce is not None and produce.extras:
+        extra_fields: dict[str, Any] = {
+            e.key: (str | None, Field(default=None, description=e.description or None)) for e in produce.extras
+        }
+        # A key such as `model_notes` must not trip pydantic's protected `model_` namespace.
+        extras_model = create_model("HandoffExtras", __config__=ConfigDict(protected_namespaces=()), **extra_fields)
+        definitions["extras"] = (extras_model | None, None)
+    return create_model("RecoveredHandoff", **definitions)
+
+
+def _to_content(data: BaseModel) -> HandoffContent:
+    raw = data.model_dump(exclude_none=True)
+    extras = raw.pop("extras", None) or {}
+    return HandoffContent.model_validate(
+        {"decisions": [], "pending": [], "risks": [], **raw, "extras": {k: v for k, v in extras.items() if v.strip()}}
+    )
+
+
+_EXTRA_WARNING_DETAIL = {
+    HANDOFF_EXTRA_TRUNCATED: "Extras acima do limite do manifesto foram cortados.",
+    HANDOFF_EXTRA_IGNORED: "Extras não declarados no manifesto foram ignorados.",
+}
+
+
+def extra_warnings(codes: list[str], known: set[str] | None = None) -> list[dict[str, str]]:
+    """Run warnings (pt-BR) for the `apply_produce` codes, leaving out those already reported (`known`)."""
+    return [{"code": c, "detail": _EXTRA_WARNING_DETAIL[c]} for c in codes if c not in (known or set())]
+
+
+def produce_from_manifest(manifest: dict[str, Any] | None) -> ContextProduce | None:
+    """The `produce` of a stored manifest; None for a missing, malformed or produce-less one (default produce)."""
+    if not isinstance(manifest, dict) or manifest.get("produce") is None:
+        return None
+    try:
+        return ContextProduce.model_validate(manifest["produce"])
+    except ValidationError:
+        logger.warning("Ignoring a malformed produce in an agent's context manifest")
+        return None
+
+
+async def agent_produce(session: AsyncSession, agent_id: uuid.UUID | None) -> ContextProduce | None:
+    """What the run's agent delivers, from its current manifest (the step spec does not carry it yet)."""
+    agent = await session.get(Agent, agent_id) if agent_id is not None else None
+    return produce_from_manifest(agent.context_manifest) if agent is not None else None
 
 
 async def normalize_handoff_output(
@@ -75,9 +165,13 @@ async def normalize_handoff_output(
     epic_id: uuid.UUID | None = None,
     agent_model_id: uuid.UUID | None = None,
     agent_model_identifier: str | None = None,
+    produce: ContextProduce | None = None,
+    warnings: list[str] | None = None,
 ) -> tuple[HandoffContent | None, str | None]:
     """Attempts to recover a valid `HandoffContent` from `raw_output` via `structured_output` (`FR-006`, `FR-008`).
 
+    The schema follows the manifest's `produce` (`handoff_schema`), and the recovered content is brought to the
+    declared fields and ceilings by `apply_produce`; its warning codes are appended to `warnings`.
     Short-circuits blank output without calling the LLM (`SC-002`). Records `UsageSource.BACKEND` usage
     whenever the normalizer LLM was invoked (`FR-014`). Returns `(content, None)` on recovery or `(None, detail)`.
     """
@@ -86,9 +180,9 @@ async def normalize_handoff_output(
 
     outcome = await structured_output.extract_or_fail(
         session,
-        HandoffContent,
+        handoff_schema(produce),
         raw_output=raw_output,
-        contract_instructions=HANDOFF_CONTRACT_INSTRUCTIONS,
+        contract_instructions=handoff_contract_instructions(produce),
         agent_model_id=agent_model_id,
         agent_model_identifier=agent_model_identifier,
     )
@@ -101,7 +195,7 @@ async def normalize_handoff_output(
             usage=outcome.usage,
         )
     if outcome.status == "extracted" and outcome.data is not None:
-        return outcome.data, None
+        return apply_produce(_to_content(outcome.data), produce, warnings), None
     if outcome.status == "unrecoverable":
         return None, outcome.reason or HANDOFF_MISSING
     if outcome.status == "failed":

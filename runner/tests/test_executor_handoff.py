@@ -13,15 +13,18 @@ from agentic_runner.executor import (
     READ_ONLY_TOOL_FLAGS,
     Executor,
     build_card_prompt as build_card_parts,
+    build_handoff_retry_prompt,
     render_command,
     truncate_section,
 )
-from agentic_runner.handoff import HANDOFF_INSTRUCTION, render_handoff
+from agentic_runner.handoff import DEFAULT_PRODUCE, build_handoff_instruction, render_handoff
+
 from agentic_runner.tools import git as git_tools
 from agentic_runner.tools.agent_output import AgentOutputParser, merge_usage
 from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import ANTHROPIC_PREFIX, PROJECT_ID, Recorder, card_job, git
 
+HANDOFF_INSTRUCTION = build_handoff_instruction(DEFAULT_PRODUCE)
 CONTENT = {"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"], "risks": []}
 HANDOFF = {"column_key": "doing", "column_name": "Doing", "version": 2, "content": CONTENT}
 
@@ -890,3 +893,72 @@ async def test_unlistable_tracked_files_discard_without_retry(
     assert run["handoff"] == CONTENT and run["status"] == "success"
     assert run["warnings"][0]["reason"] == "unverifiable"
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+
+
+# ---------- instruction and extraction guided by the manifest (epic 04edd5a0, D6/D7) ----------
+
+PLAN_MANIFEST = {
+    "produce": {
+        "default_fields": ["summary", "decisions"],
+        "extras": [
+            {"key": "estrategia", "description": "", "max_chars": 30},
+            {"key": "pontos_de_atencao", "description": "", "max_chars": 2000},
+        ],
+    }
+}
+
+
+def test_instruction_comes_from_the_manifest_of_every_producer_step_in_the_fixed_part() -> None:
+    job = card_job([{"name": "A", "context_manifest": PLAN_MANIFEST}, {"name": "B"}], produce_handoff=False)
+    first, last = job["steps"]
+    instruction = build_handoff_instruction(PLAN_MANIFEST["produce"])
+    assert instruction in build_card_parts(job, first).fixed
+    assert instruction not in build_card_parts(job, first).variable
+    assert "Handoff" not in build_card_parts(job, last).fixed  # not a producer: no instruction
+
+
+def test_instruction_is_the_same_text_on_different_boards() -> None:
+    one = card_job([{"name": "A", "context_manifest": PLAN_MANIFEST}], board_name="Kanban A")
+    other = card_job([{"name": "A", "context_manifest": PLAN_MANIFEST}], board_name="Kanban B", branch_name="other")
+    assert build_card_parts(one, one["steps"][0]).fixed == build_card_parts(other, other["steps"][0]).fixed
+
+
+def test_instruction_names_only_declared_extras() -> None:
+    job = card_job([{"name": "A", "context_manifest": PLAN_MANIFEST}])
+    fixed = build_card_parts(job, job["steps"][0]).fixed
+    assert "`estrategia` (text, at most 30 characters" in fixed and "`pontos_de_atencao`" in fixed
+    assert "`risks`" not in fixed
+
+
+def test_without_a_manifest_the_last_step_of_a_producing_column_keeps_the_default_instruction() -> None:
+    job = card_job([{"name": "A"}], produce_handoff=True)
+    assert HANDOFF_INSTRUCTION in build_card_parts(job, job["steps"][0]).fixed
+
+
+def test_retry_prompt_carries_the_instruction_of_the_manifest() -> None:
+    prompt = build_handoff_retry_prompt("field 'summary' missing or invalid", PLAN_MANIFEST["produce"])
+    assert build_handoff_instruction(PLAN_MANIFEST["produce"]) in prompt and "`estrategia`" in prompt
+
+
+async def test_read_only_retry_runs_for_any_producer_step_and_cuts_extras(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = "<handoff>{\"decisions\": []}</handoff>"
+    fixed = {"summary": "Plano", "decisions": ["d"], "extras": {"estrategia": "e" * 50, "outro": "x"}}
+    turn1 = stream_turn(first, session_id="sess-plan", msg_id="m1")
+    turn2 = stream_turn(f"<handoff>{json.dumps(fixed)}</handoff>", session_id="sess-plan", msg_id="m2")
+    fake = FakeHandoffClaude(tmp_path, monkeypatch, plan=[{"events": turn1}, {"events": turn2}])
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=fake.command)
+    # The column does not flag a handoff: the step produces because its manifest says so.
+    await executor.run_card_job(card_job([{"name": "Planner", "context_manifest": PLAN_MANIFEST}], produce_handoff=False))
+
+    calls = fake.calls()
+    assert len(calls) == 2 and calls[1]["resume"] == "sess-plan" and calls[1]["can_write_env"] == "0"
+    assert "`estrategia`" in calls[1]["prompt"]
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["handoff"] == {
+        "summary": "Plano", "decisions": ["d"], "pending": [], "risks": [], "extras": {"estrategia": "e" * 30},
+    }
+    codes = [w["code"] for w in run["warnings"]]
+    assert codes == ["handoff_retried", "handoff_extra_truncated", "handoff_extra_ignored"]

@@ -13,6 +13,7 @@ import json
 import posixpath
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 HANDOFF_BLOCK = re.compile(r"<handoff>(.*?)</handoff>", re.S)
@@ -27,22 +28,174 @@ HANDOFF_NOTE_TRUNCATED = "handoff_note_truncated"
 _DRIVE_LETTER = re.compile(r"^[A-Za-z]:")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
-HANDOFF_INSTRUCTION = """## Handoff
-The next Kanban column will receive a summary of this column's work. End your answer with exactly one
-block in this format (valid JSON; the four text keys are required and the lists may be empty; `refs` is optional):
-
-<handoff>{"summary": "What was done, in a few sentences.", "decisions": ["…"], "pending": ["…"], "risks": ["…"], "refs": {"files": [{"path": "src/app.py", "note": "why it matters"}], "checks": [{"name": "pytest", "result": "passed", "note": "optional"}]}}</handoff>
-
-`refs` are only pointers for the next column, never content, snippets, diffs or logs:
-- `files`: the files you changed and the files you read that matter, as paths relative to the repository root,
-  each with a short note (at most 200 characters) saying why it matters. Only files tracked by git in this
-  repository; no directories, absolute paths or files of other repositories. Files this column removed or
-  renamed are fine.
-- `checks`: the tests and lint you ran, with `name` and `result` (`passed`, `failed` or `not_run`).
-Omit `refs`, or leave its lists empty, when there is nothing to point at."""
-
-# Section titles of a consumed handoff, in the order they are shown.
+# Section titles of a consumed handoff, in the order they are shown; extras follow, by key (`extra_title`).
 SECTIONS = (("summary", "Resumo"), ("decisions", "Decisões"), ("pending", "Pendências"), ("risks", "Riscos"))
+
+DEFAULT_FIELDS = ("summary", "decisions", "pending", "risks", "refs")
+HANDOFF_EXTRA_TRUNCATED = "handoff_extra_truncated"
+HANDOFF_EXTRA_IGNORED = "handoff_extra_ignored"
+
+# Epic 04edd5a0, D2: the ceilings live in contracts/context-limits.json, shared with the backend and the agent form.
+# The wheel ships only `agentic_runner`, so the file is read when it sits beside the package (a checkout) and the
+# same values are embedded as the fallback; a test keeps both equal.
+_LIMITS_PATH = Path(__file__).resolve().parents[2] / "contracts" / "context-limits.json"
+_FALLBACK_LIMITS: dict[str, Any] = {
+    "schema_version": 1,
+    "extra": {
+        "max_chars": {"min": 1, "max": 6000, "default": 2000},
+        "max_count": 8,
+        "key": {"min_length": 2, "max_length": 40, "pattern": "^[a-z][a-z0-9_]*$"},
+    },
+    "delivery": {"extras_total_max_chars": 24000},
+}
+
+
+def load_limits(path: Path = _LIMITS_PATH) -> dict[str, Any]:
+    """The limits of the shared contract; the embedded copy when the file is missing or malformed."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        extra = data["extra"]
+        for value in (extra["max_chars"]["min"], extra["max_chars"]["max"], extra["max_chars"]["default"]):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError("bad max_chars")
+        re.compile(extra["key"]["pattern"])
+        int(extra["key"]["min_length"]), int(extra["key"]["max_length"]), int(extra["max_count"])
+        loaded: dict[str, Any] = data
+        return loaded
+    except (OSError, ValueError, KeyError, TypeError):
+        fallback: dict[str, Any] = json.loads(json.dumps(_FALLBACK_LIMITS))
+        return fallback
+
+
+LIMITS = load_limits()
+_EXTRA_LIMITS = LIMITS["extra"]
+EXTRA_MAX_CHARS_DEFAULT: int = _EXTRA_LIMITS["max_chars"]["default"]
+EXTRA_MAX_CHARS_MIN: int = _EXTRA_LIMITS["max_chars"]["min"]
+EXTRA_MAX_CHARS_MAX: int = _EXTRA_LIMITS["max_chars"]["max"]
+EXTRA_MAX_COUNT: int = _EXTRA_LIMITS["max_count"]
+_KEY_RE = re.compile(_EXTRA_LIMITS["key"]["pattern"])
+_KEY_MIN: int = _EXTRA_LIMITS["key"]["min_length"]
+_KEY_MAX: int = _EXTRA_LIMITS["key"]["max_length"]
+
+# What a producing step delivers when its manifest says nothing: every default field, no extras (RF-02).
+DEFAULT_PRODUCE: dict[str, Any] = {"default_fields": list(DEFAULT_FIELDS), "extras": []}
+
+
+def valid_extra_key(key: Any) -> bool:
+    return (
+        isinstance(key, str)
+        and _KEY_MIN <= len(key) <= _KEY_MAX
+        and bool(_KEY_RE.match(key))
+        and key not in DEFAULT_FIELDS
+    )
+
+
+def normalize_produce(raw: Any) -> dict[str, Any] | None:
+    """The `produce` of a step's context manifest as the Runner uses it: default fields in their canonical order and
+    extras sorted by key (stable, so equal manifests give equal text). None when `raw` is not an object.
+
+    The backend already validated the manifest; this only guards against a malformed one (invalid extras are dropped)."""
+    if not isinstance(raw, dict):
+        return None
+    declared = raw.get("default_fields")
+    fields = [f for f in DEFAULT_FIELDS if f in declared] if isinstance(declared, list) else list(DEFAULT_FIELDS)
+    extras: dict[str, dict[str, Any]] = {}
+    for entry in raw.get("extras") or []:
+        if not isinstance(entry, dict) or not valid_extra_key(entry.get("key")) or entry["key"] in extras:
+            continue
+        max_chars = entry.get("max_chars", EXTRA_MAX_CHARS_DEFAULT)
+        if isinstance(max_chars, bool) or not isinstance(max_chars, int):
+            max_chars = EXTRA_MAX_CHARS_DEFAULT
+        description = entry.get("description")
+        extras[entry["key"]] = {
+            "key": entry["key"],
+            "description": description.strip() if isinstance(description, str) else "",
+            "max_chars": min(max(max_chars, EXTRA_MAX_CHARS_MIN), EXTRA_MAX_CHARS_MAX),
+        }
+    return {"default_fields": fields, "extras": [extras[k] for k in sorted(extras)][:EXTRA_MAX_COUNT]}
+
+
+def step_produce(job: dict[str, Any], step: dict[str, Any], last: bool) -> dict[str, Any] | None:
+    """What `step` delivers, or None when it is not a producer (epic 04edd5a0, D7).
+
+    A step whose `context_manifest.produce` is set produces it. Without one, the last step of a producing column
+    delivers `DEFAULT_PRODUCE` (the backend does not send the manifest yet). `last` says whether `step` closes the chain."""
+    manifest = step.get("context_manifest")
+    if isinstance(manifest, dict) and (produce := normalize_produce(manifest.get("produce"))) is not None:
+        return produce
+    return DEFAULT_PRODUCE if job.get("produce_handoff") and last else None
+
+
+def build_handoff_instruction(produce: dict[str, Any] | None = None) -> str:
+    """The delivery instruction, a pure function of `produce` (equal manifests give the same text on any board).
+
+    It lists only the declared fields and extras with their ceilings, forbids plan files and says where files,
+    tests and the summary go."""
+    spec = normalize_produce(produce if produce is not None else DEFAULT_PRODUCE) or DEFAULT_PRODUCE
+    fields: list[str] = spec["default_fields"]
+    extras: list[dict[str, Any]] = spec["extras"]
+    example: list[str] = ['"summary": "What was done, in a few sentences."']
+    lines = ["- `summary` (required text): what this column did and the result, in a few sentences."]
+    for name in LIST_FIELDS:
+        if name in fields:
+            example.append(f'"{name}": ["…"]')
+            lines.append(f"- `{name}` (list of texts, may be empty): " + _LIST_HELP[name])
+    if "refs" in fields:
+        example.append(
+            '"refs": {"files": [{"path": "src/app.py", "note": "why it matters"}], '
+            '"checks": [{"name": "pytest", "result": "passed", "note": "optional"}]}'
+        )
+    if extras:
+        example.append('"extras": {' + ", ".join(f'"{e["key"]}": "…"' for e in extras) + "}")
+    out = [
+        "## Handoff",
+        "The next Kanban column will receive a summary of this column's work. End your answer with exactly one",
+        "block in this format (valid JSON; `summary` is required, the other keys are optional where noted):",
+        "",
+        f"<handoff>{{{', '.join(example)}}}</handoff>",
+        "",
+        "Fields:",
+        *lines,
+    ]
+    if "refs" in fields:
+        out += [
+            "- `refs` (optional): pointers for the next column, never content, snippets, diffs or logs.",
+            "  - `files`: the files you changed and the files you read that matter, as paths relative to the repository",
+            "    root, each with a short note (at most 200 characters) saying why it matters. Only files tracked by git",
+            "    in this repository; no directories, absolute paths or files of other repositories. Files this column",
+            "    removed or renamed are fine.",
+            "  - `checks`: the tests and lint you ran, with `name` and `result` (`passed`, `failed` or `not_run`).",
+            "  Omit `refs`, or leave its lists empty, when there is nothing to point at.",
+        ]
+    if extras:
+        out += ["", "Extras (inside the `extras` object; each a plain text, omit one you have nothing to say about):"]
+        for extra in extras:
+            detail = f": {extra['description']}" if extra["description"] else ""
+            out.append(f"- `{extra['key']}` (text, at most {extra['max_chars']} characters, longer text is cut){detail}")
+    out += ["", "Where things go:"]
+    if "refs" in fields:
+        out.append("- Files you changed or read and the tests you ran go in `refs`, not in the text of the other fields.")
+    else:
+        out.append("- Do not list files, commits or test results: the platform collects the changed files and commits itself.")
+    out += [
+        "- The summary of the work goes in `summary`" + (", and what you decided, left open or fear in the lists." if any(f in fields for f in LIST_FIELDS) else "."),
+        "- Do not create a plan file (such as PLAN.md, plan.md or plano.md) or any other document to deliver your work: "
+        "put it in the handoff fields" + (" and extras above." if extras else " above."),
+        "Keys that are not listed here are ignored.",
+    ]
+    return "\n".join(out)
+
+
+_LIST_HELP = {
+    "decisions": "the decisions you made and why.",
+    "pending": "what is left to do or to review.",
+    "risks": "the risks the next column should watch.",
+}
+
+
+def extra_title(key: str) -> str:
+    """Heading of an extra in a consumed handoff: its key as words (`pontos_de_atencao` -> `Pontos de atencao`)."""
+    return key.replace("_", " ").capitalize()
 
 
 class HandoffError(Exception):
@@ -73,6 +226,8 @@ class ExtractedHandoff:
     refs: dict[str, Any] | None = None
     problems: list[RefProblem] = field(default_factory=list)
     truncated: bool = False
+    # Warnings about the extras (`handoff_extra_truncated`, `handoff_extra_ignored`), one per code: {code, detail}.
+    warnings: list[dict[str, str]] = field(default_factory=list)
 
     def payload(self) -> dict[str, Any]:
         """The `handoff` of AGENT_RUN_FINISHED: the content, plus `refs` when there are any."""
@@ -202,10 +357,48 @@ def parse_refs(raw: Any) -> tuple[dict[str, Any] | None, list[RefProblem], bool]
     return {"files": files, "checks": checks}, [], bool(cut)
 
 
-def extract_handoff(output: str) -> ExtractedHandoff:
-    """The last handoff block of `output`: text content (strings stripped, extra keys dropped) and the agent's
-    references. Raises HandoffError when the text is invalid; invalid references do not raise, they come back
-    in `problems` so the caller can ask for one correction together with the text's."""
+def _extras(data: Any, spec: list[dict[str, Any]]) -> tuple[dict[str, str], list[dict[str, str]]]:
+    """The declared extras of the block's `extras` object (strings stripped, empty ones left out, text above the
+    ceiling cut) and the warnings: undeclared or invalid ones are ignored, never an error (D12)."""
+    declared = {e["key"]: e for e in spec}
+    if not isinstance(data, dict):
+        return {}, []
+    kept: dict[str, str] = {}
+    cut: list[str] = []
+    ignored: list[str] = []
+    for key, value in data.items():
+        entry = declared.get(key) if isinstance(key, str) else None
+        if entry is None:
+            ignored.append(str(key))
+        elif isinstance(value, str) and value.strip():
+            text = value.strip()
+            if len(text) > entry["max_chars"]:
+                cut.append(f"{key} ({entry['max_chars']})")
+                text = text[: entry["max_chars"]]
+            kept[key] = text
+        elif value is not None and not isinstance(value, str):
+            ignored.append(str(key))
+    warnings: list[dict[str, str]] = []
+    if cut:
+        warnings.append(
+            {"code": HANDOFF_EXTRA_TRUNCATED, "detail": "Extras acima do limite foram cortados: " + ", ".join(cut) + "."}
+        )
+    if ignored:
+        warnings.append(
+            {"code": HANDOFF_EXTRA_IGNORED, "detail": "Extras ignorados (não declarados ou inválidos): " + ", ".join(ignored) + "."}
+        )
+    return {e["key"]: kept[e["key"]] for e in spec if e["key"] in kept}, warnings
+
+
+def extract_handoff(output: str, produce: dict[str, Any] | None = None) -> ExtractedHandoff:
+    """The last handoff block of `output`: text content (strings stripped, undeclared keys dropped), the declared
+    extras and the agent's references. `produce` is what the step delivers (`DEFAULT_PRODUCE` when omitted).
+
+    `summary` is always required; a declared list is required too, an undeclared one becomes `[]` and `refs` that
+    is not declared is ignored (D13). Raises HandoffError when the text is invalid; invalid references do not
+    raise, they come back in `problems` so the caller can ask for one correction together with the text's. Extras
+    never raise: see `_extras`."""
+    spec = normalize_produce(produce if produce is not None else DEFAULT_PRODUCE) or DEFAULT_PRODUCE
     blocks = HANDOFF_BLOCK.findall(output)
     if not blocks:
         raise HandoffError("missing <handoff> block")
@@ -217,12 +410,18 @@ def extract_handoff(output: str) -> ExtractedHandoff:
         raise HandoffError("the block must contain a JSON object")
     content: dict[str, Any] = {"summary": _text(data.get("summary"), "summary")}
     for list_field in LIST_FIELDS:
+        if list_field not in spec["default_fields"]:
+            content[list_field] = []
+            continue
         items = data.get(list_field)
         if not isinstance(items, list):
             raise HandoffError(f"field '{list_field}' missing or invalid")
         content[list_field] = [_text(item, list_field) for item in items]
-    refs, problems, truncated = parse_refs(data.get("refs"))
-    return ExtractedHandoff(content, refs, problems, truncated)
+    extras, warnings = _extras(data.get("extras"), spec["extras"])
+    if extras:
+        content["extras"] = extras
+    refs, problems, truncated = parse_refs(data.get("refs")) if "refs" in spec["default_fields"] else (None, [], False)
+    return ExtractedHandoff(content, refs, problems, truncated, warnings)
 
 
 def removed_paths(system_refs: dict[str, Any] | None) -> set[str]:
@@ -318,6 +517,9 @@ def render_handoff(handoff: dict[str, Any]) -> str:
         else:
             body = "\n".join(f"- {item}" for item in content[field]) or "(nenhum)"
         parts.append(f"### {title}\n{body}")
+    extras = content.get("extras") or {}
+    for key in sorted(extras):
+        parts.append(f"### {extra_title(key)}\n{extras[key]}")
     if refs := render_refs(handoff.get("refs")):
         parts.append(refs)
     return "\n\n".join(parts)

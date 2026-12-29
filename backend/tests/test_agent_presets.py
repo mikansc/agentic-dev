@@ -4,7 +4,7 @@ instructions (feature 030, contracts/agent-prompts.md)."""
 import pytest
 from fastapi.testclient import TestClient
 
-from app.services.agent_presets import CARD_GENERATOR, PR_WRITER, TECHNICAL_ARCHITECT
+from app.services.agent_presets import CARD_GENERATOR, CARD_PLANNER, PR_WRITER, TECHNICAL_ARCHITECT
 from tests.conftest import default_board, make_agent, make_project
 
 
@@ -24,6 +24,26 @@ def test_creates_the_pr_writer_once(client: TestClient) -> None:
     assert again["id"] == agent["id"]
     names = [a["name"] for a in client.get(f"/api/v1/projects/{project['id']}/agents").json()]
     assert names.count("PR writer") == 1
+
+
+def test_pr_writer_reads_the_card_and_every_default_field_and_produces_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    agent = client.post(f"/api/v1/projects/{project['id']}/agents/presets/pr-writer").json()
+    manifest = agent["context_manifest"]
+    assert manifest["produce"] is None
+    assert (manifest["read"]["card"], manifest["read"]["epic"]) == (True, False)
+    assert manifest["read"]["default_fields"] == ["summary", "decisions", "pending", "risks", "refs"]
+    assert manifest["read"]["extras"] == []
+
+
+def test_planner_delivers_the_plan_only_as_extras() -> None:
+    assert CARD_PLANNER.can_write is False
+    produce = CARD_PLANNER.context_manifest.produce if CARD_PLANNER.context_manifest else None
+    assert produce is not None
+    assert [(e.key, e.max_chars) for e in produce.extras] == [("estrategia", 6000), ("pontos_de_atencao", 2000)]
+    # The plan is never a file: the prompt says so and sends the plan to the extras.
+    assert "Não crie arquivo de plano" in CARD_PLANNER.prompt
+    assert "`estrategia`" in CARD_PLANNER.prompt and "`pontos_de_atencao`" in CARD_PLANNER.prompt
 
 
 def test_keeps_the_users_agent_of_the_same_name(client: TestClient) -> None:

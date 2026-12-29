@@ -21,10 +21,13 @@ from agentic_runner.executor import (
     render_epic_context,
     truncate_section,
 )
-from agentic_runner.handoff import HANDOFF_INSTRUCTION, render_handoff
+from agentic_runner.handoff import DEFAULT_PRODUCE, build_handoff_instruction, render_handoff
+
 from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import Recorder, card_job
 from tests.test_executor_handoff import FakeHandoffClaude, stream_turn
+
+HANDOFF_INSTRUCTION = build_handoff_instruction(DEFAULT_PRODUCE)
 
 HANDOFF = {
     "column_key": "todo",
