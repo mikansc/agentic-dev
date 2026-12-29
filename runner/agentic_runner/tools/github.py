@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentic_runner.tools.process import run_capture
+from agentic_runner.tools.process import run_capture, run_capture_streams
 
 
 class GitHubError(RuntimeError):
@@ -20,6 +20,20 @@ class MergeConflictError(GitHubError):
 # `gh repo view --json` fields and the matching `gh pr merge` flag, in order of preference (research R9).
 MERGE_METHODS = (("mergeCommitAllowed", "--merge"), ("squashMergeAllowed", "--squash"), ("rebaseMergeAllowed", "--rebase"))
 _CONFLICT_HINTS = ("not mergeable", "conflict", "cannot be cleanly created")
+_PR_URL_RE = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/pull/\d+")
+
+
+def _error_detail(stdout: str, stderr: str) -> str:
+    if stderr and stdout:
+        return f"{stderr}\n{stdout}"
+    return stderr or stdout
+
+
+def _extract_pr_url(stdout: str, context: str) -> str:
+    match = _PR_URL_RE.search(stdout)
+    if match is None:
+        raise GitHubError(f"{context} did not return a GitHub PR URL: {stdout[:200]}")
+    return match.group(0)
 
 
 def _require_gh() -> None:
@@ -29,9 +43,9 @@ def _require_gh() -> None:
 
 async def _gh(repo: Path, *args: str) -> str:
     _require_gh()
-    code, out = await run_capture(["gh", *args], repo)
+    code, out, err = await run_capture_streams(["gh", *args], repo)
     if code != 0:
-        raise GitHubError(f"gh {' '.join(args[:2])} failed: {out}")
+        raise GitHubError(f"gh {' '.join(args[:2])} failed: {_error_detail(out, err)}")
     return out
 
 
@@ -43,33 +57,36 @@ async def ensure_pull_request(
     An existing PR of the branch is reused as is (draft or not); `draft` only applies to a new one.
     """
     _require_gh()
-    code, out = await run_capture(["gh", "pr", "view", branch, "--json", "url", "--jq", ".url"], repo)
+    code, out, _ = await run_capture_streams(["gh", "pr", "view", branch, "--json", "url", "--jq", ".url"], repo)
     if code == 0 and out:
-        return out
+        return _extract_pr_url(out, "gh pr view")
     code, out = await run_capture(["git", "push", "--set-upstream", "origin", branch], repo)
     if code != 0:
         raise GitHubError(f"git push failed: {out}")
     command = ["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body or title]
     if draft:
         command.append("--draft")
-    code, out = await run_capture(command, repo)
+    code, out, err = await run_capture_streams(command, repo)
     if code != 0:
-        raise GitHubError(f"gh pr create failed: {out}")
-    return out.splitlines()[-1] if out else ""
+        raise GitHubError(f"gh pr create failed: {_error_detail(out, err)}")
+    return _extract_pr_url(out, "gh pr create")
 
 
 async def pull_request_url(repo: Path, branch: str) -> str | None:
     """URL of the branch's PR, read only (`gh pr view`); None when the branch has none or `gh` cannot tell."""
     if shutil.which("gh") is None:
         return None
-    code, out = await run_capture(["gh", "pr", "view", branch, "--json", "url"], repo)
+    code, out, _ = await run_capture_streams(["gh", "pr", "view", branch, "--json", "url"], repo)
     if code != 0:
         return None
     try:
         url = json.loads(out).get("url")
     except (ValueError, AttributeError):
         return None
-    return url if isinstance(url, str) and url.startswith(("http://", "https://")) else None
+    if not isinstance(url, str):
+        return None
+    stripped = url.strip()
+    return stripped if _PR_URL_RE.fullmatch(stripped) else None
 
 
 async def edit_pull_request_body(repo: Path, branch: str, body: str) -> None:
@@ -98,11 +115,12 @@ async def merge_pull_request(repo: Path, branch: str, base: str, title: str = ""
     flag = next((flag for field, flag in MERGE_METHODS if allowed.get(field)), None)
     if flag is None:
         raise GitHubError("The repository allows no merge method")
-    code, out = await run_capture(["gh", "pr", "merge", branch, flag], repo)
+    code, out, err = await run_capture_streams(["gh", "pr", "merge", branch, flag], repo)
     if code != 0:
-        if any(hint in out.lower() for hint in _CONFLICT_HINTS):
-            raise MergeConflictError(f"Pull request {url} cannot be merged into {base}: {out}")
-        raise GitHubError(f"gh pr merge failed: {out}")
+        detail = _error_detail(out, err)
+        if any(hint in detail.lower() for hint in _CONFLICT_HINTS):
+            raise MergeConflictError(f"Pull request {url} cannot be merged into {base}: {detail}")
+        raise GitHubError(f"gh pr merge failed: {detail}")
     return url
 
 
@@ -142,14 +160,14 @@ async def _api(repo: Path, method: str, endpoint: str, payload: dict[str, str] |
     _require_gh()
     command = ["gh", "api", "--method", method, endpoint]
     if payload is None:
-        code, out = await run_capture(command, repo)
+        code, out, err = await run_capture_streams(command, repo)
     else:
         with tempfile.TemporaryDirectory(prefix="agentic-gh-") as folder:
             body_file = Path(folder) / "comment.json"
             body_file.write_text(json.dumps(payload), encoding="utf-8")
-            code, out = await run_capture([*command, "--input", str(body_file)], repo)
+            code, out, err = await run_capture_streams([*command, "--input", str(body_file)], repo)
     if code != 0:
-        raise GitHubError(f"gh api {method} failed: {out}")
+        raise GitHubError(f"gh api {method} failed: {_error_detail(out, err)}")
     return out
 
 
@@ -167,11 +185,11 @@ def _json_documents(out: str) -> list[Any]:
 
 async def _find_adr_comment(repo: Path, pr_number: int, marker: str) -> int | None:
     _require_gh()
-    code, out = await run_capture(
+    code, out, err = await run_capture_streams(
         ["gh", "api", f"repos/{{owner}}/{{repo}}/issues/{pr_number}/comments", "--paginate"], repo
     )
     if code != 0:
-        raise GitHubError(f"gh api GET failed: {out}")
+        raise GitHubError(f"gh api GET failed: {_error_detail(out, err)}")
     try:
         pages = _json_documents(out)
     except ValueError as exc:
