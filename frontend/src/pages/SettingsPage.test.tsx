@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react';
 import { api } from '../services/api';
 import { makeAppSettings, makeProject, makeProjectRepository } from '../test/factories';
 import { renderWithProviders, withProject } from '../test/utils';
-import { makeAgentCallPage, makeUsageSummary } from '../test/usage';
+import { makeAgentCallPage, makeHandoffMetrics, makeUsageSummary } from '../test/usage';
 import { SettingsPage } from './SettingsPage';
 
 vi.mock('../components/usage/UsageChart', () => ({ default: () => <div data-testid="usage-chart" /> }));
@@ -16,6 +16,7 @@ describe('SettingsPage', () => {
     vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings({ instance_name: 'Agentic Dev' }));
     vi.spyOn(api, 'getUsageAgents').mockResolvedValue([]);
     vi.spyOn(api, 'getUsageSummary').mockResolvedValue(makeUsageSummary());
+    vi.spyOn(api, 'getHandoffMetrics').mockResolvedValue(makeHandoffMetrics());
     vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [] });
     vi.spyOn(api, 'getAgentCalls').mockResolvedValue(makeAgentCallPage({ items: [] }));
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);

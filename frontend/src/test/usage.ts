@@ -1,4 +1,4 @@
-import type { AgentCall, AgentCallDetail, AgentCallGroup, AgentCallPage, AgentCallStep, OriginBucket, OriginSplit, OriginTotals, UsageAgentRow, UsageSummary } from '../types/api';
+import type { AgentCall, AgentCallDetail, AgentCallGroup, AgentCallPage, AgentCallStep, HandoffMetricsRead, OriginBucket, OriginSplit, OriginTotals, UsageAgentRow, UsageSummary } from '../types/api';
 
 const tokens = (total: number) => ({ input: total / 4, output: total / 4, cache_read: total / 4, cache_write: total / 4, total });
 
@@ -35,6 +35,15 @@ export function makeUsageAgent(overrides: Partial<UsageAgentRow> = {}): UsageAge
       { version: 2, runs: 15, avg_cost_per_run: 0.21 },
     ],
     origin_split: null,
+    ...overrides,
+  };
+}
+
+export function makeHandoffMetrics(overrides: Partial<HandoffMetricsRead> = {}): HandoffMetricsRead {
+  return {
+    range: { from: '2026-10-01', to: '2026-10-30', tz: 'America/Sao_Paulo', granularity: 'day' },
+    columns: [],
+    steps: [],
     ...overrides,
   };
 }
