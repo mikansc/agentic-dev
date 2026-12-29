@@ -29,6 +29,7 @@ dele: cada CLI usa o login local da máquina.
 | --- | --- | --- | --- |
 | `claude` (Claude Code) | `claude` | login local do Claude Code; pode receber `ANTHROPIC_BASE_URL` e `ANTHROPIC_AUTH_TOKEN` do modelo/agente | padrão dos agentes sem modelo; único harness ao qual o `--agent-command` se aplica |
 | `agy` (Antigravity) | `agy` | login local do Antigravity; não recebe credenciais do servidor | roda com `--sandbox` (somente leitura) ou `--mode accept-edits` (escrita) |
+| `codex` (OpenAI Codex) | `codex` | login local do Codex (`codex login`); não recebe credenciais do servidor | roda `codex exec --json` com sandbox `read-only` ou `workspace-write`; ver [Codex](#codex) |
 
 - Os harnesses disponíveis são detectados no `PATH` ao conectar/reconectar e de novo a cada
   **Verificar agora**; a tela de Runners mostra a lista por máquina. Instalar ou remover um CLI não exige
@@ -50,6 +51,33 @@ dele: cada CLI usa o login local da máquina.
 
 Comando personalizado na inicialização (`--agent-command` / `AGENTIC_AGENT_COMMAND`) vale **somente** para o
 `claude`: passos de outros harnesses usam o adaptador do próprio CLI, sem o template do Claude.
+
+### Codex
+
+Para usar modelos com `harness="codex"`, faça uma vez na máquina do Runner (o `setup` não pergunta nada sobre isso):
+
+1. **Instale o Codex** (CLI da OpenAI) com `codex` no `PATH`, na versão 0.78.0 ou superior; em versão mais antiga o
+   job com escrita falha com um aviso pedindo a atualização, porque a política de comandos depende das regras de
+   execução do Codex.
+2. **Faça login** com `codex login`. O Runner não guarda nem copia a credencial: ele só aponta para o seu `auth.json`.
+3. **Conecte o Codex à plataforma** cadastrando o servidor MCP com o nome `agentic-dev`, de preferência no modo local
+   (stdio), por exemplo `codex mcp add agentic-dev --env AGENTIC_MCP_URL=... --env AGENTIC_MCP_TOKEN=... -- uvx ... agentic-mcp`.
+   O passo a passo, com o token, está na seção do MCP do [README da raiz](../README.md). Sem essa entrada o agente
+   roda, mas sem as ferramentas da plataforma.
+4. Use **Verificar agora** na tela de Runners para o `codex` aparecer entre os harnesses da máquina.
+
+**`CODEX_HOME` do Runner.** Para que as suas preferências pessoais não mudem o comportamento dos agentes, cada
+execução usa um `CODEX_HOME` próprio, `<pasta do runner>/codex-home`, em vez do `~/.codex` (ou do `$CODEX_HOME`)
+que você usa no dia a dia. A cada execução ele é sincronizado e contém apenas:
+
+- `auth.json`: um link simbólico para o seu login;
+- `config.toml`: somente a seção `[mcp_servers.agentic-dev]`, copiada da sua configuração pessoal;
+- `rules/agentic-dev.rules`: regras `forbidden` da política de comandos, nos agentes com escrita;
+- `sessions/`: as sessões das execuções, criadas pelo próprio Codex.
+
+Perfis, instruções, outros servidores MCP, modelo, `approval_policy`, `sandbox_mode` e regras pessoais **são
+ignorados**. As configurações de cada execução (aprovação `never`, sandbox, esforço e bloqueios fixos do MCP) vão por
+`-c`, sem editar o arquivo. Se você usar o `codex` no terminal, ele continua com o seu `~/.codex`, sem mudança.
 
 ## Veredito do agente
 
