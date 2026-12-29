@@ -1281,6 +1281,22 @@ describe('AgentCatalog', () => {
       expect(search(router)).toBe(`?agent=${MISSING}`);
     });
 
+    it('falha da listagem ainda carrega o agente da URL e oferece Tentar novamente', async () => {
+      vi.spyOn(api, 'listAgents').mockRejectedValue(apiError(500, { detail: 'Listagem indisponível' }));
+      vi.spyOn(api, 'getAgent')
+        .mockRejectedValueOnce(apiError(500, { detail: 'Servidor indisponível' }))
+        .mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id, name: 'Recuperado' }), usages: [] }));
+      const router = renderCatalogRouter([`${LIST}?agent=${MISSING}`]);
+
+      const errorDialog = await screen.findByRole('dialog', { name: 'Não foi possível carregar o agente' });
+      expect(within(errorDialog).getByRole('alert')).toHaveTextContent('Servidor indisponível');
+      expect(search(router)).toBe(`?agent=${MISSING}`);
+
+      await user.click(within(errorDialog).getByRole('button', { name: 'Tentar novamente' }));
+      expect(await editDialog('Recuperado')).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${MISSING}`);
+    });
+
     it('Fechar no erro temporário remove agent com replace', async () => {
       vi.spyOn(api, 'getAgent').mockRejectedValue(apiError(500, { detail: 'Servidor indisponível' }));
       const router = renderCatalogRouter(['/elsewhere', `${LIST}?agent=${MISSING}`]);

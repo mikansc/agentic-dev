@@ -62,12 +62,13 @@ interface AgentEditTarget {
 
 /**
  * Resolves `?agent=<uuid>` (D4): invalid UUID → toast and clear; else the full list (global agents hidden by the
- * filters included); else the agent detail, where 404 → toast and clear, and any other error keeps the URL.
+ * filters included); else the agent detail (also when the list itself failed), where 404 → toast and clear, and any other error keeps the URL.
  */
 function useAgentEditTarget(
   projectId: string,
   agentId: string | null,
   list: readonly Agent[] | undefined,
+  listFailed: boolean,
   clearAgent: () => void,
 ): AgentEditTarget {
   const { showToast } = useToast();
@@ -77,7 +78,7 @@ function useAgentEditTarget(
   const query = useQuery({
     queryKey: queryKeys.agent(projectId, agentId ?? ''),
     queryFn: () => api.getAgent(projectId, agentId!),
-    enabled: valid && list !== undefined && !fromList,
+    enabled: valid && (list !== undefined || listFailed) && !fromList,
     retry: false,
   });
 
@@ -301,7 +302,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
       { replace: true },
     );
   }, [setParams]);
-  const editTarget = useAgentEditTarget(projectId, editId, agents.data, clearAgent);
+  const editTarget = useAgentEditTarget(projectId, editId, agents.data, agents.isError, clearAgent);
   const cameFromList = (location.state as Partial<AgentEditState> | null)?.agentEditFromList === true;
 
   /** Opening from the list pushes a history entry (Voltar closes the modal); reopening the open agent does nothing (D2). */
@@ -338,8 +339,42 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
     },
   });
 
+  const editModal = (
+    editTarget.agent ? (
+      <AgentForm key={editTarget.agent.id} projectId={projectId} agent={editTarget.agent} onClose={closeEdit} />
+    ) : editTarget.error ? (
+      <Modal title="Não foi possível carregar o agente" onClose={closeEdit} $size="sm">
+        <Stack $gap={3}>
+          <ErrorText role="alert">{errorMessage(editTarget.error)}</ErrorText>
+          <Row $gap={2} $justify="flex-end">
+            <Button onClick={closeEdit}>Fechar</Button>
+            <Button $variant="primary" onClick={editTarget.retry}>
+              Tentar novamente
+            </Button>
+          </Row>
+        </Stack>
+      </Modal>
+    ) : (
+      target && (
+        <AgentForm
+          projectId={projectId}
+          agent={target.kind === 'new' ? null : target.agent}
+          duplicate={target.kind === 'duplicate'}
+          onClose={() => setTarget(null)}
+        />
+      )
+    )
+  );
+
   if (agents.isLoading) return <Muted>Carregando agentes…</Muted>;
-  if (agents.error) return <ErrorText role="alert">{errorMessage(agents.error)}</ErrorText>;
+  if (agents.error) {
+    return (
+      <>
+        <ErrorText role="alert">{errorMessage(agents.error)}</ErrorText>
+        {editModal}
+      </>
+    );
+  }
   const list = agents.data ?? [];
 
   return (
@@ -478,30 +513,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
         )}
       </Stack>
       {tagsOpen && <AgentTagsModal onClose={() => setTagsOpen(false)} />}
-      {editTarget.agent ? (
-        <AgentForm key={editTarget.agent.id} projectId={projectId} agent={editTarget.agent} onClose={closeEdit} />
-      ) : editTarget.error ? (
-        <Modal title="Não foi possível carregar o agente" onClose={closeEdit} $size="sm">
-          <Stack $gap={3}>
-            <ErrorText role="alert">{errorMessage(editTarget.error)}</ErrorText>
-            <Row $gap={2} $justify="flex-end">
-              <Button onClick={closeEdit}>Fechar</Button>
-              <Button $variant="primary" onClick={editTarget.retry}>
-                Tentar novamente
-              </Button>
-            </Row>
-          </Stack>
-        </Modal>
-      ) : (
-        target && (
-          <AgentForm
-            projectId={projectId}
-            agent={target.kind === 'new' ? null : target.agent}
-            duplicate={target.kind === 'duplicate'}
-            onClose={() => setTarget(null)}
-          />
-        )
-      )}
+      {editModal}
     </Panel>
   );
 }
