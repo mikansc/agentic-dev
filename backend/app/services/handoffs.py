@@ -801,16 +801,8 @@ async def create_human(
     if card.status in _BUSY or card.current_job_id is not None:
         raise CardRunningError("O card está em execução; edite o handoff quando terminar.")
     # The edit is a new version of the same agent: it takes the author, and the references, of that agent's
-    # latest version (D15, D7). Without an agent, of the column's latest version.
-    if data.agent_id is not None:
-        previous = await latest_for_agent(session, card.id, data.agent_id)
-    else:
-        previous = await session.scalar(
-            select(CardHandoff)
-            .where(CardHandoff.card_id == card.id, CardHandoff.column_key == data.column_key)
-            .order_by(CardHandoff.seq.desc())
-            .limit(1)
-        )
+    # latest version (D15, D7). Without an agent, of the column's latest unattributed version (D14).
+    previous = await latest_for_agent(session, card.id, data.agent_id, data.column_key)
     column_key = data.column_key
     if column_key is None and data.agent_id is not None:
         column_key = previous.column_key if previous is not None else await _column_of_agent(session, card, data.agent_id)

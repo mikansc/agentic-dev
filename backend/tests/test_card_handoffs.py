@@ -358,9 +358,9 @@ def test_human_edit_takes_the_author_and_refs_of_the_agents_latest_version(clien
     body = response.json()
     assert (body["origin"], body["agent_id"], body["agent_name"], body["agent_version"]) == ("human", str(a), "A", 3)
     assert body["seq"] == 2 and body["refs"]["pr_url"] == REFS["pr_url"]
-    # Without `agent_id` the edit goes to the author of the column's latest version.
+    # Without `agent_id` the edit stays unattributed (column:<key>) rather than taking the agent's group (D14).
     again = _post(client, card).json()
-    assert (again["agent_id"], again["seq"]) == (str(a), 3)
+    assert (again["agent_id"], again["seq"]) == (None, 3)
 
 
 async def _set_refs(session: AsyncSession, handoff_id: uuid.UUID) -> None:
@@ -578,3 +578,31 @@ def test_edit_keeps_the_references_read_only(client: TestClient) -> None:
 def test_edit_needs_an_agent_or_a_column(client: TestClient) -> None:
     _, card = _setup(client, FLAGS)
     assert client.post(f"/api/v1/cards/{card['id']}/handoffs", json={"content": CONTENT}).status_code == 422
+
+
+def test_editing_legacy_column_group_stays_unattributed_when_agent_version_exists(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    first, _ = _agents(client, card)
+    # 1. Legacy unattributed version in `doing` (group `column:doing`).
+    legacy = _post(client, card, summary="Legacy v1")
+    assert legacy.status_code == 201, legacy.text
+    assert legacy.json()["agent_id"] is None
+    # 2. Newer attributed version in the same column with refs.
+    saved = _producer_version(card["id"], first, summary="Agent v1")
+    run_db(lambda session: _set_refs(session, saved))
+    # 3. Editing the legacy `column:doing` group sends agent_id=None and column_key="doing".
+    edited = client.post(
+        f"/api/v1/cards/{card['id']}/handoffs",
+        json={"agent_id": None, "column_key": "doing", "content": {**CONTENT, "summary": "Legacy v2"}},
+    )
+    assert edited.status_code == 201, edited.text
+    body = edited.json()
+    assert body["agent_id"] is None
+    assert body["agent_name"] is None
+    assert body["agent_version"] is None
+    assert body["refs"] is None
+    groups = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["agents"]
+    by_key = {g["key"]: g for g in groups}
+    assert set(by_key) == {"column:doing", first["agent_id"]}
+    assert [v["version"] for v in by_key["column:doing"]["versions"]] == [3, 1]
+    assert [v["version"] for v in by_key[first["agent_id"]]["versions"]] == [2]
