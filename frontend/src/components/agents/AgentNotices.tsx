@@ -1,5 +1,5 @@
 import { Disclosure, Notice, Stack } from '../ui';
-import type { ModelRef } from '../../types/api';
+import type { ManifestWarning, ModelRef } from '../../types/api';
 
 /** Avisos de registro que evitam a falsa sensação de restrição (epic 1cc2aba3, D11). */
 export const HARNESS_NOTICE =
@@ -30,6 +30,8 @@ interface NoticeInput {
   command: string | null | undefined;
   /** Skills que o runner não achou na última execução da versão atual; só o detalhe do agente as traz. */
   skillsNotFound?: string[];
+  /** Alertas do manifesto de contexto (epic 04edd5a0, D20); a mensagem já traz causa e próximo passo. */
+  manifestWarnings?: ManifestWarning[];
 }
 
 /**
@@ -42,6 +44,7 @@ export function agentNoticeMessages({
   fallbackModel,
   command,
   skillsNotFound = [],
+  manifestWarnings = [],
 }: NoticeInput): string[] {
   const hasCommand = Boolean(command?.trim());
   const harness = !hasCommand && (outsideClaude(model) || outsideClaude(fallbackModel));
@@ -49,6 +52,7 @@ export function agentNoticeMessages({
   if (hasCommand) messages.push(COMMAND_NOTICE);
   if (harness) messages.push(HARNESS_NOTICE);
   if (skillsNotFound.length > 0) messages.push(skillNotFoundNotice(agentName, skillsNotFound));
+  for (const warning of manifestWarnings) messages.push(warning.message);
   return messages;
 }
 

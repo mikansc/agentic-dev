@@ -42,8 +42,10 @@ from app.schemas.board import (
     BoardUpdate,
     HandoffUpdate,
 )
+from app.schemas.context_validation import ManifestWarning
 from app.schemas.ws_messages import AgentsChanged, BoardsUpdatedEvent
 from app.services import app_settings
+from app.services import context_validation
 from app.services.board_prefix import normalize_prefix, suggest_prefix
 from app.services.connection_manager import manager
 from app.services.errors import (
@@ -53,6 +55,7 @@ from app.services.errors import (
     BoardNameInvalidError,
     BoardNameTakenError,
     BoardNotFoundError,
+    ChainInvalidError,
     ColumnHasCardsError,
     ColumnNotInBoardError,
     ColumnsChangedError,
@@ -567,9 +570,12 @@ async def set_column_handoff(
 # ---------- column pipelines ----------
 
 
-def _step_read(step: PipelineStep) -> StepRead:
+def _step_read(step: PipelineStep, warnings: list[ManifestWarning] | None = None) -> StepRead:
     return StepRead(
-        agent_id=step.agent_id, chain_previous=step.chain_previous, agent=AgentSummary.model_validate(step.agent)
+        agent_id=step.agent_id,
+        chain_previous=step.chain_previous,
+        agent=AgentSummary.model_validate(step.agent),
+        warnings=warnings or [],
     )
 
 
@@ -580,9 +586,11 @@ async def get_board_pipeline(session: AsyncSession, board: KanbanBoard) -> Board
             select(PipelineStep).where(PipelineStep.board_id == board.id).order_by(PipelineStep.position)
         )
     ).all()
+    report = await context_validation.validate_chain(session, board)
     grouped: dict[str, list[StepRead]] = {}
     for step in steps:
-        grouped.setdefault(step.target, []).append(_step_read(step))
+        rows = grouped.setdefault(step.target, [])
+        rows.append(_step_read(step, report.for_step(step.target, len(rows))))
     return BoardPipelineRead(columns={c.key: grouped.get(c.key, []) for c in columns})
 
 
@@ -622,6 +630,13 @@ async def update_board_pipeline(
     ]
     if emptied:
         raise ValidationFailed("Uma coluna que produz handoff precisa de ao menos um agente", errors=emptied)
+    report = await context_validation.validate_chain(
+        session, board, {key: [s.agent_id for s in steps] for key, steps in data.columns.items()}
+    )
+    # Only the columns being saved block: a chain already invalid in another column must not stop this save.
+    blocking = [e for e in report.errors if e.column in data.columns]
+    if blocking:
+        raise ChainInvalidError("Cadeia inválida", errors=[e.as_error() for e in blocking])
     for key, steps in data.columns.items():
         await session.execute(
             delete(PipelineStep).where(PipelineStep.board_id == board.id, PipelineStep.target == key)

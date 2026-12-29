@@ -16,6 +16,7 @@ from sqlalchemy import inspect as sa_inspect
 
 from app.models.enums import AgentRunOutcome, AgentRunStatus, ModelHarness, PipelineScope
 from app.schemas.context_manifest import ContextManifest
+from app.schemas.context_validation import ManifestWarning
 from app.schemas.model_catalog import ModelRef
 from app.schemas.usage import RunUsageRead
 from app.services.fallback_errors import FallbackReasonCode
@@ -206,6 +207,8 @@ class AgentDetail(AgentRead):
     # Skills the agent's latest run of the current version in the project reported as `skill_not_found`; empty
     # once that run no longer warns of them (epic 1cc2aba3, D11).
     skills_not_found: list[str] = Field(default_factory=list)
+    # Non-blocking manifest alerts (epic 04edd5a0, D20).
+    warnings: list[ManifestWarning] = Field(default_factory=list)
 
 
 # ---------- pipeline steps ----------
@@ -229,12 +232,16 @@ class StepWrite(BaseModel):
     chain_previous: bool = False
     # Accepted (and ignored) so clients can send back what they read.
     agent: dict[str, Any] | None = None
+    # Same for the read-only manifest alerts (epic 04edd5a0, D20).
+    warnings: list[Any] | None = None
 
 
 class StepRead(BaseModel):
     agent_id: uuid.UUID
     chain_previous: bool
     agent: AgentSummary
+    # Non-blocking manifest alerts of this step (epic 04edd5a0, D20).
+    warnings: list[ManifestWarning] = Field(default_factory=list)
 
 
 class FallbackSpec(BaseModel):
