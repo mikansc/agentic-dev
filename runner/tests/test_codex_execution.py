@@ -438,3 +438,30 @@ async def test_a_writing_agent_fails_closed_when_the_codex_has_no_rules(
     assert "Atualize o Codex" in run["error"]
     assert fake.calls() == []  # the agent never started
     assert not (tmp_path / "data" / "codex-home" / "rules" / "agentic-dev.rules").exists()
+
+
+async def test_oserror_while_preparing_codex_in_retry_handoff_and_discover_becomes_agent_failed(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentic_runner.executor import AgentFailed
+    from agentic_runner.workspace_planning import PlanningWorkspace
+
+    FakeCodex(tmp_path, monkeypatch)
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, data_dir=tmp_path / "data")
+
+    async def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(executor, "_prepare_codex", boom)
+
+    async def noop_log(_stream: str, _chunk: str) -> None:
+        return None
+
+    with pytest.raises(AgentFailed, match="disk full"):
+        await executor._retry_handoff(codex_step(), "thread-1", "bad handoff", repo, noop_log, [])
+
+    workspace = PlanningWorkspace(path=tmp_path / "ws", folders_map={})
+    workspace.path.mkdir()
+    with pytest.raises(AgentFailed, match="disk full"):
+        await executor._discover_attempt(discover_job_codex(), workspace, None, noop_log, [])

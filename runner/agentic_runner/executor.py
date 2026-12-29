@@ -2021,9 +2021,9 @@ class Executor:
         adapter = get_adapter(str(step.get("harness") or "claude"))
         secrets = [*_step_secrets(step, adapter), *extra_secrets]
         prompt = build_handoff_retry_prompt(reason)
-        codex_context = await self._prepare_codex(adapter, step, log, force_read_only=True)
-        secrets.extend(s for s in self._codex_secrets if s not in secrets)
         try:
+            codex_context = await self._prepare_codex(adapter, step, log, force_read_only=True)
+            secrets.extend(s for s in self._codex_secrets if s not in secrets)
             command = adapter.build_command(
                 step,
                 prompt,
@@ -2033,7 +2033,7 @@ class Executor:
                 command_override=self._command_override(adapter),
                 harness_context=codex_context,
             )
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}") from exc
         self._ensure_adapter_available(adapter)
         try:
@@ -2731,9 +2731,9 @@ class Executor:
             command = str(step["command"])
             parser: OutputParser = AgentOutputParser(cwd)
         else:
-            codex_context = await self._prepare_codex(adapter, step, log, force_read_only=True, discover=True)
-            secrets.extend(s for s in self._codex_secrets if s not in secrets)
             try:
+                codex_context = await self._prepare_codex(adapter, step, log, force_read_only=True, discover=True)
+                secrets.extend(s for s in self._codex_secrets if s not in secrets)
                 command = adapter.build_command(
                     step,
                     prompt,
@@ -2744,7 +2744,7 @@ class Executor:
                     command_override=self._command_override(adapter, discover=True),
                     harness_context=codex_context,
                 )
-            except ValueError as exc:
+            except (ValueError, OSError) as exc:
                 raise AgentFailed(f"Agent '{step['name']}' cannot run: {redact_secrets(str(exc), secrets)}") from exc
             self._ensure_adapter_available(adapter, discover=True)
             parser = adapter.create_parser(cwd, model=step.get("model"))
