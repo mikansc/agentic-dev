@@ -31,11 +31,14 @@ from agentic_runner.executor import (
     render_command,
     render_discover_command,
 )
-from agentic_runner.handoff import HANDOFF_INSTRUCTION
+from agentic_runner.handoff import DEFAULT_PRODUCE, build_handoff_instruction
+
 from agentic_runner.job_worktrees import JobWorktrees
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
 from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, REPO_URL, Recorder, card_job, epic_job, git
+
+HANDOFF_INSTRUCTION = build_handoff_instruction(DEFAULT_PRODUCE)
 
 
 async def test_runs_agents_in_order_on_branch_and_streams_logs(repo: Path) -> None:

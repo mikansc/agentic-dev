@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from app.schemas.context_manifest import ContextProduce
 from app.schemas.handoff import (
     HANDOFF_BLOCK,
     AgentHandoffRefs,
@@ -19,6 +20,7 @@ from app.schemas.handoff import (
     HandoffContent,
     HandoffFileRef,
     HandoffRefs,
+    apply_produce,
     parse_refs,
     stored_refs,
 )
@@ -28,20 +30,24 @@ CASES_FILE = Path(__file__).resolve().parents[2] / "contracts" / "handoff-cases.
 CASES: list[dict[str, Any]] = json.loads(CASES_FILE.read_text(encoding="utf-8"))
 
 
-def _parse(output: str) -> dict[str, Any]:
+def _parse(output: str, produce: dict[str, Any] | None = None, warnings: list[str] | None = None) -> dict[str, Any]:
     blocks = HANDOFF_BLOCK.findall(output)
     if not blocks:
         raise ValueError("missing <handoff> block")
-    return HandoffContent.model_validate(json.loads(blocks[-1])).model_dump()
+    content = HandoffContent.model_validate(json.loads(blocks[-1]))
+    manifest = ContextProduce.model_validate(produce) if produce is not None else None
+    return apply_produce(content, manifest, warnings).model_dump()
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_shared_cases(case: dict[str, Any]) -> None:
     if case["valid"]:
-        assert _parse(case["output"]) == case["expected"]
+        warnings: list[str] = []
+        assert _parse(case["output"], case.get("produce"), warnings) == case["expected"]
+        assert sorted(warnings) == sorted(case.get("warnings", []))
     else:
         with pytest.raises((ValueError, ValidationError)):
-            _parse(case["output"])
+            _parse(case["output"], case.get("produce"))
 
 
 def test_extra_keys_are_dropped() -> None:
@@ -49,6 +55,34 @@ def test_extra_keys_are_dropped() -> None:
         {"summary": "S", "decisions": [], "pending": [], "risks": [], "extra": "x"}
     )
     assert content.model_dump() == {"summary": "S", "decisions": [], "pending": [], "risks": []}
+
+
+def test_extras_stay_out_of_the_dump_when_empty() -> None:
+    base = {"summary": "S", "decisions": [], "pending": [], "risks": []}
+    assert "extras" not in HandoffContent.model_validate(base).model_dump()
+    assert "extras" not in HandoffContent.model_validate({**base, "extras": {}}).model_dump()
+    assert HandoffContent.model_validate({**base, "extras": {"plano": "x"}}).model_dump()["extras"] == {"plano": "x"}
+
+
+def test_extras_must_be_text_and_blank_ones_are_dropped() -> None:
+    base = {"summary": "S", "decisions": [], "pending": [], "risks": []}
+    assert HandoffContent.model_validate({**base, "extras": {"plano": "  "}}).extras == {}
+    for bad in ({"plano": 3}, ["plano"]):
+        with pytest.raises(ValidationError):
+            HandoffContent.model_validate({**base, "extras": bad})
+
+
+def test_apply_produce_empties_undeclared_lists() -> None:
+    content = HandoffContent(summary="S", decisions=["d"], pending=["p"], risks=["r"])
+    produce = ContextProduce(default_fields=["summary", "pending"])
+    assert apply_produce(content, produce).model_dump() == {"summary": "S", "decisions": [], "pending": ["p"], "risks": []}
+    assert apply_produce(content, None).model_dump() == content.model_dump()
+
+
+def test_apply_produce_does_not_touch_its_input() -> None:
+    content = HandoffContent(summary="S", decisions=[], pending=[], risks=[], extras={"plano": "x" * 5})
+    cut = apply_produce(content, ContextProduce(extras=[{"key": "plano", "max_chars": 2}]))
+    assert cut.extras == {"plano": "xx"} and content.extras == {"plano": "x" * 5}
 
 
 def _parse_agent_refs(output: str) -> tuple[dict[str, Any] | None, list[str]]:

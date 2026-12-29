@@ -526,5 +526,429 @@
       "valid": false,
       "reason": "files"
     }
+  },
+  {
+    "name": "extras_declared",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"estrategia\": \"Passo a passo\", \"pontos_de_atencao\": \"Cuidado\"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": [],
+      "extras": {
+        "estrategia": "Passo a passo",
+        "pontos_de_atencao": "Cuidado"
+      }
+    },
+    "warnings": []
+  },
+  {
+    "name": "extras_absent_is_not_an_error",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": []}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": []
+    },
+    "warnings": []
+  },
+  {
+    "name": "extras_empty_object",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": []
+    },
+    "warnings": []
+  },
+  {
+    "name": "extra_one_absent",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"estrategia\": \"So esta\"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": [],
+      "extras": {
+        "estrategia": "So esta"
+      }
+    },
+    "warnings": []
+  },
+  {
+    "name": "extra_stripped_and_blank_dropped",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"estrategia\": \"  texto  \", \"pontos_de_atencao\": \"   \"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": [],
+      "extras": {
+        "estrategia": "texto"
+      }
+    },
+    "warnings": []
+  },
+  {
+    "name": "extra_at_limit_kept",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"pontos_de_atencao\": \"xxxxxxxxxx\"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": [],
+      "extras": {
+        "pontos_de_atencao": "xxxxxxxxxx"
+      }
+    },
+    "warnings": []
+  },
+  {
+    "name": "extra_over_limit_truncated",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"pontos_de_atencao\": \"abcdefghijKLMNO\"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": [],
+      "extras": {
+        "pontos_de_atencao": "abcdefghij"
+      }
+    },
+    "warnings": [
+      "handoff_extra_truncated"
+    ]
+  },
+  {
+    "name": "extra_undeclared_ignored",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"estrategia\": \"ok\", \"outro\": \"x\"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": [],
+      "extras": {
+        "estrategia": "ok"
+      }
+    },
+    "warnings": [
+      "handoff_extra_ignored"
+    ]
+  },
+  {
+    "name": "extra_invalid_key_ignored",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"Bad-Key\": \"x\"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": []
+    },
+    "warnings": [
+      "handoff_extra_ignored"
+    ]
+  },
+  {
+    "name": "extra_truncated_and_ignored",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"pontos_de_atencao\": \"xxxxxxxxxxx\", \"zz\": \"y\"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": [],
+      "extras": {
+        "pontos_de_atencao": "xxxxxxxxxx"
+      }
+    },
+    "warnings": [
+      "handoff_extra_truncated",
+      "handoff_extra_ignored"
+    ]
+  },
+  {
+    "name": "extras_without_produce_ignored",
+    "output": "<handoff>{\"summary\": \"Did X\", \"decisions\": [\"d1\"], \"pending\": [], \"risks\": [], \"extras\": {\"estrategia\": \"x\"}}</handoff>",
+    "valid": true,
+    "expected": {
+      "summary": "Did X",
+      "decisions": [
+        "d1"
+      ],
+      "pending": [],
+      "risks": []
+    },
+    "warnings": [
+      "handoff_extra_ignored"
+    ]
+  },
+  {
+    "name": "extras_key_missing_summary_still_invalid",
+    "output": "<handoff>{\"decisions\": [], \"pending\": [], \"risks\": [], \"extras\": {\"estrategia\": \"x\"}}</handoff>",
+    "produce": {
+      "default_fields": [
+        "summary",
+        "decisions",
+        "pending",
+        "risks",
+        "refs"
+      ],
+      "extras": [
+        {
+          "key": "estrategia",
+          "description": "Estratégia do plano",
+          "max_chars": 20
+        },
+        {
+          "key": "pontos_de_atencao",
+          "description": "",
+          "max_chars": 10
+        }
+      ]
+    },
+    "valid": false,
+    "reason": "summary"
   }
 ]

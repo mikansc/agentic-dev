@@ -123,7 +123,8 @@ from app.models import (
 )
 from app.models.mixins import utcnow
 from app.services import sessions
-from app.services.agent_presets import CARD_GENERATOR, TECHNICAL_ARCHITECT
+from app.schemas.context_manifest import ContextManifest
+from app.services.agent_presets import CARD_GENERATOR, CARD_PLANNER, PR_WRITER, TECHNICAL_ARCHITECT
 from app.services.discover_defaults import DEFAULT_DISCOVER_AGENT, tech_start_message
 from app.services.repo_templates import BUILTIN_BLANK_DEFINITION, BUILTIN_BLANK_TEMPLATE_NAME
 
@@ -965,6 +966,24 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             can_write=False,
             model_id=context.models["sonnet"].id,
         ),
+        "p1:planner": _agent(
+            project_a,
+            CARD_PLANNER.name,
+            CARD_PLANNER.description,
+            CARD_PLANNER.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+            context_manifest=CARD_PLANNER.context_manifest,
+        ),
+        "p1:pr-writer": _agent(
+            project_a,
+            PR_WRITER.name,
+            PR_WRITER.description,
+            PR_WRITER.prompt,
+            can_write=True,
+            model_id=context.models["haiku"].id,
+            context_manifest=PR_WRITER.context_manifest,
+        ),
         "p1:implementer": _agent(
             project_a,
             "Implementador",
@@ -1006,6 +1025,24 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             CARD_GENERATOR.prompt,
             can_write=False,
             model_id=context.models["sonnet"].id,
+        ),
+        "p2:planner": _agent(
+            project_b,
+            CARD_PLANNER.name,
+            CARD_PLANNER.description,
+            CARD_PLANNER.prompt,
+            can_write=False,
+            model_id=context.models["sonnet"].id,
+            context_manifest=CARD_PLANNER.context_manifest,
+        ),
+        "p2:pr-writer": _agent(
+            project_b,
+            PR_WRITER.name,
+            PR_WRITER.description,
+            PR_WRITER.prompt,
+            can_write=True,
+            model_id=context.models["haiku"].id,
+            context_manifest=PR_WRITER.context_manifest,
         ),
         "p2:implementer": _agent(
             project_b,
@@ -1757,7 +1794,10 @@ def _agent(
     can_write: bool,
     model_id: uuid.UUID,
     effort: str | None = None,
+    context_manifest: ContextManifest | None = None,
 ) -> Agent:
+    # Omitted keeps the model default (RF-02); a preset's manifest is stored as the agent form would save it.
+    manifest = {"context_manifest": context_manifest.model_dump(mode="json")} if context_manifest is not None else {}
     return Agent(
         project_id=project.id,
         name=name,
@@ -1768,6 +1808,7 @@ def _agent(
         command=None,
         can_write=can_write,
         effort=effort,
+        **manifest,
     )
 
 
