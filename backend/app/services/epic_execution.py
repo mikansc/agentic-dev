@@ -1061,14 +1061,13 @@ async def merge_conflict_column(session: AsyncSession, card: TaskCard) -> str | 
     return None
 
 
-def conflict_handoff(branch: str, repository: str | None = None) -> Any:
-    """The pending item of a card whose PR conflicts with the feature branch of its repository (R9, D13)."""
-    from app.schemas.handoff import HandoffContent
-
+def conflict_notice(branch: str, repository: str | None = None) -> dict[str, str]:
+    """The platform notice of a card whose PR conflicts with the feature branch of its repository (RF-10, D8)."""
     where = f"`{branch}` de {repository}" if repository else f"`{branch}`"
-    return HandoffContent(
-        summary=f"O merge do PR deste card na feature branch {where} teve conflito.",
-        decisions=[],
-        pending=[f"resolver conflito com a feature branch {where}: atualize o branch do card a partir dela"],
-        risks=[],
-    )
+    return {
+        "kind": "merge_conflict",
+        "text": (
+            f"O merge do PR deste card na feature branch {where} teve conflito. "
+            "Resolva o conflito: atualize o branch do card a partir dela."
+        ),
+    }
