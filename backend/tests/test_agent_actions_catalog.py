@@ -152,3 +152,26 @@ def test_the_openapi_document_tags_the_route(client: TestClient) -> None:
     schema = client.get("/openapi.json").json()
     assert schema["paths"]["/api/v1/agent-actions"]["get"]["tags"] == ["agent-actions"]
     assert "agent-actions" in {tag["name"] for tag in schema["tags"]}
+
+
+def test_reads_metadata_maps_epic_card_and_handoff_actions() -> None:
+    reads = get_catalog().reads
+    assert reads["get_epic"] == reads["get_epic_report"] == reads["list_epic_cards"] == ("epic",)
+    assert reads["get_card"] == ("card",)
+    assert reads["get_card_handoff"] == ("handoff",)
+    assert set(reads) <= get_catalog().selectable
+
+
+@pytest.mark.parametrize("reads", [[], ["inexistente"], ["card", "card"], "card"])
+def test_the_loader_rejects_an_invalid_reads(reads: Any) -> None:
+    raw = copy.deepcopy(_raw())
+    raw["actions"].append({"name": "brand_new", "group": "cards", "reads": reads})
+    with pytest.raises(AgentActionsError, match="invalid 'reads'"):
+        parse_catalog(raw)
+
+
+def test_the_loader_rejects_reads_on_a_blocked_action() -> None:
+    raw = copy.deepcopy(_raw())
+    raw["actions"].append({"name": "brand_new", "blocked": True, "reason": "irreversivel", "reads": ["card"]})
+    with pytest.raises(AgentActionsError, match="invalid 'reads'"):
+        parse_catalog(raw)

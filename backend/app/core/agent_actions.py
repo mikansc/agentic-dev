@@ -7,7 +7,7 @@ and `blocked`, an invalid name or an extra field fail the load, so the backend r
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
@@ -15,6 +15,8 @@ from typing import Any
 
 # backend/app/core/agent_actions.py -> repository root (the image copies the file to /contracts, same depth).
 CATALOG_PATH = Path(__file__).resolve().parents[3] / "contracts" / "agent-actions.json"
+# Sections of a card's context an action can read (epic 04edd5a0, D10/D17); the manifest can exclude them.
+READ_SECTIONS = ("card", "epic", "scope", "handoff")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
@@ -47,6 +49,8 @@ class AgentActionCatalog:
     groups: tuple[ActionGroup, ...]
     blocked: tuple[BlockedAction, ...]
     reasons: tuple[Reason, ...]
+    # Sections of the card context each selectable action reads; absent means it reads none.
+    reads: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def selectable(self) -> frozenset[str]:
@@ -96,8 +100,9 @@ def parse_catalog(raw: Any) -> AgentActionCatalog:
     reason_labels = _labelled(raw, "reasons")
     by_group: dict[str, list[str]] = {group: [] for group in group_labels}
     blocked: list[BlockedAction] = []
+    reads: dict[str, tuple[str, ...]] = {}
     seen: set[str] = set()
-    for item in _entries(raw, "actions", {"name", "group", "blocked", "reason"}):
+    for item in _entries(raw, "actions", {"name", "group", "blocked", "reason", "reads"}):
         name = item.get("name")
         if not isinstance(name, str) or not NAME_RE.match(name):
             raise _fail(f"invalid action name: {name!r}")
@@ -105,6 +110,17 @@ def parse_catalog(raw: Any) -> AgentActionCatalog:
             raise _fail(f"repeated action '{name}'")
         seen.add(name)
         group, is_blocked, reason = item.get("group"), item.get("blocked"), item.get("reason")
+        action_reads = item.get("reads")
+        if action_reads is not None:
+            if (
+                group is None
+                or not isinstance(action_reads, list)
+                or not action_reads
+                or len(set(action_reads)) != len(action_reads)
+                or any(r not in READ_SECTIONS for r in action_reads)
+            ):
+                raise _fail(f"action '{name}' has invalid 'reads' (only selectable actions, from {READ_SECTIONS})")
+            reads[name] = tuple(action_reads)
         if (group is None) == (is_blocked is None):
             raise _fail(f"action '{name}' must have exactly one of 'group' or 'blocked'")
         if group is not None:
@@ -123,6 +139,7 @@ def parse_catalog(raw: Any) -> AgentActionCatalog:
         groups=tuple(ActionGroup(gid, group_labels[gid], tuple(names)) for gid, names in by_group.items()),
         blocked=tuple(blocked),
         reasons=tuple(Reason(rid, label) for rid, label in reason_labels.items()),
+        reads=reads,
     )
 
 

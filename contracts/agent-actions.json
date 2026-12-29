@@ -70,11 +70,17 @@
     },
     {
       "name": "get_epic",
-      "group": "consulta"
+      "group": "consulta",
+      "reads": [
+        "epic"
+      ]
     },
     {
       "name": "get_epic_report",
-      "group": "consulta"
+      "group": "consulta",
+      "reads": [
+        "epic"
+      ]
     },
     {
       "name": "get_kanban_board",
@@ -82,11 +88,17 @@
     },
     {
       "name": "list_epic_cards",
-      "group": "consulta"
+      "group": "consulta",
+      "reads": [
+        "epic"
+      ]
     },
     {
       "name": "get_card",
-      "group": "consulta"
+      "group": "consulta",
+      "reads": [
+        "card"
+      ]
     },
     {
       "name": "list_card_runs",
@@ -126,7 +138,10 @@
     },
     {
       "name": "get_card_handoff",
-      "group": "consulta"
+      "group": "consulta",
+      "reads": [
+        "handoff"
+      ]
     },
     {
       "name": "list_repo_templates",
