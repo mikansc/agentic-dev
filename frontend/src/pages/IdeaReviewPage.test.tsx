@@ -108,7 +108,7 @@ describe('IdeaReviewPage', () => {
       objective: draft.objective,
       prd: `${draft.prd}\nLinha nova`,
     });
-    expect(await screen.findByTestId('location')).toHaveTextContent('/projects/p1/epics/d9');
+    await vi.waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/epics/d9'));
   });
 
   it('blocks creating without a title', async () => {
