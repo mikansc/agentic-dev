@@ -37,6 +37,8 @@ describe('UsageCards', () => {
     expect(icon).not.toHaveAttribute('title');
 
     await user.hover(icon);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent(ESTIMATE_HINT);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent(ESTIMATE_HINT);
+    expect(tooltip).toHaveTextContent(/no Codex, tokens em cache são cobrados como entrada/);
   });
 });

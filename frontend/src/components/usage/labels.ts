@@ -1,9 +1,9 @@
 import type { CallStepOrigin, UsageAgentOption, UsageAgentRow, UsageRunStatus, UsageState } from '../../types/api';
 
-/** Shown next to every dollar value: the CLI's estimate is not what a subscription is billed. */
+/** Shown next to every dollar value: the CLI's or catalog estimate is not what a subscription is billed. */
 export const ESTIMATE_LABEL = 'custo estimado (preço de API)';
 export const ESTIMATE_HINT =
-  'Calculado pelo Claude Code com preços de API. Em assinatura Pro/Max não corresponde ao valor cobrado.';
+  'Calculado pela CLI ou pelos preços cadastrados de API (no Codex, tokens em cache são cobrados como entrada). Em assinatura Pro/Max ou plano similar não corresponde ao valor cobrado.';
 /** Badge of a model cost computed from the catalog price (D8); lines with the CLI cost carry no badge. */
 export const CALCULATED_LABEL = 'calculado';
 export const CALCULATED_HINT = 'Custo calculado com o preço cadastrado do modelo, não o reportado pela CLI.';
