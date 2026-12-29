@@ -191,7 +191,7 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
         )}
         {call.state === 'partial' && (
           <Text as="p" $tone="warning" role="status">
-            Chamada interrompida antes do resultado final: os passos coletados estão abaixo e o custo não foi calculado.
+            Consumo parcial: a chamada foi interrompida antes do resultado final ou não há preço cadastrado para calcular o custo.
           </Text>
         )}
         {call.state === 'none' && (

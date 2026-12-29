@@ -84,7 +84,7 @@ TOKENS_PER_PRICE_UNIT: Final = Decimal(1_000_000)
 def calculate_cost(
     input_tokens: int, output_tokens: int, input_price_per_mtok: Decimal, output_price_per_mtok: Decimal
 ) -> Decimal:
-    """USD cost of a model's tokens at the catalog prices (per million tokens); cache tokens are not charged (D7)."""
+    """USD cost of a model's tokens at the catalog prices (per million tokens); cache tokens are not charged (D7), except Codex callers that include `cache_read_tokens` in `input_tokens` (D10)."""
     return (
         Decimal(input_tokens) * input_price_per_mtok / TOKENS_PER_PRICE_UNIT
         + Decimal(output_tokens) * output_price_per_mtok / TOKENS_PER_PRICE_UNIT
@@ -292,10 +292,11 @@ async def record_usage(
         **{field: getattr(usage, field) if usage is not None else 0 for field in TOKEN_FIELDS},
     )
     if usage is not None:
+        effective_harness = harness_override or _snapshot_harness(snapshot)
         prices = await _catalog_prices(
             session,
             {model.model for model in usage.models},
-            harness=harness_override or _snapshot_harness(snapshot),
+            harness=effective_harness,
         )
         seen: set[str] = set()
         for model in usage.models:
@@ -305,7 +306,13 @@ async def record_usage(
             price = prices.get(model.model)
             if price is not None:
                 # Priced in the catalog: the cost is computed now, at today's price, and never recalculated (D7).
-                line_cost: Decimal | None = calculate_cost(model.input_tokens, model.output_tokens, *price)
+                # Codex separates cached input tokens from `input_tokens`; charge them at the input rate (D10).
+                billable_input = (
+                    model.input_tokens + model.cache_read_tokens
+                    if effective_harness == ModelHarness.CODEX.value
+                    else model.input_tokens
+                )
+                line_cost: Decimal | None = calculate_cost(billable_input, model.output_tokens, *price)
                 line_source = COST_CALCULATED
             else:
                 line_cost = _decimal(model.cost_usd) if reported_state == UsageState.COMPLETE else None
@@ -318,11 +325,20 @@ async def record_usage(
                     **{field: getattr(model, field) for field in TOKEN_FIELDS},
                 )
             )
-        if any(line.cost_source == COST_CALCULATED for line in record.models) and reported_state == UsageState.COMPLETE:
+        # Codex reports no cost: a model without a catalog price would count as 0 and understate the total (RF-25).
+        codex_has_unpriced = effective_harness == ModelHarness.CODEX.value and any(
+            line.cost_source != COST_CALCULATED for line in record.models
+        )
+        if (
+            any(line.cost_source == COST_CALCULATED for line in record.models)
+            and reported_state == UsageState.COMPLETE
+            and not codex_has_unpriced
+        ):
             # The record's own cost is only allowed when complete (`cost_only_when_complete`); then it is the lines' sum.
             record.cost_usd = sum((line.cost_usd or Decimal(0) for line in record.models), Decimal(0))
             record.cost_source = COST_CALCULATED
     # A complete run without a valid cost (neither CLI-reported nor catalog-calculated) cannot be told apart from a partial one.
+    # Mixed priced/unpriced Codex models also land here: no total is claimed, priced lines keep their calculated cost.
     if record.state == UsageState.COMPLETE and record.cost_usd is None:
         record.state = UsageState.PARTIAL
         for line in record.models:

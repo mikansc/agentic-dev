@@ -21,7 +21,7 @@ function formatDay(iso: string): string {
   return new Date(iso).toLocaleDateString('pt-BR');
 }
 
-/** Claude usage of one project (feature 020), in the usage tab of the project properties. */
+/** Agent usage of one project (feature 020), in the usage tab of the project properties. */
 export function ProjectUsagePanel({ projectId }: { projectId: string }) {
   const { filters, query, callQuery, update } = useUsageFilters(projectId);
   const epics = useUsageEpics(projectId);
@@ -41,7 +41,7 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
 
   return (
     <>
-      <Muted>Tokens e custo estimado das execuções do Claude disparadas pela plataforma neste projeto.</Muted>
+      <Muted>Tokens e custo estimado das execuções de agentes disparadas pela plataforma neste projeto.</Muted>
       <UsageFilters
         filters={filters}
         agents={agents.data ?? []}

@@ -39,4 +39,21 @@ describe('UsageModelTable', () => {
     expect(within(rowOf('cli-model')).queryByText('calculado')).not.toBeInTheDocument();
     expect(within(rowOf('legacy')).queryByText('calculado')).not.toBeInTheDocument();
   });
+
+  it('groups Codex and Claude models separately without adding a harness column', () => {
+    renderWithProviders(
+      <UsageModelTable
+        models={[
+          { model: 'gpt-5-codex', cost_usd: 11, tokens, cost_source: 'calculated' },
+          { model: 'gpt-5-codex-unpriced', cost_usd: null, tokens, cost_source: null },
+          { model: 'claude-sonnet-4-5', cost_usd: 5, tokens, cost_source: 'cli' },
+        ]}
+      />,
+    );
+    const rowOf = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
+    expect(within(rowOf('gpt-5-codex')).getByText('calculado')).toBeInTheDocument();
+    expect(within(rowOf('gpt-5-codex-unpriced')).getByText('—')).toBeInTheDocument();
+    expect(within(rowOf('claude-sonnet-4-5')).queryByText('calculado')).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /ferramenta|harness/i })).not.toBeInTheDocument();
+  });
 });

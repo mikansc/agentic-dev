@@ -58,6 +58,10 @@ describe('ProjectUsagePanel', () => {
     expect(api.getUsageAgents).toHaveBeenCalledWith('p1');
     await waitFor(() => expect(within(agent).getByRole('option', { name: 'Old · Alpha (excluído)' })).toBeInTheDocument());
     expect(screen.queryByRole('combobox', { name: 'Projeto' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /ferramenta|harness/i })).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Tokens e custo estimado das execuções de agentes disparadas pela plataforma neste projeto.'),
+    ).toBeInTheDocument();
   });
 
   it('reads and writes the filters in the URL, always for the project', async () => {

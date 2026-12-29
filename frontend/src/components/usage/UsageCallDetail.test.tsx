@@ -134,8 +134,20 @@ describe('UsageCallDetail', () => {
     expect(await screen.findAllByTestId('call-step')).toHaveLength(2);
     expect(screen.getByText('consumo parcial')).toBeInTheDocument();
     expect(screen.getByTestId('call-cost')).toHaveTextContent('—');
-    expect(screen.getByText(/interrompida antes do resultado/)).toHaveAttribute('role', 'status');
+    expect(screen.getByText(/interrompida antes do resultado final ou não há preço cadastrado/)).toHaveAttribute('role', 'status');
     expect(screen.getByText('Cancelada')).toBeInTheDocument();
+  });
+
+  it('shows a completed call without catalog pricing as partial consumption with tokens and empty cost (D11)', async () => {
+    vi.spyOn(api, 'getAgentCall').mockResolvedValue(
+      makeAgentCallDetail({ state: 'partial', cost_usd: null, run_status: 'success' }),
+    );
+    render();
+    expect(await screen.findByText('consumo parcial')).toBeInTheDocument();
+    expect(screen.getByTestId('call-cost')).toHaveTextContent('—');
+    expect(screen.getByTestId('call-tokens')).toHaveTextContent('4 mil');
+    expect(screen.getByText(/não há preço cadastrado para calcular o custo/)).toHaveAttribute('role', 'status');
+    expect(screen.getByText('Sucesso')).toBeInTheDocument();
   });
 
   it('shows the totals and "sem detalhe por passo" for a call without steps (CA-06)', async () => {
