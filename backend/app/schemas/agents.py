@@ -232,6 +232,8 @@ class StepWrite(BaseModel):
     chain_previous: bool = False
     # Accepted (and ignored) so clients can send back what they read.
     agent: dict[str, Any] | None = None
+    # Same for the read-only manifest alerts (epic 04edd5a0, D20).
+    warnings: list[Any] | None = None
 
 
 class StepRead(BaseModel):
