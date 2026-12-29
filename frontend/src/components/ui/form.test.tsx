@@ -2,7 +2,8 @@ import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
-import { Link, MemoryRouter } from 'react-router';
+import { Link } from 'react-router';
+import { RouterHarness } from '../../test/router';
 import { theme } from '../../styles/theme';
 import {
   CheckboxField,
@@ -446,13 +447,13 @@ describe('ChoiceCard', () => {
     expect(cssOf(<ChoiceCard>Plano</ChoiceCard>)).toContain('text-decoration:none');
 
     render(
-      <MemoryRouter>
+      <RouterHarness>
         <ThemeProvider theme={theme}>
           <ChoiceCard as={Link} to="/planos">
             Planos
           </ChoiceCard>
         </ThemeProvider>
-      </MemoryRouter>,
+      </RouterHarness>,
     );
     const link = screen.getByRole('link', { name: 'Planos' });
     expect(link.tagName).toBe('A');

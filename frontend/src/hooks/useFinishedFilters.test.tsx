@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, useLocation, useNavigate, useNavigationType } from 'react-router';
+import { useLocation, useNavigate, useNavigationType } from 'react-router';
+import { RouterHarness } from '../test/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FINISHED_SEARCH_DEBOUNCE_MS, useFinishedFilters } from './useFinishedFilters';
 
@@ -17,9 +18,9 @@ function NavigationProbe({ children }: { children: ReactNode }) {
 
 const setup = (url = '/projects/p1/finished') => {
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <MemoryRouter initialEntries={[url]}>
+    <RouterHarness route={url}>
       <NavigationProbe>{children}</NavigationProbe>
-    </MemoryRouter>
+    </RouterHarness>
   );
   return renderHook(
     () => ({
@@ -61,7 +62,7 @@ describe('useFinishedFilters', () => {
     expect(result.current.finished.hasActiveFilters).toBe(true);
   });
 
-  it('maps the none sentinel and sends tz only when a date is present', () => {
+  it('maps the none sentinel and sends tz only when a date is present', async () => {
     const { result } = setup(`/projects/p1/finished?from=2026-12-01&epic=none&user=none`);
     expect(result.current.finished.query).toEqual({
       from: '2026-12-01',
@@ -70,13 +71,13 @@ describe('useFinishedFilters', () => {
       requested_by_id: 'none',
     });
 
-    act(() => navigate('/projects/p1/finished?to=2026-12-03'));
+    await act(async () => navigate('/projects/p1/finished?to=2026-12-03'));
     expect(result.current.finished.query).toEqual({
       to: '2026-12-03',
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
 
-    act(() => navigate('/projects/p1/finished?epic=none'));
+    await act(async () => navigate('/projects/p1/finished?epic=none'));
     expect(result.current.finished.query).toEqual({ epic_id: 'none' });
   });
 
@@ -162,11 +163,11 @@ describe('useFinishedFilters', () => {
     expect(result.current.finished.query).toEqual({ q: 'login', epic_id: EPIC_ID });
   });
 
-  it('follows an external URL change without writing the old search back', () => {
+  it('follows an external URL change without writing the old search back', async () => {
     vi.useFakeTimers();
     const { result } = setup('/projects/p1/finished?q=antigo');
     act(() => result.current.finished.update({ q: 'digitando' }));
-    act(() => navigate(`/projects/p1/finished?q=externo&epic=${UNKNOWN_ID}`));
+    await act(async () => navigate(`/projects/p1/finished?q=externo&epic=${UNKNOWN_ID}`));
     expect(result.current.finished.filters.q).toBe('externo');
     expect(result.current.finished.query).toEqual({ q: 'externo', epic_id: UNKNOWN_ID });
 

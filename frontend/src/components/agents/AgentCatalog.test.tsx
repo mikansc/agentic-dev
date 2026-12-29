@@ -7,12 +7,12 @@ import type { AgentTag, AgentTagRef, RolloutSummary } from '../../types/api';
 import { readAgentCatalogView, writeAgentCatalogView } from '../../services/preferences';
 import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeMe, makeModel } from '../../test/factories';
 import { renderWithProviders as renderBase, setupUser } from '../../test/utils';
-import { MemoryRouter } from 'react-router';
+import { RouterHarness } from '../../test/router';
 import type { ReactElement } from 'react';
 
 function renderWithProviders(ui: ReactElement, options?: { route?: string }) {
   const entry = options?.route ?? '/projects/p1/settings/agents';
-  return renderBase(<MemoryRouter initialEntries={[entry]}>{ui}</MemoryRouter>);
+  return renderBase(<RouterHarness route={entry}>{ui}</RouterHarness>);
 }
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { TOOL_USE_WARNING } from '../settings/ToolUseWarning';

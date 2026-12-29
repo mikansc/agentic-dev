@@ -1,6 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { MemoryRouter, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { RouterHarness } from '../../test/router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
 import { theme } from '../../styles/theme';
@@ -69,11 +70,11 @@ function RouteTabsHarness() {
 
 function renderRouteTabs() {
   return render(
-    <MemoryRouter initialEntries={['/a']}>
+    <RouterHarness route={'/a'}>
       <ThemeProvider theme={theme}>
         <RouteTabsHarness />
       </ThemeProvider>
-    </MemoryRouter>,
+    </RouterHarness>,
   );
 }
 
