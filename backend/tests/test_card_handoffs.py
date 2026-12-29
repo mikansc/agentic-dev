@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CardHandoff, HandoffOrigin, TaskCard
 from app.schemas.handoff import HandoffContent, HandoffRefs, parse_refs
+from app.services import boards as board_service
 from app.services import handoffs as handoff_service
 from tests.conftest import get_user, run_db, set_card
 from tests.test_handoff_dispatch import CONTENT, _setup
@@ -164,22 +165,21 @@ def test_empty_refs_are_stored_as_null(client: TestClient) -> None:
 
 def test_dispatch_carries_refs(client: TestClient) -> None:
     _, card = _setup(client, FLAGS)
-    with_refs = _save(card["id"], parse_refs(REFS), None)
-    without = _save(card["id"], None, None)
+    _save(card["id"], parse_refs(REFS), None)
 
-    async def work(session: AsyncSession) -> tuple[HandoffRefs | None, HandoffRefs | None]:
+    async def dispatched(session: AsyncSession) -> HandoffRefs | None:
         row = await session.get(TaskCard, uuid.UUID(card["id"]))
         assert row is not None
-        a = await session.get(CardHandoff, with_refs)
-        b = await session.get(CardHandoff, without)
-        assert a is not None and b is not None
-        return (await handoff_service.to_dispatch(session, row, a)).refs, (
-            await handoff_service.to_dispatch(session, row, b)
-        ).refs
+        steps = await board_service.get_column_steps(session, row.board_id, "review")
+        result = await handoff_service.compose_for_dispatch(session, row, steps)
+        assert result is not None
+        return result.handoff.refs
 
-    first, second = run_db(work)
+    first = run_db(dispatched)
     assert first is not None and first.pr_url == REFS["pr_url"]
-    assert second is None
+    # The newest version of the producer is the one without references: the older ones do not leak into it.
+    _save(card["id"], None, None)
+    assert run_db(dispatched) is None
 
 
 def test_valid_agent_refs_status_is_stored(client: TestClient) -> None:
@@ -287,3 +287,134 @@ def test_openapi_documents_the_refs_refusal(client: TestClient) -> None:
     schema = client.get("/openapi.json").json()
     responses = schema["paths"]["/api/v1/cards/{card_id}/handoffs"]["post"]["responses"]
     assert "handoff_refs_read_only" in responses["422"]["description"]
+
+
+# ---------- versions per agent (epic 04edd5a0, D3, D15) ----------
+
+
+def _agent_version(card_id: str, column: str, agent_id: uuid.UUID, name: str, **content: Any) -> CardHandoff:
+    async def work(session: AsyncSession) -> CardHandoff:
+        card = await session.get(TaskCard, uuid.UUID(card_id))
+        assert card is not None
+        return await handoff_service.create_version(
+            session,
+            card,
+            column,
+            HandoffContent.model_validate({**CONTENT, **content}),
+            origin=HandoffOrigin.AGENT,
+            agent_id=agent_id,
+            agent_name=name,
+            agent_version=3,
+            step_index=1,
+            warnings=[{"code": "x", "detail": "y"}],
+        )
+
+    return run_db(work)
+
+
+def test_seq_is_monotonic_per_card_across_columns_and_agents(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    a, b = uuid.uuid4(), uuid.uuid4()
+    rows = [
+        _agent_version(card["id"], "doing", a, "A"),
+        _agent_version(card["id"], "review", b, "B"),
+        _agent_version(card["id"], "doing", a, "A"),
+    ]
+    assert [r.seq for r in rows] == [1, 2, 3]
+    assert [r.version for r in rows] == [1, 1, 2]  # the legacy counter stays per column
+    assert (rows[0].agent_id, rows[0].agent_name, rows[0].agent_version, rows[0].step_index) == (a, "A", 3, 1)
+    assert rows[0].warnings == [{"code": "x", "detail": "y"}]
+
+
+def test_latest_version_of_an_agent_is_the_highest_seq(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    a, b = uuid.uuid4(), uuid.uuid4()
+    _agent_version(card["id"], "doing", a, "A", summary="velha")
+    _agent_version(card["id"], "doing", b, "B")
+    newest = _agent_version(card["id"], "doing", a, "A", summary="nova")
+
+    async def work(session: AsyncSession) -> CardHandoff | None:
+        return await handoff_service.latest_for_agent(session, uuid.UUID(card["id"]), a)
+
+    latest = run_db(work)
+    assert latest is not None and latest.id == newest.id
+
+
+def test_human_edit_takes_the_author_and_refs_of_the_agents_latest_version(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    a = uuid.uuid4()
+    saved = _agent_version(card["id"], "doing", a, "A")
+    run_db(lambda session: _set_refs(session, saved.id))
+    response = client.post(
+        f"/api/v1/cards/{card['id']}/handoffs",
+        json={"column_key": "doing", "content": CONTENT, "agent_id": str(a)},
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["origin"], body["agent_id"], body["agent_name"], body["agent_version"]) == ("human", str(a), "A", 3)
+    assert body["seq"] == 2 and body["refs"]["pr_url"] == REFS["pr_url"]
+    # Without `agent_id` the edit goes to the author of the column's latest version.
+    again = _post(client, card).json()
+    assert (again["agent_id"], again["seq"]) == (str(a), 3)
+
+
+async def _set_refs(session: AsyncSession, handoff_id: uuid.UUID) -> None:
+    row = await session.get(CardHandoff, handoff_id)
+    assert row is not None
+    row.refs = parse_refs(REFS).model_dump(mode="json")  # type: ignore[union-attr]
+    await session.commit()
+
+
+def test_dispatch_without_a_manifest_reads_the_previous_step_by_highest_seq(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    a, b = uuid.uuid4(), uuid.uuid4()
+    _agent_version(card["id"], "doing", a, "A", decisions=["x"], risks=["ra"])
+    _agent_version(card["id"], "doing", b, "B", decisions=["x", "y"], risks=["rb"])
+    _agent_version(card["id"], "doing", a, "A", decisions=["z"], risks=["ra2"], summary="nova A")
+
+    async def work(session: AsyncSession) -> handoff_service.ComposedDispatch | None:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        steps = await board_service.get_column_steps(session, row.board_id, "review")
+        return await handoff_service.compose_for_dispatch(session, row, steps)
+
+    result = run_db(work)
+    assert result is not None
+    content = result.handoff.content
+    # No manifest on the agents yet: the RF-02 default reads the previous step, the version of highest seq.
+    assert (content.summary, content.decisions, content.risks) == ("nova A", ["z"], ["ra2"])
+    assert result.source_id == result.composed.sources[0].handoff_id
+
+
+def test_version_saved_without_summary_can_be_read_and_composed(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    partial = HandoffContent.model_validate({"decisions": ["d1"]}, context={"produce": {"decisions"}})
+
+    async def save(session: AsyncSession) -> CardHandoff:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        return await handoff_service.create_version(
+            session, row, "doing", partial, origin=HandoffOrigin.AGENT, agent_id=uuid.uuid4(), agent_name="A"
+        )
+
+    run_db(save)
+
+    listed = client.get(f"/api/v1/cards/{card['id']}/handoffs")
+    assert listed.status_code == 200, listed.text
+    latest_content = listed.json()["columns"][0]["latest"]["content"]
+    assert latest_content["summary"] is None and latest_content["decisions"] == ["d1"]
+
+    single = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1")
+    assert single.status_code == 200, single.text
+    assert single.json()["content"]["summary"] is None and single.json()["content"]["decisions"] == ["d1"]
+
+    async def compose(session: AsyncSession) -> handoff_service.ComposedDispatch | None:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        steps = await board_service.get_column_steps(session, row.board_id, "review")
+        return await handoff_service.compose_for_dispatch(session, row, steps)
+
+    result = run_db(compose)
+    assert result is not None
+    assert result.handoff.content.summary == handoff_service.NO_SUMMARY
+    assert result.handoff.content.decisions == ["d1"]

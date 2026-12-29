@@ -2182,6 +2182,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 board_id=main.id,
                 column_key="doing",
                 version=1,
+                seq=1,
                 content=handoff_content,
                 origin=HandoffOrigin.AGENT,
                 agent_run_id=runs["ade-3"].id,
@@ -2193,6 +2194,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 board_id=main.id,
                 column_key="review",
                 version=1,
+                seq=1,
                 content=review_content,
                 origin=HandoffOrigin.HUMAN,
                 edited_by=ana.id,
@@ -2204,6 +2206,7 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
                 board_id=store.id,
                 column_key="production",
                 version=1,
+                seq=1,
                 content={
                     "summary": "Checkout expresso entregue e mergeado.",
                     "decisions": ["Cartão tokenizado antes de chegar ao backend."],

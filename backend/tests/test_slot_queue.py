@@ -331,17 +331,17 @@ def test_card_waiting_in_a_consuming_column_gets_the_handoff_of_the_dispatch_mom
     assert dispatch["handoff"]["content"]["summary"] == "v2"
 
 
-def test_consuming_column_without_handoff_fails_without_entering_the_queue(client: TestClient) -> None:
+def test_consuming_column_without_handoff_enters_the_queue_like_any_card(client: TestClient) -> None:
     project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
     _limit(client, project["id"], 1)
     with runner_online(client, project) as runner:
         _running(client, runner, project["id"], "Blocker")
         moved = _move(client, card, "review")
         assert _dispatches(sync_runner(runner)) == []
-    assert moved["status"] == "failed"
-    assert moved["last_error"] == handoff_service.HANDOFF_UNAVAILABLE
-    assert _row(card).queued_at is None
-    assert _queue(client, project["id"]) == []
+    assert moved["status"] == "waiting_slot"
+    assert moved["last_error"] is None
+    assert _row(card).queued_at is not None
+    assert [entry["card_id"] for entry in _queue(client, project["id"])] == [card["id"]]
 
 
 def test_slot_queue_endpoint_and_event(client: TestClient) -> None:

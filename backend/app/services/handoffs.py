@@ -8,16 +8,17 @@ column of the card's board (research R5), shown to every agent of the chain (epi
 import logging
 import re
 import uuid
-from typing import Any, Literal, get_args
+from typing import Any, Literal, NamedTuple, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, CardHandoff, ProjectRepository, CardStatus, HandoffOrigin, TaskCard, User
+from app.models import Agent, CardHandoff, CardStatus, HandoffOrigin, PipelineStep, ProjectRepository, TaskCard, User
 from app.schemas.context_manifest import DEFAULT_FIELDS, ContextProduce
 from app.schemas.handoff import (
+    EXTRA_KEY_MAX,
     REF_LIST_MAX,
     NonEmptyStr,
     apply_produce,
@@ -43,6 +44,7 @@ from app.schemas.handoff import (
 )
 from app.schemas.ws_messages import CardHandoffEvent
 from app.services import boards as board_service
+from app.services import context_composer as composer
 from app.services import structured_output
 from app.services import usage as usage_service
 from app.services.connection_manager import manager
@@ -50,7 +52,6 @@ from app.services.errors import CardRunningError, HandoffColumnNotProducerError,
 
 logger = logging.getLogger(__name__)
 
-HANDOFF_UNAVAILABLE = "Handoff indisponível: nenhuma coluna produziu handoff para este card."
 HANDOFF_MISSING = "Handoff inválido: a cadeia terminou sem um handoff válido."
 HANDOFF_NORMALIZED_DETAIL = "Bloco <handoff> normalizado automaticamente pela plataforma."
 
@@ -202,28 +203,136 @@ async def normalize_handoff_output(
     return None, HANDOFF_MISSING
 
 
-async def latest_for_dispatch(session: AsyncSession, card: TaskCard) -> CardHandoff | None:
-    """Newest version of the last other column of the card's board that saved a handoff (R5)."""
-    return await session.scalar(
-        select(CardHandoff)
-        .where(
-            CardHandoff.card_id == card.id,
-            CardHandoff.board_id == card.board_id,
-            CardHandoff.column_key != card.column,
-        )
-        .order_by(CardHandoff.created_at.desc(), CardHandoff.version.desc())
-        .limit(1)
+async def board_versions(session: AsyncSession, card: TaskCard) -> list[CardHandoff]:
+    """The card's versions on its current board, oldest first (RF-21). Read at the moment of the call (RF-09)."""
+    return list(
+        (
+            await session.scalars(
+                select(CardHandoff)
+                .where(CardHandoff.card_id == card.id, CardHandoff.board_id == card.board_id)
+                .order_by(CardHandoff.seq)
+            )
+        ).all()
     )
 
 
-async def to_dispatch(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> DispatchHandoff:
-    return DispatchHandoff(
+def _view(handoff: CardHandoff) -> composer.VersionView:
+    return composer.VersionView(
+        id=handoff.id,
+        board_id=handoff.board_id,
+        seq=handoff.seq,
         column_key=handoff.column_key,
-        column_name=await board_service.column_name(session, card.board_id, handoff.column_key),
-        version=handoff.version,
-        content=HandoffContent.model_validate(handoff.content),
+        agent_id=handoff.agent_id,
+        agent_name=handoff.agent_name,
+        agent_version=handoff.agent_version,
+        content=HandoffContent.model_validate(handoff.content, context={"produce": ()}),
         refs=_stored_refs(handoff),
     )
+
+
+async def _flow(
+    session: AsyncSession, card: TaskCard, steps: list[PipelineStep], start_index: int
+) -> tuple[list[composer.FlowStep], int | None]:
+    """Every step of the board's active columns in walking order, and where the consuming step sits in it."""
+    flow: list[composer.FlowStep] = []
+    consumer_index: int | None = None
+    for column in await board_service.active_columns(session, card.board_id):
+        column_steps = steps if column.key == card.column else await board_service.get_column_steps(
+            session, card.board_id, column.key
+        )
+        for index, step in enumerate(column_steps):
+            if column.key == card.column and index == start_index:
+                consumer_index = len(flow)
+            manifest = getattr(step.agent, "context_manifest", None)
+            flow.append(
+                composer.FlowStep(
+                    composer.producer_key(step.agent_id, column.key), composer.produce_spec_from_manifest(manifest)
+                )
+            )
+    return flow, consumer_index
+
+
+class ComposedDispatch(NamedTuple):
+    handoff: DispatchHandoff
+    # The newest version that contributed: what the run records as the one it received.
+    source_id: uuid.UUID
+    composed: composer.ComposedContext
+
+
+NO_SUMMARY = "(sem resumo)"
+
+
+def _extra_label(key: str, author: str, taken: dict[str, str]) -> str:
+    """"key (author)" for a homonymous extra, cut to the key limit and made unique among the labels already taken."""
+    label = f"{key} ({author})"
+    if len(label) > EXTRA_KEY_MAX:
+        max_author = EXTRA_KEY_MAX - len(key) - 3  # space, "(", ")"
+        label = f"{key} ({author[:max_author]})" if max_author >= 1 else label[:EXTRA_KEY_MAX]
+    candidate, n = label.strip(), 2
+    while candidate in taken:
+        tail = f" #{n}"
+        candidate = label[: EXTRA_KEY_MAX - len(tail)].strip() + tail
+        n += 1
+    return candidate
+
+
+def _dispatch_content(composed: composer.ComposedContext) -> HandoffContent:
+    summaries = list(reversed(composed.summaries))  # oldest first
+    summary = (
+        summaries[0].text
+        if len(summaries) == 1
+        else "\n\n".join(f"{item.author}: {item.text}" for item in summaries)
+    )
+    homonyms = {e.key for e in composed.extras if sum(1 for o in composed.extras if o.key == e.key) > 1}
+    extras: dict[str, str] = {}
+    for e in composed.extras:
+        label = _extra_label(e.key, e.author, extras) if e.key in homonyms else e.key
+        extras[label] = e.text
+    return HandoffContent(
+        summary=summary or NO_SUMMARY,
+        decisions=composed.decisions,
+        pending=composed.pending,
+        risks=composed.risks,
+        extras=extras,
+    )
+
+
+async def compose_for_dispatch(
+    session: AsyncSession, card: TaskCard, steps: list[PipelineStep], start_index: int = 0
+) -> ComposedDispatch | None:
+    """The context the step at `start_index` receives, composed now from the board's versions (D4, D11).
+    None when no other producer left anything: the dispatch then goes without a handoff."""
+    # A version saved without attribution by the consuming column itself is the consumer's own (as before).
+    rows = [
+        h
+        for h in await board_versions(session, card)
+        if not (h.agent_id is None and h.column_key == card.column)
+    ]
+    if not rows or not steps:
+        return None
+    agent = steps[min(start_index, len(steps) - 1)].agent
+    consumer = composer.producer_key(steps[min(start_index, len(steps) - 1)].agent_id, card.column)
+    flow, consumer_index = await _flow(session, card, steps, start_index)
+    composed = composer.compose(
+        [_view(h) for h in rows],
+        board_id=card.board_id,
+        consumer=consumer,
+        read=composer.read_spec_from_manifest(getattr(agent, "context_manifest", None)),
+        flow=flow,
+        consumer_index=consumer_index,
+    )
+    if composed.is_empty or not composed.sources:
+        return None
+    newest = max(composed.sources, key=lambda source: source.seq)
+    row = next(h for h in rows if h.id == newest.handoff_id)
+    handoff = DispatchHandoff(
+        column_key=row.column_key,
+        column_name=await board_service.column_name(session, card.board_id, row.column_key),
+        version=row.version,
+        content=_dispatch_content(composed),
+        refs=composed.refs,
+    )
+    return ComposedDispatch(handoff, row.id, composed)
 
 
 def _stored_refs(handoff: CardHandoff) -> HandoffRefs | None:
@@ -328,11 +437,18 @@ def merge_refs(system: HandoffRefs | None, agent: AgentHandoffRefs | None, pr_ur
 
 
 async def _next_version(session: AsyncSession, card_id: uuid.UUID, column_key: str) -> int:
+    """Legacy per-(card, column) counter, still written for the API that reads versions by column (D12)."""
     current = await session.scalar(
         select(func.max(CardHandoff.version)).where(
             CardHandoff.card_id == card_id, CardHandoff.column_key == column_key
         )
     )
+    return (current or 0) + 1
+
+
+async def _next_seq(session: AsyncSession, card_id: uuid.UUID) -> int:
+    """Next position in the card's global order: what makes one agent's version newer than another's (D3)."""
+    current = await session.scalar(select(func.max(CardHandoff.seq)).where(CardHandoff.card_id == card_id))
     return (current or 0) + 1
 
 
@@ -347,9 +463,14 @@ async def create_version(
     edited_by: uuid.UUID | None = None,
     refs: HandoffRefs | None = None,
     agent_refs_status: AgentRefsStatus | None = None,
+    agent_id: uuid.UUID | None = None,
+    agent_version: int | None = None,
+    agent_name: str | None = None,
+    step_index: int | None = None,
+    warnings: list[dict[str, Any]] | None = None,
 ) -> CardHandoff:
-    """Saves version max + 1 of (card, column) and commits (R9). The card row is locked meanwhile; the
-    unique key backs it where the lock is ignored (SQLite), with one retry."""
+    """Saves the next `seq` of the card, attributed to the agent, and commits (R9). The card row is locked
+    meanwhile; the unique (card, seq) key backs it where the lock is ignored (SQLite), with one retry."""
     if agent_refs_status is not None and agent_refs_status not in AGENT_REFS_STATUSES:
         raise ValueError(f"agent_refs_status must be one of {sorted(AGENT_REFS_STATUSES)} or None")
     for attempt in range(2):
@@ -360,6 +481,12 @@ async def create_version(
             board_id=card.board_id,
             column_key=column_key,
             version=await _next_version(session, card.id, column_key),
+            seq=await _next_seq(session, card.id),
+            agent_id=agent_id,
+            agent_version=agent_version,
+            agent_name=agent_name,
+            step_index=step_index,
+            warnings=warnings or None,
             content=content.model_dump(),
             refs=stored_refs(refs),
             agent_refs_status=agent_refs_status,
@@ -436,9 +563,15 @@ async def _read(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> 
         version=handoff.version,
         origin=handoff.origin,
         agent_run_id=handoff.agent_run_id,
+        seq=handoff.seq,
+        agent_id=handoff.agent_id,
+        agent_name=handoff.agent_name,
+        agent_version=handoff.agent_version,
+        step_index=handoff.step_index,
+        warnings=handoff.warnings,
         edited_by=HandoffAuthor.model_validate(author) if author is not None else None,
         created_at=handoff.created_at,
-        content=HandoffContent.model_validate(handoff.content),
+        content=HandoffContent.model_validate(handoff.content, context={"produce": ()}),
         refs=_read_refs(_stored_refs(handoff), await _repo_url(session, card)),
     )
 
@@ -448,7 +581,7 @@ async def list_for_card(session: AsyncSession, card: TaskCard) -> CardHandoffsRe
         await session.scalars(
             select(CardHandoff)
             .where(CardHandoff.card_id == card.id, CardHandoff.board_id == card.board_id)
-            .order_by(CardHandoff.created_at.desc(), CardHandoff.version.desc())
+            .order_by(CardHandoff.seq.desc())
         )
     ).all()
     by_column: dict[str, list[CardHandoff]] = {}
@@ -485,15 +618,19 @@ async def get_version(session: AsyncSession, card: TaskCard, column_key: str, ve
     return await _read(session, card, handoff)
 
 
-async def _latest_refs(session: AsyncSession, card_id: uuid.UUID, column_key: str) -> HandoffRefs | None:
-    """References of the newest version of (card, column): a human edit keeps them (D7); None without one."""
-    latest = await session.scalar(
-        select(CardHandoff)
-        .where(CardHandoff.card_id == card_id, CardHandoff.column_key == column_key)
-        .order_by(CardHandoff.version.desc())
-        .limit(1)
-    )
-    return None if latest is None else _stored_refs(latest)
+async def latest_for_agent(
+    session: AsyncSession, card_id: uuid.UUID, agent_id: uuid.UUID | None, column_key: str | None = None
+) -> CardHandoff | None:
+    """The newest version (highest `seq`) of an agent in the card; without an agent id (versions saved before
+    the attribution), of the column (D3)."""
+    query = select(CardHandoff).where(CardHandoff.card_id == card_id)
+    if agent_id is not None:
+        query = query.where(CardHandoff.agent_id == agent_id)
+    elif column_key is not None:
+        query = query.where(CardHandoff.column_key == column_key, CardHandoff.agent_id.is_(None))
+    else:
+        return None
+    return await session.scalar(query.order_by(CardHandoff.seq.desc()).limit(1))
 
 
 async def create_human(
@@ -507,6 +644,17 @@ async def create_human(
             "Só colunas ativas que produzem handoff recebem uma nova versão",
             errors=[{"loc": ["column_key"], "msg": "handoff_column_not_producer"}],
         )
+    # The edit is a new version of the same agent: it takes the author, and the references, of that agent's
+    # latest version (D15, D7). Without an explicit agent, the author of the column's latest version.
+    if data.agent_id is not None:
+        previous = await latest_for_agent(session, card.id, data.agent_id)
+    else:
+        previous = await session.scalar(
+            select(CardHandoff)
+            .where(CardHandoff.card_id == card.id, CardHandoff.column_key == data.column_key)
+            .order_by(CardHandoff.seq.desc())
+            .limit(1)
+        )
     handoff = await create_version(
         session,
         card,
@@ -514,7 +662,11 @@ async def create_human(
         data.content,
         origin=HandoffOrigin.HUMAN,
         edited_by=user_id,
-        refs=await _latest_refs(session, card.id, data.column_key),
+        refs=None if previous is None else _stored_refs(previous),
+        agent_id=data.agent_id or (previous.agent_id if previous is not None else None),
+        agent_version=previous.agent_version if previous is not None else None,
+        agent_name=previous.agent_name if previous is not None else None,
+        step_index=previous.step_index if previous is not None else None,
     )
     await broadcast(handoff)
     return await _read(session, card, handoff)
