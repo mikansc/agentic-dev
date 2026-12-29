@@ -379,7 +379,7 @@ momento; o grupo fica parcial quando só parte está marcada e uma ação criada
 nascem sem nenhuma ação. Fora dos grupos, a seção **Sempre bloqueadas** lista as operações que nenhum agente
 executa, cada uma com o motivo: irreversível (por exemplo `delete_card`), configuração (por exemplo `update_agent`) ou
 aprovação ou fechamento que depende de pessoa (por exemplo `approve_epic`). Em jobs de card no Claude, o runner nega
-por nome as ações não selecionadas e as bloqueadas; no `agy` valem só os bloqueios fixos; em agente com comando
+por nome as ações não selecionadas e as bloqueadas; no `agy` e no `codex` valem só os bloqueios fixos; em agente com comando
 próprio nada é aplicado, e o cadastro avisa quando o modelo (principal ou fallback) está fora do Claude ou há comando
 personalizado. A lista de **skills** passou a ser regra no Claude: o runner desliga as skills do repositório e do
 usuário que não estão nela (lista vazia desliga todas; skills de plugins de marketplace ficam fora do controle). Uma
@@ -408,7 +408,7 @@ repositório** só para agentes que implementam código (ex.: coluna Doing). Cam
 Por padrão cada agente é executado com
 `claude -p --output-format stream-json --verbose {model_flags} {tool_flags} {session_flags} {system_prompt_flags} -- <prompt>`; troque com a variável
 `AGENTIC_AGENT_COMMAND` (definida antes do `start`)
-(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}`, `{tool_flags}`, `{session_flags}` e `{system_prompt_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; `{session_flags}` fica vazio na 1ª tentativa e envia `--resume <session_id>` na retomada de handoff; `{system_prompt_flags}` envia a parte fixa do texto do agente de card (prompt do agente, regras de workspace, instruções de handoff e veredito) como system prompt, com `--append-system-prompt-file <arquivo> --exclude-dynamic-system-prompt-sections`, e `{prompt}` leva só a parte variável (card, épico, handoff recebido, saída anterior); o arquivo fica em `<data-dir>/system-prompts/`, fora da worktree, e é removido no fim da execução. Um template sem `{system_prompt_flags}`, um agente com comando próprio e os outros harnesses (`agy`) recebem as duas partes concatenadas em `{prompt}`, a fixa primeiro; para desligar a separação, defina `AGENTIC_AGENT_COMMAND` sem o placeholder; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
+(placeholders `{prompt}`, `{model}`, `{name}`, `{model_flags}`, `{tool_flags}`, `{session_flags}` e `{system_prompt_flags}`, já com escape de shell; `{model_flags}` vale `--model <identificador>` quando o agente tem modelo e fica vazio sem modelo; `{session_flags}` fica vazio na 1ª tentativa e envia `--resume <session_id>` na retomada de handoff; `{system_prompt_flags}` envia a parte fixa do texto do agente de card (prompt do agente, regras de workspace, instruções de handoff e veredito) como system prompt, com `--append-system-prompt-file <arquivo> --exclude-dynamic-system-prompt-sections`, e `{prompt}` leva só a parte variável (card, épico, handoff recebido, saída anterior); o arquivo fica em `<data-dir>/system-prompts/`, fora da worktree, e é removido no fim da execução. Um template sem `{system_prompt_flags}`, um agente com comando próprio e os outros harnesses (`agy` e `codex`) recebem as duas partes concatenadas em `{prompt}`, a fixa primeiro; para desligar a separação, defina `AGENTIC_AGENT_COMMAND` sem o placeholder; identificadores iniciados por `-` são recusados e o passo falha) ou defina um comando
 fixo no agente (seção **Avançado**, ex.: `make test`) — nesse caso a saída inteira é a resposta, sem
 nenhuma flag de permissão. O que `{tool_flags}` concede em cada tipo de agente (as ações do Agentic Dev e as skills do cadastro entram nas mesmas flags, só em jobs de card no Claude):
 
@@ -840,6 +840,13 @@ dê um nome, escolha o escopo e a validade e copie o valor `agd_pat_…`: ele é
 claude mcp add --transport http agentic-dev https://sua-instancia.onrender.com/mcp --header "Authorization: Bearer agd_pat_..."
 ```
 
+No Codex (`~/.codex/config.toml`), a mesma conexão remota usa o token por variável de ambiente, sem gravá-lo no arquivo:
+
+```bash
+export AGENTIC_MCP_TOKEN=agd_pat_...
+codex mcp add agentic-dev --url https://sua-instancia.onrender.com/mcp --bearer-token-env-var AGENTIC_MCP_TOKEN
+```
+
 Em arquivos de configuração (`.mcp.json` do Claude Code; o Cursor usa o mesmo objeto, sem `type`):
 
 ```json
@@ -873,6 +880,16 @@ Em arquivos de configuração (`.mcp.json` do Claude Code; o Cursor usa o mesmo 
 claude mcp add agentic-dev \
   -e AGENTIC_MCP_URL=https://sua-instancia.onrender.com \
   -e AGENTIC_MCP_TOKEN=agd_pat_... \
+  -- uvx --from "git+https://github.com/mikansc/agentic-dev#subdirectory=mcp-server" agentic-mcp
+```
+
+O mesmo servidor local no Codex (forma recomendada para os agentes do Runner, que copiam a entrada `agentic-dev`
+da sua configuração; ver [runner/README.md](runner/README.md#codex)):
+
+```bash
+codex mcp add agentic-dev \
+  --env AGENTIC_MCP_URL=https://sua-instancia.onrender.com \
+  --env AGENTIC_MCP_TOKEN=agd_pat_... \
   -- uvx --from "git+https://github.com/mikansc/agentic-dev#subdirectory=mcp-server" agentic-mcp
 ```
 
@@ -941,7 +958,7 @@ vincular a um projeto existente), `update_project` (`name`, `description` e `wri
 `update_project_repository` (rótulo, branch base, setup e diretório de ADRs; URL imutável; string vazia limpa
 campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolve `conflito` com `last_repository`,
 `repository_unlink_blocked` e os bloqueios, ou `repository_unlinked`),
-`create_agent` e `update_agent` (modelo de harness de CLI, `harness="claude"` ou `harness="agy"`, por `model_id`, de
+`create_agent` e `update_agent` (modelo de harness de CLI, `harness="claude"`, `harness="agy"` ou `harness="codex"`, por `model_id`, de
 `list_models`; `tag_ids` vincula tags do catálogo global sem alterar a versão do agente — em `update_agent`, omitido mantém as atuais e `[]` limpa todas; `actions`, a lista de operações do MCP que o agente pode chamar, validada contra `list_agent_actions` (nome desconhecido ou bloqueado é recusado com `validacao`); em `update_agent`, omitir mantém o atual e `clear_model=true` volta ao padrão; modelo de fallback por
 `fallback_model_id` e esforço dele por `fallback_effort`, um dos `available_efforts` do modelo de fallback; em
 `update_agent`, `clear_fallback_model=true` e `clear_fallback_effort=true` os removem e combinar cada flag com o

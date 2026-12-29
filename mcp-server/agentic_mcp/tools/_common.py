@@ -14,6 +14,9 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotent
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 
+# Harnesses with kind="cli" in the backend registry (app/core/harnesses.py); litellm is API-only.
+CLI_HARNESSES = 'harness de CLI (harness="claude", harness="agy" ou harness="codex")'
+
 ProjectId = Annotated[str, Field(description="ID (UUID) do projeto. Use list_projects para descobrir.")]
 EpicId = Annotated[str, Field(description="ID (UUID) do épico. Use list_epics para descobrir.")]
 CardId = Annotated[

@@ -6,7 +6,17 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
 from agentic_mcp.client import ApiClient, ToolError
-from agentic_mcp.tools._common import DESTRUCTIVE, WRITE, AgentId, BoardRef, ColumnParam, ProjectId, RepositoryId, tool
+from agentic_mcp.tools._common import (
+    CLI_HARNESSES,
+    DESTRUCTIVE,
+    WRITE,
+    AgentId,
+    BoardRef,
+    ColumnParam,
+    ProjectId,
+    RepositoryId,
+    tool,
+)
 from agentic_mcp.tools.boards import resolve_board
 
 CONFIRM_DELETE = "confirme com confirm=true após verificar com o usuário"
@@ -57,8 +67,6 @@ class ColumnPipeline(BaseModel):
 AgentName = Annotated[str, Field(description="Nome do agente, único no projeto ou globalmente se is_global=true.")]
 Prompt = Annotated[str, Field(description="Instruções (prompt) que o agente recebe a cada execução.")]
 Description = Annotated[str | None, Field(description="Descrição curta do que o agente faz.")]
-# Harnesses with kind="cli" in the backend registry (app/core/harnesses.py); litellm is API-only.
-CLI_HARNESSES = 'harness de CLI (harness="claude", harness="agy" ou harness="codex")'
 ModelId = Annotated[
     str | None,
     Field(description=f"ID (UUID) de um modelo do catálogo com {CLI_HARNESSES} (list_models); omitido, o padrão do runner."),
