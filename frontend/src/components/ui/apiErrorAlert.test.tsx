@@ -12,7 +12,7 @@ import { CardChain } from '../runs/CardChain';
 describe('API query failures are announced to screen readers', () => {
   it('CardChain announces a failed chain query', async () => {
     vi.spyOn(api, 'getCardChain').mockRejectedValue(apiError(500, 'boom', 'Falha ao carregar a cadeia'));
-    renderWithProviders(<CardChain cardId="card-1" />);
+    renderWithProviders(<CardChain cardId="card-1" projectId="p1" />);
 
     const message = await screen.findByText('Falha ao carregar a cadeia');
     expect(message.closest('[role="alert"], [role="status"], [aria-live]')).not.toBeNull();
