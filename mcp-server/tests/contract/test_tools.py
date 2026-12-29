@@ -1516,10 +1516,20 @@ def _documented_breakdown(text: str, marker: str) -> dict[str, int]:
     return {module: int(count) for module, count in BREAKDOWN_RE.findall(text[start : start + 600])}
 
 
-def _documented_count(text: str, pattern: str) -> int:
-    match = re.search(pattern, text)
-    assert match is not None, f"documented count not found with pattern {pattern}"
-    return int(match.group(1))
+TOTAL_COUNT_RE = re.compile(
+    r"\b(\d+)\s+(?:tools|operações)\b(?!\s+de\s)|\*\*Operações \((\d+)\)\.\*\*",
+    re.IGNORECASE,
+)
+
+
+def _documented_totals(path: Path, text: str) -> list[tuple[str, int, int]]:
+    """Every mention of the total tool count as (file, line, value); 'N tools de …' subsets are skipped."""
+    name = path.relative_to(REPO_ROOT).as_posix()
+    return [
+        (name, number, int(match.group(1) or match.group(2)))
+        for number, line in enumerate(text.splitlines(), start=1)
+        for match in TOTAL_COUNT_RE.finditer(line)
+    ]
 
 
 async def test_documented_tool_count_and_breakdown_match_the_catalog(mcp: Client) -> None:
@@ -1528,23 +1538,22 @@ async def test_documented_tool_count_and_breakdown_match_the_catalog(mcp: Client
     counts = _module_tool_counts()
     assert sum(counts.values()) == catalog_size
 
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    product = (REPO_ROOT / "PRODUCT.md").read_text(encoding="utf-8")
-    uc037 = (
-        REPO_ROOT
-        / "docs/use-cases/UC037 - Integrar Assistentes Externos via Servidor MCP Local ou Remoto.md"
-    ).read_text(encoding="utf-8")
-    us039 = (
-        REPO_ROOT / "docs/user-stories/US039 - Operar Plataforma via Assistentes Externos com Servidor MCP.md"
-    ).read_text(encoding="utf-8")
+    paths = {
+        "readme": REPO_ROOT / "README.md",
+        "product": REPO_ROOT / "PRODUCT.md",
+        "uc037": REPO_ROOT
+        / "docs/use-cases/UC037 - Integrar Assistentes Externos via Servidor MCP Local ou Remoto.md",
+        "us039": REPO_ROOT
+        / "docs/user-stories/US039 - Operar Plataforma via Assistentes Externos com Servidor MCP.md",
+    }
+    texts = {key: path.read_text(encoding="utf-8") for key, path in paths.items()}
+    readme, uc037 = texts["readme"], texts["uc037"]
 
-    documented = [
-        _documented_count(readme, r"\*\*Operações \((\d+)\)\.\*\*"),
-        _documented_count(product, r"(\d+) operações equivalentes"),
-        _documented_count(uc037, r"(\d+) tools"),
-        _documented_count(us039, r"(\d+) tools"),
-    ]
-    assert documented == [catalog_size] * len(documented)
+    for key, path in paths.items():
+        mentions = _documented_totals(path, texts[key])
+        assert mentions, f"{path.name}: no documented total tool count found"
+        for name, line, value in mentions:
+            assert value == catalog_size, f"{name}:{line}: {value} != {catalog_size}"
     assert _documented_breakdown(readme, "Distribuição por módulo:") == counts
     assert _documented_breakdown(uc037, "tools em") == counts
 
