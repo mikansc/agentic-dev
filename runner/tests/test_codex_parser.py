@@ -124,7 +124,7 @@ def test_the_output_that_is_not_jsonl_is_a_clear_error() -> None:
     assert parser.error_text is not None
     assert parser.error_text.startswith("Saída inesperada do Codex")
     assert "unexpected argument '--json'" in parser.error_text
-    assert parser.output == "Error: unexpected argument '--json' found"
+    assert parser.output == parser.error_text
 
 
 def test_a_banner_before_the_first_event_is_not_an_error() -> None:

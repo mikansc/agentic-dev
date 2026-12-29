@@ -119,11 +119,11 @@ class CodexOutputParser:
 
     @property
     def output(self) -> str:
-        """The last `agent_message`; the error message when the run failed; raw stdout for non-JSONL output."""
-        if self.mode == "raw":
-            return "".join(self._raw).strip()
+        """The last `agent_message`; the error message when the run failed (a non-JSONL stdout included)."""
         if self.is_error and self._error_message:
             return self._error_message
+        if self.mode == "raw":
+            return "".join(self._raw).strip()
         return (self._final_message or "").strip()
 
     @property
