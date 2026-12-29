@@ -618,6 +618,14 @@ class DispatchEpic(BaseModel):
     decisions: list[DispatchDecision] = Field(default_factory=list)
 
 
+class PlatformNotice(BaseModel):
+    """An instruction of the platform for the agents of a card (epic 04edd5a0, D8): it reaches them whatever their
+    context manifest says, and it is not part of the recorded variable text."""
+
+    kind: Literal["merge_conflict"]
+    text: str
+
+
 class JobDispatch(_Msg):
     type: Literal["JOB_DISPATCH"] = "JOB_DISPATCH"
     # v8 (D5): the session serves many projects; v16 adds repository_id.
@@ -643,6 +651,9 @@ class JobDispatch(_Msg):
     # v23 (D5, D11): the rendered context of the first step of `steps` (a restart starts at its own index), composed by
     # the backend from the newest handoff versions; the next steps get theirs in STEP_CONTEXT. None: nothing to deliver.
     context_text: str | None = None
+    # v23 (D8): platform instructions for the first step of `steps` (only the steps that write in the column, or the
+    # first one when none does); the next steps get theirs in STEP_CONTEXT.
+    platform_notices: list[PlatformNotice] = Field(default_factory=list)
     # Feature 028: projects.worktree_setup_command, run in a new card worktree before the agents.
     setup_command: str | None = None
     # Feature 029: the card's epic, when it has one.
@@ -683,6 +694,8 @@ class StepContext(_Msg):
     step_index: int
     agent_run_id: uuid.UUID
     context_text: str | None = None
+    # D8: the platform instructions of this step (not recorded in `agent_run_contexts`).
+    platform_notices: list[PlatformNotice] = Field(default_factory=list)
 
 
 class EpicAdrFile(BaseModel):

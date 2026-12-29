@@ -828,6 +828,7 @@ class _Wire(Recorder):
         self.answers = answers or {}
         self.pending_step: dict[str, object] | None = None
         self.answer = True
+        self.notices: dict[int, list[dict[str, str]]] = {}
 
     async def __call__(self, message: dict[str, object]) -> None:
         await super().__call__(message)
@@ -840,6 +841,7 @@ class _Wire(Recorder):
                     "step_index": index,
                     "agent_run_id": f"run-{index}",
                     "context_text": self.answers.get(index),
+                    "platform_notices": self.notices.get(index, []),
                 }
             )
 
@@ -867,6 +869,22 @@ async def test_a_step_waits_for_the_context_of_the_next_one(repo: Path, real_ste
     assert [r["output"] for r in wire.of("AGENT_RUN_FINISHED")] == ["a", "1", "0"]
     assert wire.of("JOB_FINISHED")[0]["status"] == "success"
     assert executor.active_jobs == []
+
+
+async def test_the_platform_notices_reach_only_the_step_they_were_sent_for(repo: Path, real_step_context: None) -> None:
+    executor, wire = _wired(repo)
+    notice = {"kind": "merge_conflict", "text": "conflito-na-feature"}
+    wire.notices = {2: [notice]}
+    grep = 'echo "$AGENTIC_PROMPT" | grep -c "conflito-na-feature" || true'
+    steps = [
+        {"name": "A", "command": grep, "agent_run_id": "run-0"},
+        {"name": "B", "command": grep, "agent_run_id": "run-1"},
+        {"name": "C", "command": grep, "agent_run_id": "run-2"},
+    ]
+    # The dispatch carries the notices of the first step (A); STEP_CONTEXT carries the ones of the third (C).
+    await executor.run_card_job(card_job(steps, platform_notices=[notice]))
+    assert [r["output"] for r in wire.of("AGENT_RUN_FINISHED")] == ["1", "0", "1"]
+    assert wire.of("JOB_FINISHED")[0]["status"] == "success"
 
 
 async def test_a_stale_or_repeated_context_is_not_taken_for_the_next_step(repo: Path, real_step_context: None) -> None:

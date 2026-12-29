@@ -334,28 +334,50 @@ class CardHandoffRead(BaseModel):
 
 
 class CardHandoffVersionItem(BaseModel):
+    seq: int
     version: int
     origin: HandoffOrigin
     created_at: datetime
+    # The agent's name and version when the version was saved (the epoch's, not the current one).
+    agent_name: str | None = None
+    agent_version: int | None = None
 
 
-class CardHandoffColumnRead(BaseModel):
+class HandoffEditableExtra(BaseModel):
+    """An extra a human edit may fill: declared by the agent's current manifest, or present in its latest version."""
+
+    key: str
+    max_chars: int
+    declared: bool
+
+
+class CardHandoffAgentRead(BaseModel):
+    """The versions one producing agent left on the card, newest first (epic 04edd5a0, D13)."""
+
+    # `agent_id`, or `column:<key>` for versions saved before the attribution (grouped by column, D14).
+    key: str
+    agent_id: uuid.UUID | None
+    agent_name: str | None
     column_key: str
     column_name: str
     latest: CardHandoffRead
     versions: list[CardHandoffVersionItem]
+    editable_extras: list[HandoffEditableExtra]
 
 
 class HandoffProducer(BaseModel):
+    """A producing step of an active column: where "Criar handoff" can start (`agent_id` is None without steps)."""
+
     key: str
     name: str
+    agent_id: uuid.UUID | None = None
+    agent_name: str | None = None
 
 
 class CardHandoffsRead(BaseModel):
-    # Active columns of the card's board that produce a handoff (targets of "Criar handoff").
     producers: list[HandoffProducer]
-    # One entry per column with a version, most recent first.
-    columns: list[CardHandoffColumnRead]
+    # One entry per producing agent with a version, the most recent first.
+    agents: list[CardHandoffAgentRead]
 
 
 HANDOFF_REFS_READ_ONLY = "As referências do handoff não são editáveis; a nova versão mantém as da versão anterior."
@@ -378,7 +400,13 @@ class CardHandoffCreate(BaseModel):
                 )
         return data
 
-    column_key: ColumnKeyStr
+    # The producing agent (preferred, D10) or, for versions without attribution and the MCP tool, its column.
+    column_key: ColumnKeyStr | None = None
     content: HandoffContent
-    # The producing agent; a human edit takes the author of the latest version when omitted (epic 04edd5a0, D15).
     agent_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _has_target(self) -> "CardHandoffCreate":
+        if self.column_key is None and self.agent_id is None:
+            raise ValueError("agent_id or column_key is required")
+        return self

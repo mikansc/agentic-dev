@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Agent, AgentRunContext, CardHandoff, CardStatus, HandoffOrigin, PipelineStep, ProjectRepository, TaskCard, User
+from app.core.context_limits import get_limits
 from app.schemas.context_manifest import DEFAULT_FIELDS, ContextProduce
 from app.schemas.handoff import (
     EXTRA_KEY_MAX,
@@ -26,7 +27,7 @@ from app.schemas.handoff import (
     HandoffCheckRef,
     HandoffCommitRef,
     HandoffFileRef,
-    CardHandoffColumnRead,
+    CardHandoffAgentRead,
     CardHandoffCommitRead,
     CardHandoffCreate,
     CardHandoffRead,
@@ -38,6 +39,7 @@ from app.schemas.handoff import (
     HANDOFF_EXTRA_IGNORED,
     HANDOFF_EXTRA_TRUNCATED,
     HandoffContent,
+    HandoffEditableExtra,
     HandoffProducer,
     HandoffRefs,
     stored_refs,
@@ -49,7 +51,14 @@ from app.services.context_render import render_handoff
 from app.services import structured_output
 from app.services import usage as usage_service
 from app.services.connection_manager import manager
-from app.services.errors import CardRunningError, HandoffColumnNotProducerError, HandoffNotFoundError
+from app.services.errors import (
+    CardRunningError,
+    HandoffColumnNotProducerError,
+    HandoffExtraNotEditableError,
+    HandoffExtrasTotalTooLongError,
+    HandoffExtraTooLongError,
+    HandoffNotFoundError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -635,7 +644,23 @@ async def _read(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> 
     )
 
 
+def _group_key(handoff: CardHandoff) -> str:
+    return str(handoff.agent_id) if handoff.agent_id is not None else f"column:{handoff.column_key}"
+
+
+def _editable_extras(produce: ContextProduce | None, latest: CardHandoff) -> list[HandoffEditableExtra]:
+    """Extras a human edit may fill: the manifest's declared ones (with their own ceiling) and the ones the latest
+    version carries (the contract's ceiling). Extras are never created from the tab (D15)."""
+    ceiling = get_limits().extra_max_chars_max
+    declared = {e.key: e.max_chars for e in produce.extras} if produce is not None else {}
+    present = (latest.content or {}).get("extras") or {}
+    keys = [*declared, *sorted(k for k in present if k not in declared)]
+    return [HandoffEditableExtra(key=k, max_chars=declared.get(k, ceiling), declared=k in declared) for k in keys]
+
+
 async def list_for_card(session: AsyncSession, card: TaskCard) -> CardHandoffsRead:
+    """The card's handoffs grouped by producing agent (epic 04edd5a0, D13): the newest version of each with its
+    history by `seq`, the extras a human may edit and the producers "Criar handoff" can start from."""
     versions = (
         await session.scalars(
             select(CardHandoff)
@@ -643,27 +668,68 @@ async def list_for_card(session: AsyncSession, card: TaskCard) -> CardHandoffsRe
             .order_by(CardHandoff.seq.desc())
         )
     ).all()
-    by_column: dict[str, list[CardHandoff]] = {}
-    for handoff in versions:  # newest first, so the first column seen is the most recent one
-        by_column.setdefault(handoff.column_key, []).append(handoff)
-    columns = [
-        CardHandoffColumnRead(
-            column_key=key,
-            column_name=await board_service.column_name(session, card.board_id, key),
-            latest=await _read(session, card, items[0]),
-            versions=[
-                CardHandoffVersionItem(version=h.version, origin=h.origin, created_at=h.created_at)
-                for h in sorted(items, key=lambda h: h.version, reverse=True)
-            ],
+    groups: dict[str, list[CardHandoff]] = {}
+    for handoff in versions:  # newest first, so the first group seen is the most recent one
+        groups.setdefault(_group_key(handoff), []).append(handoff)
+    agents = []
+    for key, items in groups.items():
+        latest = items[0]
+        produce = await agent_produce(session, latest.agent_id)
+        agents.append(
+            CardHandoffAgentRead(
+                key=key,
+                agent_id=latest.agent_id,
+                agent_name=latest.agent_name,
+                column_key=latest.column_key,
+                column_name=await board_service.column_name(session, card.board_id, latest.column_key),
+                latest=await _read(session, card, latest),
+                versions=[
+                    CardHandoffVersionItem(
+                        seq=h.seq,
+                        version=h.version,
+                        origin=h.origin,
+                        created_at=h.created_at,
+                        agent_name=h.agent_name,
+                        agent_version=h.agent_version,
+                    )
+                    for h in items
+                ],
+                editable_extras=_editable_extras(produce, latest),
+            )
         )
-        for key, items in by_column.items()
-    ]
-    producers = [
-        HandoffProducer(key=c.key, name=c.name)
-        for c in await board_service.active_columns(session, card.board_id)
-        if c.handoff_produces
-    ]
-    return CardHandoffsRead(producers=producers, columns=columns)
+    return CardHandoffsRead(producers=await _producers(session, card), agents=agents)
+
+
+async def _producers(session: AsyncSession, card: TaskCard) -> list[HandoffProducer]:
+    producers: list[HandoffProducer] = []
+    for column in await board_service.active_columns(session, card.board_id):
+        if not column.handoff_produces:
+            continue
+        steps = await board_service.get_column_steps(session, card.board_id, column.key)
+        seen: set[uuid.UUID] = set()
+        for step in steps:
+            if step.agent_id in seen:
+                continue
+            seen.add(step.agent_id)
+            producers.append(
+                HandoffProducer(key=column.key, name=column.name, agent_id=step.agent_id, agent_name=step.agent.name)
+            )
+        if not steps:
+            producers.append(HandoffProducer(key=column.key, name=column.name))
+    return producers
+
+
+async def get_version_by_seq(session: AsyncSession, card: TaskCard, seq: int) -> CardHandoffRead:
+    handoff = await session.scalar(
+        select(CardHandoff).where(
+            CardHandoff.card_id == card.id,
+            CardHandoff.board_id == card.board_id,
+            CardHandoff.seq == seq,
+        )
+    )
+    if handoff is None:
+        raise HandoffNotFoundError(f"Versão {seq} do handoff não encontrada")
+    return await _read(session, card, handoff)
 
 
 async def get_version(session: AsyncSession, card: TaskCard, column_key: str, version: int) -> CardHandoffRead:
@@ -678,11 +744,18 @@ async def get_version(session: AsyncSession, card: TaskCard, column_key: str, ve
 
 
 async def latest_for_agent(
-    session: AsyncSession, card_id: uuid.UUID, agent_id: uuid.UUID | None, column_key: str | None = None
+    session: AsyncSession,
+    card_id: uuid.UUID,
+    agent_id: uuid.UUID | None,
+    column_key: str | None = None,
+    *,
+    board_id: uuid.UUID | None = None,
 ) -> CardHandoff | None:
     """The newest version (highest `seq`) of an agent in the card; without an agent id (versions saved before
     the attribution), of the column (D3)."""
     query = select(CardHandoff).where(CardHandoff.card_id == card_id)
+    if board_id is not None:
+        query = query.where(CardHandoff.board_id == board_id)
     if agent_id is not None:
         query = query.where(CardHandoff.agent_id == agent_id)
     elif column_key is not None:
@@ -692,39 +765,86 @@ async def latest_for_agent(
     return await session.scalar(query.order_by(CardHandoff.seq.desc()).limit(1))
 
 
+_BUSY = (CardStatus.RUNNING, CardStatus.QUEUED, CardStatus.WAITING_SLOT, CardStatus.WAITING_CLONE)
+
+
+def _check_extras(
+    content: HandoffContent, produce: ContextProduce | None, previous: CardHandoff | None
+) -> None:
+    """A human edit never cuts: extras must be declared by the manifest or already in the latest version, each within
+    its ceiling, and together within the delivery ceiling (D13). Lengths count code points, as the browser does."""
+    limits = get_limits()
+    declared = {e.key: e.max_chars for e in produce.extras} if produce is not None else {}
+    present = ((previous.content or {}).get("extras") or {}) if previous is not None else {}
+    for key, text in sorted(content.extras.items()):
+        if key not in declared and key not in present:
+            raise HandoffExtraNotEditableError(
+                f"O extra '{key}' não é declarado pelo agente nem existe na última versão",
+                errors=[{"loc": ["content", "extras", key], "msg": "handoff_extra_not_editable"}],
+            )
+        ceiling = declared.get(key, limits.extra_max_chars_max)
+        if len(text) > ceiling:
+            raise HandoffExtraTooLongError(
+                f"O extra '{key}' tem {len(text)} caracteres; o limite é {ceiling}",
+                errors=[{"loc": ["content", "extras", key], "msg": "handoff_extra_too_long"}],
+            )
+    total = sum(len(t) for t in content.extras.values())
+    if total > limits.extras_total_max_chars:
+        raise HandoffExtrasTotalTooLongError(
+            f"Os extras somam {total} caracteres; o limite é {limits.extras_total_max_chars}",
+            errors=[{"loc": ["content", "extras"], "msg": "handoff_extras_total_too_long"}],
+        )
+
+
+async def _column_of_agent(session: AsyncSession, card: TaskCard, agent_id: uuid.UUID) -> str | None:
+    """The active producing column where the agent has a step, when it has no version yet."""
+    for column in await board_service.active_columns(session, card.board_id):
+        if column.handoff_produces and any(
+            s.agent_id == agent_id for s in await board_service.get_column_steps(session, card.board_id, column.key)
+        ):
+            return column.key
+    return None
+
+
 async def create_human(
     session: AsyncSession, card: TaskCard, data: CardHandoffCreate, user_id: uuid.UUID | None
 ) -> CardHandoffRead:
-    if card.status == CardStatus.RUNNING or card.current_job_id is not None:
+    """A new `human` version of an agent's handoff (epic 04edd5a0, D13). It never goes through `apply_produce`: what
+    is above a ceiling is refused with 422, not cut."""
+    if card.status in _BUSY or card.current_job_id is not None:
         raise CardRunningError("O card está em execução; edite o handoff quando terminar.")
-    column = await board_service.find_column(session, card.board_id, data.column_key)
+    # The edit is a new version of the same agent: it takes the author, and the references, of that agent's
+    # latest version (D15, D7). Without an agent, of the column's latest unattributed version (D14).
+    previous = await latest_for_agent(session, card.id, data.agent_id, data.column_key, board_id=card.board_id)
+    column_key = data.column_key
+    if column_key is None and data.agent_id is not None:
+        column_key = previous.column_key if previous is not None else await _column_of_agent(session, card, data.agent_id)
+    column = await board_service.find_column(session, card.board_id, column_key) if column_key else None
     if column is None or column.removed_at is not None or not column.handoff_produces:
         raise HandoffColumnNotProducerError(
             "Só colunas ativas que produzem handoff recebem uma nova versão",
             errors=[{"loc": ["column_key"], "msg": "handoff_column_not_producer"}],
         )
-    # The edit is a new version of the same agent: it takes the author, and the references, of that agent's
-    # latest version (D15, D7). Without an explicit agent, the author of the column's latest version.
-    if data.agent_id is not None:
-        previous = await latest_for_agent(session, card.id, data.agent_id)
-    else:
-        previous = await session.scalar(
-            select(CardHandoff)
-            .where(CardHandoff.card_id == card.id, CardHandoff.column_key == data.column_key)
-            .order_by(CardHandoff.seq.desc())
-            .limit(1)
-        )
+    agent_id = data.agent_id or (previous.agent_id if previous is not None else None)
+    agent_name = previous.agent_name if previous is not None else None
+    agent_version = previous.agent_version if previous is not None else None
+    if previous is None and agent_id is not None:
+        agent = await session.get(Agent, agent_id)
+        if agent is not None:
+            agent_name = agent.name
+            agent_version = agent.version
+    _check_extras(data.content, await agent_produce(session, agent_id), previous)
     handoff = await create_version(
         session,
         card,
-        data.column_key,
+        column.key,
         data.content,
         origin=HandoffOrigin.HUMAN,
         edited_by=user_id,
         refs=None if previous is None else _stored_refs(previous),
-        agent_id=data.agent_id or (previous.agent_id if previous is not None else None),
-        agent_version=previous.agent_version if previous is not None else None,
-        agent_name=previous.agent_name if previous is not None else None,
+        agent_id=agent_id,
+        agent_version=agent_version,
+        agent_name=agent_name,
         step_index=previous.step_index if previous is not None else None,
     )
     await broadcast(handoff)
