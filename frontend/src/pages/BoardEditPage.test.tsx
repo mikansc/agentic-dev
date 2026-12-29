@@ -144,7 +144,7 @@ describe('BoardEditPage (feature 026)', () => {
     expect(trigger).toHaveFocus();
   });
 
-  it('has no auto-advance switch on the final column, but has the handoff ones', async () => {
+  it('has no auto-advance switch or handoff checkboxes on the final column', async () => {
     render();
     const production = within(await screen.findByTestId('phase-card-production'));
     await user.click(production.getByRole('button', { name: 'Editar Production' }));
