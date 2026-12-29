@@ -1169,6 +1169,71 @@ describe('AgentCatalog', () => {
       expect(router.state.historyAction).toBe('POP');
     });
 
+    const discardDialog = () => screen.queryByRole('dialog', { name: 'Descartar alterações?' });
+    const dirtyPrompt = async () => {
+      await editDialog('Alfa');
+      await user.type(screen.getByRole('textbox', { name: 'Prompt' }), ' extra');
+    };
+
+    it('com alterações, Cancelar pede confirmação e descartar volta uma única entrada', async () => {
+      const router = renderCatalogRouter([LIST]);
+
+      await user.click(await screen.findByRole('button', { name: 'Editar Alfa' }));
+      await dirtyPrompt();
+      await user.click(within(screen.getByRole('dialog', { name: 'Editar agente — Alfa' })).getByRole('button', { name: 'Cancelar' }));
+
+      expect(discardDialog()).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${ALFA}`);
+      await user.click(within(discardDialog()!).getByRole('button', { name: 'Descartar alterações' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(search(router)).toBe('');
+      expect(router.state.historyAction).toBe('POP');
+      expect(router.state.location.pathname).toBe(LIST);
+    });
+
+    it('com alterações, Voltar pede confirmação e cancelar mantém o modal, as edições e a URL', async () => {
+      const router = renderCatalogRouter([LIST]);
+
+      await user.click(await screen.findByRole('button', { name: 'Editar Alfa' }));
+      await dirtyPrompt();
+      await act(() => router.navigate(-1));
+
+      expect(discardDialog()).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${ALFA}`);
+      await user.click(within(discardDialog()!).getByRole('button', { name: 'Cancelar' }));
+
+      expect(discardDialog()).toBeNull();
+      expect(search(router)).toBe(`?agent=${ALFA}`);
+      expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue(`${makeAgent().prompt} extra`);
+    });
+
+    it('com alterações, trocar para outro ?agent= pede confirmação antes de abrir o outro agente', async () => {
+      const router = renderCatalogRouter([`${LIST}?agent=${ALFA}`]);
+
+      await dirtyPrompt();
+      await act(() => router.navigate(`${LIST}?agent=${BETA}`));
+
+      expect(discardDialog()).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${ALFA}`);
+      await user.click(within(discardDialog()!).getByRole('button', { name: 'Descartar alterações' }));
+
+      expect(await editDialog('Beta')).toBeInTheDocument();
+      expect(search(router)).toBe(`?agent=${BETA}`);
+    });
+
+    it('salvar com alterações fecha sem confirmação e sem diálogo residual', async () => {
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent({ id: ALFA, name: 'Alfa' }), usages: [] });
+      const router = renderCatalogRouter([LIST]);
+
+      await user.click(await screen.findByRole('button', { name: 'Editar Alfa' }));
+      await dirtyPrompt();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(search(router)).toBe('');
+    });
+
     it('salvar fecha o modal e remove ?agent= ao voltar uma entrada', async () => {
       vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent({ id: ALFA, name: 'Alfa' }), usages: [] });
       const router = renderCatalogRouter([LIST]);
