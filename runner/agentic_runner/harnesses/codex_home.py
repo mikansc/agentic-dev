@@ -247,6 +247,9 @@ async def sync_codex_home(
 
     auth = _link_auth(home, source)
     secrets.append(str(auth))
+    resolved_auth = str(auth.resolve())
+    if resolved_auth != str(auth):
+        secrets.append(resolved_auth)
 
     entry: dict[str, Any] | None = None
     try:

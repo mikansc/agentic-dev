@@ -82,6 +82,20 @@ async def test_auth_json_is_a_link_to_the_original_and_never_copied(
     assert "SECRET-AUTH" not in "".join(p.read_text() for p in result.home.rglob("*") if p.is_file() and not p.is_symlink())
 
 
+async def test_auth_json_symlink_includes_both_absolute_and_resolved_paths_in_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    supported(monkeypatch)
+    real_src = source(tmp_path, None)
+    alias_src = tmp_path / "personal-alias"
+    alias_src.symlink_to(real_src)
+
+    result = await sync_codex_home(tmp_path / "run", source_home=alias_src)
+
+    assert str(alias_src / "auth.json") in result.secrets
+    assert str((real_src / "auth.json").resolve()) in result.secrets
+
+
 async def test_a_missing_entry_or_file_leaves_an_empty_config_and_no_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
