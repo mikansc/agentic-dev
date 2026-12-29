@@ -106,3 +106,24 @@ def test_legacy_agent_without_manifest_is_read_as_null_and_untouched_by_other_ed
     assert client.get(url).json()["context_manifest"] is None
     renamed = client.patch(url, json={"description": "still legacy"}).json()
     assert renamed["version"] == 1 and renamed["context_manifest"] is None
+
+
+def test_stored_manifest_above_current_limits_is_still_readable(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Old limits")
+    oversized = {
+        "schema_version": 1,
+        "read": {"card": True, "epic": True, "scope": False, "source": "all_producers", "default_fields": [], "extras": []},
+        "produce": {"default_fields": [], "extras": [{"key": f"extra_{i}", "description": "", "max_chars": 10**9} for i in range(99)]},
+    }
+
+    async def store(session: AsyncSession) -> None:
+        stored = await session.get(Agent, uuid.UUID(agent["id"]))
+        assert stored is not None
+        stored.context_manifest = oversized
+        await session.commit()
+
+    run_db(store)
+    url = f"/api/v1/projects/{project['id']}/agents/{agent['id']}"
+    assert client.get(url).json()["context_manifest"] == oversized
+    assert [a["context_manifest"] for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["id"] == agent["id"]] == [oversized]

@@ -191,8 +191,9 @@ class AgentRead(BaseModel):
     fallback_effort: str | None
     # Read only: written by the rollout, never by the API (epic 1cc2aba3, D12).
     rollout_summary: dict[str, Any] | None = None
-    # NULL for agents saved before migration 0067.
-    context_manifest: ContextManifest | None = None
+    # NULL for agents saved before migration 0067. Returned as stored, not revalidated: a manifest saved under
+    # looser limits must not turn listing and detail into a 500 if the contract tightens; strictness is on input.
+    context_manifest: dict[str, Any] | None = None
     tags: list[AgentTagRef] = Field(default_factory=list)
     version: int
     usage_count: int = 0
