@@ -844,3 +844,34 @@ def test_v22_runner_keeps_running_claude_and_antigravity(client: TestClient, har
         assert _move(client, card)["status"] == "running"
         [dispatch] = _dispatches(sync_runner(ws))
         assert dispatch["steps"][0]["harness"] == harness
+
+
+def test_clone_confirmation_offers_only_machines_able_to_run_codex(client: TestClient) -> None:
+    project = make_project(client)
+    _codex_chain(client, project, with_claude=False)
+    token_a = issue_token(client, name="v22-no-clone")["token"]
+    token_b = issue_token(client, name="v23-codex-no-clone")["token"]
+    with (
+        client.websocket_connect("/ws/clients") as browser,
+        client.websocket_connect("/ws/runners") as ws_a,
+        client.websocket_connect("/ws/runners") as ws_b,
+    ):
+        browser.receive_json()
+        _register(ws_a, token_a, name="alpha-v22", repos=[], harnesses=["claude"], protocol_version=22, sync=False)
+        reg_b = _register(ws_b, token_b, name="beta-codex", repos=[], harnesses=["claude", "codex"], sync=False)
+        assert _move(client, _card(client, project["id"]))["status"] == "waiting_clone"
+        confirmation = next_of(browser, "CLONE_REQUEST_STATE")["confirmation"]
+        assert confirmation["runner_id"] == reg_b["runner_id"]
+        assert [m["runner_name"] for m in confirmation["machines"]] == ["beta-codex"]
+
+
+def test_no_clone_with_only_v22_machine_fails_fast_as_outdated_for_codex(client: TestClient) -> None:
+    project = make_project(client)
+    _codex_chain(client, project, with_claude=False)
+    token = issue_token(client, name="v22-no-clone")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, name="alpha-v22", repos=[], harnesses=["claude"], protocol_version=22, sync=False)
+        failed = _move(client, _card(client, project["id"]))
+        assert failed["status"] == "failed"
+        assert failed["last_error"] == CODEX_OUTDATED
+        assert pending(client, project) is None
