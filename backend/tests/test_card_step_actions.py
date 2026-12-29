@@ -156,7 +156,8 @@ def test_restarted_job_finishes_like_the_automatic_flow(
                 {"type": "AGENT_RUN_FINISHED", "job_id": job_id, "step_index": step, "status": "success", "output": "ok"}
             )
         runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "success"})
-        _sync(runner)
+        # The finished steps are answered with the next step's STEP_CONTEXT before the ack.
+        sync_runner(runner)
     stored = _card(client, card["id"])
     assert (stored["column"], stored["status"]) == expected
     statuses = [(r["step_index"], r["status"]) for r in _runs(client, card["id"]) if r["job_id"] == job_id]

@@ -1040,6 +1040,7 @@ describe('AgentCatalog', () => {
       const noticeText = await screen.findByText('Uma tag do link não existe mais e foi removida do filtro.');
       const notice = noticeText.closest('[role="status"]') as HTMLElement;
       expect(notice).not.toBeNull();
+      await screen.findByTestId('agent-AB');
       expect(visible()).toEqual(['AB']);
 
       await user.click(within(notice).getByRole('button', { name: 'Fechar aviso' }));
