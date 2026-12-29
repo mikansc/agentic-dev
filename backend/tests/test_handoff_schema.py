@@ -163,3 +163,26 @@ def test_refs_discarded_warning_names_the_item_and_the_reason_in_portuguese() ->
     assert warning["code"] == "handoff_refs_discarded" and warning["reason"] == "format"
     assert "files[1].path: caminho absoluto" in warning["detail"]
     assert "checks[0].result" in warning["detail"]
+
+
+def test_standard_fields_stay_required_without_produce() -> None:
+    with pytest.raises(ValidationError):
+        HandoffContent.model_validate({"summary": "S"})
+
+
+def test_only_produced_standard_fields_are_required_with_produce() -> None:
+    context = {"produce": {"summary", "risks"}}
+    content = HandoffContent.model_validate({"summary": "S", "risks": ["R"]}, context=context)
+    assert content.decisions == [] and content.pending == []
+    with pytest.raises(ValidationError):
+        HandoffContent.model_validate({"summary": "S"}, context=context)
+    assert HandoffContent.model_validate({"decisions": ["D"]}, context={"produce": {"decisions"}}).summary is None
+
+
+def test_extras_are_kept_and_dumped_only_when_present() -> None:
+    base = {"summary": "S", "decisions": [], "pending": [], "risks": []}
+    with_extras = HandoffContent.model_validate({**base, "extras": {"plano": "texto"}})
+    assert with_extras.model_dump()["extras"] == {"plano": "texto"}
+    assert "extras" not in HandoffContent.model_validate({**base, "extras": {}}).model_dump()
+    with pytest.raises(ValidationError):
+        HandoffContent.model_validate({**base, "extras": {"plano": ""}})

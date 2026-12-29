@@ -19,7 +19,7 @@ class CardHandoff(UUIDPrimaryKey, Timestamps, Base):
 
     __tablename__ = "card_handoffs"
     __table_args__ = (
-        UniqueConstraint("card_id", "column_key", "version", name="uq_card_handoffs_card_column_version"),
+        UniqueConstraint("card_id", "seq", name="uq_card_handoffs_card_seq"),
         Index("ix_card_handoffs_card_created", "card_id", "created_at"),
     )
 
@@ -27,8 +27,18 @@ class CardHandoff(UUIDPrimaryKey, Timestamps, Base):
     card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("task_cards.id", ondelete="CASCADE"))
     board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kanban_boards.id", ondelete="CASCADE"))
     column_key: Mapped[str] = mapped_column(String(COLUMN_KEY_MAX))
+    # Legacy per-(card, column) counter, still written, no longer unique (epic 04edd5a0, D12).
     version: Mapped[int] = mapped_column(Integer)
-    # {summary, decisions, pending, risks}, validated by app.schemas.handoff.HandoffContent.
+    # Monotonic per card: the newest version of an agent is the one with the highest `seq` (D3).
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    # The author agent; no FK, so deleting the agent keeps its versions valid (D3).
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(default=None, index=True)
+    agent_version: Mapped[int | None] = mapped_column(Integer, default=None)
+    agent_name: Mapped[str | None] = mapped_column(String(255), default=None)
+    step_index: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Composition/production warnings, e.g. [{"code", "detail"}].
+    warnings: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, default=None)
+    # {summary, decisions, pending, risks, extras}, validated by app.schemas.handoff.HandoffContent.
     content: Mapped[dict[str, Any]] = mapped_column(JSONType)
     origin: Mapped[HandoffOrigin] = mapped_column(str_enum(HandoffOrigin))
     agent_run_id: Mapped[uuid.UUID | None] = mapped_column(

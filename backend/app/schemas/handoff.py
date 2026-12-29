@@ -17,9 +17,11 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StringConstraints,
     ValidationInfo,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -33,15 +35,44 @@ ColumnKeyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_lengt
 HANDOFF_BLOCK = re.compile(r"<handoff>(.*?)</handoff>", re.S)
 
 
+STANDARD_FIELDS = ("summary", "decisions", "pending", "risks")
+EXTRA_KEY_MAX = 64
+HandoffExtraKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=EXTRA_KEY_MAX)]
+
+
 class HandoffContent(BaseModel):
-    """The four required fields; lists may be empty, extra keys are dropped."""
+    """The standard fields and the agent's extras; lists may be empty, unknown keys are dropped.
+
+    Without a `produce` in the validation context (`context={"produce": {...}}`) the four standard fields are
+    required, as in `contracts/handoff-cases.json`. With it (epic 04edd5a0, D6) only the produced ones are,
+    and the others are optional, left empty or None."""
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
-    summary: NonEmptyStr
-    decisions: list[NonEmptyStr]
-    pending: list[NonEmptyStr]
-    risks: list[NonEmptyStr]
+    summary: NonEmptyStr | None = None
+    decisions: list[NonEmptyStr] = []
+    pending: list[NonEmptyStr] = []
+    risks: list[NonEmptyStr] = []
+    # Free text by extra key, declared in the producer's manifest.
+    extras: dict[HandoffExtraKey, NonEmptyStr] = {}
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_extras(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Empty `extras` stay out of the dump, so content without them keeps the four-key shape of the contract."""
+        data: dict[str, Any] = handler(self)
+        if not data.get("extras"):
+            data.pop("extras", None)
+        return data
+
+    @model_validator(mode="after")
+    def _required_fields(self, info: ValidationInfo) -> "HandoffContent":
+        context = info.context
+        produced = context.get("produce") if isinstance(context, dict) else None
+        required = STANDARD_FIELDS if produced is None else tuple(f for f in STANDARD_FIELDS if f in produced)
+        missing = [f for f in required if f not in self.model_fields_set or (f == "summary" and self.summary is None)]
+        if missing:
+            raise ValueError(f"missing required handoff fields: {', '.join(missing)}")
+        return self
 
 
 REF_NOTE_MAX = 200
@@ -244,6 +275,12 @@ class CardHandoffRead(BaseModel):
     version: int
     origin: HandoffOrigin
     agent_run_id: uuid.UUID | None
+    seq: int = 0
+    agent_id: uuid.UUID | None = None
+    agent_name: str | None = None
+    agent_version: int | None = None
+    step_index: int | None = None
+    warnings: list[dict[str, Any]] | None = None
     edited_by: HandoffAuthor | None
     created_at: datetime
     content: HandoffContent
@@ -297,3 +334,5 @@ class CardHandoffCreate(BaseModel):
 
     column_key: ColumnKeyStr
     content: HandoffContent
+    # The producing agent; a human edit takes the author of the latest version when omitted (epic 04edd5a0, D15).
+    agent_id: uuid.UUID | None = None
