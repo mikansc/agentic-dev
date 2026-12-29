@@ -308,14 +308,27 @@ def compose(
 # ---------- tolerant adapter of the agent's manifest (D7) ----------
 
 
+# Keys that hold the standard fields: `default_fields` is what `ContextManifest` stores, the others are older drafts.
+_FIELD_KEYS = ("default_fields", "fields", "standard_fields", "standard")
+
+
+def _producers_scope(section: Mapping[str, Any]) -> Scope:
+    """Which producers feed the context: `read.source` of the stored manifest. `read.scope` is the "Escopo" checkbox
+    (a bool) there; before `source` existed it held this selector as text, so a text value is still honoured."""
+    for candidate in (section.get("source"), section.get("scope")):
+        for scope in SCOPES:
+            if candidate == scope:
+                return scope
+    return "previous_step"
+
+
 def read_spec_from_manifest(manifest: Mapping[str, Any] | None) -> ReadSpec:
     """The `read` section of an agent's `context_manifest`; missing or malformed parts fall back to the RF-02
     default (previous step, the four standard fields, no extras)."""
     section = manifest.get("read") if isinstance(manifest, Mapping) else None
     if not isinstance(section, Mapping):
         return ReadSpec()
-    scope = section.get("scope")
-    raw_fields = next((section[k] for k in ("fields", "standard_fields", "standard") if k in section), None)
+    raw_fields = next((section[k] for k in _FIELD_KEYS if k in section), None)
     fields = _standard_fields(raw_fields)
     extras: list[ExtraRead] = []
     for item in section.get("extras") or []:
@@ -325,7 +338,7 @@ def read_spec_from_manifest(manifest: Mapping[str, Any] | None) -> ReadSpec:
             author = item.get("agent_id") or item.get("author_id") or item.get("author")
             extras.append(ExtraRead(item["key"].strip(), _uuid(author)))
     return ReadSpec(
-        scope=scope if scope in SCOPES else "previous_step",
+        scope=_producers_scope(section),
         fields=fields if fields is not None else frozenset(STANDARD_FIELDS),
         extras=tuple(extras),
     )
@@ -335,7 +348,7 @@ def produce_spec_from_manifest(manifest: Mapping[str, Any] | None) -> ProduceSpe
     section = manifest.get("produce") if isinstance(manifest, Mapping) else None
     if not isinstance(section, Mapping):
         return ProduceSpec()
-    raw_fields = next((section[k] for k in ("fields", "standard_fields", "standard") if k in section), None)
+    raw_fields = next((section[k] for k in _FIELD_KEYS if k in section), None)
     fields = _standard_fields(raw_fields)
     keys = {
         (item if isinstance(item, str) else item.get("key"))
