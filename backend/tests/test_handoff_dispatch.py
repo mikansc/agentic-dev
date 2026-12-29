@@ -71,14 +71,37 @@ def _setup(
     # Agents are not shared between columns: an agent never consumes what it produced itself (epic 04edd5a0, D9).
     pipelines = {}
     for column in agents:
-        steps = [
-            {"agent_id": make_agent(client, project["id"], name=f"{column}-{n}")["id"]} for n in ("first", "second")
-        ]
+        col_flags = flags.get(column, {})
+        produces = bool(col_flags.get("handoff_produces"))
+        steps = []
+        for idx, n in enumerate(("first", "second")):
+            overrides: dict[str, Any] = {}
+            if produces and idx == 1:
+                overrides["context_manifest"] = {
+                    "schema_version": 1,
+                    "read": {
+                        "card": True,
+                        "epic": True,
+                        "scope": False,
+                        "source": "all_producers",
+                        "default_fields": ["summary", "decisions", "pending", "risks", "refs"],
+                        "extras": [],
+                    },
+                    "produce": {
+                        "default_fields": ["summary", "decisions", "pending", "risks", "refs"],
+                        "extras": [],
+                    },
+                }
+            steps.append({"agent_id": make_agent(client, project["id"], name=f"{column}-{n}", **overrides)["id"]})
         pipelines[column] = (steps, column in auto_advance)
     set_column_pipelines(client, project["id"], pipelines)
     current = client.get(f"/api/v1/boards/{board['id']}/columns").json()
     columns = [
-        {"key": c["key"], "name": c["name"], "auto_advance": c["auto_advance"], **flags.get(c["key"], {})}
+        {
+            "key": c["key"],
+            "name": c["name"],
+            "auto_advance": flags.get(c["key"], {}).get("auto_advance", c["auto_advance"]),
+        }
         for c in current["columns"]
     ]
     response = client.put(
@@ -1095,8 +1118,8 @@ def test_play_last_step_keeps_handoff_when_the_chain_grows_during_the_job(client
         [dispatch] = sent
         assert dispatch["steps"][-1]["produces"] is True
         third = make_agent(client, project["id"], name="Third")
-        steps = [{"agent_id": s["agent_id"], "chain_previous": s["chain_previous"]} for s in before]
-        steps.append({"agent_id": third["id"], "chain_previous": True})
+        steps = [{"agent_id": s["agent_id"]} for s in before]
+        steps.append({"agent_id": third["id"]})
         set_column_pipelines(client, project["id"], {"doing": (steps, False)})
         _finish(runner, card, dispatch, handoff=CONTENT)
     assert _versions(card["id"]) == [("doing", 1, "agent")]
@@ -1105,13 +1128,32 @@ def test_play_last_step_keeps_handoff_when_the_chain_grows_during_the_job(client
 
 
 def test_play_middle_step_ignores_handoff_when_the_chain_shrinks_during_the_job(client: TestClient) -> None:
-    """A middle-step Play does not normalize plain output as handoff if it becomes the last step (R1)."""
-    project, card = _setup(client, {"doing": {"handoff_produces": True}}, agents=("doing",))
+    """A middle-step Play whose agent has no `produce` does not normalize plain output as handoff (R1)."""
+    project, card = _setup(client, {}, agents=("doing",))
     set_card(card["id"], column="doing", status="failed")
     first_two = client.get(f"/api/v1/cards/{card['id']}/chain").json()["steps"]
-    third = make_agent(client, project["id"], name="Third")
-    steps = [{"agent_id": s["agent_id"], "chain_previous": s["chain_previous"]} for s in first_two]
-    steps.append({"agent_id": third["id"], "chain_previous": True})
+    third = make_agent(
+        client,
+        project["id"],
+        name="Third",
+        context_manifest={
+            "schema_version": 1,
+            "read": {
+                "card": True,
+                "epic": True,
+                "scope": False,
+                "source": "all_producers",
+                "default_fields": ["summary", "decisions", "pending", "risks", "refs"],
+                "extras": [],
+            },
+            "produce": {
+                "default_fields": ["summary", "decisions", "pending", "risks", "refs"],
+                "extras": [],
+            },
+        },
+    )
+    steps = [{"agent_id": s["agent_id"]} for s in first_two]
+    steps.append({"agent_id": third["id"]})
     set_column_pipelines(client, project["id"], {"doing": (steps, False)})
     with runner_online(client, project) as runner:
         played, sent = _play(client, runner, card, 1)
@@ -1128,21 +1170,35 @@ def test_play_middle_step_ignores_handoff_when_the_chain_shrinks_during_the_job(
 def test_play_last_step_keeps_handoff_when_column_stops_producing_during_the_job(
     client: TestClient,
 ) -> None:
-    """The Play's handoff follows the dispatch snapshot even if `handoff_produces` turns off (R4)."""
+    """The Play's handoff follows the dispatch snapshot even if the agent stops producing during the job (R4)."""
     project, card = _setup(
         client,
         {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}},
         agents=("doing",),
     )
     set_card(card["id"], column="doing", status="failed")
-    board = default_board(client, project["id"])
+    chain = client.get(f"/api/v1/cards/{card['id']}/chain").json()["steps"]
     with runner_online(client, project) as runner:
         played, sent = _play(client, runner, card, 1)
         assert played["status"] == "running"
         [dispatch] = sent
         assert dispatch["steps"][-1]["produces"] is True
-        off = client.put(
-            f"/api/v1/boards/{board['id']}/columns/doing/handoff", json={"handoff_produces": False}
+        off = client.patch(
+            f"/api/v1/projects/{project['id']}/agents/{chain[-1]['agent_id']}",
+            json={
+                "context_manifest": {
+                    "schema_version": 1,
+                    "read": {
+                        "card": True,
+                        "epic": True,
+                        "scope": False,
+                        "source": "all_producers",
+                        "default_fields": ["summary", "decisions", "pending", "risks", "refs"],
+                        "extras": [],
+                    },
+                    "produce": None,
+                }
+            },
         )
         assert off.status_code == 200, off.text
         _finish(runner, card, dispatch, handoff=CONTENT)

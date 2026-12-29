@@ -3655,7 +3655,6 @@ class Orchestrator:
         return StepSpec(
             step_index=0,
             agent_id=turn.agent_id or uuid.UUID(int=0),
-            chain_previous=False,
             fallback=_fallback_spec(turn.agent_snapshot),
             **{
                 k: v

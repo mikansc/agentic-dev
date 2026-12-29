@@ -191,7 +191,6 @@ class PipelineStep(UUIDPrimaryKey, Timestamps, Base):
     position: Mapped[int] = mapped_column(Integer)
     # RESTRICT: an agent cannot be deleted while a pipeline uses it.
     agent_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agents.id", ondelete="RESTRICT"), index=True)
-    chain_previous: Mapped[bool] = mapped_column(Boolean, default=False)
 
     agent: Mapped[Agent] = relationship(lazy="joined")
 

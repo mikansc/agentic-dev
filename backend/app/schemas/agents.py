@@ -231,7 +231,6 @@ class StepWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_id: uuid.UUID
-    chain_previous: bool = False
     # Accepted (and ignored) so clients can send back what they read.
     agent: dict[str, Any] | None = None
     # Same for the read-only manifest alerts (epic 04edd5a0, D20).
@@ -240,7 +239,6 @@ class StepWrite(BaseModel):
 
 class StepRead(BaseModel):
     agent_id: uuid.UUID
-    chain_previous: bool
     agent: AgentSummary
     # Non-blocking manifest alerts of this step (epic 04edd5a0, D20).
     warnings: list[ManifestWarning] = Field(default_factory=list)

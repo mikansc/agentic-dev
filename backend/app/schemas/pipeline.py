@@ -3,12 +3,6 @@ from pydantic import BaseModel, ConfigDict
 from app.schemas.agents import StepRead, StepWrite
 
 
-def first_step_unchained(steps: list[StepWrite]) -> list[StepWrite]:
-    if steps and steps[0].chain_previous:
-        raise ValueError("the first step has no previous agent to chain from")
-    return steps
-
-
 class PipelineRead(BaseModel):
     """The project-level pipelines; column pipelines live on each board (feature 026).
 

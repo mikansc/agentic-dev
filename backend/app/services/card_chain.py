@@ -172,7 +172,6 @@ def build_view(
                 agent_id=step.agent_id,
                 agent=AgentSummary.model_validate(step.agent),
                 agent_version=step.agent.version,
-                chain_previous=step.chain_previous and i > 0,
                 warnings=[] if report is None else report.for_step(card.column, i),
                 latest_run=None if run is None else AgentRunRead.model_validate(run),
                 status="not_run" if run is None else run.status,
