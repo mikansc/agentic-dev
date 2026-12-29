@@ -16,6 +16,7 @@ from typing import Any
 # backend/app/core/agent_actions.py -> repository root (the image copies the file to /contracts, same depth).
 CATALOG_PATH = Path(__file__).resolve().parents[3] / "contracts" / "agent-actions.json"
 # Sections of a card's context an action can read (epic 04edd5a0, D10/D17); the manifest can exclude them.
+# No action maps `scope` today; the section stays valid so a future action can declare it.
 READ_SECTIONS = ("card", "epic", "scope", "handoff")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")

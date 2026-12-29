@@ -159,7 +159,39 @@ def test_reads_metadata_maps_epic_card_and_handoff_actions() -> None:
     assert reads["get_epic"] == reads["get_epic_report"] == reads["list_epic_cards"] == ("epic",)
     assert reads["get_card"] == ("card",)
     assert reads["get_card_handoff"] == ("handoff",)
+    assert reads["get_kanban_board"] == reads["list_card_runs"] == reads["get_card_logs"] == ("card",)
+    assert reads["get_card_chain"] == ("card", "handoff")
+    assert reads["list_epics"] == ("epic",)
     assert set(reads) <= get_catalog().selectable
+
+
+# Read-only actions that return no card, epic, scope or handoff data (the card context a manifest can exclude).
+NO_CONTEXT_QUERIES = frozenset(
+    {
+        "get_current_user",
+        "list_projects",
+        "get_project",
+        "list_project_repositories",
+        "get_global_settings",
+        "list_agents",
+        "list_agent_tags",
+        "get_agent",
+        "list_models",
+        "get_pipeline",
+        "list_boards",
+        "list_repo_templates",
+        "list_agent_actions",
+    }
+)
+
+
+def test_every_query_action_declares_reads_or_is_listed_as_reading_no_context() -> None:
+    catalog = get_catalog()
+    consulta = next(group for group in catalog.groups if group.id == "consulta")
+    undeclared = {name for name in consulta.actions if name not in catalog.reads and name not in NO_CONTEXT_QUERIES}
+    assert undeclared == set()
+    assert NO_CONTEXT_QUERIES <= set(consulta.actions)
+    assert NO_CONTEXT_QUERIES.isdisjoint(catalog.reads)
 
 
 @pytest.mark.parametrize("reads", [[], ["inexistente"], ["card", "card"], "card"])
