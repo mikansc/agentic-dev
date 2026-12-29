@@ -4104,9 +4104,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/notes/NoteCard.tsx": {
-    "mtime": 1798588017.673999,
-    "seen": 1798588131.1578612,
-    "ast_hash": "1b27011c38d573d3268eb18fc31154a2",
+    "mtime": 1798588364.0878105,
+    "seen": 1798588420.9305549,
+    "ast_hash": "e398ba4ca4a6375da3adbc4f6eeeafa6",
     "semantic_hash": ""
   },
   "frontend/src/components/notes/NoteFilters.tsx": {
@@ -4116,9 +4116,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/notes/NotesList.tsx": {
-    "mtime": 1798588017.650684,
-    "seen": 1798588131.157863,
-    "ast_hash": "f5574b6368e21bcd9234219adab2c873",
+    "mtime": 1798588364.1168036,
+    "seen": 1798588420.930557,
+    "ast_hash": "bf92698bb15054043b9d446cce9b09a6",
     "semantic_hash": ""
   },
   "frontend/src/components/operations/OperationsStrip.test.tsx": {
@@ -4860,15 +4860,15 @@
     "semantic_hash": ""
   },
   "frontend/src/components/ui/list.test.tsx": {
-    "mtime": 1798587842.930684,
-    "seen": 1798588131.157954,
-    "ast_hash": "f7006a9aebac42119d8667a0bc852a95",
+    "mtime": 1798588345.8136263,
+    "seen": 1798588420.930655,
+    "ast_hash": "4c5027a6f84c910ca085d0ebc176b5fe",
     "semantic_hash": ""
   },
   "frontend/src/components/ui/list.tsx": {
-    "mtime": 1798587842.9307652,
-    "seen": 1798588131.1579552,
-    "ast_hash": "916c19e8aac39a5fe70f26566fa9796c",
+    "mtime": 1798588345.7627468,
+    "seen": 1798588420.930656,
+    "ast_hash": "50716d37700c22aed422957ef30f0118",
     "semantic_hash": ""
   },
   "frontend/src/components/ui/listbox.test.tsx": {
@@ -5688,9 +5688,9 @@
     "semantic_hash": ""
   },
   "frontend/src/pages/NotesPage.test.tsx": {
-    "mtime": 1798588028.7702074,
-    "seen": 1798588131.158056,
-    "ast_hash": "36767658edfbb3f67faa2791b96a451b",
+    "mtime": 1798588357.3316574,
+    "seen": 1798588420.9307761,
+    "ast_hash": "553dfde8ce83e637f1d2c57097773c61",
     "semantic_hash": ""
   },
   "frontend/src/pages/NotesPage.tsx": {
