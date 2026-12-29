@@ -1,4 +1,4 @@
-"""extract_handoff / render_handoff (feature 027, research R1; references: epic 3d19367b, D4).
+"""extract_handoff / step_produce (feature 027, research R1; references: epic 3d19367b, D4).
 
 The source of the format cases, for the text and for the agent's references, is contracts/handoff-cases.json;
 the backend runs the same file against Pydantic (backend/tests/test_handoff_schema.py).
@@ -22,7 +22,7 @@ from agentic_runner.handoff import (
     describe_problems,
     extract_handoff,
     removed_paths,
-    render_handoff,
+    step_produce,
 )
 
 CASES_FILE = Path(__file__).resolve().parents[2] / "contracts" / "handoff-cases.json"
@@ -100,19 +100,13 @@ def test_errors_say_why() -> None:
         extract_handoff('<handoff>{"summary": "S", "decisions": [], "pending": []}</handoff>')
 
 
-def test_render_handoff_lists_and_empty_lists() -> None:
-    text = render_handoff(
-        {
-            "column_key": "doing",
-            "column_name": "Doing",
-            "version": 1,
-            "content": {"summary": "Did X", "decisions": ["a", "b"], "pending": [], "risks": ["r"]},
-        }
-    )
-    assert text == (
-        "## Handoff da coluna Doing\n\n### Resumo\nDid X\n\n### Decisões\n- a\n- b\n\n"
-        "### Pendências\n(nenhum)\n\n### Riscos\n- r"
-    )
+def test_step_produce_follows_the_backends_decision() -> None:
+    """The backend marks `produces` (manifest `produce`, or the last step of a producing column, D13)."""
+    assert step_produce({"name": "A"}) is None
+    assert step_produce({"name": "A", "produces": False, "context_manifest": {"read": {}, "produce": None}}) is None
+    assert step_produce({"name": "A", "produces": True}) == DEFAULT_PRODUCE
+    manifest = {"schema_version": 1, "produce": {"default_fields": ["summary"], "extras": []}}
+    assert step_produce({"name": "A", "context_manifest": manifest}) == {"default_fields": ["summary"], "extras": []}
 
 
 # ---------- extras, manifest-driven instruction and limits (epic 04edd5a0, D2/D6) ----------
@@ -171,21 +165,6 @@ def test_extras_that_are_not_text_or_not_an_object_never_raise() -> None:
 def test_payload_carries_extras_next_to_the_text() -> None:
     extracted = extract_handoff('<handoff>{"summary": "S", "decisions": [], "extras": {"estrategia": "E"}}</handoff>', PLAN_PRODUCE)
     assert extracted.payload() == {"summary": "S", "decisions": [], "pending": [], "risks": [], "extras": {"estrategia": "E"}}
-
-
-def test_render_handoff_shows_extras_after_the_default_sections() -> None:
-    text = render_handoff(
-        {
-            "column_key": "plan",
-            "column_name": "Plan",
-            "version": 1,
-            "content": {
-                "summary": "S", "decisions": [], "pending": [], "risks": [],
-                "extras": {"pontos_de_atencao": "P", "estrategia": "E"},
-            },
-        }
-    )
-    assert text.endswith("### Riscos\n(nenhum)\n\n### Estrategia\nE\n\n### Pontos de atencao\nP")
 
 
 def test_normalize_produce_drops_invalid_extras_and_clamps_limits() -> None:

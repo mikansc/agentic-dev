@@ -64,6 +64,7 @@ async def test_cancelled_job_flushes_its_buffered_logs_before_the_result(repo: P
         finish: Any = None,
         *,
         cwd: Path,
+        **_: Any,
     ) -> str:
         await log("stdout", "buffered before cancel\n")
         raise asyncio.CancelledError

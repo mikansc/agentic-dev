@@ -795,6 +795,14 @@ def sync_runner(ws: Any) -> list[dict[str, Any]]:
     return received
 
 
+def receive_until(ws: Any, message_type: str) -> dict[str, Any]:
+    """Reads what the cloud sends until a `message_type` arrives (work done in the background, such as the context a
+    finished step is answered with, is not covered by `sync_runner`'s round trip)."""
+    while (msg := ws.receive_json())["type"] != message_type:
+        pass
+    return msg
+
+
 def simulate_protocol(runner_id: uuid.UUID | str, protocol_version: int) -> None:
     """Records a registered runner as an older protocol.
 
@@ -945,7 +953,7 @@ class _NullSocket:
 
 @pytest.fixture
 def card_jobs_to_any_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Lifts the protocol-20 floor of card jobs (epic 1cc2aba3, D8) so a test can still reach what the cloud does for
+    """Lifts the protocol-23 floor of card jobs (epic 04edd5a0, D5) so a test can still reach what the cloud does for
     a card job running on an older runner: the effort notice, the outdated-runner fallback and the v15 translation
     stay in the code for jobs already in flight when a runner is replaced, but a new card job never gets there."""
-    monkeypatch.setattr("app.services.orchestrator.CARD_ACTIONS_PROTOCOL_VERSION", 0)
+    monkeypatch.setattr("app.services.orchestrator.CARD_CONTEXT_PROTOCOL_VERSION", 0)

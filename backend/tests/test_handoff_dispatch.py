@@ -17,11 +17,13 @@ from litellm.types.utils import (
 )
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.core.crypto import encrypt
 from app.models import (
     Agent,
     AgentRun,
+    AgentRunContext,
     AppSettings,
     CardHandoff,
     HandoffOrigin,
@@ -45,6 +47,7 @@ from tests.conftest import (
     make_epic,
     make_project,
     run_db,
+    receive_until,
     run_in_app,
     runner_online,
     set_card,
@@ -86,6 +89,11 @@ def _setup(
     return project, card
 
 
+def _context(dispatch: dict[str, Any]) -> str | None:
+    """The rendered context the first step of a dispatch receives (epic 04edd5a0, D5, D11)."""
+    return dispatch["context_text"]
+
+
 def _move(client: TestClient, runner: Any, card: dict[str, Any], column: str) -> dict[str, Any] | None:
     assert client.post(f"/api/v1/cards/{card['id']}/move", json={"column": column}).status_code == 200
     sent = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
@@ -114,6 +122,7 @@ def _finish(
             "type": "AGENT_RUN_FINISHED",
             "job_id": dispatch["job_id"],
             "step_index": step["step_index"],
+            "agent_run_id": step["agent_run_id"],
             "status": "success",
             "output": last_output if is_last else "ok",
         }
@@ -121,6 +130,8 @@ def _finish(
             message["warnings"] = last_warnings
         if handoff is not None and is_last:
             message["handoff"] = handoff
+        if system_refs is not None and is_last:
+            message["handoff_system_refs"] = system_refs
         runner.send_json(message)
     job_msg: dict[str, Any] = {
         "type": "JOB_FINISHED",
@@ -132,8 +143,6 @@ def _finish(
         job_msg["commit_hash"] = commit_hash
     if pr_url is not None:
         job_msg["pr_url"] = pr_url
-    if system_refs is not None:
-        job_msg["handoff_system_refs"] = system_refs
     runner.send_json(job_msg)
     return sync_runner(runner)
 
@@ -171,6 +180,18 @@ def _first_run(job_id: str) -> AgentRun:
     return run_db(work)
 
 
+def _contexts(run_ids: list[uuid.UUID]) -> dict[uuid.UUID, AgentRunContext]:
+    async def work(session: AsyncSession) -> dict[uuid.UUID, AgentRunContext]:
+        rows = await session.scalars(
+            select(AgentRunContext)
+            .where(AgentRunContext.agent_run_id.in_(run_ids))
+            .options(undefer(AgentRunContext.text))
+        )
+        return {c.agent_run_id: c for c in rows}
+
+    return run_db(work)
+
+
 def _human_version(client: TestClient, card: dict[str, Any], column: str, content: dict[str, Any]) -> CardHandoff:
     async def work(session: AsyncSession) -> CardHandoff:
         stored = await session.get(TaskCard, uuid.UUID(card["id"]))
@@ -190,20 +211,16 @@ def test_producing_column_saves_a_version_the_consumer_receives(client: TestClie
     with runner_online(client, project) as runner:
         doing = _move(client, runner, card, "doing")
         assert doing is not None
-        assert (doing["produce_handoff"], doing["handoff"]) == (True, None)
+        assert (doing["steps"][-1]["produces"], doing["context_text"]) == (True, None)
         _finish(runner, card, doing, handoff={**CONTENT, "extra": 1})
         assert _versions(card["id"]) == [("doing", 1, "agent")]
 
         review = _move(client, runner, card, "review")
     assert review is not None
-    assert review["produce_handoff"] is False
-    assert review["handoff"] == {
-        "column_key": "doing",
-        "column_name": "Doing",
-        "version": 1,
-        "content": CONTENT,
-        "refs": None,
-    }
+    assert review["steps"][-1]["produces"] is False
+    text = _context(review)
+    assert text is not None and text.startswith("## Handoff da coluna Doing")
+    assert "Built the login" in text and "- JWT" in text
     first = _first_run(review["job_id"])
     assert first.consumed_handoff_id is not None
 
@@ -217,8 +234,10 @@ def test_runs_list_shows_the_consumed_version(client: TestClient) -> None:
         _move(client, runner, card, "review")
     runs = client.get(f"/api/v1/cards/{card['id']}/runs").json()
     consumed = [r["consumed_handoff"] for r in runs if r["target"] == "review"]
+    # Only the first run records the version at dispatch; the next ones are recorded as the chain goes (D9, D21).
     assert len(consumed) == 2
-    assert all(c["column_key"] == "doing" and c["version"] == 1 for c in consumed)
+    assert [c for c in consumed if c is not None] == [consumed[0]]
+    assert consumed[0]["column_key"] == "doing" and consumed[0]["version"] == 1
 
 
 def test_auto_advance_dispatches_the_next_column_with_the_new_version(client: TestClient) -> None:
@@ -232,7 +251,7 @@ def test_auto_advance_dispatches_the_next_column_with_the_new_version(client: Te
         assert doing is not None
         sent = _finish(runner, card, doing, handoff=CONTENT)
     review = next(m for m in sent if m["type"] == "JOB_DISPATCH")
-    assert review["column"] == "review" and review["handoff"]["version"] == 1
+    assert review["column"] == "review" and "Built the login" in _context(review)
 
 
 def test_consumer_gets_only_the_most_recent_other_column(client: TestClient) -> None:
@@ -250,12 +269,12 @@ def test_consumer_gets_only_the_most_recent_other_column(client: TestClient) -> 
         assert doing is not None
         _finish(runner, card, doing, handoff=CONTENT)
         review = _move(client, runner, card, "review")
-        assert review is not None and review["handoff"]["column_key"] == "doing"
+        assert review is not None and "## Handoff da coluna Doing" in _context(review)
         _finish(runner, card, review, handoff={**CONTENT, "summary": "Reviewed"})
         staging = _move(client, runner, card, "staging")
     assert staging is not None
-    assert staging["handoff"]["column_key"] == "review"
-    assert staging["handoff"]["content"]["summary"] == "Reviewed"
+    assert _context(staging).startswith("## Handoff da coluna Review")
+    assert "Reviewed" in _context(staging)
 
 
 def test_card_moved_back_gets_the_later_columns_handoff(client: TestClient) -> None:
@@ -273,7 +292,7 @@ def test_card_moved_back_gets_the_later_columns_handoff(client: TestClient) -> N
         _finish(runner, card, review, handoff={**CONTENT, "summary": "Needs fixes"})
         back = _move(client, runner, card, "doing")
     assert back is not None
-    assert (back["handoff"]["column_key"], back["handoff"]["content"]["summary"]) == ("review", "Needs fixes")
+    assert _context(back).startswith("## Handoff da coluna Review") and "Needs fixes" in _context(back)
 
 
 def test_columns_without_flags_dispatch_as_before(client: TestClient) -> None:
@@ -282,7 +301,7 @@ def test_columns_without_flags_dispatch_as_before(client: TestClient) -> None:
         doing = _move(client, runner, card, "doing")
         assert doing is not None
         _finish(runner, card, doing)
-    assert (doing["produce_handoff"], doing["handoff"]) == (False, None)
+    assert (doing["steps"][-1]["produces"], doing["context_text"]) == (False, None)
     assert _versions(card["id"]) == []
     assert client.get(f"/api/v1/cards/{card['id']}").json()["status"] == "ready_for_review"
 
@@ -296,7 +315,7 @@ def test_success_without_a_valid_handoff_fails_the_card(client: TestClient) -> N
         _finish(runner, card, doing, handoff={**CONTENT, "summary": " "})
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert stored["status"] == "failed"
-    assert stored["last_error"].startswith("Invalid handoff:")
+    assert "não entregou um handoff válido" in stored["last_error"]
     assert _versions(card["id"]) == []
     last = [r for r in client.get(f"/api/v1/cards/{card['id']}/runs").json() if r["step_index"] == 1][0]
     assert last["status"] == "failed" and last["error"].startswith("Invalid handoff:")
@@ -309,7 +328,7 @@ def test_consumer_without_handoff_dispatches_without_one(client: TestClient) -> 
     project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
     with runner_online(client, project) as runner:
         dispatch = _move(client, runner, card, "review")
-    assert dispatch is not None and dispatch["handoff"] is None
+    assert dispatch is not None and dispatch["context_text"] is None
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert (stored["column"], stored["status"]) == ("review", "running")
     assert stored["last_error"] is None
@@ -321,19 +340,19 @@ def test_own_columns_handoff_does_not_count(client: TestClient) -> None:
     _human_version(client, card, "review", CONTENT)
     with runner_online(client, project) as runner:
         dispatch = _move(client, runner, card, "review")
-    assert dispatch is not None and dispatch["handoff"] is None  # its own column's version is not input for it
+    assert dispatch is not None and dispatch["context_text"] is None  # its own column's version is not input for it
 
 
 def test_retry_after_creating_a_handoff_dispatches_it(client: TestClient) -> None:
     project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
     with runner_online(client, project) as runner:
         first = _move(client, runner, card, "review")
-        assert first is not None and first["handoff"] is None
+        assert first is not None and first["context_text"] is None
         _finish(runner, card, first, job_status="failed")
         _human_version(client, card, "doing", CONTENT)
         assert client.post(f"/api/v1/cards/{card['id']}/retry").status_code == 200
         sent = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
-    assert sent[0]["handoff"]["version"] == 1
+    assert "## Handoff da coluna Doing" in _context(sent[0])
 
 
 def test_queued_card_is_checked_when_the_runner_comes_online(client: TestClient) -> None:
@@ -341,14 +360,14 @@ def test_queued_card_is_checked_when_the_runner_comes_online(client: TestClient)
     set_card(card["id"], column="review", status="queued", requested_by_id=get_user().id)
     with runner_online(client, project) as runner:
         sent = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
-    assert [m["handoff"] for m in sent] == [None]
+    assert [m["context_text"] for m in sent] == [None]
     assert client.get(f"/api/v1/cards/{card['id']}").json()["last_error"] is None
 
 
 # ---------- US5: lifecycle ----------
 
 
-def test_each_successful_run_adds_a_version_and_failures_add_none(client: TestClient) -> None:
+def test_each_producing_step_saves_its_version_as_it_ends_whatever_happens_to_the_job(client: TestClient) -> None:
     project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
     with runner_online(client, project) as runner:
         first = _move(client, runner, card, "doing")
@@ -359,14 +378,13 @@ def test_each_successful_run_adds_a_version_and_failures_add_none(client: TestCl
         for job_status in ("success", "failed", "cancelled"):
             assert client.post(f"/api/v1/cards/{card['id']}/retry").status_code == 200
             dispatch = next(m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH")
-            # The last step's handoff was saved on the run, but only a successful job keeps it.
+            # The step's handoff is saved when the step ends: a failed or cancelled job keeps it (RF-08, D7).
             _finish(runner, card, dispatch, handoff={**CONTENT, "summary": job_status}, job_status=job_status)
             if job_status != "cancelled":
                 set_card(card["id"], status="failed")
         review = _move(client, runner, card, "review")
-    assert _versions(card["id"]) == [("doing", 1, "agent"), ("doing", 2, "agent")]
-    assert review is not None and review["handoff"]["version"] == 2
-    assert review["handoff"]["content"]["summary"] == "success"
+    assert _versions(card["id"]) == [("doing", n, "agent") for n in (1, 2, 3, 4)]
+    assert review is not None and "cancelled" in _context(review)
 
 
 def test_restart_from_a_later_step_sends_the_handoff(client: TestClient) -> None:
@@ -387,11 +405,11 @@ def test_restart_from_a_later_step_sends_the_handoff(client: TestClient) -> None
         restarted = next(m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH")
     # A restart from step N > 0 delivers the handoff too and the run records the version it received (D5).
     assert [s["step_index"] for s in restarted["steps"]] == [1]
-    assert restarted["handoff"]["version"] == 1
+    assert "## Handoff da coluna Doing" in _context(restarted)
     assert _first_run(restarted["job_id"]).consumed_handoff_id is not None
 
 
-def test_every_run_of_a_consuming_job_records_the_version_and_the_delivered_chars(client: TestClient) -> None:
+def test_every_run_of_a_consuming_job_records_the_context_it_received(client: TestClient) -> None:
     project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
     with runner_online(client, project) as runner:
         doing = _move(client, runner, card, "doing")
@@ -399,25 +417,33 @@ def test_every_run_of_a_consuming_job_records_the_version_and_the_delivered_char
         _finish(runner, card, doing, handoff=CONTENT)
         review = _move(client, runner, card, "review")
         assert review is not None
-        for step in review["steps"]:
-            runner.send_json(
-                {
-                    "type": "AGENT_RUN_FINISHED",
-                    "job_id": review["job_id"],
-                    "step_index": step["step_index"],
-                    "status": "success",
-                    "output": "ok",
-                    "handoff_chars": 120 + step["step_index"],
-                }
-            )
-        sync_runner(runner)
+        first = review["steps"][0]
+        runner.send_json(
+            {
+                "type": "AGENT_RUN_FINISHED",
+                "job_id": review["job_id"],
+                "step_index": first["step_index"],
+                "agent_run_id": first["agent_run_id"],
+                "status": "success",
+                "output": "ok",
+            }
+        )
+        reply = receive_until(runner, "STEP_CONTEXT")
+    second = review["steps"][1]
+    assert (reply["job_id"], reply["step_index"], reply["agent_run_id"]) == (
+        review["job_id"], second["step_index"], second["agent_run_id"]
+    )
+    assert "## Handoff da coluna Doing" in reply["context_text"]
     runs = _job_runs(review["job_id"])
-    assert len(runs) == 2
-    assert runs[0].consumed_handoff_id is not None
-    assert runs[0].consumed_handoff_id == runs[1].consumed_handoff_id
-    assert [r.consumed_handoff_chars for r in runs] == [120, 121]
-    # The producing column's runs consumed nothing.
-    assert all(r.consumed_handoff_id is None and r.consumed_handoff_chars is None for r in _job_runs(doing["job_id"]))
+    assert [str(r.id) for r in runs] == [first["agent_run_id"], second["agent_run_id"]]
+    contexts = _contexts([r.id for r in runs])
+    assert contexts[runs[0].id].text == review["context_text"]
+    assert contexts[runs[1].id].text == reply["context_text"]
+    assert contexts[runs[1].id].chars == len(reply["context_text"])
+    assert runs[0].consumed_handoff_id is not None and runs[1].consumed_handoff_id is None
+    # The producing column's runs received nothing, and still have their registry row.
+    empty = _contexts([r.id for r in _job_runs(doing["job_id"])])
+    assert len(empty) == 2 and all(c.chars == 0 and c.text is None for c in empty.values())
 
 
 def test_restart_of_a_consumer_sends_the_newest_version(client: TestClient) -> None:
@@ -436,7 +462,7 @@ def test_restart_of_a_consumer_sends_the_newest_version(client: TestClient) -> N
         )
         assert response.status_code == 200, response.text
         restarted = next(m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH")
-    assert restarted["handoff"]["version"] == 2 and restarted["handoff"]["content"]["pending"] == []
+    assert "## Handoff da coluna Doing" in _context(restarted) and "(nenhum)" in _context(restarted)
     assert _first_run(restarted["job_id"]).consumed_handoff_id == edited.id
 
 
@@ -667,8 +693,8 @@ def test_producing_column_normalizes_missing_handoff_via_global_model_and_auto_a
 
     review_dispatch = next(m for m in sent if m["type"] == "JOB_DISPATCH")
     assert review_dispatch["column"] == "review"
-    assert review_dispatch["handoff"]["version"] == 1
-    assert review_dispatch["handoff"]["content"] == expected_handoff
+    assert "## Handoff da coluna Doing" in _context(review_dispatch)
+    assert expected_handoff["summary"] in _context(review_dispatch)
 
 
 def test_producing_column_normalizes_via_agent_model_fallback_when_global_setting_unset(
@@ -796,7 +822,7 @@ def test_unrecoverable_handoff_output_fails_run_and_card_preserving_commit_and_b
             if ev["type"] == "CARD_UPDATED" and ev["card"]["status"] == "failed":
                 break
 
-    # Auto-advance blocked, no CardHandoff created, commit_hash & pr_url preserved (FR-015, SC-003).
+    # Auto-advance blocked, no CardHandoff created, the job is cancelled, so no commit or PR of it is reported (D7).
     assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
     assert _versions(card["id"]) == []
     assert any(
@@ -806,20 +832,14 @@ def test_unrecoverable_handoff_output_fails_run_and_card_preserving_commit_and_b
         and ev["run"]["error"] == "Invalid handoff: Agent returned a refusal without any summary of executed work."
         for ev in ws_events
     )
-    assert any(
-        ev["type"] == "CARD_UPDATED"
-        and ev["card"]["status"] == "failed"
-        and ev["card"]["commit_hash"] == "abcd1234ef00"
-        and ev["card"]["pr_url"] == "https://github.com/acme/demo/pull/88"
-        for ev in ws_events
-    )
+    # The cloud cancels the job when the producer fails, so the job's own commit and PR are never reported (D7).
+    assert any(ev["type"] == "CARD_UPDATED" and ev["card"]["status"] == "failed" for ev in ws_events)
 
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert stored["column"] == "doing"
     assert stored["status"] == "failed"
-    assert stored["last_error"] == "Invalid handoff: Agent returned a refusal without any summary of executed work."
-    assert stored["commit_hash"] == "abcd1234ef00"
-    assert stored["pr_url"] == "https://github.com/acme/demo/pull/88"
+    assert "Agent returned a refusal without any summary of executed work." in stored["last_error"]
+    assert stored["last_error"].startswith('O agente "doing-second" não entregou um handoff válido')
 
     last_run = _last_run_row(doing["job_id"])
     assert last_run.status.value == "failed"
@@ -865,9 +885,7 @@ def test_missing_profile_fails_run_and_card_preserving_commit(
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert stored["column"] == "doing"
     assert stored["status"] == "failed"
-    assert stored["last_error"].startswith("Invalid handoff:")
-    assert stored["commit_hash"] == "111122223333"
-    assert stored["pr_url"] == "https://github.com/acme/demo/pull/91"
+    assert "não entregou um handoff válido" in stored["last_error"]
     last_run = _last_run_row(doing["job_id"])
     assert last_run.status.value == "failed"
     assert last_run.error is not None and last_run.error.startswith("Invalid handoff:")
@@ -916,9 +934,7 @@ def test_blank_output_short_circuits_without_llm_call_and_preserves_commit(
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
     assert stored["column"] == "doing"
     assert stored["status"] == "failed"
-    assert stored["last_error"].startswith("Invalid handoff:")
-    assert stored["commit_hash"] == "444455556666"
-    assert stored["pr_url"] == "https://github.com/acme/demo/pull/92"
+    assert "não entregou um handoff válido" in stored["last_error"]
     last_run = _last_run_row(doing["job_id"])
     assert last_run.status.value == "failed"
     assert last_run.error is not None and last_run.error.startswith("Invalid handoff:")
@@ -982,7 +998,7 @@ def test_play_step_zero_of_a_consumer_without_handoff_runs_without_one(client: T
     with runner_online(client, project) as runner:
         played, sent = _play(client, runner, card, 0)
     assert (played["column"], played["status"]) == ("review", "running")
-    assert [m["handoff"] for m in sent] == [None]
+    assert [m["context_text"] for m in sent] == [None]
 
 
 def test_play_step_zero_of_a_consumer_receives_the_handoff(client: TestClient) -> None:
@@ -994,9 +1010,8 @@ def test_play_step_zero_of_a_consumer_receives_the_handoff(client: TestClient) -
         assert played["status"] == "running"
         [dispatch] = sent
     assert [s["step_index"] for s in dispatch["steps"]] == [0]
-    assert dispatch["handoff"]["version"] == 1
-    assert dispatch["handoff"]["content"]["summary"] == CONTENT["summary"]
-    assert dispatch["produce_handoff"] is False
+    assert CONTENT["summary"] in _context(dispatch)
+    assert dispatch["steps"][-1]["produces"] is False
     assert _first_run(dispatch["job_id"]).consumed_handoff_id is not None
 
 
@@ -1006,7 +1021,7 @@ def test_play_from_a_later_step_in_a_consumer_without_handoff_runs_without_one(c
     with runner_online(client, project) as runner:
         played, sent = _play(client, runner, card, 1)
     assert (played["column"], played["status"]) == ("review", "running")
-    assert [m["handoff"] for m in sent] == [None]
+    assert [m["context_text"] for m in sent] == [None]
 
 
 def test_play_from_a_later_step_in_a_consumer_attaches_handoff_and_records_it(client: TestClient) -> None:
@@ -1018,7 +1033,7 @@ def test_play_from_a_later_step_in_a_consumer_attaches_handoff_and_records_it(cl
     assert played["status"] == "running"
     [dispatch] = sent
     assert [s["step_index"] for s in dispatch["steps"]] == [1]
-    assert dispatch["handoff"]["version"] == 1
+    assert "## Handoff da coluna Doing" in _context(dispatch)
     assert _first_run(dispatch["job_id"]).consumed_handoff_id is not None
 
 
@@ -1029,7 +1044,7 @@ def test_play_of_a_middle_step_creates_no_handoff_version_and_does_not_fail(clie
         played, sent = _play(client, runner, card, 0)
         assert played["status"] == "running"
         [dispatch] = sent
-        assert dispatch["produce_handoff"] is False
+        assert dispatch["steps"][-1]["produces"] is False
         sent = _finish(runner, card, dispatch, handoff=None, last_output="plain output")
     assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
     assert _versions(card["id"]) == []
@@ -1048,7 +1063,7 @@ def test_play_of_the_last_step_produces_handoff_and_stays_ready_for_review(clien
         played, sent = _play(client, runner, card, 1)
         assert played["status"] == "running"
         [dispatch] = sent
-        assert dispatch["produce_handoff"] is True
+        assert dispatch["steps"][-1]["produces"] is True
         sent = _finish(runner, card, dispatch, handoff=CONTENT)
     assert [m for m in sent if m["type"] == "JOB_DISPATCH"] == []
     assert _versions(card["id"]) == [("doing", 1, "agent")]
@@ -1065,7 +1080,7 @@ def test_play_of_the_last_step_with_invalid_handoff_fails_the_card_and_clears_th
         _finish(runner, card, dispatch, handoff={**CONTENT, "summary": " "})
     assert _versions(card["id"]) == []
     stored = client.get(f"/api/v1/cards/{card['id']}").json()
-    assert stored["status"] == "failed" and stored["last_error"].startswith("Invalid handoff:")
+    assert stored["status"] == "failed" and "não entregou um handoff válido" in stored["last_error"]
     assert client.get(f"/api/v1/cards/{card['id']}/chain").json()["isolated_step_index"] is None
 
 
@@ -1078,7 +1093,7 @@ def test_play_last_step_keeps_handoff_when_the_chain_grows_during_the_job(client
         played, sent = _play(client, runner, card, 1)
         assert played["status"] == "running"
         [dispatch] = sent
-        assert dispatch["produce_handoff"] is True
+        assert dispatch["steps"][-1]["produces"] is True
         third = make_agent(client, project["id"], name="Third")
         steps = [{"agent_id": s["agent_id"], "chain_previous": s["chain_previous"]} for s in before]
         steps.append({"agent_id": third["id"], "chain_previous": True})
@@ -1102,7 +1117,7 @@ def test_play_middle_step_ignores_handoff_when_the_chain_shrinks_during_the_job(
         played, sent = _play(client, runner, card, 1)
         assert played["status"] == "running"
         [dispatch] = sent
-        assert dispatch["produce_handoff"] is False
+        assert dispatch["steps"][-1]["produces"] is False
         set_column_pipelines(client, project["id"], {"doing": (steps[:2], False)})
         _finish(runner, card, dispatch, handoff=None, last_output="plain output")
     assert _versions(card["id"]) == []
@@ -1125,7 +1140,7 @@ def test_play_last_step_keeps_handoff_when_column_stops_producing_during_the_job
         played, sent = _play(client, runner, card, 1)
         assert played["status"] == "running"
         [dispatch] = sent
-        assert dispatch["produce_handoff"] is True
+        assert dispatch["steps"][-1]["produces"] is True
         off = client.put(
             f"/api/v1/boards/{board['id']}/columns/doing/handoff", json={"handoff_produces": False}
         )
@@ -1217,7 +1232,13 @@ def test_column_that_changed_nothing_saves_a_valid_version_without_references(cl
 
 
 def test_card_pr_stands_in_when_the_runner_found_none(client: TestClient) -> None:
-    card, _ = _produce(client, handoff=CONTENT, system_refs={}, pr_url="https://github.com/acme/demo/pull/8")
+    # The card's PR is the one an earlier job of the card already opened: the handoff is saved when the step ends.
+    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    set_card(card["id"], pr_url="https://github.com/acme/demo/pull/8")
+    with runner_online(client, project) as runner:
+        doing = _move(client, runner, card, "doing")
+        assert doing is not None
+        _finish(runner, card, doing, handoff=CONTENT, system_refs={})
     [saved] = _saved(card["id"])
     assert saved.refs == {"files": [], "commits": [], "pr_url": "https://github.com/acme/demo/pull/8", "checks": []}
 
@@ -1283,9 +1304,10 @@ def test_malformed_system_references_never_fail_the_column(client: TestClient) -
 
 
 @pytest.mark.parametrize("job_status", ["failed", "cancelled"])
-def test_failed_or_cancelled_jobs_save_no_version_even_with_references(client: TestClient, job_status: str) -> None:
+def test_failed_or_cancelled_jobs_keep_the_version_the_step_already_saved(client: TestClient, job_status: str) -> None:
     card, _ = _produce(client, handoff=CONTENT, system_refs=SYSTEM_REFS, job_status=job_status)
-    assert _saved(card["id"]) == []
+    [saved] = _saved(card["id"])  # saved when the producing step ended (RF-08, D7)
+    assert saved.refs is not None and len(saved.refs["commits"]) == 2
 
 
 def test_play_of_the_last_step_saves_the_system_references(client: TestClient) -> None:

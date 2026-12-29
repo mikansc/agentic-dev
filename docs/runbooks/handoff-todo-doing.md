@@ -96,7 +96,7 @@ acompanhamento do épico (fora do repositório), com a URL exata usada.
 
 Janela de **3 semanas (21 dias)**, contada a partir do primeiro dia local em que a ativação estava completa e
 **só com Runners atualizados** (protocolo 19), depois da instrumentação da issue 505 (que grava
-`consumed_handoff_chars`). Execuções de antes da instrumentação ou de Runner antigo não entram:
+`consumed_handoff_chars`; a partir do protocolo 23 o tamanho do contexto entregue fica em `agent_run_contexts.chars`). Execuções de antes da instrumentação ou de Runner antigo não entram:
 
 ```
 GET /api/v1/usage/handoff-metrics?from={inicio}&to={inicio+20 dias}&tz=America/Sao_Paulo&board_id={board_id}
