@@ -24,6 +24,13 @@ def _module_constants(tree: ast.Module) -> dict[str, str]:
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     consts[target.id] = node.value.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            consts[node.target.id] = node.value.value
     return consts
 
 
@@ -48,8 +55,11 @@ def _emitted_codes(trees: dict[Path, ast.Module]) -> set[str]:
                         codes.add(code)
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute | ast.Name):
                 name = node.func.attr if isinstance(node.func, ast.Attribute) else node.func.id
-                if name == "_handoff_warning" and len(node.args) >= 2 and (code := resolve(node.args[1])):
-                    codes.add(code)
+                if name == "_handoff_warning":
+                    if len(node.args) >= 2 and (code := resolve(node.args[1])):
+                        codes.add(code)
+                    else:
+                        codes.update(code for kw in node.keywords if kw.arg == "code" and (code := resolve(kw.value)))
     return codes
 
 
@@ -74,5 +84,10 @@ def test_the_scan_finds_the_known_emitters() -> None:
 
 
 def test_an_unknown_code_is_caught_by_the_scan() -> None:
-    tree = ast.parse('def f(w):\n    w.append({"code": "novo_codigo", "detail": ""})\n')
-    assert _emitted_codes({Path("x.py"): tree}) - _fixture_codes() == {"novo_codigo"}
+    tree = ast.parse(
+        'CODE: Final = "codigo_anotado"\n'
+        "def f(w):\n"
+        '    w.append({"code": "novo_codigo", "detail": ""})\n'
+        '    _handoff_warning(w, code=CODE, detail="")\n'
+    )
+    assert _emitted_codes({Path("x.py"): tree}) - _fixture_codes() == {"novo_codigo", "codigo_anotado"}
