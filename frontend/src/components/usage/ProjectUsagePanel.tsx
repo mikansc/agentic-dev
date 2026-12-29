@@ -97,7 +97,7 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
             </>
           )}
           <UsageCandidates projectId={projectId} filters={filters} />
-          <HandoffMetricsPanel query={{ from: query.from, to: query.to, tz: query.tz, project_id: projectId }} />
+          <HandoffMetricsPanel projectId={projectId} query={{ from: query.from, to: query.to, tz: query.tz, project_id: projectId }} />
           <UsageCallList projectId={projectId} filters={filters} query={callQuery} onChange={update} />
         </>
       )}
