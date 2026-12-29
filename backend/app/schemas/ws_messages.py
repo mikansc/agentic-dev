@@ -4,6 +4,7 @@ Runner -> Cloud messages are parsed through `RunnerMessage` (discriminated on `t
 Cloud -> Runner and Cloud -> browser messages are built from the remaining models.
 """
 
+import re
 import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -25,6 +26,15 @@ from app.schemas.clone import CloneConfirmationRead, MachineCloneRead
 from app.schemas.slot_queue import SlotQueueItem
 
 ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
+GITHUB_PR_URL_RE = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/pull/\d+")
+
+
+def valid_github_pr_url(value: str | None) -> str | None:
+    """Returns the stripped GitHub PR URL when it matches `GITHUB_PR_URL_RE`, else None."""
+    if not value:
+        return None
+    stripped = value.strip()
+    return stripped if GITHUB_PR_URL_RE.fullmatch(stripped) else None
 
 # Runners speaking an older protocol are refused at registration: v1 would ignore `steps`,
 # v2 would ignore `previous_output` of a restarted chain (feature 016), v3 would run a
