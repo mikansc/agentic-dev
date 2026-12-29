@@ -457,6 +457,35 @@ def _missing_binary_message(adapter: HarnessAdapter) -> str:
     return f"Harness '{adapter.id}' não encontrado nesta máquina (executável '{adapter.binary}' ausente no PATH)"
 
 
+CODEX_LOGIN_MESSAGE = (
+    "O Codex desta máquina está sem login ou com o login expirado. Rode `codex login` nesta máquina e tente de novo."
+)
+FALLBACK_CODEX_NOT_INSTALLED = (
+    "não executado: o Codex não está instalado nesta máquina. Instale o Codex e clique em 'Verificar agora'."
+)
+
+
+def _codex_login_failure(
+    adapter: HarnessAdapter | None, parser: OutputParser, message: str, secrets: Sequence[str]
+) -> str:
+    """The failure text of a run: for a Codex run that failed on its login (auth category of the fallback
+    classifier), the actionable PT-BR message with the redacted original as detail (D9); otherwise `message`."""
+    if adapter is None or adapter.id != "codex":
+        return message
+    trigger = classify_failure(parser=parser, error_message=message, secrets=secrets)
+    if trigger is None or trigger.reason_code != "auth_invalid_or_expired":
+        return message
+    detail = redact_secrets(parser.error_text or message, secrets)
+    return f"{CODEX_LOGIN_MESSAGE}\nDetalhe: {detail}"
+
+
+def _fallback_unavailable_detail(exc: BaseException, adapter_id: str, secrets: Sequence[str]) -> str:
+    """Why the fallback did not run: the Codex absent from the machine has its own actionable text (D8)."""
+    if adapter_id == "codex" and isinstance(exc, AgentFailed) and "ausente no PATH" in str(exc):
+        return FALLBACK_CODEX_NOT_INSTALLED
+    return f"não executado: {redact_secrets(str(exc), secrets)}"
+
+
 def _resolve_step_adapter(step: Mapping[str, Any]) -> HarnessAdapter | None:
     """Resolve the `HarnessAdapter` for `step`, or `None` when an explicit `step['command']` is set."""
     if step.get("command"):
@@ -1685,10 +1714,18 @@ class Executor:
             # The shell could not find the CLI: it was removed after the detection and the check before the exec.
             raise AgentFailed(_missing_binary_message(adapter), parser)
         if code != 0:
-            raise AgentFailed(f"Agent '{step['name']}' exited with code {code}", parser)
+            raise AgentFailed(
+                _codex_login_failure(adapter, parser, f"Agent '{step['name']}' exited with code {code}", secrets),
+                parser,
+            )
         if parser.is_error:
             raise AgentFailed(
-                f"Agent '{step['name']}' reported an error: {redact_secrets(parser.output[:500], secrets)}",
+                _codex_login_failure(
+                    adapter,
+                    parser,
+                    f"Agent '{step['name']}' reported an error: {redact_secrets(parser.output[:500], secrets)}",
+                    secrets,
+                ),
                 parser,
             )
         await log("system", f"✔ Agent '{step['name']}' finished\n")
@@ -1971,7 +2008,9 @@ class Executor:
             adapter = get_adapter(fallback_step["harness"])
             self._ensure_adapter_available(adapter)
         except (ValueError, AgentFailed) as exc:
-            raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
+            raise unavailable(
+                "unavailable_harness", _fallback_unavailable_detail(exc, str(fallback_step["harness"]), secrets)
+            ) from exc
         # Same logical input as the primary; its warnings (e.g. truncation) were already recorded.
         built = build_prompt(fallback_step, chained, [])
         prompt, fallback_parts = built.prompt, built.parts
@@ -2841,7 +2880,9 @@ class Executor:
             adapter = get_adapter(fallback_step["harness"])
             self._ensure_adapter_available(adapter, discover=True)
         except (ValueError, AgentFailed) as exc:
-            raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
+            raise unavailable(
+                "unavailable_harness", _fallback_unavailable_detail(exc, str(fallback_step["harness"]), secrets)
+            ) from exc
         try:
             parser = await self._discover_attempt(
                 job,

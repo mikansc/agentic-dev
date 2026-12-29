@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 
-from agentic_runner.executor import Executor
+from agentic_runner.executor import CODEX_LOGIN_MESSAGE, FALLBACK_CODEX_NOT_INSTALLED, Executor
 from tests.conftest import PROJECT_ID, REPO_URL, Recorder, card_job
+from tests.test_fallback import fake_cli, fallback_of, order  # reuse of the fallback fixtures
 
 FAKE_CODEX_SCRIPT = r'''
 import json, os, subprocess, sys
@@ -24,6 +25,12 @@ with open(os.environ["FAKE_CODEX_LOG"], "a") as f:
     f.write(json.dumps({"args": args, "stdin": stdin, "cwd": os.getcwd(), "codex_home": os.environ.get("CODEX_HOME")}) + "\n")
 
 mode = os.environ.get("FAKE_CODEX_MODE", "normal")
+FAILURES = {
+    "auth": "Not logged in. Run `codex login` to authenticate.",
+    "quota": "You've hit your usage limit. Try again at 3:00 PM.",
+    "no_model": "The 'gpt-9' model is not supported when using Codex with a ChatGPT account.",
+    "stream": "stream disconnected before completion",
+}
 resume = args[args.index("resume") + 1] if "resume" in args else None
 thread = resume or "thread-new"
 
@@ -45,6 +52,9 @@ if mode == "lost_session" and resume == "missing":
 if mode == "garbage":
     print("this is not jsonl", flush=True)
     sys.exit(0)
+if mode in FAILURES:
+    emit({"type": "thread.started", "thread_id": thread}, {"type": "turn.failed", "error": {"message": FAILURES[mode]}})
+    sys.exit(1)
 if mode == "turn_failed":
     emit({"type": "thread.started", "thread_id": thread}, {"type": "turn.failed", "error": {"message": "model exploded"}})
     sys.exit(1)
@@ -265,6 +275,139 @@ def test_the_common_gitdir_of_a_linked_worktree_is_the_clones_dot_git(repo: Path
 
     assert asyncio.run(git_tools.common_dir(linked)) == (repo / ".git").resolve()
     assert asyncio.run(git_tools.common_dir(plain)) is None
+
+
+# ---------- fallback with the Codex (epic 0a700664, D8/D9) ----------
+
+
+async def test_expired_codex_login_without_fallback_asks_for_codex_login_with_the_original_as_detail(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeCodex(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CODEX_MODE", "auth")
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data").run_card_job(card_job([codex_step()]))
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert run["error"].startswith(CODEX_LOGIN_MESSAGE)
+    assert "Detalhe: Not logged in" in run["error"]
+    assert "fallback" not in run
+
+
+async def test_expired_codex_login_in_a_discover_turn_asks_for_codex_login(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeCodex(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CODEX_MODE", "auth")
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data").run_discover_job(discover_job_codex())
+
+    finished = rec.of("DISCOVER_FINISHED")[0]
+    assert finished["status"] == "failed"
+    assert finished["error"].startswith(CODEX_LOGIN_MESSAGE)
+
+
+@pytest.mark.parametrize("mode", ["auth", "quota", "no_model", "stream"])
+async def test_codex_primary_failures_trigger_the_claude_fallback(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_cli: tuple[str, Path], mode: str
+) -> None:
+    command, calls = fake_cli
+    FakeCodex(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CODEX_MODE", mode)
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data", agent_command=command).run_card_job(
+        card_job([codex_step(fallback=fallback_of("ok-fallback"))])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert run["output"] == "done by ok-fallback"
+    assert run["fallback"]["status"] == "success"
+    assert run["primary_attempt"]["harness"] == "codex"
+    expected = {
+        "auth": "auth_invalid_or_expired",
+        "quota": "quota_or_rate_limit",
+        "no_model": "model_unavailable_or_no_access",
+        "stream": "provider_or_model_unavailable",
+    }[mode]
+    assert run["primary_attempt"]["reason_code"] == expected
+    assert order(calls) == ["ok-fallback"]
+
+
+async def test_codex_failure_with_an_unrecognized_text_or_malformed_output_never_runs_the_fallback(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_cli: tuple[str, Path]
+) -> None:
+    command, calls = fake_cli
+    FakeCodex(tmp_path, monkeypatch)
+    for mode in ("turn_failed", "garbage"):
+        monkeypatch.setenv("FAKE_CODEX_MODE", mode)
+        rec = Recorder()
+        await Executor(repo.parent, rec, data_dir=tmp_path / "data", agent_command=command).run_card_job(
+            card_job([codex_step(fallback=fallback_of("ok-fallback"))])
+        )
+        run = rec.of("AGENT_RUN_FINISHED")[0]
+        assert run["status"] == "failed"
+        assert "fallback" not in run
+    assert order(calls) == []
+
+
+async def test_codex_missing_from_path_never_runs_the_fallback(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_cli: tuple[str, Path]
+) -> None:
+    command, calls = fake_cli
+    monkeypatch.setattr("agentic_runner.harnesses.base.shutil.which", lambda _b: None)
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data", agent_command=command).run_card_job(
+        card_job([codex_step(fallback=fallback_of("ok-fallback"))])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert "fallback" not in run
+    assert order(calls) == []
+
+
+async def test_claude_primary_failure_runs_the_codex_fallback(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_cli: tuple[str, Path]
+) -> None:
+    command, calls = fake_cli
+    fake = FakeCodex(tmp_path, monkeypatch)
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data", agent_command=command).run_card_job(
+        card_job([{"name": "A", "model": "rate-limited", "fallback": fallback_of("gpt-5.4", harness="codex")}])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "success"
+    assert run["output"] == "codex says hi"
+    assert run["fallback"]["status"] == "success"
+    assert run["fallback"]["harness"] == "codex"
+    assert order(calls) == ["rate-limited"]
+    assert len(fake.calls()) == 1
+
+
+async def test_codex_fallback_in_a_machine_without_codex_is_not_executed_and_the_primary_failure_stays_visible(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_cli: tuple[str, Path]
+) -> None:
+    command, calls = fake_cli
+    monkeypatch.setattr("agentic_runner.harnesses.base.shutil.which", lambda _b: None)
+    rec = Recorder()
+    await Executor(repo.parent, rec, data_dir=tmp_path / "data", agent_command=command).run_card_job(
+        card_job([{"name": "A", "model": "rate-limited", "fallback": fallback_of("gpt-5.4", harness="codex")}])
+    )
+
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["status"] == "failed"
+    assert run["fallback"]["status"] == "unavailable_harness"
+    assert run["fallback"]["error"] == FALLBACK_CODEX_NOT_INSTALLED
+    assert run["primary_attempt"]["error"] == "Agent 'A' exited with code 1"
+    assert run["error"] == (
+        "Modelo principal: Agent 'A' exited with code 1\n"
+        f"Modelo de fallback (Fallback Model): {FALLBACK_CODEX_NOT_INSTALLED}"
+    )
+    assert order(calls) == ["rate-limited"]
+    assert rec.of("JOB_FINISHED")[0]["status"] == "failed"
 
 
 # ---------- isolated CODEX_HOME, fixed MCP blocks, command policy (epic 0a700664, D4/D6) ----------

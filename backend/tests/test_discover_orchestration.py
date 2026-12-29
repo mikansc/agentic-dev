@@ -2288,6 +2288,52 @@ def test_discover_runner_below_21_reports_outdated_runner_on_eligible_failure(cl
     assert "Backup Model" in turn.error
 
 
+def test_discover_codex_fallback_on_a_runner_below_23_is_not_executed_with_an_update_runner_reason(
+    client: TestClient,
+) -> None:
+    from app.models.enums import DiscoverTurnStatus
+
+    project = make_project(client)
+    fallback_spec = {"model": "gpt-5.4", "title": "GPT Codex", "harness": "codex"}
+    reason = "não executado: o Runner desta máquina não reconhece o Codex. Atualize o Runner."
+    with runner_speaking(client, project, 22) as ws:
+        idea = make_idea(client, project["id"], IDEA_TEXT, dispatch=True)
+        [msg] = dispatched(ws)
+        turn_id = _seed_discover_fallback(turn_id=msg["turn_id"], fallback=fallback_spec)
+        ws.send_json(
+            {
+                "type": "DISCOVER_FINISHED",
+                "job_id": msg["job_id"],
+                "idea_id": idea["id"],
+                "turn_id": msg["turn_id"],
+                "status": "failed",
+                "error": "Modelo principal: Agent 'D' exited with code 1\nModelo de fallback (GPT Codex): não executado: Unknown harness: 'codex'",
+                "output": "",
+                "fallback": {**fallback_spec, "status": "unavailable_harness", "error": "não executado: Unknown harness: 'codex'"},
+                "primary_attempt": {
+                    "model": "primary",
+                    "harness": "claude",
+                    "error": "Agent 'D' exited with code 1",
+                    "reason_code": "quota_or_rate_limit",
+                },
+            }
+        )
+        sync_runner(ws)
+
+    async def inspect(session: AsyncSession) -> DiscoverTurn:
+        t = await session.get(DiscoverTurn, turn_id)
+        assert t is not None
+        return t
+
+    turn = run_db(inspect)
+    assert turn.status == DiscoverTurnStatus.FAILED
+    assert turn.fallback_info is not None
+    assert turn.fallback_info["status"] == "unavailable_harness"
+    assert turn.fallback_info["error"] == reason
+    assert turn.fallback_info["primary_error"] == "Agent 'D' exited with code 1"
+    assert turn.error == f"Modelo principal: Agent 'D' exited with code 1\nModelo de fallback (GPT Codex): {reason}"
+
+
 def test_discover_session_is_cleared_after_fallback_and_not_resumed_next_turn(client: TestClient) -> None:
     """Epic 3d2a411e (D3/RF-05): fallback clears idea.agent_session_id and resumed_session_id returns None."""
     from app.models.enums import DiscoverTurnStatus
