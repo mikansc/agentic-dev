@@ -318,8 +318,9 @@ def upgrade() -> None:
 
     all_agents = {row.id: row for row in conn.execute(sa.select(*agents.c))}
     taken = {(row.project_id, row.name) for row in all_agents.values()}
-    # (board, column key, position) -> agent that step points to after the conversion; filled for every step.
+    # step_id -> agent that step points to after the conversion; filled for every step.
     new_agent_of_step: dict[Any, Any] = {}
+    # (board_id, column_key, original_agent_id) -> unambiguous replacement in that column, or None when ambiguous.
     cloned_step_agent: dict[tuple[Any, str, Any], Any] = {}
     info: dict[Any, tuple[str, int]] = {agent_id: (row.name, row.version or 1) for agent_id, row in all_agents.items()}
 
@@ -377,11 +378,20 @@ def upgrade() -> None:
             for use in spec_uses:
                 conn.execute(pipeline_steps.update().where(pipeline_steps.c.id == use.step_id).values(agent_id=clone_id))
                 new_agent_of_step[use.step_id] = clone_id
-                cloned_step_agent[(use.board_id, use.column_key, agent_id)] = clone_id
+                key = (use.board_id, use.column_key, agent_id)
+                if key in cloned_step_agent and cloned_step_agent[key] != clone_id:
+                    cloned_step_agent[key] = None
+                else:
+                    cloned_step_agent[key] = clone_id
             info[clone_id] = (name, 1)
 
         for use in keep_uses:
             new_agent_of_step[use.step_id] = agent_id
+            key = (use.board_id, use.column_key, agent_id)
+            if key in cloned_step_agent and cloned_step_agent[key] != agent_id:
+                cloned_step_agent[key] = None
+            else:
+                cloned_step_agent[key] = agent_id
         manifest_changed = agent.context_manifest != manifest_of(keep_spec)
         new_version = previous_version + 1 if manifest_changed else previous_version
         summary = _note("converted", new_version, keep_spec, agent.rollout_summary, keep_uses, clones=clones)
