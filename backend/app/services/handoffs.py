@@ -826,6 +826,13 @@ async def create_human(
             errors=[{"loc": ["column_key"], "msg": "handoff_column_not_producer"}],
         )
     agent_id = data.agent_id or (previous.agent_id if previous is not None else None)
+    agent_name = previous.agent_name if previous is not None else None
+    agent_version = previous.agent_version if previous is not None else None
+    if previous is None and agent_id is not None:
+        agent = await session.get(Agent, agent_id)
+        if agent is not None:
+            agent_name = agent.name
+            agent_version = agent.version
     _check_extras(data.content, await agent_produce(session, agent_id), previous)
     handoff = await create_version(
         session,
@@ -836,8 +843,8 @@ async def create_human(
         edited_by=user_id,
         refs=None if previous is None else _stored_refs(previous),
         agent_id=agent_id,
-        agent_version=previous.agent_version if previous is not None else None,
-        agent_name=previous.agent_name if previous is not None else None,
+        agent_version=agent_version,
+        agent_name=agent_name,
         step_index=previous.step_index if previous is not None else None,
     )
     await broadcast(handoff)

@@ -522,7 +522,10 @@ def test_first_edit_of_an_agent_without_versions_uses_its_step_column(client: Te
     first, _ = _agents(client, card)
     saved = _edit(client, card, first)
     assert saved.status_code == 201, saved.text
-    assert saved.json()["column_key"] == "doing" and saved.json()["agent_id"] == first["agent_id"]
+    body = saved.json()
+    assert body["column_key"] == "doing" and body["agent_id"] == first["agent_id"]
+    assert body["agent_name"] == first["agent_name"]
+    assert body["agent_version"] == 1
 
 
 @pytest.mark.parametrize("status", ["running", "queued", "waiting_slot", "waiting_clone"])
