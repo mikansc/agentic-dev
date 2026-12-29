@@ -81,7 +81,7 @@ export const WARNING_TEXT: Record<RunWarningCode, string> = {
   skill_not_found: 'Uma skill do cadastro do agente não foi encontrada e não foi aplicada nesta execução.',
   tool_flags_missing: 'O comando personalizado do agente não tem {tool_flags}; as restrições de ferramentas não foram aplicadas.',
   effort_ignored: 'O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI.',
-  agent_status_invalid: 'O status informado pelo agente no bloco de handoff é inválido e foi ignorado.',
+  agent_status_invalid: 'O bloco de status informado pelo agente é inválido e foi ignorado.',
   handoff_extra_truncated: 'Extras do handoff acima do limite do manifesto foram cortados.',
   handoff_extra_ignored: 'Extras do handoff não declarados no manifesto, ou inválidos, foram ignorados.',
 };

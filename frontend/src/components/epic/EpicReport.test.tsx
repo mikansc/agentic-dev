@@ -134,7 +134,7 @@ describe('ReportView', () => {
     renderWithProviders(<ReportView report={report} />);
 
     const run = screen.getByRole('article', { name: 'Última execução de Analyst' });
-    expect(run).toHaveTextContent(/O status informado pelo agente no bloco de handoff é inválido.*\(status desconhecido\)/);
+    expect(run).toHaveTextContent(/O bloco de status informado pelo agente é inválido.*\(status desconhecido\)/);
     expect(run).not.toHaveTextContent('agent_status_invalid');
     expect(run).toHaveTextContent('codigo_antigo');
   });
