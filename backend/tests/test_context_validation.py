@@ -4,10 +4,12 @@ import uuid
 from typing import Any
 
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import PipelineScope, PipelineStep
 from app.schemas.context_manifest import ContextManifest, ContextProduce
 from app.services.context_validation import ChainAgent, agent_warnings, chain_errors
-from tests.conftest import chain_card, default_board, make_agent, make_project
+from tests.conftest import chain_card, default_board, make_agent, make_project, run_db
 
 PREVIOUS = {"read": {"source": "previous_step"}}
 PRODUCES = {"produce": {"default_fields": ["summary"], "extras": []}}
@@ -117,9 +119,27 @@ def test_a_global_agent_edit_is_blocked_by_a_chain_of_another_project(client: Te
 
 def test_an_already_broken_chain_does_not_block_unrelated_edits(client: TestClient) -> None:
     project = make_project(client)
-    plain = make_agent(client, project["id"], name="Plain")
-    url = f"/api/v1/projects/{project['id']}/agents/{plain['id']}"
-    assert client.patch(url, json={"context_manifest": {"read": {"card": False}}}).status_code == 200
+    board = default_board(client, project["id"])
+    reader = make_agent(client, project["id"], name="Reader", context_manifest=PREVIOUS)
+
+    # Seed directly a chain that is already invalid: the reader is the first step, with nothing before it.
+    async def seed(session: AsyncSession) -> None:
+        session.add(
+            PipelineStep(
+                project_id=uuid.UUID(project["id"]),
+                board_id=uuid.UUID(board["id"]),
+                scope=PipelineScope.COLUMN,
+                target="doing",
+                position=0,
+                agent_id=uuid.UUID(reader["id"]),
+            )
+        )
+
+    run_db(seed)
+    url = f"/api/v1/projects/{project['id']}/agents/{reader['id']}"
+    # The edit leaves the already invalid chain as it was, so it must not be blocked by it.
+    resp = client.patch(url, json={"context_manifest": {**PREVIOUS, "produce": {"default_fields": ["risks"]}}})
+    assert resp.status_code == 200, resp.text
 
 
 def test_agent_detail_warns_outside_kanban_and_command_without_prompt(client: TestClient) -> None:
