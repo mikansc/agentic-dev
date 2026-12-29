@@ -71,7 +71,7 @@ describe('PipelineSettings', () => {
   });
 
   it('does not rehydrate state when a refetched pipeline has a new object with the same content', async () => {
-    const pipeline: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'rev', chain_previous: false }] };
+    const pipeline: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'rev' }] };
     mockApi(pipeline, [dev, reviewer]);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     let commits = 0;
@@ -91,7 +91,7 @@ describe('PipelineSettings', () => {
   });
 
   it('rehydrates state when the saved agents change semantically', async () => {
-    const pipeline: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'rev', chain_previous: false }] };
+    const pipeline: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'rev' }] };
     mockApi(pipeline, [dev, reviewer]);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderWithProviders(
@@ -149,7 +149,7 @@ describe('PipelineSettings', () => {
     });
 
     it('unlinks with "Nenhum"', async () => {
-      const save = mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'disc', chain_previous: false }] }, [dev, discoverAgent]);
+      const save = mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'disc' }] }, [dev, discoverAgent]);
       renderPage('/projects/p1/settings/pipelines/discover');
       const select = await screen.findByLabelText('Agente de Discover');
       expect(select).toHaveValue('disc');
@@ -226,7 +226,7 @@ describe('PipelineSettings', () => {
     });
 
     it('formats an incompatible linked global agent with (Global) and (incompatível)', async () => {
-      mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'global-writer', chain_previous: false }] }, [
+      mockApi({ ...emptyPipeline(), discover: [{ agent_id: 'global-writer' }] }, [
         localRev,
         globalWriter,
       ]);

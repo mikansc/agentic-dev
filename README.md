@@ -79,8 +79,8 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 23 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
-na reconexão, o modelo de fallback em cards do Kanban, geração de cards, Discover e refinamento técnico, o contexto da ideia no Discover, as referências do handoff, a seleção de ações dos passos de card e o comentário único de ADRs no PR de feature no modo desligado) e runners abaixo do protocolo 19 são recusados; jobs de card só vão para runners no protocolo 20 ou superior, o protocolo 21 é necessário para publicar ou republicar comentários de ADRs quando `write_adrs` está desligado, e o fallback em Discover/refinamento técnico requer o protocolo 22 ou superior, e o Codex como ferramenta de agente exige o protocolo 23.
+juntos: o runner fala o protocolo 24 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
+na reconexão, o modelo de fallback em cards do Kanban, geração de cards, Discover e refinamento técnico, o contexto da ideia no Discover, as referências do handoff, a seleção de ações dos passos de card e o comentário único de ADRs no PR de feature no modo desligado) e runners abaixo do protocolo 19 são recusados; jobs de card só vão para runners no protocolo 20 ou superior, o protocolo 21 é necessário para publicar ou republicar comentários de ADRs quando `write_adrs` está desligado, e o fallback em Discover/refinamento técnico requer o protocolo 22 ou superior, e o Codex como ferramenta de agente exige o protocolo 24.
 
 ### Seed para testes locais
 
@@ -198,7 +198,9 @@ Todo o trabalho de uma ideia vive num **épico** (aba **Épicos**, `/projects/<i
    motivo e **Tentar de novo** repete o passo.
 5. **Execução**: os cards do épico partem da feature branch e os PRs deles apontam para ela. Ao chegar na
    coluna final, o PR do card é mergeado na feature branch (mesmo sem agentes na coluna). Um conflito devolve o
-   card à última coluna com agentes, com a pendência "resolver conflito com a feature branch" no handoff.
+   card à última coluna com agentes, com o aviso "resolver conflito com a feature branch" gravado no card
+   (`platform_notices`) e enviado como instrução de plataforma, independente do manifesto, aos passos com escrita da
+   coluna (ou ao primeiro passo, se nenhum escreve); o aviso é limpo quando o merge acontece.
 6. **Conclusão**: quando o último card ativo é concluído (ou excluído), o PR de feature recebe o relatório do
    épico e sai de rascunho; o épico fica **Aguardando merge**. O backend consulta o PR a cada 30 s (e quando um
    runner conecta): mergeado na main, o épico fica **Concluído**; fechado sem merge, continua aguardando.
@@ -816,7 +818,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 85 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 84 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -916,8 +918,8 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (85).** Distribuição por módulo: `read.py` (20), `boards.py` (2), `discover.py` (17),
-`epics.py` (10), `kanban.py` (14), `config.py` (14), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
+**Operações (84).** Distribuição por módulo: `read.py` (20), `boards.py` (2), `discover.py` (17),
+`epics.py` (10), `kanban.py` (14), `config.py` (13), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents` (com filtros opcionais `scope`, `q`, `tag_ids`, `tag_mode` e `untagged`; combinações `untagged=true` + `tag_ids` são recusadas localmente), `list_agent_tags` (catálogo global de tags com `agent_count`, `global_agent_count` e `project_count`), `get_agent` (inclui `tags`), `list_models` (ID, título, identificador, `harness`, `instructor_mode` e os níveis de esforço aceitos em
@@ -964,10 +966,10 @@ campos opcionais) e `unlink_project_repository` (desvinculação lógica; devolv
 `update_agent`, `clear_fallback_model=true` e `clear_fallback_effort=true` os removem e combinar cada flag com o
 próprio campo é recusado com `validacao` antes de chamar a API; as demais regras do fallback vêm da API, como na
 interface web), `delete_agent`, `create_agent_tag`, `update_agent_tag` (exige ao menos `name` ou `color`), `delete_agent_tag` (exclui diretamente quando sem uso; em uso sem `confirm=true` retorna `conflito` `tag_in_use` com `agent_count`, `global_agent_count` e `project_count`), `set_pipeline` (escopos `discover`, `technical` e
-`card_generation`, além das colunas), `set_column_auto_advance`, `set_column_handoff` (liga ou desliga
-`produces`/`consumes` de uma coluna; avisa em `warning` quando a review passa a consumir sem o PR writer como
-primeiro passo; todos os agentes da coluna consumidora recebem o handoff com as referências). `get_pipeline` mostra `handoff_produces` e `handoff_consumes` de cada coluna; o handoff de cada
-card fica em `get_card_handoff` e `update_card_handoff`. As operações de entregas e fases foram removidas com a
+`card_generation`, além das colunas), `set_column_auto_advance`. O que cada agente lê e produz de handoff é
+definido no `context_manifest` do cadastro do agente (`create_agent`/`update_agent`, lido em
+`list_agents`/`get_agent`); o handoff de cada card fica em `get_card_handoff` e `update_card_handoff` (por `agent_id`).
+As operações de entregas e fases foram removidas com a
 feature 029.
 
 As regras são as da interface (decisões aprovadas antes de aprovar o épico, PRD editável só em planejamento,
@@ -1051,6 +1053,14 @@ com o aviso "Runner desatualizado" e roda quando houver um runner atualizado. Di
 protocolo 14. Revise os agentes depois de implantar: quem usava uma ação rara fora da janela precisa marcá-la de novo.
 Detalhes na [nota de release](docs/releases/acoes-e-skills-dos-agentes.md).
 
+### Atualizando para o manifesto de contexto
+
+A migração `0068` gera o manifesto de contexto de cada agente a partir da configuração atual de colunas e handoff,
+copia os agentes usados com configurações diferentes (sufixo `— <quadro> / <coluna>`, mesmo escopo) e converte todo o
+histórico de handoffs, inclusive de cards arquivados. **Ela aborta o deploy se houver card em execução**: drene os
+cards, atualize os Runners para o protocolo 23 e ensaie em uma cópia da base antes. Passo a passo no
+[runbook da virada](docs/runbooks/virada-manifesto-de-contexto.md).
+
 ### Atualizando para saídas estruturadas multi-provedor
 
 A migração `0030` estende Perfis de Provedor (7 provedores, mantendo `Anthropic` nos existentes), Modelos (`harness = "litellm"` e `instructor_mode`) e Configurações (`structured_output_model_id`), sem desconectar runners ativos: o protocolo WebSocket permanece na versão `v9` (sem close `4426`). A normalização via `Instructor`/`LiteLLM` em Discover, Refinamento Técnico e Geração de Cards vale assim que o backend sobe, e a retomada `--resume` somente leitura no Handoff com preservação de `commit_hash` entra em vigor conforme cada máquina atualiza o `agentic-runner`. Detalhes na [nota de release](docs/releases/saidas-estruturadas-instructor.md).
@@ -1088,7 +1098,13 @@ atualizar e são fechados com `4426`
 [`specs/029-epics-replace-deliveries/contracts/runner-protocol.md`](specs/029-epics-replace-deliveries/contracts/runner-protocol.md),
 [`specs/028-runner-worktree-jobs/contracts/runner-protocol.md`](specs/028-runner-worktree-jobs/contracts/runner-protocol.md) e em
 [`specs/002-agent-catalog/contracts/ws-protocol.md`](specs/002-agent-catalog/contracts/ws-protocol.md). Sem mensagens por 30s o runner é considerado desconectado e
-os cards em execução ficam `runner_disconnected` (retentáveis). Navegadores assinam `/ws/clients?project_id=…`.
+os cards em execução ficam `runner_disconnected` (retentáveis). A versão 23 (épico 04edd5a0, D5) entrega o contexto por passo: o
+backend renderiza o contexto (`JOB_DISPATCH.context_text` no primeiro passo, `STEP_CONTEXT` nos seguintes), grava o handoff ao
+concluir cada agente (`AGENT_RUN_FINISHED` com `agent_run_id`, `handoff` e `handoff_system_refs`) e, se o handoff for inválido,
+encerra o job com `JOB_CANCEL(reason=HANDOFF_INVALID)`; o Runner espera até 10 minutos pelo contexto de cada passo e reenvia o
+`AGENT_RUN_FINISHED` sem resposta após reconectar. `JOB_DISPATCH` e `STEP_CONTEXT` também carregam `platform_notices`
+(`[{kind: merge_conflict, text}]`), que o Runner injeta na parte de instruções do prompt, fora do texto de contexto registrado.
+Jobs de card exigem o protocolo 23. Navegadores assinam `/ws/clients?project_id=…`.
 
 ## Testes
 

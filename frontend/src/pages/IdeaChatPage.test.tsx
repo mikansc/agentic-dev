@@ -29,7 +29,7 @@ beforeEach(() => {
 const NOTHING_REVERTED = { rounds_reverted: [], decisions_reverted: [] };
 
 function pipelineWithDiscover(linked = true): Pipeline {
-  return { ...emptyPipeline(), discover: linked ? [{ agent_id: 'disc', chain_previous: false }] : [] };
+  return { ...emptyPipeline(), discover: linked ? [{ agent_id: 'disc' }] : [] };
 }
 
 function renderPage(idea: Idea, { pipeline = pipelineWithDiscover(), epic = makeEpic({ id: 'd7' }) } = {}) {

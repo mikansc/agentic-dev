@@ -49,9 +49,9 @@ significando sem runner online. Com runner online sem o clone do repositório, o
 a `failed`, e `retry_card` pede o clone de novo. Para agir sobre a cadeia do card, consulte `get_card_chain`: \
 `run_card_agent` executa só um agente (Play, conforme `can_run`), `restart_card_agent` reinicia a partir de um \
 agente e segue até o fim, `stop_card_agent` para o agente em execução, e `run_card` / `retry_card` executam a \
-cadeia inteira desde o início. Colunas podem produzir e consumir handoff \
-(resumo, decisões, pendências, riscos) entre si: `set_column_handoff` liga ou desliga isso numa coluna, \
-`get_pipeline` mostra as flags e `get_card_handoff` / `update_card_handoff` leem e editam o handoff do card.
+cadeia inteira desde o início. O que cada agente lê e produz de handoff (resumo, decisões, pendências, riscos, \
+referências e extras) é definido no `context_manifest` do cadastro do agente (`create_agent`/`update_agent`, lido em \
+`get_agent`/`list_agents`); `get_card_handoff` / `update_card_handoff` leem e editam o handoff do card por agente.
 Notas pessoais são privadas do usuário autenticado (opcionais por projeto, texto de até 20.000 caracteres): \
 `list_notes` lista notas (padrão `active`; aceita `archived` ou `all`), `get_note` lê uma nota, `create_note` \
 cria, `update_note` edita (`clear_project=true` desvincula do projeto), `archive_note` arquiva (reversível, sem \

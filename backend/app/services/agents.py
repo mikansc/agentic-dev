@@ -24,8 +24,9 @@ from app.models import (
 )
 from app.models.agent import EXECUTION_FIELDS
 from app.schemas.agent_tags import normalize_tag_name
+from app.schemas.context_manifest import ContextManifest
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
-from app.services.errors import ConflictError, NotFoundError, ValidationFailed
+from app.services.errors import ConflictError, ManifestBreaksChainError, NotFoundError, ValidationFailed
 
 AgentScopeFilter = Literal["all", "project", "global"]
 AgentTagMode = Literal["and", "or"]
@@ -224,8 +225,11 @@ async def to_detail(session: AsyncSession, agent: Agent, project_id: uuid.UUID) 
     usages = await usages_for(session, agent.id, current_project_id=project_id)
     usage_count = sum(1 for u in usages if u.project_id == project_id)
     missing = await skills_not_found_for(session, agent, project_id)
+    from app.services import context_validation  # late: it uses `usages_for` from here
+
+    warnings = await context_validation.warnings_for_agent(session, agent, usages)
     return AgentDetail.model_validate(agent).model_copy(
-        update={"usages": usages, "usage_count": usage_count, "skills_not_found": missing}
+        update={"usages": usages, "usage_count": usage_count, "skills_not_found": missing, "warnings": warnings}
     )
 
 
@@ -353,8 +357,9 @@ async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: Agent
     _validate_effort(fallback_entry, data.fallback_effort, field="fallback_effort")
     _validate_fallback_against_primary(data.model_id, data.fallback_model_id)
     tags = await _find_tags(session, data.tag_ids)
-    payload = data.model_dump(exclude={"is_global", "tag_ids"})
+    payload = data.model_dump(exclude={"is_global", "tag_ids", "context_manifest"})
     payload["command"] = command
+    payload["context_manifest"] = (data.context_manifest or ContextManifest()).model_dump(mode="json")
     agent = Agent(
         project_id=target_project_id, version=1, model=entry, fallback_model=fallback_entry, tags=tags, **payload
     )
@@ -381,6 +386,19 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
         changes["command"] = _normalize_command(changes["command"])
     if "actions" in changes:
         _validate_actions(changes["actions"])
+    if "context_manifest" in changes:
+        # Compared as stored JSON (defaults filled in), so an equivalent manifest does not bump the version (D16).
+        manifest = ContextManifest.model_validate(changes["context_manifest"])
+        changes["context_manifest"] = manifest.model_dump(mode="json")
+        if changes["context_manifest"] != agent.context_manifest:
+            from app.services import context_validation  # late: it uses `usages_for` from here
+
+            broken = await context_validation.chains_broken_by(session, agent, manifest)
+            if broken:
+                raise ManifestBreaksChainError(
+                    "O manifesto quebraria cadeias em uso. Ajuste ou remova o agente dessas colunas antes de editar.",
+                    usages=[u.model_dump(mode="json") for u in broken],
+                )
     target_project_id = None if promoting else agent.project_id
     final_name = changes.get("name", agent.name)
     if promoting or ("name" in changes and changes["name"] != agent.name):
@@ -468,7 +486,12 @@ async def list_runs(session: AsyncSession, *conditions: ColumnElement[bool]) -> 
     query = (
         select(AgentRun)
         .where(*conditions)
-        .options(selectinload(AgentRun.usages), selectinload(AgentRun.consumed_handoff))
+        .options(
+            selectinload(AgentRun.usages),
+            selectinload(AgentRun.consumed_handoff),
+            # The context registry without its text (deferred), so the listing stays light (epic 04edd5a0, D9).
+            selectinload(AgentRun.context),
+        )
     )
     runs = (await session.scalars(query)).all()
     job_started: dict[uuid.UUID, datetime] = {}

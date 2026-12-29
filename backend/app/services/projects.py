@@ -144,7 +144,7 @@ async def to_read(session: AsyncSession, project: Project) -> ProjectRead:
 
 def _step_read(step: PipelineStep) -> StepRead:
     return StepRead(
-        agent_id=step.agent_id, chain_previous=step.chain_previous, agent=AgentSummary.model_validate(step.agent)
+        agent_id=step.agent_id, agent=AgentSummary.model_validate(step.agent)
     )
 
 
@@ -269,7 +269,6 @@ async def _replace_steps(
             target=target,
             position=i,
             agent_id=s.agent_id,
-            chain_previous=s.chain_previous and i > 0,
         )
         for i, s in enumerate(steps)
     )
@@ -279,9 +278,7 @@ async def update_pipeline(session: AsyncSession, project_id: uuid.UUID, data: Pi
     await _validate_agents(session, project_id, data)
     await _validate_single_agent(session, data)
     for scope, steps in _pipelines(data):
-        # A single agent never chains a previous output.
-        single = [s.model_copy(update={"chain_previous": False}) for s in steps]
-        await _replace_steps(session, project_id, scope, PROJECT_SCOPE_TARGETS[scope], single)
+        await _replace_steps(session, project_id, scope, PROJECT_SCOPE_TARGETS[scope], steps)
     await session.commit()
     session.expire_all()
     return await get_pipeline(session, project_id)

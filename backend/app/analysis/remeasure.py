@@ -442,6 +442,22 @@ PROMPT_PARTS: dict[str, str] = {
     "handoff": "Handoff",
     "chained": "Saída encadeada",
 }
+PROMPT_PARTS_V2: dict[str, str] = {
+    "agent": "Agente",
+    "card": "Card",
+    "epic": "Épico",
+    "instructions": "Instruções",
+    "context": "Contexto",
+    "platform_notices": "Avisos da plataforma",
+}
+ALL_PROMPT_PART_COLS: tuple[str, ...] = (
+    "agent", "card", "epic", "instructions", "handoff", "chained", "context", "platform_notices"
+)
+
+
+def prompt_parts_for_scheme(scheme: int) -> dict[str, str]:
+    """Rótulos e nomes das partes para cada scheme de `usage_record_prompt_parts`."""
+    return PROMPT_PARTS_V2 if scheme == 2 else PROMPT_PARTS
 
 
 async def _attach_prompt_parts(conn: AsyncConnection, params: Params, executions: Sequence[Execution]) -> None:
@@ -450,7 +466,7 @@ async def _attach_prompt_parts(conn: AsyncConnection, params: Params, executions
         select(
             UsageRecordPromptParts.usage_record_id,
             UsageRecordPromptParts.scheme,
-            *(getattr(UsageRecordPromptParts, f"{name}_chars") for name in PROMPT_PARTS),
+            *(getattr(UsageRecordPromptParts, f"{name}_chars") for name in ALL_PROMPT_PART_COLS),
         )
         .join(UsageRecord, UsageRecord.id == UsageRecordPromptParts.usage_record_id)
         .where(*_universe(params))
@@ -458,9 +474,11 @@ async def _attach_prompt_parts(conn: AsyncConnection, params: Params, executions
     for row in rows:
         if (execution := by_id.get(row.usage_record_id)) is None:
             continue
+        scheme = _count(row.scheme)
+        schema = prompt_parts_for_scheme(scheme)
         execution.prompt_parts = {
-            "scheme": _count(row.scheme),
-            **{name: _count(getattr(row, f"{name}_chars")) for name in PROMPT_PARTS},
+            "scheme": scheme,
+            **{name: _count(getattr(row, f"{name}_chars")) for name in schema},
         }
 
 
@@ -1024,7 +1042,8 @@ def prompt_parts_report(executions: Sequence[Execution]) -> dict[str, Any]:
     out = []
     for scheme in sorted(schemes):  # cada delimitação é um grupo à parte: nunca misturadas
         own = schemes[scheme]
-        totals = [sum(item[name] for name in PROMPT_PARTS) for item in own]
+        schema = prompt_parts_for_scheme(scheme)
+        totals = [sum(item.get(name, 0) for name in schema) for item in own]
         grand = sum(totals)
         out.append(
             {
@@ -1034,11 +1053,11 @@ def prompt_parts_report(executions: Sequence[Execution]) -> dict[str, Any]:
                     {
                         "parte": name,
                         "nome": label,
-                        "mediana": percentile([item[name] for item in own], 50),
-                        "p90": percentile([item[name] for item in own], 90),
-                        "percentual_do_total": percent(sum(item[name] for item in own), grand),
+                        "mediana": percentile([item.get(name, 0) for item in own], 50),
+                        "p90": percentile([item.get(name, 0) for item in own], 90),
+                        "percentual_do_total": percent(sum(item.get(name, 0) for item in own), grand),
                     }
-                    for name, label in PROMPT_PARTS.items()
+                    for name, label in schema.items()
                 ],
                 "total": {"mediana": percentile(totals, 50), "p90": percentile(totals, 90)},
             }

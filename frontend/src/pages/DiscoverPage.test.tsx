@@ -14,7 +14,7 @@ beforeEach(() => {
   user = setupUser();
 });
 
-const linked: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'disc', chain_previous: false }] };
+const linked: Pipeline = { ...emptyPipeline(), discover: [{ agent_id: 'disc' }] };
 
 function summary(overrides: Partial<IdeaSummary> = {}): IdeaSummary {
   const { messages: _m, active_turn: _t, draft: _d, initial_text: _i, closed_at: _c, discarded_at: _x, ...rest } = makeIdea();

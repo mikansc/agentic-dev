@@ -63,7 +63,7 @@ from app.schemas.usage import (
     UsageSummaryRead,
     UsageTotals,
 )
-from app.schemas.ws_messages import MAX_RUN_STEPS, PROMPT_PART_FIELDS, RunUsage
+from app.schemas.ws_messages import MAX_RUN_STEPS, RunUsage
 from app.services.errors import NotFoundError, ValidationFailed
 from app.services.local_days import load_timezone, local_day_range
 
@@ -367,7 +367,14 @@ async def record_usage(
             UsageRecordPromptParts(
                 usage_record_id=record.id,
                 scheme=parts.scheme,
-                **{f"{name}_chars": getattr(parts, name) for name in PROMPT_PART_FIELDS},
+                agent_chars=parts.agent,
+                card_chars=parts.card,
+                epic_chars=parts.epic,
+                instructions_chars=parts.instructions,
+                handoff_chars=parts.handoff if parts.handoff is not None else 0,
+                chained_chars=parts.chained if parts.chained is not None else 0,
+                context_chars=parts.context,
+                platform_notices_chars=parts.platform_notices,
             )
         )
     return record

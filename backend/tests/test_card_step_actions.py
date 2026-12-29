@@ -58,11 +58,11 @@ def _sync(runner: WebSocketTestSession) -> None:
 
 
 def _failed_at_coder(
-    client: TestClient, *, auto_advance: bool = False, chain_previous: bool = True
+    client: TestClient, *, auto_advance: bool = False
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any], uuid.UUID]:
     """Planner → Coder → Reviewer in Doing; the last job failed at Coder."""
     project = make_project(client)
-    agents = make_chain(client, project["id"], auto_advance=auto_advance, chain_previous=chain_previous)
+    agents = make_chain(client, project["id"], auto_advance=auto_advance)
     card = chain_card(client, project["id"], "failed", last_error="exit 1")
     job = add_card_run(card, 0, agents[0]["id"], "success", output="the plan")
     add_card_run(card, 1, agents[1]["id"], "failed", job_id=job)
@@ -73,7 +73,7 @@ def _failed_at_coder(
 # ---------- US1: restart ----------
 
 
-def test_restart_dispatches_from_the_step_with_the_previous_output(client: TestClient) -> None:
+def test_restart_dispatches_from_the_step_without_the_previous_output_field(client: TestClient) -> None:
     project, agents, card, old_job = _failed_at_coder(client)
     before = _runs(client, card["id"])
     with client.websocket_connect("/ws/runners") as runner:
@@ -87,7 +87,7 @@ def test_restart_dispatches_from_the_step_with_the_previous_output(client: TestC
         dispatch = runner.receive_json()
         assert dispatch["type"] == "JOB_DISPATCH" and dispatch["job_id"] == restarted["current_job_id"]
         assert [(s["step_index"], s["name"]) for s in dispatch["steps"]] == [(1, "Coder"), (2, "Reviewer")]
-        assert dispatch["previous_output"] == "the plan"
+        assert "previous_output" not in dispatch
         assert dispatch["branch_name"] == "feature/fix-login" and dispatch["column"] == "doing"
 
     runs = _runs(client, card["id"])
@@ -101,11 +101,11 @@ def test_restart_dispatches_from_the_step_with_the_previous_output(client: TestC
 
 
 def test_restart_of_an_unchained_step_sends_no_previous_output(client: TestClient) -> None:
-    project, agents, card, _ = _failed_at_coder(client, chain_previous=False)
+    project, agents, card, _ = _failed_at_coder(client)
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
         assert _restart(client, card["id"], 1, agents[1]["id"]).status_code == 200
-        assert runner.receive_json()["previous_output"] is None
+        assert "previous_output" not in runner.receive_json()
 
 
 def test_restart_of_the_first_step_runs_the_whole_chain(client: TestClient) -> None:
@@ -115,7 +115,7 @@ def test_restart_of_the_first_step_runs_the_whole_chain(client: TestClient) -> N
         assert _restart(client, card["id"], 0, agents[0]["id"]).status_code == 200
         dispatch = runner.receive_json()
         assert [s["step_index"] for s in dispatch["steps"]] == [0, 1, 2]
-        assert dispatch["previous_output"] is None
+        assert "previous_output" not in dispatch
 
 
 def test_single_agent_chain_can_restart(client: TestClient) -> None:
@@ -156,7 +156,8 @@ def test_restarted_job_finishes_like_the_automatic_flow(
                 {"type": "AGENT_RUN_FINISHED", "job_id": job_id, "step_index": step, "status": "success", "output": "ok"}
             )
         runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job_id, "status": "success"})
-        _sync(runner)
+        # The finished steps are answered with the next step's STEP_CONTEXT before the ack.
+        sync_runner(runner)
     stored = _card(client, card["id"])
     assert (stored["column"], stored["status"]) == expected
     statuses = [(r["step_index"], r["status"]) for r in _runs(client, card["id"]) if r["job_id"] == job_id]
@@ -232,7 +233,7 @@ def test_queued_restart_resumes_when_the_runner_connects(client: TestClient) -> 
         register(runner, project["runner_token"])
         dispatch = runner.receive_json()
         assert [s["step_index"] for s in dispatch["steps"]] == [1, 2]
-        assert dispatch["previous_output"] == "the plan"
+        assert "previous_output" not in dispatch
         _sync(runner)
         stored = _card(client, card["id"])
         assert stored["resume_step_index"] is None and stored["current_job_id"] == dispatch["job_id"]
@@ -242,7 +243,7 @@ def test_queued_restart_fails_when_the_chain_changed(client: TestClient) -> None
     """Coder is removed while the restart waits: Reviewer moves to step 1, whose last run is Coder's."""
     project, agents, card, _ = _failed_at_coder(client)
     assert _restart(client, card["id"], 1, agents[1]["id"]).json()["status"] == "queued"
-    steps = [{"agent_id": agents[0]["id"]}, {"agent_id": agents[2]["id"], "chain_previous": True}]
+    steps = [{"agent_id": agents[0]["id"]}, {"agent_id": agents[2]["id"]}]
     set_column_pipelines(client, project["id"], {"doing": (steps, False)})
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
@@ -262,7 +263,7 @@ def test_retry_runs_the_whole_chain_over_a_queued_restart(client: TestClient) ->
         assert (retried["status"], retried["resume_step_index"]) == ("running", None)
         dispatch = runner.receive_json()
         assert [s["step_index"] for s in dispatch["steps"]] == [0, 1, 2]
-        assert dispatch["previous_output"] is None
+        assert "previous_output" not in dispatch
 
 
 def test_move_and_cancel_clear_the_resume_step(client: TestClient) -> None:
@@ -506,7 +507,7 @@ def _play_ready(client: TestClient) -> tuple[dict[str, Any], list[dict[str, Any]
     return project, agents, card
 
 
-def test_play_dispatches_a_single_step_with_the_previous_output_and_isolated_runs(client: TestClient) -> None:
+def test_play_dispatches_a_single_step_without_the_previous_output_field_and_isolated_runs(client: TestClient) -> None:
     project, agents, card = _play_ready(client)
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
@@ -519,7 +520,7 @@ def test_play_dispatches_a_single_step_with_the_previous_output_and_isolated_run
         assert [(s["step_index"], s["name"], s["agent_id"]) for s in dispatch["steps"]] == [
             (1, "Coder", agents[1]["id"])
         ]
-        assert dispatch["previous_output"] == "the plan"
+        assert "previous_output" not in dispatch
         _sync(runner)
 
     chain = client.get(f"{API}/cards/{card['id']}/chain").json()
@@ -538,7 +539,7 @@ def test_play_step_zero_and_missing_previous_success_send_no_input(client: TestC
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
         assert _play(client, card["id"], 1, agents[1]["id"]).status_code == 200
-        assert runner.receive_json()["previous_output"] is None
+        assert "previous_output" not in runner.receive_json()
         _sync(runner)
 
 
@@ -552,7 +553,7 @@ def test_play_step_zero_sends_no_previous_output_even_when_chained(client: TestC
         assert _play(client, card["id"], 0, agents[0]["id"]).status_code == 200
         dispatch = runner.receive_json()
         assert [s["step_index"] for s in dispatch["steps"]] == [0]
-        assert dispatch["previous_output"] is None
+        assert "previous_output" not in dispatch
         _sync(runner)
 
 
@@ -610,7 +611,7 @@ def test_queued_play_preserves_the_mark_and_dispatches_when_a_runner_connects(cl
         register(runner, project["runner_token"])
         dispatch = runner.receive_json()
         assert [(s["step_index"], s["name"]) for s in dispatch["steps"]] == [(1, "Coder")]
-        assert dispatch["previous_output"] == "the plan"
+        assert "previous_output" not in dispatch
         _sync(runner)
 
     runs = [r for r in _runs(client, card["id"]) if r["job_id"] == dispatch["job_id"]]
@@ -650,7 +651,7 @@ def test_play_waits_for_a_slot_with_the_mark_and_dispatches_via_the_queue(client
     assert len(dispatches) == 1
     assert dispatches[0]["task_id"] == card["id"]
     assert [s["step_index"] for s in dispatches[0]["steps"]] == [1]
-    assert dispatches[0]["previous_output"] == "the plan"
+    assert "previous_output" not in dispatches[0]
 
 
 def test_play_waits_for_the_clone_with_the_mark(client: TestClient) -> None:
@@ -698,7 +699,7 @@ def test_queued_play_fails_with_chain_changed_when_the_agent_changes(client: Tes
     assert _play(client, card["id"], 1, agents[1]["id"]).json()["status"] == "queued"
     steps = [
         {"agent_id": agents[0]["id"]},
-        {"agent_id": agents[2]["id"], "chain_previous": True},
+        {"agent_id": agents[2]["id"]},
     ]
     set_column_pipelines(client, project["id"], {"doing": (steps, False)})
 
@@ -762,7 +763,7 @@ def test_auto_resume_of_a_play_dispatches_only_the_step_without_retry_link(clien
         dispatches = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
     [dispatch] = dispatches
     assert [s["step_index"] for s in dispatch["steps"]] == [1]
-    assert dispatch["previous_output"] == "the plan"
+    assert "previous_output" not in dispatch
     assert _retry_of(dispatch["job_id"]) == {1: None}
     runs = [r for r in _runs(client, card["id"]) if r["job_id"] == dispatch["job_id"]]
     assert [(r["step_index"], r["isolated"]) for r in runs] == [(1, True)]

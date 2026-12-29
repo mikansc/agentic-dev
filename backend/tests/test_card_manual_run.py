@@ -237,7 +237,7 @@ def test_manual_run_dispatches_the_whole_chain_after_a_failure_with_the_flag_on(
         [dispatch] = _dispatches(sync_runner(runner))
 
     assert [step["step_index"] for step in dispatch["steps"]] == [0, 1, 2]
-    assert dispatch["previous_output"] is None
+    assert "previous_output" not in dispatch
     new_runs = [run for run in _runs(card["id"]) if run.job_id != previous_job]
     assert len(new_runs) == 3
     assert {run.job_id for run in new_runs} == {uuid.UUID(dispatch["job_id"])}

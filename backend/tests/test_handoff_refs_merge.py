@@ -117,3 +117,26 @@ def test_parse_system_refs_drops_malformed_values_without_raising() -> None:
     assert parse_system_refs({"files": [{"path": "../escape", "access": "changed", "change": "created"}]}) is None
     assert parse_system_refs({"commits": [{"sha": "nope"}]}) is None
     assert parse_system_refs({"files": "x"}) is None
+
+
+def test_refs_of_different_producers_are_united_in_the_composition() -> None:
+    import uuid
+
+    from app.schemas.handoff import HandoffContent
+    from app.services import context_composer as cc
+
+    content = HandoffContent(summary="s", decisions=[], pending=[], risks=[])
+    board, a, b = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    def view(agent: uuid.UUID, seq: int, refs: HandoffRefs) -> cc.VersionView:
+        return cc.VersionView(uuid.uuid4(), board, seq, "doing", agent, "x", 1, content, refs)
+
+    composed = cc.compose(
+        [view(a, 1, system()), view(b, 2, HandoffRefs.model_validate({"commits": [{"sha": "c" * 40}, {"sha": SHA1}]}))],
+        board_id=board,
+        consumer="agent:consumer",
+        read=cc.ReadSpec(scope="all_producers"),
+    )
+    assert composed.refs is not None
+    assert [c.sha for c in composed.refs.commits] == [SHA1, SHA2, "c" * 40]
+    assert [f.path for f in composed.refs.files] == ["src/a.py", "src/new.py"]

@@ -6,6 +6,7 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { Button, ErrorText, Muted, Panel, Row, Text } from '../../components/ui';
 import { UsageAgentTable } from './UsageAgentTable';
+import { HandoffMetricsPanel } from './HandoffMetricsPanel';
 import { UsageCards } from './UsageCards';
 import { UsageFilters } from './UsageFilters';
 import { UsageCandidates } from './UsageCandidates';
@@ -96,6 +97,7 @@ export function ProjectUsagePanel({ projectId }: { projectId: string }) {
             </>
           )}
           <UsageCandidates projectId={projectId} filters={filters} />
+          <HandoffMetricsPanel query={{ from: query.from, to: query.to, tz: query.tz, project_id: projectId }} />
           <UsageCallList projectId={projectId} filters={filters} query={callQuery} onChange={update} />
         </>
       )}

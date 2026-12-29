@@ -1,3 +1,4 @@
+import { defaultManifest } from '../components/agents/contextManifest';
 import {
   DEFAULT_COLUMN_KEYS,
   DEFAULT_COLUMN_LABELS,
@@ -145,8 +146,6 @@ export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardC
       description: null,
       role: i === 0 ? 'initial' : i === last ? 'final' : 'free',
       auto_advance: false,
-      handoff_produces: false,
-      handoff_consumes: false,
       active_cards: 0,
       ...(overrides[i] ?? {}),
     })),
@@ -199,6 +198,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     fallback_model_id: fallbackModel?.id ?? null,
     fallback_model: fallbackModel,
     fallback_effort: null,
+    context_manifest: defaultManifest(),
     tags: [],
     version: 1,
     usage_count: 0,

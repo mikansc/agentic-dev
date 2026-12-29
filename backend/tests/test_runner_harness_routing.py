@@ -354,7 +354,7 @@ def test_mixed_harness_chain_routes_only_to_machine_supporting_both(client: Test
     set_column_pipelines(
         client,
         project["id"],
-        {"doing": ([{"agent_id": agy_agent["id"]}, {"agent_id": claude_agent["id"], "chain_previous": True}], False)},
+        {"doing": ([{"agent_id": agy_agent["id"]}, {"agent_id": claude_agent["id"]}], False)},
     )
 
     token_a = issue_token(client, name="claude-only")["token"]
@@ -383,7 +383,7 @@ def test_mixed_harness_chain_fails_fast_when_harnesses_are_split_across_machines
     set_column_pipelines(
         client,
         project["id"],
-        {"doing": ([{"agent_id": agy_agent["id"]}, {"agent_id": claude_agent["id"], "chain_previous": True}], False)},
+        {"doing": ([{"agent_id": agy_agent["id"]}, {"agent_id": claude_agent["id"]}], False)},
     )
 
     token_a = issue_token(client, name="only-claude")["token"]
@@ -418,7 +418,7 @@ def test_fail_fast_for_epic_generate_cards_and_discover_when_harness_missing(cli
         # 1) Epic: `prepare` runs normally (no CLI harness needed), then `generate_cards` fails fast on agy.
         pipeline_resp = client.put(
             f"/api/v1/projects/{project['id']}/pipeline",
-            json={"card_generation": [{"agent_id": agy_gen["id"], "chain_previous": False}]},
+            json={"card_generation": [{"agent_id": agy_gen["id"]}]},
         )
         assert pipeline_resp.status_code == 200, pipeline_resp.text
         epic, _, prepare = refine_and_approve(client, project, ws)
@@ -430,7 +430,7 @@ def test_fail_fast_for_epic_generate_cards_and_discover_when_harness_missing(cli
         # 2) Discover: switching the discover step to an agy agent fails the turn immediately.
         pipeline_disc = client.put(
             f"/api/v1/projects/{project['id']}/pipeline",
-            json={"discover": [{"agent_id": agy_discover["id"], "chain_previous": False}]},
+            json={"discover": [{"agent_id": agy_discover["id"]}]},
         )
         assert pipeline_disc.status_code == 200, pipeline_disc.text
         idea = make_idea(client, project["id"], "Ideia com agy")
@@ -499,7 +499,7 @@ def test_discover_waiting_clone_excludes_incompatible_machines(client: TestClien
     assert (
         client.put(
             f"/api/v1/projects/{project['id']}/pipeline",
-            json={"discover": [{"agent_id": agy_discover["id"], "chain_previous": False}]},
+            json={"discover": [{"agent_id": agy_discover["id"]}]},
         ).status_code
         == 200
     )

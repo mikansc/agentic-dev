@@ -373,7 +373,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Lista o catálogo de agentes disponíveis para o projeto (locais do projeto e agentes globais com is_global=true e project_id nulo; project_id continua obrigatório na chamada): "
             "nome, descrição, modelo (model_id e o objeto model, nulos no modelo padrão), modelo de fallback e esforço dele "
-            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), tags, skills e actions (a seleção é regra: só o que está listado), se pode escrever, is_global, project_id e quantos usos tem no projeto. "
+            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), context_manifest, tags, skills e actions (a seleção é regra: só o que está listado), se pode escrever, is_global, project_id e quantos usos tem no projeto. "
             "Aceita filtros opcionais: scope (all, project ou global), q (busca textual), tag_ids (UUIDs), tag_mode (and ou or) e untagged (somente agentes sem tags; não combina com tag_ids)."
         ),
     )
@@ -423,7 +423,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Detalhes de um agente (local ou global, com is_global e project_id nulo quando global; project_id continua obrigatório na chamada), "
             "com o prompt completo, o modelo (model_id e o objeto model, nulos no modelo padrão), o modelo de fallback e o esforço dele "
-            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), as tags vinculadas (tags), as skills e as actions selecionadas (a lista é regra) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
+            "(fallback_model_id, fallback_model e fallback_effort, nulos sem fallback), o manifesto de contexto (context_manifest), alertas não bloqueantes (warnings), as tags vinculadas (tags), as skills e as actions selecionadas (a lista é regra) e onde ele é usado (usages, incluindo pipelines e colunas de outros projetos quando global)."
         ),
     )
     async def get_agent(project_id: ProjectId, agent_id: AgentId) -> dict[str, Any]:
@@ -464,8 +464,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Pipelines do projeto: o agente do Discover (discover), do refinamento técnico (technical) e da geração "
             "de cards (card_generation) e, de um quadro Kanban (board_id; omitido, o quadro padrão), os agentes de "
-            "cada coluna, em ordem, se a coluna avança automaticamente (auto_advance) e se ela produz e consome "
-            "handoff (handoff_produces, handoff_consumes)."
+            "cada coluna, em ordem, e se a coluna avança automaticamente (auto_advance)."
         ),
     )
     async def get_pipeline(project_id: ProjectId, board_id: BoardRef = None) -> dict[str, Any]:
@@ -479,8 +478,6 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "name": c["name"],
                 "steps": steps.get(c["key"], []),
                 "auto_advance": c["auto_advance"],
-                "handoff_produces": c.get("handoff_produces", False),
-                "handoff_consumes": c.get("handoff_consumes", False),
             }
             for c in columns
         }

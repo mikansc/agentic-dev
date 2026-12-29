@@ -1332,6 +1332,7 @@ def test_fallback_attempts_are_identified_each_by_its_own_steps(client: TestClie
 # ---------- size of the prompt parts of a card call (epic f8e061c6, D8/D10) ----------
 
 PARTS = {"scheme": 1, "agent": 10, "card": 20, "epic": 0, "instructions": 400, "handoff": 5, "chained": 7}
+PARTS_V2 = {"scheme": 2, "agent": 10, "card": 20, "epic": 0, "instructions": 400, "context": 55, "platform_notices": 12}
 PARTS_ROW = ("scheme", "agent_chars", "card_chars", "epic_chars", "instructions_chars", "handoff_chars", "chained_chars")
 
 
@@ -1350,6 +1351,21 @@ def test_a_card_call_with_prompt_parts_saves_one_row_with_the_sizes(client: Test
     finish_run(client, project["id"], job, usage={**COMPLETE, "prompt_parts": PARTS})
     [record] = records()
     assert prompt_parts_of() == {record.id: (1, 10, 20, 0, 400, 5, 7)}
+
+
+def test_a_card_call_with_prompt_parts_scheme_2_saves_context_and_platform_notices(client: TestClient) -> None:
+    project, _, job = card_run(client)
+    finish_run(client, project["id"], job, usage={**COMPLETE, "prompt_parts": PARTS_V2})
+    [record] = records()
+
+    async def work(session: AsyncSession) -> UsageRecordPromptParts | None:
+        return await session.get(UsageRecordPromptParts, record.id)
+
+    row = run_db(work)
+    assert row is not None
+    assert (row.scheme, row.agent_chars, row.card_chars, row.epic_chars, row.instructions_chars) == (2, 10, 20, 0, 400)
+    assert (row.handoff_chars, row.chained_chars) == (0, 0)
+    assert (row.context_chars, row.platform_notices_chars) == (55, 12)
 
 
 def test_a_card_call_without_prompt_parts_saves_no_row_and_no_estimate(client: TestClient) -> None:

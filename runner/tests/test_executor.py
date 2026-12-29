@@ -20,7 +20,6 @@ from agentic_runner.executor import (
     DEFAULT_AGENT_COMMAND,
     DISCOVER_AGENT_COMMAND,
     DISCOVER_MCP_DENIED,
-    MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
     WRITE_AGENT_INSTRUCTION,
     Executor,
@@ -31,11 +30,14 @@ from agentic_runner.executor import (
     render_command,
     render_discover_command,
 )
-from agentic_runner.handoff import HANDOFF_INSTRUCTION
+from agentic_runner.handoff import DEFAULT_PRODUCE, build_handoff_instruction
+
 from agentic_runner.job_worktrees import JobWorktrees
 from agentic_runner.tools.command_policy import DEFAULT_POLICY, READ_COMMANDS, CommandPolicy
 from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import OTHER_PROJECT_ID, PROJECT_ID, REPO_URL, Recorder, card_job, epic_job, git
+
+HANDOFF_INSTRUCTION = build_handoff_instruction(DEFAULT_PRODUCE)
 
 
 async def test_runs_agents_in_order_on_branch_and_streams_logs(repo: Path) -> None:
@@ -746,20 +748,42 @@ async def test_writable_agent_keeps_changes_and_later_reader_sees_them(repo: Pat
     assert runs[1]["warnings"][0]["code"] == "write_attempt"
 
 
-async def test_chaining_passes_previous_answer_only_when_enabled(repo: Path) -> None:
+CONTEXT = "## Handoff da coluna Doing\n\n### Resumo\nplanned-X"
+
+
+async def test_the_dispatch_context_reaches_only_the_first_step(repo: Path, step_contexts: dict[int, str]) -> None:
     rec = Recorder()
+    step_contexts[1] = "## Handoff da coluna Doing\n\n### Resumo\nsecond-only"
+    grep = 'echo "$AGENTIC_PROMPT" | grep -c "{}" || true'
     await Executor(repo.parent, rec).run_card_job(
         card_job(
             [
-                {"name": "A", "command": "echo alpha"},
-                {"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c alpha || true', "chain_previous": True},
-                {"name": "C", "command": 'echo "$AGENTIC_PROMPT" | grep -c "previous agent" || true'},
-            ]
+                {"name": "A", "command": grep.format("planned-X")},
+                {"name": "B", "command": grep.format("second-only")},
+                {"name": "C", "command": grep.format("planned-X")},
+            ],
+            context_text=CONTEXT,
         )
     )
-    runs = rec.of("AGENT_RUN_FINISHED")
-    assert [r["output"] for r in runs] == ["alpha", "1", "0"]
-    assert [r["chained_input"] for r in runs] == [None, "alpha", None]
+    assert [r["output"] for r in rec.of("AGENT_RUN_FINISHED")] == ["1", "1", "0"]
+
+
+def test_a_long_context_is_injected_without_a_cut() -> None:
+    big = "## Handoff da coluna Doing\n\n" + "x" * 150_000  # composed under the backend's own cap: the runner never cuts (D11)
+    job = card_job([{"name": "A"}])
+    warnings: list[dict[str, str]] = []
+    parts = build_card_parts(job, job["steps"][0], big, warnings)
+    assert big in parts.variable and warnings == []
+
+
+async def test_a_step_reports_its_run_and_no_longer_the_chained_input(repo: Path) -> None:
+    rec = Recorder()
+    await Executor(repo.parent, rec).run_card_job(
+        card_job([{"name": "A", "command": "echo ok", "agent_run_id": "run-1"}, {"name": "B", "command": "echo ok"}])
+    )
+    first, second = rec.of("AGENT_RUN_FINISHED")
+    assert first["agent_run_id"] == "run-1" and "agent_run_id" not in second
+    assert not {"chained_input", "handoff_chars"} & (first.keys() | second.keys())
 
 
 def restarted_job(step_specs: list[dict[str, object]], first_index: int, **extra: object) -> dict[str, object]:
@@ -770,66 +794,189 @@ def restarted_job(step_specs: list[dict[str, object]], first_index: int, **extra
     return job
 
 
-async def test_previous_output_feeds_the_first_chained_step(repo: Path) -> None:
+async def test_a_restart_gets_its_context_in_the_dispatch(repo: Path) -> None:
     rec = Recorder()
     await Executor(repo.parent, rec).run_card_job(
         restarted_job(
-            [
-                {"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c "planned-X" || true', "chain_previous": True},
-                {"name": "C", "command": "echo done"},
-            ],
+            [{"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c "planned-X" || true'}, {"name": "C", "command": "echo done"}],
             1,
-            previous_output="planned-X",
+            context_text=CONTEXT,
         )
     )
     runs = rec.of("AGENT_RUN_FINISHED")
     assert [(r["step_index"], r["status"], r["output"]) for r in runs] == [(1, "success", "1"), (2, "success", "done")]
-    assert runs[0]["chained_input"] == "planned-X"
     assert [m["step_index"] for m in rec.of("AGENT_RUN_STARTED")] == [1, 2]
 
 
-async def test_previous_output_is_ignored_by_an_unchained_first_step(repo: Path) -> None:
+async def test_without_context_the_first_step_gets_none(repo: Path) -> None:
     rec = Recorder()
     await Executor(repo.parent, rec).run_card_job(
-        restarted_job([{"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c "planned-X" || true'}], 1, previous_output="planned-X")
+        restarted_job([{"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c "Handoff" || true'}], 1)
     )
-    run = rec.of("AGENT_RUN_FINISHED")[0]
-    assert (run["output"], run["chained_input"]) == ("0", None)
+    assert [r["output"] for r in rec.of("AGENT_RUN_FINISHED")] == ["0"]
 
 
-async def test_without_previous_output_the_first_step_gets_no_input(repo: Path) -> None:
-    rec = Recorder()
-    await Executor(repo.parent, rec).run_card_job(
-        restarted_job([{"name": "B", "command": "echo ok", "chain_previous": True}], 1)
-    )
-    run = rec.of("AGENT_RUN_FINISHED")[0]
-    assert (run["status"], run["chained_input"]) == ("success", None)
+# ---------- the round trip of protocol 23 (epic 04edd5a0, D5, D10) ----------
 
 
-async def test_long_chained_answer_is_truncated_with_warning(repo: Path) -> None:
-    rec = Recorder()
-    big = MAX_CHAIN_CHARS + 50
-    await Executor(repo.parent, rec).run_card_job(
+class _Wire(Recorder):
+    """A recorder that plays the cloud: it answers each step's AGENT_RUN_FINISHED with a STEP_CONTEXT."""
+
+    def __init__(self, executor_ref: list[Executor], answers: dict[int, str | None] | None = None) -> None:
+        super().__init__()
+        self.executor_ref = executor_ref
+        self.answers = answers or {}
+        self.pending_step: dict[str, object] | None = None
+        self.answer = True
+        self.notices: dict[int, list[dict[str, str]]] = {}
+
+    async def __call__(self, message: dict[str, object]) -> None:
+        await super().__call__(message)
+        if message["type"] == "AGENT_RUN_FINISHED" and message["status"] == "success" and self.answer:
+            index = int(message["step_index"]) + 1  # type: ignore[call-overload]
+            self.executor_ref[0].deliver_step_context(
+                {
+                    "type": "STEP_CONTEXT",
+                    "job_id": message["job_id"],
+                    "step_index": index,
+                    "agent_run_id": f"run-{index}",
+                    "context_text": self.answers.get(index),
+                    "platform_notices": self.notices.get(index, []),
+                }
+            )
+
+
+def _wired(repo: Path, answers: dict[int, str | None] | None = None) -> tuple[Executor, _Wire]:
+    holder: list[Executor] = []
+    wire = _Wire(holder, answers)
+    executor = Executor(repo.parent, wire)
+    holder.append(executor)
+    return executor, wire
+
+
+async def test_a_step_waits_for_the_context_of_the_next_one(repo: Path, real_step_context: None) -> None:
+    executor, wire = _wired(repo, {1: "## Handoff da coluna Doing\nfrom-step-0", 2: None})
+    grep = 'echo "$AGENTIC_PROMPT" | grep -c "from-step-0" || true'
+    await executor.run_card_job(
         card_job(
             [
-                {"name": "A", "command": f"python3 -c \"print('x' * {big})\""},
-                {"name": "B", "command": "echo ok", "chain_previous": True},
+                {"name": "A", "command": "echo a", "agent_run_id": "run-0"},
+                {"name": "B", "command": grep, "agent_run_id": "run-1"},
+                {"name": "C", "command": grep, "agent_run_id": "run-2"},
             ]
         )
     )
-    runs = rec.of("AGENT_RUN_FINISHED")
-    assert len(runs[0]["output"]) == big
-    assert len(runs[1]["chained_input"]) == MAX_CHAIN_CHARS
-    assert runs[1]["warnings"][0]["code"] == "chain_input_truncated"
+    assert [r["output"] for r in wire.of("AGENT_RUN_FINISHED")] == ["a", "1", "0"]
+    assert wire.of("JOB_FINISHED")[0]["status"] == "success"
+    assert executor.active_jobs == []
 
 
-async def test_empty_chained_answer_does_not_fail(repo: Path) -> None:
-    rec = Recorder()
-    await Executor(repo.parent, rec).run_card_job(
-        card_job([{"name": "A", "command": "true"}, {"name": "B", "command": "echo ok", "chain_previous": True}])
+async def test_the_platform_notices_reach_only_the_step_they_were_sent_for(repo: Path, real_step_context: None) -> None:
+    executor, wire = _wired(repo)
+    notice = {"kind": "merge_conflict", "text": "conflito-na-feature"}
+    wire.notices = {2: [notice]}
+    grep = 'echo "$AGENTIC_PROMPT" | grep -c "conflito-na-feature" || true'
+    steps = [
+        {"name": "A", "command": grep, "agent_run_id": "run-0"},
+        {"name": "B", "command": grep, "agent_run_id": "run-1"},
+        {"name": "C", "command": grep, "agent_run_id": "run-2"},
+    ]
+    # The dispatch carries the notices of the first step (A); STEP_CONTEXT carries the ones of the third (C).
+    await executor.run_card_job(card_job(steps, platform_notices=[notice]))
+    assert [r["output"] for r in wire.of("AGENT_RUN_FINISHED")] == ["1", "0", "1"]
+    assert wire.of("JOB_FINISHED")[0]["status"] == "success"
+
+
+async def test_a_stale_or_repeated_context_is_not_taken_for_the_next_step(repo: Path, real_step_context: None) -> None:
+    executor, wire = _wired(repo, {1: "first-answer"})
+    wire.answer = False
+
+    async def reply_twice(message: dict[str, object]) -> None:
+        await Recorder.__call__(wire, message)
+        if message["type"] == "AGENT_RUN_FINISHED" and message["step_index"] == 0:
+            for _ in range(2):  # the cloud answered, then answered again after a resend
+                executor.deliver_step_context(
+                    {"type": "STEP_CONTEXT", "job_id": message["job_id"], "step_index": 1, "agent_run_id": "run-1",
+                     "context_text": "first-answer"}
+                )
+            # A late answer for a step that is not the next one is ignored.
+            executor.deliver_step_context(
+                {"type": "STEP_CONTEXT", "job_id": message["job_id"], "step_index": 9, "agent_run_id": "run-9",
+                 "context_text": "wrong"}
+            )
+
+    executor.emit = reply_twice  # type: ignore[assignment]
+    await executor.run_card_job(
+        card_job(
+            [
+                {"name": "A", "command": "echo a", "agent_run_id": "run-0"},
+                {"name": "B", "command": 'echo "$AGENTIC_PROMPT" | grep -c "first-answer" || true', "agent_run_id": "run-1"},
+            ]
+        )
     )
-    assert rec.of("JOB_FINISHED")[0]["status"] == "success"
-    assert rec.of("AGENT_RUN_FINISHED")[1]["chained_input"] == ""
+    assert [r["output"] for r in wire.of("AGENT_RUN_FINISHED")] == ["a", "1"]
+
+
+async def test_the_job_fails_when_the_context_does_not_arrive_in_time(repo: Path, real_step_context: None) -> None:
+    executor, wire = _wired(repo)
+    wire.answer = False
+    executor.step_context_timeout = 0.2
+    await executor.run_card_job(
+        card_job([{"name": "A", "command": "echo a"}, {"name": "B", "command": "echo b"}])
+    )
+    finished = wire.of("JOB_FINISHED")[0]
+    assert finished["status"] == "failed" and "did not arrive" in finished["error"]
+    assert [m["step_index"] for m in wire.of("AGENT_RUN_STARTED")] == [0]  # the next step never started
+
+
+async def test_the_default_wait_is_ten_minutes(repo: Path) -> None:
+    assert Executor(repo.parent, Recorder()).step_context_timeout == 600.0
+
+
+async def test_a_cancel_while_waiting_ends_the_job_as_cancelled(repo: Path, real_step_context: None) -> None:
+    executor, wire = _wired(repo)
+    wire.answer = False
+    task = asyncio.create_task(
+        executor.run_card_job(card_job([{"name": "A", "command": "echo a"}, {"name": "B", "command": "echo b"}]))
+    )
+    executor._tasks["job-1"] = task  # what `submit` does
+    for _ in range(200):
+        if wire.of("AGENT_RUN_FINISHED"):
+            break
+        await asyncio.sleep(0.05)
+    assert executor.cancel("job-1", "HANDOFF_INVALID")
+    await task
+    assert wire.of("JOB_FINISHED")[0]["status"] == "cancelled"
+    assert [m["step_index"] for m in wire.of("AGENT_RUN_STARTED")] == [0]
+
+
+async def test_the_pending_step_is_sent_again_after_a_reconnection(repo: Path, real_step_context: None) -> None:
+    executor, wire = _wired(repo)
+    wire.answer = False
+    task = asyncio.create_task(
+        executor.run_card_job(
+            card_job([{"name": "A", "command": "echo a", "agent_run_id": "run-0"}, {"name": "B", "command": "echo b"}])
+        )
+    )
+    for _ in range(200):
+        if wire.of("AGENT_RUN_FINISHED"):
+            break
+        await asyncio.sleep(0.05)
+    assert len(wire.of("AGENT_RUN_FINISHED")) == 1
+    await executor.resend_awaiting_steps()  # the client does this once the new session is registered
+    resent = wire.of("AGENT_RUN_FINISHED")
+    assert len(resent) == 2 and resent[0] == resent[1] and resent[1]["agent_run_id"] == "run-0"
+    executor.deliver_step_context(
+        {"type": "STEP_CONTEXT", "job_id": "job-1", "step_index": 1, "agent_run_id": None, "context_text": None}
+    )
+    await task
+    assert wire.of("JOB_FINISHED")[0]["status"] == "success"
+    await executor.resend_awaiting_steps()
+    assert [m["step_index"] for m in wire.of("AGENT_RUN_FINISHED")] == [0, 0, 1]  # nothing is pending any more
+
+
+async def test_a_context_for_a_job_that_is_not_here_is_ignored(repo: Path) -> None:
+    assert Executor(repo.parent, Recorder()).deliver_step_context({"job_id": "nope", "step_index": 1}) is False
 
 
 async def test_stream_json_answer_and_skills_are_collected(repo: Path, tmp_path: Path) -> None:
@@ -1021,27 +1168,18 @@ def test_discover_prompt_with_and_without_context() -> None:
     assert build_discover_prompt(job, with_context=False) == "Quero um carrinho"
 
 
-HANDOFF = {
-    "column_key": "doing",
-    "column_name": "Doing",
-    "version": 2,
-    "content": {"summary": "Built the login", "decisions": ["JWT"], "pending": [], "risks": []},
-}
-
-
 def test_card_prompt_puts_what_is_equal_between_runs_first() -> None:
     """Epic 1cc2aba3, D10: the fixed part (agent prompt, rules, instructions) comes before everything that varies."""
     job = card_job(
         [{"name": "Dev", "prompt": "Be Dev.", "can_write": True, "skills": ["x"]}],
         produce_handoff=True,
-        handoff=HANDOFF,
         epic={"id": "e-1", "title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": []},
     )
-    parts = build_card_parts(job, job["steps"][0], "previous answer")
+    parts = build_card_parts(job, job["steps"][0], "## Handoff da coluna Doing\n\n### Resumo\nBuilt the login")
     assert parts.fixed.startswith("Be Dev.")
     for fixed in ("Be Dev.", WRITE_AGENT_INSTRUCTION, HANDOFF_INSTRUCTION, VERDICT_INSTRUCTION):
         assert fixed in parts.fixed and fixed not in parts.variable
-    for variable in ("## Task: Setup", "## Épico: Auth", "## Handoff da coluna", "previous answer", "Allowed skills: x"):
+    for variable in ("## Task: Setup", "## Épico: Auth", "## Handoff da coluna", "Built the login", "Allowed skills: x"):
         assert variable in parts.variable and variable not in parts.fixed
     assert parts.joined() == f"{parts.fixed}\n\n{parts.variable}"
 

@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Link2 } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Link } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { usageCallPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import {
-  columnLabel,
   type AgentRun,
   type AgentRunStatus,
   type ChainStepStatus,
+  type RunContextSummary,
   type RunUsage,
 } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
@@ -128,6 +128,80 @@ function CardUsageTotal({ runs }: { runs: AgentRun[] }) {
   );
 }
 
+const FIELD_LABELS: Record<string, string> = {
+  summary: 'resumo',
+  decisions: 'decisões',
+  pending: 'pendências',
+  risks: 'riscos',
+  refs: 'referências',
+};
+
+/** `extras.notes` reads as `notes` (the manifest's free field); standard names are translated. */
+function fieldLabel(name: string): string {
+  return FIELD_LABELS[name] ?? name.replace(/^extras\./, '');
+}
+
+function fieldList(names: string[]): string {
+  return names.length ? names.map(fieldLabel).join(', ') : 'nenhum';
+}
+
+function ContextText({ cardId, runId }: { cardId: string; runId: string }) {
+  const detail = useQuery({
+    queryKey: queryKeys.cardRunContext(cardId, runId),
+    queryFn: () => api.getCardRunContext(cardId, runId),
+    staleTime: Infinity,
+  });
+  if (detail.isLoading) return <Muted>Carregando texto do contexto…</Muted>;
+  if (detail.isError) {
+    return (
+      <Notice $tone="danger" role="alert">
+        {errorMessage(detail.error)}
+      </Notice>
+    );
+  }
+  return (
+    <CodeBlock data-testid="run-context-text" $maxHeight={360} $wrap>
+      {detail.data?.context_text || '(contexto vazio)'}
+    </CodeBlock>
+  );
+}
+
+/** What the run received (epic 04edd5a0, D9): origins and versions, fields, size and the exact variable text on demand. */
+function RunContextSummaryBlock({ run, context }: { run: AgentRun; context: RunContextSummary }) {
+  const { fields_report: fields } = context;
+  const origins = context.consumed.map((source) => {
+    const agent = source.agent_name ?? 'agente removido';
+    return source.agent_version != null ? `${agent} (v${source.agent_version})` : agent;
+  });
+  return (
+    <Stack $gap={1} data-testid="run-context">
+      <Muted data-testid="run-context-origins">
+        Contexto recebido de: {origins.length ? origins.join(', ') : 'nenhuma origem'}
+      </Muted>
+      <Muted data-testid="run-context-fields">
+        Campos recebidos: {fieldList(fields.received)} · ausentes esperados: {fieldList(fields.missing)} · ausentes não
+        esperados: {fieldList(fields.missing_unexpected)} · cortados: {fields.truncated ? 'sim' : 'não'}
+      </Muted>
+      <Muted data-testid="run-context-chars">Tamanho total: {context.total_chars} caracteres</Muted>
+      {context.warnings.map((w, i) => (
+        <Notice key={i} $tone="warning" role="status" icon={<AlertTriangle size={13} />}>
+          {w.detail || w.code}
+        </Notice>
+      ))}
+      <Collapsible label="Texto do contexto">
+        <ContextText cardId={run.card_id!} runId={run.id} />
+      </Collapsible>
+    </Stack>
+  );
+}
+
+function RunContext({ run }: { run: AgentRun }) {
+  // Epic runs have no registry of their own: only card runs show the block.
+  if (!run.card_id) return null;
+  if (!run.context) return <Muted data-testid="run-context-missing">sem registro do contexto</Muted>;
+  return <RunContextSummaryBlock run={run} context={run.context} />;
+}
+
 function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: boolean; projectId?: string }) {
   const { agent_snapshot: agent } = run;
   return (
@@ -149,11 +223,7 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
           {WARNING_TEXT[w.code] ?? w.code} {w.detail && <Muted>({w.detail})</Muted>}
         </Notice>
       ))}
-      {run.consumed_handoff && (
-        <Muted data-testid="consumed-handoff">
-          <Link2 size={11} /> Recebeu handoff de {columnLabel(run.consumed_handoff.column_key)} (v{run.consumed_handoff.version})
-        </Muted>
-      )}
+      <RunContext run={run} />
       {showUsage && run.usage && <RunUsageLine usage={run.usage} />}
       {showUsage && projectId && run.usage_record_id && (
         <Link to={usageCallPath(projectId, run.usage_record_id)}>Ver chamada em Consumo</Link>
@@ -174,13 +244,6 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
               : undefined
           }
         />
-      )}
-      {run.chained_input !== null && (
-        <Collapsible label="Entrada recebida do passo anterior">
-          <CodeBlock $maxHeight={360} $wrap>
-            <Link2 size={11} /> {run.chained_input || '(vazia)'}
-          </CodeBlock>
-        </Collapsible>
       )}
       {run.status === 'success' || run.output ? (
         <Collapsible label="Resposta">

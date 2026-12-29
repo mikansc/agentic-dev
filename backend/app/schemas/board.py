@@ -2,13 +2,11 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import COLUMN_KEY_MAX, ColumnRole
 from app.schemas.agents import StepRead, StepWrite
-from app.schemas.pipeline import first_step_unchained
 
 
 class BoardRead(BaseModel):
@@ -69,8 +67,6 @@ class BoardColumnRead(BaseModel):
     description: str | None
     role: ColumnRole
     auto_advance: bool
-    handoff_produces: bool = False
-    handoff_consumes: bool = False
     active_cards: int = 0
 
 
@@ -87,9 +83,6 @@ class BoardColumnWrite(BaseModel):
     name: str
     description: str | None = None
     auto_advance: bool = False
-    # Handoff between columns (feature 027): producing needs agents; the initial column takes neither.
-    handoff_produces: bool = False
-    handoff_consumes: bool = False
 
 
 class BoardColumnsUpdate(BaseModel):
@@ -114,30 +107,8 @@ class BoardPipelineUpdate(BaseModel):
 
     columns: dict[str, list[StepWrite]]
 
-    @field_validator("columns")
-    @classmethod
-    def _columns_chain(cls, columns: dict[str, list[StepWrite]]) -> dict[str, Any]:
-        for steps in columns.values():
-            first_step_unchained(steps)
-        return columns
-
 
 class AutoAdvanceUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     auto_advance: bool
-
-
-class HandoffUpdate(BaseModel):
-    """Handoff flags of one column (D5): only the flags sent change; at least one is required."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    handoff_produces: bool | None = None
-    handoff_consumes: bool | None = None
-
-    @model_validator(mode="after")
-    def _not_empty(self) -> "HandoffUpdate":
-        if self.handoff_produces is None and self.handoff_consumes is None:
-            raise ValueError("handoff_produces or handoff_consumes is required")
-        return self

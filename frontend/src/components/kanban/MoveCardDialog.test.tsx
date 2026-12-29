@@ -37,8 +37,6 @@ function makeColumn(overrides: Partial<BoardColumn> = {}): BoardColumn {
     description: null,
     role: 'free',
     auto_advance: false,
-    handoff_produces: false,
-    handoff_consumes: false,
     active_cards: 0,
     ...overrides,
   };

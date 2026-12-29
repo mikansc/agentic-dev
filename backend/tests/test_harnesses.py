@@ -124,7 +124,7 @@ def test_harnesses_declare_effort_levels_in_canonical_order(client: TestClient) 
         EffortLevel(v) for v in ("none", "minimal", "low", "medium", "high", "xhigh")
     )
     assert EffortLevel.MAX not in CODEX_EFFORT_LEVELS
-    assert [spec.min_protocol for spec in HARNESS_REGISTRY.values()] == [10, 10, 23, 0]
+    assert [spec.min_protocol for spec in HARNESS_REGISTRY.values()] == [10, 10, 24, 0]
     assert [item["id"] for item in items] == [spec.id.value for spec in HARNESS_REGISTRY.values()]
     for spec in HARNESS_REGISTRY.values():
         assert isinstance(spec.effort_levels, tuple)

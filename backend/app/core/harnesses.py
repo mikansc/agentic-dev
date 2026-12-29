@@ -95,7 +95,7 @@ HARNESS_REGISTRY: Mapping[str, HarnessSpec] = MappingProxyType(
             env_mapping=MappingProxyType({}),
             supports_structured_output=False,
             effort_levels=CODEX_EFFORT_LEVELS,
-            min_protocol=23,
+            min_protocol=24,
             tool_name="Codex",
         ),
         ModelHarness.LITELLM: HarnessSpec(

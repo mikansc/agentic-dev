@@ -13,11 +13,7 @@ const AddStepRow = styled.div`
   margin-top: ${({ theme }) => theme.space(2)};
 `;
 
-/** The first step has no previous answer to chain from. */
-const normalize = (entries: StepDraft[]): StepDraft[] =>
-  entries.map((e, i) => (i === 0 && e.chain_previous ? { ...e, chain_previous: false } : e));
-
-/** Steps of one pipeline or column; every change (add, swap, reorder, chain, remove) calls `onChange` once. */
+/** Steps of one pipeline or column; every change (add, swap, reorder, remove) calls `onChange` once. */
 export function StepList({
   entries,
   agents,
@@ -32,7 +28,7 @@ export function StepList({
   disabled?: boolean;
 }) {
   const sensors = useSensors(useSensor(PointerSensor));
-  const change = (next: StepDraft[]) => onChange(normalize(next));
+  const change = (next: StepDraft[]) => onChange(next);
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
     const from = entries.findIndex((e) => e.uid === active.id);
@@ -65,7 +61,7 @@ export function StepList({
         <Button
           type="button"
           disabled={disabled || !first}
-          onClick={() => first && change([...entries, { uid: nextStepUid(), agent_id: first.id, chain_previous: false }])}
+          onClick={() => first && change([...entries, { uid: nextStepUid(), agent_id: first.id }])}
         >
           <Plus size={14} /> Passo
         </Button>

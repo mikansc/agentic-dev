@@ -48,10 +48,6 @@ export interface BoardColumn {
   description: string | null;
   role: ColumnRole;
   auto_advance: boolean;
-  /** Handoff between columns (feature 027): the last agent leaves a summary for the next consuming column. */
-  handoff_produces: boolean;
-  /** Every agent of the column receives the handoff of the last other column that produced one. */
-  handoff_consumes: boolean;
   active_cards: number;
 }
 
@@ -203,6 +199,32 @@ export interface CatalogModelUsage {
   role: CatalogModelUsageRole;
 }
 
+/** Default handoff fields an agent can read or deliver (epic 04edd5a0, D1). */
+export type ContextDefaultField = 'summary' | 'decisions' | 'pending' | 'risks' | 'refs';
+
+/** A free field the agent delivers; `key` is unique per agent and `max_chars` follows contracts/context-limits.json. */
+export interface ContextExtra {
+  key: string;
+  description: string;
+  max_chars: number;
+}
+
+/** What an agent reads and delivers on Kanban cards (`ContextManifest`, schema_version 1). */
+export interface ContextManifest {
+  schema_version: 1;
+  read: {
+    card: boolean;
+    epic: boolean;
+    scope: boolean;
+    source: 'all_producers' | 'previous_step';
+    default_fields: ContextDefaultField[];
+    /** Keys of the extras of other agents this one subscribes to. */
+    extras: string[];
+  };
+  /** `null`: the agent delivers no handoff. */
+  produce: { default_fields: ContextDefaultField[]; extras: ContextExtra[] } | null;
+}
+
 export interface AgentInput {
   name: string;
   description: string;
@@ -222,6 +244,8 @@ export interface AgentInput {
   is_global?: boolean;
   /** Organizational tags of the global catalog; they never restrict execution nor change the version (epic b88e5fc2, D4). */
   tag_ids: string[];
+  /** Sent only when creating or when the manifest section was edited, so saving never bumps the version by accident (D18). */
+  context_manifest?: ContextManifest;
 }
 
 /** A tag as carried by an agent (`AgentTagRef`): the catalog entry without the usage counts. */
@@ -257,8 +281,8 @@ export interface AgentActionsCatalog {
 }
 
 /** Outcome of the rollout that filled the agent's actions and skills (migration 0063, epic 1cc2aba3, D4/D9). */
-export interface RolloutSummary {
-  rollout: string;
+export interface ActionsRolloutSummary {
+  rollout: '0063';
   /** The version the rollout gave the agent: the note shows while the agent is still on it. */
   version: number;
   window: { days: number; from: string; to: string };
@@ -269,8 +293,29 @@ export interface RolloutSummary {
   no_history: boolean;
 }
 
-export interface Agent extends Omit<AgentInput, 'tag_ids'> {
+/** Note of the manifest rollout (migration 0068, epic 04edd5a0, D12): converted, copied or defaulted agent. */
+export interface ManifestRolloutSummary {
+  rollout: '0068';
+  /** The version the rollout gave the agent: the note shows while the agent is still on it. */
+  version: number;
+  kind: 'converted' | 'clone' | 'default';
+  manifest: ContextManifest;
+  /** Where the agent was used (column steps), at most 20. */
+  uses: { board: string; column: string; column_key: string; position: number }[];
+  /** The 0063 summary the agent had before, kept for the reports. */
+  previous_summary: ActionsRolloutSummary | null;
+  /** Copies made from this agent because it had more than one configuration. */
+  clones?: { id: string; name: string; board: string; column: string }[];
+  /** The agent this one is a copy of. */
+  cloned_from?: { id: string; name: string };
+}
+
+export type RolloutSummary = ActionsRolloutSummary | ManifestRolloutSummary;
+
+export interface Agent extends Omit<AgentInput, 'tag_ids' | 'context_manifest'> {
   id: string;
+  /** `null` for agents saved before the manifest existed (migration 0067). */
+  context_manifest: ContextManifest | null;
   project_id: string | null;
   is_global: boolean;
   model: ModelRef | null;
@@ -299,7 +344,16 @@ export interface AgentUsage {
   board_name?: string | null;
 }
 
+/** Non-blocking manifest alert (epic 04edd5a0, D20): the message already says the cause and the next step. */
+export interface ManifestWarning {
+  code: string;
+  message: string;
+  column?: string | null;
+}
+
 export interface AgentDetail extends Agent {
+  /** Manifest alerts; absent in older responses. */
+  warnings?: ManifestWarning[];
   usages: AgentUsage[];
   /** Skills the latest run of the current version warned as not found; absent in older responses. */
   skills_not_found?: string[];
@@ -312,12 +366,14 @@ export interface AgentSummary {
   actions?: string[];
   can_write: boolean;
   is_global?: boolean;
+  context_manifest?: ContextManifest | null;
 }
 
 export interface PipelineStep {
   agent_id: string;
-  chain_previous: boolean;
   agent?: AgentSummary;
+  /** Manifest alerts of the step; absent in older responses. */
+  warnings?: ManifestWarning[];
 }
 
 export interface ProjectRepository {
@@ -1266,6 +1322,37 @@ export interface IdeaTurnFallback {
   primary_logs_truncated?: boolean;
 }
 
+/** A handoff version a run's context drew from (epic 04edd5a0, D9). */
+export interface RunContextSource {
+  handoff_id: string | null;
+  agent_name: string | null;
+  agent_version: number | null;
+  seq: number | null;
+  column_key: string | null;
+}
+
+/** Fields of the variable context: received, missing (expected by the manifest or not) and cut. */
+export interface RunContextFields {
+  received: string[];
+  missing: string[];
+  missing_unexpected: string[];
+  truncated: boolean;
+}
+
+/** What a run received, without the text (listing); `null` on a run recorded before the registry. */
+export interface RunContextSummary {
+  consumed: RunContextSource[];
+  fields_report: RunContextFields;
+  warnings: Array<{ code: string; detail: string; section?: string | null }>;
+  total_chars: number;
+  recorded_at: string | null;
+}
+
+/** Detail of a run's context: the summary plus the exact text of the variable context. */
+export interface RunContextDetail extends RunContextSummary {
+  context_text: string;
+}
+
 export interface AgentRun {
   id: string;
   job_id: string;
@@ -1308,6 +1395,8 @@ export interface AgentRun {
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
   /** Fallback triggered for this step (epic f80aaa16, D5); never carries the primary's logs. */
   fallback?: AgentRunFallback | null;
+  /** Context the run received, without the text (epic 04edd5a0, D9); null/absent when there is no registry. */
+  context?: RunContextSummary | null;
 }
 
 // ---------- column handoff (feature 027) ----------
@@ -1317,6 +1406,8 @@ export interface HandoffContent {
   decisions: string[];
   pending: string[];
   risks: string[];
+  /** Free text by extra key, declared in the producing agent's manifest (epic 04edd5a0); absent without extras. */
+  extras?: Record<string, string>;
 }
 
 export type HandoffOrigin = 'agent' | 'human';
@@ -1360,25 +1451,62 @@ export interface CardHandoff {
   version: number;
   origin: HandoffOrigin;
   agent_run_id: string | null;
+  seq: number;
+  agent_id: string | null;
+  /** The agent's name when the version was saved (the epoch's, not the current one). */
+  agent_name: string | null;
+  agent_version: number | null;
   edited_by: { id: string; name: string | null; github_login: string | null } | null;
   created_at: string;
   content: HandoffContent;
   /** null when the version has no references, and for versions saved before they existed. */
   refs: HandoffRefs | null;
+  /** Warnings emitted when saving this version (e.g. truncated or ignored extras). */
+  warnings?: { code: string; detail?: string; [key: string]: unknown }[] | null;
 }
 
-export interface CardHandoffColumn {
+export interface CardHandoffVersionItem {
+  seq: number;
+  version: number;
+  origin: HandoffOrigin;
+  created_at: string;
+  agent_name: string | null;
+  agent_version: number | null;
+}
+
+/** An extra a human edit may fill, with its ceiling in characters. */
+export interface HandoffEditableExtra {
+  key: string;
+  max_chars: number;
+  declared: boolean;
+}
+
+/** The versions one producing agent left on the card (epic 04edd5a0, D13), newest first. */
+export interface CardHandoffAgent {
+  /** `agent_id`, or `column:<key>` for versions saved before the attribution. */
+  key: string;
+  agent_id: string | null;
+  agent_name: string | null;
   column_key: ColumnKey;
   column_name: string;
   latest: CardHandoff;
-  versions: { version: number; origin: HandoffOrigin; created_at: string }[];
+  versions: CardHandoffVersionItem[];
+  editable_extras: HandoffEditableExtra[];
+}
+
+export interface HandoffProducer {
+  key: ColumnKey;
+  name: string;
+  /** `null` for a producing column without steps. */
+  agent_id?: string | null;
+  agent_name?: string | null;
 }
 
 export interface CardHandoffs {
-  /** Active columns of the card's board that produce a handoff. */
-  producers: { key: ColumnKey; name: string }[];
-  /** One entry per column with a version, most recent first. */
-  columns: CardHandoffColumn[];
+  /** Producing steps of the active columns of the card's board. */
+  producers: HandoffProducer[];
+  /** One entry per producing agent with a version, most recent first. */
+  agents: CardHandoffAgent[];
 }
 
 export type ChainStepStatus = AgentRunStatus | 'not_run';
@@ -1389,7 +1517,8 @@ export interface ChainStep {
   agent_id: string;
   agent: AgentSummary;
   agent_version: number;
-  chain_previous: boolean;
+  /** Manifest alerts of the step; absent in older responses. */
+  warnings?: ManifestWarning[];
   latest_run: AgentRun | null;
   status: ChainStepStatus;
   can_restart: boolean;
@@ -2126,6 +2255,99 @@ export interface UsageQuery {
   epic_id?: string;
   /** A repository link id or `none` (project-level planning usage). */
   repository_id?: string;
+}
+
+export interface HandoffMetricsQuery {
+  from: string;
+  to: string;
+  tz: string;
+  project_id?: string;
+  board_id?: string;
+}
+
+export interface HandoffChars {
+  samples: number;
+  median: number | null;
+  p90: number | null;
+  max: number | null;
+}
+
+export interface HandoffAgentVersions {
+  agent_id: string | null;
+  agent_name: string | null;
+  versions: number;
+}
+
+export interface HandoffDiscardReason {
+  reason: string;
+  count: number;
+}
+
+export interface HandoffStepAgent {
+  agent_id: string | null;
+  agent_name: string | null;
+  agent_version: number | null;
+  runs: number;
+}
+
+export interface HandoffConsumedVersion {
+  handoff_id: string;
+  agent_name: string | null;
+  agent_version: number | null;
+  seq: number | null;
+  column_key: string | null;
+  count: number;
+}
+
+export interface HandoffStepMetrics {
+  board_id: string | null;
+  column_key: string;
+  column_name: string;
+  step_index: number;
+  executions: number;
+  failures: number;
+  failures_per_100: number | null;
+  rework: number;
+  rework_per_card: number | null;
+  agents: HandoffStepAgent[];
+  consumed_versions: HandoffConsumedVersion[];
+  pre_rollout_chars: HandoffChars;
+  post_rollout_chars: HandoffChars;
+  missing_input_warnings: number;
+  extras_truncated: number;
+  handoff_invalid: number;
+  handoff_recoveries: number;
+}
+
+export interface HandoffColumnMetrics {
+  board_id: string | null;
+  column_key: string;
+  column_name: string;
+  executions: number;
+  failures: number;
+  failures_per_100: number | null;
+  rework: number;
+  rework_per_card: number | null;
+  versions: number;
+  versions_by_agent: HandoffAgentVersions[];
+  accepted_pct: number | null;
+  files_read_pct: number | null;
+  discards_by_reason: HandoffDiscardReason[];
+  retries: number;
+  unrecoverable: number;
+  consumed_chars: HandoffChars;
+  pre_rollout_chars: HandoffChars;
+  post_rollout_chars: HandoffChars;
+  missing_input_warnings: number;
+  extras_truncated: number;
+  handoff_invalid: number;
+  handoff_recoveries: number;
+}
+
+export interface HandoffMetricsRead {
+  range: { from: string; to: string; tz: string; granularity: UsageGranularity };
+  columns: HandoffColumnMetrics[];
+  steps: HandoffStepMetrics[];
 }
 
 export interface RunModelUsage {

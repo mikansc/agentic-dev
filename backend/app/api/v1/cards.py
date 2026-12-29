@@ -8,8 +8,8 @@ from sqlalchemy.orm import undefer
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
-from app.models import FINAL_KEY, AgentRun, AgentRunLog, Epic, KanbanBoard, TaskCard
-from app.schemas.agents import AgentRunRead, FallbackLogsRead
+from app.models import FINAL_KEY, AgentRun, AgentRunContext, AgentRunLog, Epic, KanbanBoard, TaskCard
+from app.schemas.agents import AgentRunRead, FallbackLogsRead, RunContextRead, RunContextSummaryRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
 from app.schemas.task_card import (
@@ -247,6 +247,23 @@ async def read_card_run_fallback_logs(
     )
 
 
+@router.get("/cards/{card_id}/runs/{run_id}/context", response_model=RunContextRead)
+async def read_card_run_context(card_id: uuid.UUID, run_id: uuid.UUID, session: SessionDep) -> RunContextRead:
+    """What the run received: origins, fields, size, warnings and the exact text of the variable context (D9).
+
+    The text never includes the agent's fixed prompt or the platform instructions."""
+    await get_card(session, card_id)
+    record = await session.scalar(
+        select(AgentRunContext)
+        .join(AgentRun, AgentRun.id == AgentRunContext.agent_run_id)
+        .options(undefer(AgentRunContext.text))
+        .where(AgentRun.id == run_id, AgentRun.card_id == card_id)
+    )
+    if record is None:
+        raise NotFoundError("Run context not found")
+    return RunContextRead(**RunContextSummaryRead.from_record(record).model_dump(), context_text=record.text or "")
+
+
 @router.get("/cards/{card_id}/chain", response_model=CardChainRead)
 async def read_card_chain(card_id: uuid.UUID, session: SessionDep) -> CardChainRead:
     """Agents of the card's current column, each with its latest run and whether it can restart or stop."""
@@ -255,8 +272,14 @@ async def read_card_chain(card_id: uuid.UUID, session: SessionDep) -> CardChainR
 
 @router.get("/cards/{card_id}/handoffs", response_model=CardHandoffsRead)
 async def read_card_handoffs(card_id: uuid.UUID, session: SessionDep) -> CardHandoffsRead:
-    """Newest handoff version of each column of the card's board, with their history (feature 027)."""
+    """Handoffs of the card grouped by producing agent, with their history by `seq` (epic 04edd5a0, D13)."""
     return await handoff_service.list_for_card(session, await get_card(session, card_id))
+
+
+@router.get("/cards/{card_id}/handoff-versions/{seq}", response_model=CardHandoffRead)
+async def read_card_handoff_by_seq(card_id: uuid.UUID, seq: int, session: SessionDep) -> CardHandoffRead:
+    """One version of any producing agent, by its position (`seq`) in the card's order."""
+    return await handoff_service.get_version_by_seq(session, await get_card(session, card_id), seq)
 
 
 @router.get("/cards/{card_id}/handoffs/{column_key}/{version}", response_model=CardHandoffRead)

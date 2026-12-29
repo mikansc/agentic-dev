@@ -26,23 +26,15 @@ def test_protocol_keeps_handoff_from_5() -> None:
     assert RUNNER_PROTOCOL_VERSION >= 5
 
 
-def test_job_dispatch_defaults_to_no_handoff() -> None:
+def test_job_dispatch_defaults_to_no_context() -> None:
     data = _dispatch().model_dump(mode="json")
-    assert data["produce_handoff"] is False
-    assert data["handoff"] is None
+    assert data["context_text"] is None
+    assert not {"produce_handoff", "handoff", "previous_output"} & data.keys()
 
 
-def test_job_dispatch_carries_handoff() -> None:
-    handoff = {
-        "column_key": "doing",
-        "column_name": "Doing",
-        "version": 2,
-        "content": {"summary": "S", "decisions": ["d"], "pending": [], "risks": []},
-    }
-    data = _dispatch(produce_handoff=True, handoff=handoff).model_dump(mode="json")
-    assert data["produce_handoff"] is True
-    # `refs` is always serialized (null when the version has none); the runner ignores keys it does not know.
-    assert data["handoff"] == {**handoff, "refs": None}
+def test_job_dispatch_carries_the_first_steps_context() -> None:
+    data = _dispatch(context_text="## Handoff da coluna Doing").model_dump(mode="json")
+    assert data["context_text"] == "## Handoff da coluna Doing"
 
 
 def test_agent_run_finished_accepts_handoff() -> None:

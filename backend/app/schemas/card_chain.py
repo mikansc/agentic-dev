@@ -1,10 +1,11 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models.enums import AgentRunStatus, CardStatus
 from app.schemas.agents import AgentRunRead, AgentSummary
+from app.schemas.context_validation import ManifestWarning
 
 
 class ChainStepRead(BaseModel):
@@ -15,7 +16,8 @@ class ChainStepRead(BaseModel):
     # Current configuration of the agent: what a restart would dispatch.
     agent: AgentSummary
     agent_version: int
-    chain_previous: bool
+    # Non-blocking manifest alerts of this step (epic 04edd5a0, D20).
+    warnings: list[ManifestWarning] = Field(default_factory=list)
     # Latest run of this step for this agent in this column; None when the step holds another agent now.
     latest_run: AgentRunRead | None
     status: AgentRunStatus | Literal["not_run"]

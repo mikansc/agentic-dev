@@ -20,7 +20,7 @@ from typing import Any, Literal, cast, get_args
 from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 from pydantic import ValidationError
 
 from app.core.agent_actions import denied_actions
@@ -34,6 +34,7 @@ from app.models import (
     AgentRunLog,
     AgentRunStatus,
     BoardColumn,
+    AgentRunContext,
     CardHandoff,
     CardStatus,
     CardType,
@@ -62,12 +63,13 @@ from app.models import (
 from app.models.enums import AgentRunOutcome, JobKind, ModelHarness
 from app.models.mixins import utcnow
 from app.schemas.agents import AgentRunRead, FallbackInfo, FallbackSpec, RunWarning, StepSpec
-from app.schemas.handoff import AgentHandoffRefs, HandoffContent
+from app.schemas.handoff import AgentHandoffRefs, HandoffContent, apply_produce
 from app.schemas.slot_queue import SlotQueueItem, SlotQueueRead
 from app.schemas.task_card import TaskCardRead
 from app.schemas.ws_messages import (
     ADR_COMMENT_PROTOCOL_VERSION,
-    CARD_ACTIONS_PROTOCOL_VERSION,
+    CARD_CONTEXT_PROTOCOL_VERSION,
+    HANDOFF_INVALID,
     AgentRunFinished,
     AgentRunStarted,
     AgentRunUpdated,
@@ -86,7 +88,9 @@ from app.schemas.ws_messages import (
     JobDispatch,
     JobFinished,
     LogStreamMsg,
+    PlatformNotice,
     SlotQueueEvent,
+    StepContext,
     WorktreeRelease,
     WorktreeSync,
 )
@@ -146,9 +150,9 @@ QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
 # Statuses of a card waiting to be dispatched, which keep `queued_at` and the restart's step (RF-03).
 WAITING_CARD_STATUSES = (*QUEUE_CARD_STATUSES, CardStatus.WAITING_CLONE)
 # Shown in the card's `last_error` while it waits in the queue because the owner's runners only speak a protocol
-# below the one card jobs need (epic 1cc2aba3, D8, D14): such a runner would leave every action in the agent's reach.
+# below the one card jobs need (epic 04edd5a0, D5, RF-22): such a runner would not run the chain with context per step.
 OUTDATED_RUNNER_FOR_CARD = (
-    f"Runner desatualizado: para executar cards, o servidor exige o protocolo {CARD_ACTIONS_PROTOCOL_VERSION}. "
+    f"Runner desatualizado: para executar cards, o servidor exige o protocolo {CARD_CONTEXT_PROTOCOL_VERSION}. "
     "Atualize o agentic-runner; o card segue na fila e roda quando houver um runner atualizado."
 )
 
@@ -189,14 +193,15 @@ def step_specs(
     only the step at `start_index` (Play). `include_fallback` attaches the agent's fallback model, and only
     `_send_card_job` asks for it: epic, discover and card generation steps never carry one (RF-08, D2).
     `restrict` marks the step with the agent's selected actions and what the runner must deny (epic 1cc2aba3,
-    D5, D6): also only `_send_card_job` asks for it.
+    D5, D6): also only `_send_card_job` asks for it. A step delivers a handoff when its manifest has a `produce`.
     """
     specs: list[StepSpec] = []
     for i, s in enumerate(steps):
         if not (i == start_index if isolated else i >= start_index):
             continue
         snapshot = s.agent.snapshot()
-        spec = StepSpec(step_index=i, agent_id=s.agent_id, chain_previous=s.chain_previous and i > 0, **snapshot)
+        spec = StepSpec(step_index=i, agent_id=s.agent_id, **snapshot)
+        spec.produces = handoff_service.produce_from_manifest(snapshot.get("context_manifest")) is not None
         if include_fallback:
             spec.fallback = _fallback_spec(snapshot)
         if restrict:
@@ -205,6 +210,19 @@ def step_specs(
             spec.denied_actions = denied_actions(spec.actions)
         specs.append(spec)
     return specs
+
+
+def platform_notices_for(
+    card: TaskCard, steps: list[PipelineStep], job_indexes: list[int], step_index: int
+) -> list[PlatformNotice]:
+    """The platform notices `step_index` receives (epic 04edd5a0, D8): the card's pending notices go to the steps of
+    the job that write in the column, or to the job's first step when none writes. Independent of the manifest."""
+    if not card.platform_notices or card.column == FINAL_KEY or not job_indexes:
+        return []
+    writers = [i for i in job_indexes if i < len(steps) and steps[i].agent.can_write]
+    if step_index not in (writers or job_indexes[:1]):
+        return []
+    return [PlatformNotice.model_validate(n) for n in card.platform_notices]
 
 
 def _clear_pending_execution(card: TaskCard) -> None:
@@ -280,6 +298,13 @@ DECLARED_ERROR_WITHOUT_REASON = "Agent declared error without a reason"
 # How long a cancelled job's final buffered LOG_STREAM frames are accepted after JOB_CANCEL: the runner
 # flushes its coalesced buffer after the cancel, when the job already left active_jobs (D6).
 DRAINING_LOG_TTL_SECONDS = 60.0
+HANDOFF_ERROR_PREFIX = "Invalid handoff:"
+# Card message (pt-BR) of a producer that left no usable handoff; the run keeps `Invalid handoff:` (D17).
+HANDOFF_INVALID_MESSAGE = (
+    'O agente "{agent}" não entregou um handoff válido ({detail}). A execução foi interrompida e o '
+    "próximo agente não rodou; ajuste o agente e tente novamente."
+)
+STEP_CONTEXT_FAILED = "Não foi possível compor o contexto do próximo agente. A execução foi interrompida; tente novamente."
 
 
 def _derive_run_outcome(
@@ -610,6 +635,9 @@ class Orchestrator:
         # only, like the sessions themselves; a backend restart rebuilds it from the cards left RUNNING.
         self._lost_jobs: dict[uuid.UUID, _LostCardJob] = {}
         self._lost_lock = asyncio.Lock()
+        # Last post-step pipeline task of each card job (epic 04edd5a0, D18): the steps of a job are handled in order,
+        # off the receive loop, and `JOB_FINISHED` waits for the last one.
+        self._step_tasks: dict[uuid.UUID, asyncio.Task[None]] = {}
 
     def start_log_writer(self) -> None:
         """Starts the batched log writer with the app (D14); no job is in flight at startup."""
@@ -869,8 +897,8 @@ class Orchestrator:
                             )
                         touched.add(item.project_id)
                         continue
-                    # Card jobs only go to runners that apply the agent's actions (D8, D15); epic jobs take any.
-                    min_protocol = None if epic_job else CARD_ACTIONS_PROTOCOL_VERSION
+                    # Card jobs only go to runners at protocol 23 (context per step, epic 04edd5a0, D5); epic jobs take any.
+                    min_protocol = None if epic_job else CARD_CONTEXT_PROTOCOL_VERSION
                     # A card runs in its target repository: only a machine with that clone can take it (R1).
                     target, by_repo = (
                         (item.project_id, False)
@@ -923,7 +951,7 @@ class Orchestrator:
                         owner_id,
                         card_target,
                         harnesses=card_harnesses,
-                        min_protocol=CARD_ACTIONS_PROTOCOL_VERSION,
+                        min_protocol=CARD_CONTEXT_PROTOCOL_VERSION,
                         repository=card_by_repo,
                     ):
                         leftover.append(card)
@@ -1201,10 +1229,7 @@ class Orchestrator:
             await session.commit()
             await self.broadcast_card(card)
             return
-        previous_output = card_chain.previous_output_for(steps, latest, start)
-        await self._dispatch_card_job(
-            session, card, steps, start, previous_output, inherit_slot=inherit_slot, retry=True
-        )
+        await self._dispatch_card_job(session, card, steps, start, inherit_slot=inherit_slot, retry=True)
 
     async def _run_isolated_job(
         self, session: AsyncSession, card: TaskCard, *, inherit_slot: bool = False
@@ -1224,10 +1249,7 @@ class Orchestrator:
             await session.commit()
             await self.broadcast_card(card)
             return
-        previous_output = card_chain.previous_output_for(steps, latest, step_index)
-        await self._dispatch_card_job(
-            session, card, steps, step_index, previous_output, inherit_slot=inherit_slot, isolated=True
-        )
+        await self._dispatch_card_job(session, card, steps, step_index, inherit_slot=inherit_slot, isolated=True)
 
     async def _dispatch_card_job(
         self,
@@ -1235,7 +1257,6 @@ class Orchestrator:
         card: TaskCard,
         steps: list[PipelineStep],
         start_index: int = 0,
-        previous_output: str | None = None,
         *,
         inherit_slot: bool = False,
         retry: bool = False,
@@ -1246,26 +1267,16 @@ class Orchestrator:
         (`waiting_slot`) the card waits and remembers where to resume.
 
         Every card job goes through here (move, retry, restart, queue, recovery), so this is where a
-        consuming column picks the handoff of the moment — or fails when there is none (feature 027, R6),
-        before the slot decision: such a card never takes a place in the queue (feature 028, R23).
+        consuming column gets the context composed from the handoff versions of the moment (epic 04edd5a0, D4);
+        without any version it runs with no handoff, so it never fails here (this replaces feature 027, R6).
         A direct dispatch joins the end of a non-empty queue unless it `inherit_slot` (research R22).
         """
         column = await board_service.find_column(session, card.board_id, card.column)
         handoff = None
-        # Epic 3d19367b, D5: every agent of the chain gets the handoff, from any start (Play, restart, retry).
-        if card.merge_conflict_at is not None and card.column != FINAL_KEY:
-            # The conflict's pending item reaches the agent even where handoffs are not consumed (R9).
-            handoff = await handoff_service.latest_for_dispatch(session, card)
-        elif column is not None and column.handoff_consumes:
-            handoff = await handoff_service.latest_for_dispatch(session, card)
-            if handoff is None:
-                card.status = CardStatus.FAILED
-                card.last_error = handoff_service.HANDOFF_UNAVAILABLE
-                card.current_job_id = None
-                _clear_pending_execution(card)
-                await session.commit()
-                await self.broadcast_card(card)
-                return
+        # Epic 04edd5a0, D4/D11: the context is composed from the board's versions at every dispatch (Play, restart,
+        # retry) driven by the agent's manifest; without any version it still runs, with no handoff.
+        if (card.merge_conflict_at is not None and card.column != FINAL_KEY) or steps:
+            handoff = await handoff_service.compose_for_dispatch(session, card, steps, start_index)
         project = await session.get(Project, card.project_id)
         assert project is not None
         owner_id = card.requested_by_id
@@ -1290,9 +1301,9 @@ class Orchestrator:
             # The job runs in the target repository (`_send_card_job`): a machine with only another
             # repository of the project cannot take it (R1).
             target, by_repo = await self._dispatch_target(session, card)
-            # Card jobs only go to runners at protocol 20 or more (D8, D15): with only older ones online the card
+            # Card jobs only go to runners at protocol 23 or more (epic 04edd5a0, D5): with only older ones online the card
             # waits in the queue, with a notice, until one is updated.
-            min_protocol = CARD_ACTIONS_PROTOCOL_VERSION
+            min_protocol = CARD_CONTEXT_PROTOCOL_VERSION
             if self.connections.has_outdated_only(owner_id, harnesses, min_protocol=min_protocol):
                 card.last_error = OUTDATED_RUNNER_FOR_CARD
                 await self._enqueue_card(session, card, CardStatus.QUEUED, start_index)
@@ -1327,7 +1338,6 @@ class Orchestrator:
                 handoff,
                 steps,
                 start_index,
-                previous_output,
                 retry=retry,
                 isolated=isolated,
             )
@@ -1442,7 +1452,7 @@ class Orchestrator:
             self.connections,
             required_harnesses=required_harnesses,
             repository_ids=[repo.id],
-            min_protocol=CARD_ACTIONS_PROTOCOL_VERSION,
+            min_protocol=CARD_CONTEXT_PROTOCOL_VERSION,
         )
         if request is None:
             return
@@ -1475,7 +1485,7 @@ class Orchestrator:
         harnesses = await self._card_required_harnesses(session, card)
         target, by_repo = await self._dispatch_target(session, card)
         if self.connections.needs_clone(
-            owner_id, target, harnesses=harnesses, min_protocol=CARD_ACTIONS_PROTOCOL_VERSION, repository=by_repo
+            owner_id, target, harnesses=harnesses, min_protocol=CARD_CONTEXT_PROTOCOL_VERSION, repository=by_repo
         ):
             await self._wait_for_clone(session, card, owner_id, 0, required_harnesses=harnesses)
             return
@@ -1726,17 +1736,20 @@ class Orchestrator:
         runner: RunnerConnection,
         project: Project,
         column: BoardColumn | None,
-        handoff: CardHandoff | None,
+        handoff: handoff_service.ComposedDispatch | None,
         steps: list[PipelineStep],
         start_index: int,
-        previous_output: str | None,
         *,
         retry: bool = False,
         isolated: bool = False,
     ) -> None:
         # Only card jobs carry the fallback (RF-08); epic cards never reach this point, the guard keeps it so.
         specs = step_specs(
-            steps, start_index, isolated=isolated, include_fallback=card.type != CardType.EPIC, restrict=True
+            steps,
+            start_index,
+            isolated=isolated,
+            include_fallback=card.type != CardType.EPIC,
+            restrict=True,
         )
         try:
             # Resolved at every send, before the card changes state: the token only lives in this message (D4).
@@ -1764,9 +1777,6 @@ class Orchestrator:
         card.queued_at = None
         card.auto_resume_pending = False
         card.branch_name = card.branch_name or branch_name_for(card)
-        produce_handoff = (
-            column is not None and column.handoff_produces and (not isolated or start_index == len(steps) - 1)
-        )
         runs = self._pending_runs(
             card.project_id,
             job_id,
@@ -1776,17 +1786,19 @@ class Orchestrator:
             card_id=card.id,
             board=card.board,
             isolated=isolated,
-            produce_handoff=produce_handoff,
         )
-        # Every run of the job records the version it received (D5), skipped ones included.
-        if handoff is not None:
-            for run in runs:
-                run.consumed_handoff_id = handoff.id
+        # The first run records the version it received; the next ones are composed (and recorded) as the chain
+        # goes, when each previous step ends (epic 04edd5a0, D5, D9, D21).
+        context_text = handoff_service.render_context(handoff)
+        if handoff is not None and runs:
+            runs[0].consumed_handoff_id = handoff.source_id
         if retry and not isolated:
             await self._link_retries(session, card, runs)
         ignored = self._ignored_efforts(runner, specs)
         self._add_effort_ignored_warnings(runs, ignored)
         session.add_all(runs)
+        if runs:
+            handoff_service.record_context(session, runs[0].id, handoff, context_text)
         await session.commit()
         await self._broadcast_runs(card.project_id, runs)
         await self._log_effort_ignored_card(session, card, job_id, count=len(ignored))
@@ -1816,9 +1828,10 @@ class Orchestrator:
             steps=specs,
             actions=actions,
             epic=await self._dispatch_epic(session, card, epic, feature_branch),
-            previous_output=previous_output,
-            produce_handoff=produce_handoff,
-            handoff=await handoff_service.to_dispatch(session, card, handoff) if handoff is not None else None,
+            context_text=context_text,
+            platform_notices=platform_notices_for(
+                card, steps, [start_index] if isolated else list(range(start_index, len(steps))), start_index
+            ),
             setup_command=repository.worktree_setup_command,
         )
         runner.active_jobs[job_id] = ActiveJob(
@@ -2041,7 +2054,7 @@ class Orchestrator:
         requested_by: uuid.UUID | None = None,
     ) -> TaskCard:
         """Runs the chain again from `step_index` as the automatic flow would (feature 016, R1):
-        a new job with steps `step_index..end`, fed the output of the previous step."""
+        a new job with steps `step_index..end`, the first receiving the context composed now (epic 04edd5a0, D5)."""
         steps, latest = await card_chain.validate_restart(session, card, step_index, agent_id)
         # Compare-and-set on the status read above: of two concurrent restarts only one matches
         # the row (R8). The update stays in the dispatch's transaction, so no one sees it half done.
@@ -2071,8 +2084,7 @@ class Orchestrator:
         self._apply_manual_dispatch_reset(card, resume_step_index=step_index)
         if requested_by is not None:
             await set_requester(session, card, requested_by)
-        previous_output = card_chain.previous_output_for(steps, latest, step_index)
-        await self._dispatch_card_job(session, card, steps, step_index, previous_output, retry=True)
+        await self._dispatch_card_job(session, card, steps, step_index, retry=True)
         return card
 
     async def stop_step(
@@ -2678,17 +2690,18 @@ class Orchestrator:
         epic_id: uuid.UUID | None = None,
         board: KanbanBoard | None = None,
         isolated: bool = False,
-        produce_handoff: bool = False,
     ) -> list[AgentRun]:
         """One `pending` row per dispatched step, so the UI shows the whole pipeline while it runs.
 
         The board is assigned (not just its id) so the first broadcast already carries its prefix and name (D12).
-        `produce_handoff` is stored on the run that ends the dispatched chain (the last spec).
+        Each spec learns the id of its run (`agent_run_id`, epic 04edd5a0, D10) and `produce_handoff` marks the runs
+        of the steps that deliver a handoff.
         """
-        last_step_index = specs[-1].step_index if specs else -1
+        for spec in specs:
+            spec.agent_run_id = uuid.uuid4()
         return [
             AgentRun(
-                id=uuid.uuid4(),
+                id=spec.agent_run_id,
                 project_id=project_id,
                 job_id=job_id,
                 card_id=card_id,
@@ -2705,7 +2718,7 @@ class Orchestrator:
                 warnings=[],
                 status=AgentRunStatus.PENDING,
                 isolated=isolated,
-                produce_handoff=produce_handoff and spec.step_index == last_step_index,
+                produce_handoff=spec.produces,
             )
             for spec in specs
         ]
@@ -2775,17 +2788,20 @@ class Orchestrator:
         await self._flush_logs("AGENT_RUN_FINISHED")
         async with db.session() as session:
             run = await self._get_run(session, conn, msg.job_id, msg.step_index)
-            if run is None or run.status not in (AgentRunStatus.PENDING, AgentRunStatus.RUNNING):
+            if run is None or (msg.agent_run_id is not None and msg.agent_run_id != run.id):
+                return
+            if run.status not in (AgentRunStatus.PENDING, AgentRunStatus.RUNNING):
+                # A resend after a reconnection (idempotent by `agent_run_id`, D10): nothing is saved twice, and the
+                # answer the runner is waiting for goes out again.
+                if run.card_id is not None:
+                    self._schedule_step_pipeline(conn, msg, run.id)
                 return
             run.status = AgentRunStatus(msg.status)
             run.output = msg.output
             run.skills_called = msg.skills_called
             # Platform warnings (e.g. effort_ignored) come first and survive the runner's own (D10, D16).
             run.warnings = [*(run.warnings or []), *(w.model_dump() for w in msg.warnings)]
-            run.chained_input = msg.chained_input
             run.error = msg.error
-            if run.consumed_handoff_id is not None and msg.handoff_chars is not None:
-                run.consumed_handoff_chars = msg.handoff_chars
             if msg.fallback is not None:
                 logs, truncated = _primary_logs(msg)
                 # Deferred column: written here, read only by the fallback-logs endpoint (D5).
@@ -2804,8 +2820,22 @@ class Orchestrator:
             if msg.handoff is not None and msg.status == "success":
                 # The runner validated the block; the cloud does not trust it blindly (feature 027, R4).
                 try:
-                    produced = HandoffContent.model_validate(msg.handoff).model_dump()
-                    # The agent's references ride along until the column ends, when the system's are merged in
+                    # The manifest's ceilings are checked again here (epic 04edd5a0, D6): the cloud does not trust the
+                    # runner's cuts either. Codes the runner already warned about are not repeated.
+                    extra_codes: list[str] = []
+                    produce = await handoff_service.agent_produce(session, run.agent_id)
+                    produced = apply_produce(
+                        HandoffContent.model_validate(
+                            msg.handoff, context={"produce": produce.default_fields} if produce is not None else None
+                        ),
+                        produce,
+                        extra_codes,
+                    ).model_dump()
+                    run.warnings = [
+                        *(run.warnings or []),
+                        *handoff_service.extra_warnings(extra_codes, known={w.code for w in msg.warnings}),
+                    ]
+                    # The agent's references ride along until the handoff is saved, when the system's are merged in
                     # (epic 3d19367b, D15); an invalid block drops them, never the handoff (D16).
                     # The runner may already have dropped them (`handoff_refs_discarded` warning, D4/D8).
                     if any(w.code == handoff_service.REFS_DISCARDED_CODE for w in msg.warnings):
@@ -2820,9 +2850,9 @@ class Orchestrator:
                             produced["refs_discarded"] = True
                             run.warnings = [*(run.warnings or []), handoff_service.refs_discarded_warning(refs_exc)]
                     run.produced_handoff = produced
-                except ValidationError as exc:
-                    run.status = AgentRunStatus.FAILED
-                    run.error = f"Invalid handoff: {exc.errors()[0]['msg']}"
+                except ValidationError:
+                    # The step pipeline recovers it from the output (LLM) and only fails the run if that fails too.
+                    run.produced_handoff = None
             # Feature 039: record the declared verdict, else derive the outcome from the final status
             # (status wins); the reason is truncated again here as a guard (data-model.md).
             run.outcome, run.outcome_reason = _derive_run_outcome(
@@ -2834,6 +2864,228 @@ class Orchestrator:
             await session.commit()
             await session.refresh(run, ["usages"])  # browsers show the run's usage right away (US3)
         await self._broadcast_runs(run.project_id, [run])
+        if msg.status == "success" and run.card_id is not None:
+            self._schedule_step_pipeline(conn, msg, run.id)
+
+    # ---------- context per step (epic 04edd5a0, D5, D7) ----------
+
+    def _schedule_step_pipeline(self, conn: RunnerConnection, msg: AgentRunFinished, run_id: uuid.UUID) -> None:
+        """Queues what follows a finished step, after the job's earlier ones: the receive loop never waits for it."""
+        job_id = msg.job_id
+        previous = self._step_tasks.get(job_id)
+
+        async def pipeline() -> None:
+            if previous is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(previous)
+            await self._after_step(conn, msg, run_id)
+
+        task = asyncio.create_task(pipeline(), name=f"after-step-{run_id}")
+        self._step_tasks[job_id] = task
+
+        def forget(done: asyncio.Task[None]) -> None:
+            if self._step_tasks.get(job_id) is done:
+                self._step_tasks.pop(job_id, None)
+
+        task.add_done_callback(forget)
+
+    async def _await_step_pipeline(self, job_id: uuid.UUID) -> None:
+        """`JOB_FINISHED` comes after the last step's pipeline: its handoff is saved before the card moves on."""
+        task = self._step_tasks.get(job_id)
+        if task is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(task)
+
+    async def _after_step(self, conn: RunnerConnection, msg: AgentRunFinished, run_id: uuid.UUID) -> None:
+        try:
+            await self._step_pipeline(conn, msg, run_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Post-step pipeline of run %s failed", run_id)
+            await self._fail_step_context(conn, run_id, STEP_CONTEXT_FAILED)
+
+    async def _step_pipeline(self, conn: RunnerConnection, msg: AgentRunFinished, run_id: uuid.UUID) -> None:
+        """Saves the step's handoff, composes the next step's context, records it and answers the runner (D5, D7)."""
+        async with db.session() as session:
+            run = await session.get(AgentRun, run_id)
+            card = await session.get(TaskCard, run.card_id) if run is not None and run.card_id is not None else None
+            if run is None or card is None:
+                return
+            if run.status == AgentRunStatus.FAILED and (run.error or "").startswith(HANDOFF_ERROR_PREFIX):
+                # A resend of a producer that already failed: the answer is the cancellation again.
+                await self._send_handoff_cancel(conn, card, run)
+                return
+            if run.status != AgentRunStatus.SUCCESS or card.status != CardStatus.RUNNING or card.current_job_id != run.job_id:
+                return
+            if run.produce_handoff:
+                detail = await self._save_step_handoff(session, card, run, msg)
+                if detail is not None:
+                    await self._fail_producer(session, conn, card, run, detail)
+                    return
+            next_run = await session.scalar(
+                select(AgentRun)
+                .where(
+                    AgentRun.job_id == run.job_id,
+                    AgentRun.step_index > run.step_index,
+                    AgentRun.status == AgentRunStatus.PENDING,
+                )
+                .order_by(AgentRun.step_index)
+                .limit(1)
+            )
+            if next_run is None:
+                return
+            reply = StepContext(
+                task_id=card.id,
+                job_id=run.job_id,
+                step_index=next_run.step_index,
+                agent_run_id=next_run.id,
+            )
+            recorded = await session.scalar(
+                select(AgentRunContext)
+                .where(AgentRunContext.agent_run_id == next_run.id)
+                .options(undefer(AgentRunContext.text))
+            )
+            if recorded is not None:
+                # Already composed for this run: a resend gets exactly what was recorded (D9, D10).
+                text = recorded.text
+            else:
+                composed = await self._compose_step(session, card, next_run.step_index)
+                text = handoff_service.render_context(composed)
+                handoff_service.record_context(session, next_run.id, composed, text)
+                await session.commit()
+            if card.platform_notices:
+                column_steps = await board_service.get_column_steps(session, card.board_id, card.column)
+                job_indexes = sorted(
+                    await session.scalars(select(AgentRun.step_index).where(AgentRun.job_id == run.job_id))
+                )
+                reply.platform_notices = platform_notices_for(card, column_steps, job_indexes, next_run.step_index)
+        reply.context_text = text
+        await self.connections.send_to_runner(conn, reply)
+
+    async def _compose_step(
+        self, session: AsyncSession, card: TaskCard, step_index: int
+    ) -> handoff_service.ComposedDispatch | None:
+        """The context of the step at `step_index`, composed now from the newest versions (RF-09, D4)."""
+        steps = await board_service.get_column_steps(session, card.board_id, card.column)
+        if not steps and not (card.merge_conflict_at is not None and card.column != FINAL_KEY):
+            return None
+        return await handoff_service.compose_for_dispatch(session, card, steps, step_index)
+
+    async def _save_step_handoff(
+        self, session: AsyncSession, card: TaskCard, run: AgentRun, msg: AgentRunFinished
+    ) -> str | None:
+        """Saves the version of a producing step as soon as it ends (RF-08, D7); None on success, else why it failed.
+
+        A block the runner could not extract is recovered from the output by the LLM; without a usable handoff
+        nothing is invented. Idempotent by the run: a version already saved for it is kept."""
+        saved = await session.scalar(select(CardHandoff.id).where(CardHandoff.agent_run_id == run.id))
+        if saved is not None:
+            return None
+        recovered = False
+        agent_refs: AgentHandoffRefs | None = None
+        agent_refs_status: handoff_service.AgentRefsStatus = "absent"
+        produce = await handoff_service.agent_produce(session, run.agent_id)
+        if run.produced_handoff is None:
+            agent_model_id, agent_model_identifier = await self._resolve_run_agent_model(session, run)
+            recovery_codes: list[str] = []
+            normalized, detail = await handoff_service.normalize_handoff_output(
+                session,
+                raw_output=run.output or "",
+                project_id=card.project_id,
+                epic_id=card.epic_id,
+                agent_model_id=agent_model_id,
+                agent_model_identifier=agent_model_identifier,
+                produce=produce,
+                warnings=recovery_codes,
+            )
+            if normalized is None:
+                return (detail or handoff_service.HANDOFF_MISSING).strip()
+            run.produced_handoff = normalized.model_dump()
+            run.warnings = [
+                *list(run.warnings or []),
+                {"code": "handoff_normalized", "detail": handoff_service.HANDOFF_NORMALIZED_DETAIL},
+                *handoff_service.extra_warnings(recovery_codes),
+            ]
+            recovered = True
+            agent_refs_status = "recovered"  # only the system's references: the text is not trusted
+        else:
+            agent_refs, agent_refs_status = handoff_service.agent_refs_of(run.produced_handoff)
+        # The Runner's survey is the truth for files, commits and PR; the card's PR stands in (D3).
+        refs = handoff_service.merge_refs(handoff_service.parse_system_refs(msg.handoff_system_refs), agent_refs, card.pr_url)
+        handoff = await handoff_service.create_version(
+            session,
+            card,
+            card.column,
+            HandoffContent.model_validate(
+                run.produced_handoff, context={"produce": produce.default_fields} if produce is not None else None
+            ),
+            origin=HandoffOrigin.AGENT,
+            agent_run_id=run.id,
+            refs=refs,
+            agent_refs_status=agent_refs_status,
+            agent_id=run.agent_id,
+            agent_name=(run.agent_snapshot or {}).get("name"),
+            agent_version=(run.agent_snapshot or {}).get("version"),
+            step_index=run.step_index,
+        )
+        if recovered:
+            await self._broadcast_runs(card.project_id, [run])
+        await handoff_service.broadcast(handoff)
+        return None
+
+    async def _fail_producer(
+        self, session: AsyncSession, conn: RunnerConnection, card: TaskCard, run: AgentRun, detail: str
+    ) -> None:
+        """A producer without a usable handoff fails its run and the card, and the job is cancelled (RF-07, D7, D17)."""
+        error = detail if detail.startswith(HANDOFF_ERROR_PREFIX) else f"{HANDOFF_ERROR_PREFIX} {detail}"
+        run.status = AgentRunStatus.FAILED
+        run.error = error
+        run.outcome, run.outcome_reason = AgentRunOutcome.ERROR, error[:500]
+        # The usage of the run was recorded as a success when the step ended: it follows the status that stands now.
+        await session.execute(update(UsageRecord).where(UsageRecord.agent_run_id == run.id).values(run_status="failed"))
+        skipped = await self._close_runs(session, run.job_id, error)
+        name = (run.agent_snapshot or {}).get("name") or "O agente"
+        card.status = CardStatus.FAILED
+        card.last_error = HANDOFF_INVALID_MESSAGE.format(agent=name, detail=detail.removeprefix(HANDOFF_ERROR_PREFIX).strip())
+        card.current_job_id = None
+        card.current_runner_id = None
+        card.current_runner_protocol_version = None
+        _clear_pending_execution(card)
+        await session.commit()
+        await self._broadcast_runs(card.project_id, [run, *skipped])
+        await self.broadcast_card(card)
+        await self._send_handoff_cancel(conn, card, run)
+
+    async def _send_handoff_cancel(self, conn: RunnerConnection, card: TaskCard, run: AgentRun) -> None:
+        """JOB_CANCEL of a job whose producer left no usable handoff: the runner stops waiting and the job ends."""
+        conn.active_jobs.pop(run.job_id, None)
+        self._draining_log_jobs[run.job_id] = (conn.runner_id, time.monotonic() + DRAINING_LOG_TTL_SECONDS)
+        await self.connections.send_to_runner(
+            conn,
+            JobCancel(
+                task_id=card.id, job_id=run.job_id, reason=HANDOFF_INVALID, error=card.last_error or run.error
+            ),
+        )
+
+    async def _fail_step_context(self, conn: RunnerConnection, run_id: uuid.UUID, message: str) -> None:
+        """An unexpected failure of the pipeline: the card fails and the job is cancelled, never left waiting."""
+        async with db.session() as session:
+            run = await session.get(AgentRun, run_id)
+            card = await session.get(TaskCard, run.card_id) if run is not None and run.card_id is not None else None
+            if run is None or card is None or card.status != CardStatus.RUNNING or card.current_job_id != run.job_id:
+                return
+            skipped = await self._close_runs(session, run.job_id, message)
+            card.status = CardStatus.FAILED
+            card.last_error = message
+            card.current_job_id = None
+            card.current_runner_id = None
+            card.current_runner_protocol_version = None
+            _clear_pending_execution(card)
+            await session.commit()
+        await self._broadcast_runs(card.project_id, skipped)
+        await self.broadcast_card(card)
+        await self._send_handoff_cancel(conn, card, run)
 
     # ---------- runner messages ----------
 
@@ -2975,6 +3227,8 @@ class Orchestrator:
                     else None
                 )
         if job_id is not None:
+            # The last step's handoff is saved (or its producer failed) before the card is judged (epic 04edd5a0, D18).
+            await self._await_step_pipeline(job_id)
             conn.active_jobs.pop(job_id, None)
             self._log_seq.pop(job_id, None)
             self._log_meta.pop(job_id, None)
@@ -3010,6 +3264,7 @@ class Orchestrator:
             if msg.pr_merged:
                 card.pr_merged_at = utcnow()
                 card.merge_conflict_at = None
+                card.platform_notices = None
             if msg.status == "failed" and msg.error_code == "merge_conflict":
                 await self._send_back_for_conflict(session, card, msg.error)
                 return
@@ -3048,91 +3303,7 @@ class Orchestrator:
             # A Play is also recognized by the card mark when no runs could be loaded (legacy JOB_FINISHED
             # without `job_id`), so it never advances or archives the card (D5).
             isolated = any(r.isolated for r in all_runs) or card.isolated_step_index is not None
-            # A Play's handoff follows only the `produce_handoff` decision persisted on the dispatched run,
-            # matching the dispatch snapshot even if the chain or column flags change while it runs. Regular
-            # jobs keep reading the current column flag (feature 027).
-            if isolated:
-                produces_handoff = last_run is not None and last_run.produce_handoff
-            else:
-                produces_handoff = column is not None and column.handoff_produces and job_id is not None
-            if produces_handoff:
-                # Before the auto-advance below, so the next column already finds it (feature 027, R4).
-                produced = next((r for r in all_runs if r.produced_handoff is not None), None)
-                normalized_run: AgentRun | None = None
-                agent_refs: AgentHandoffRefs | None = None
-                agent_refs_status: handoff_service.AgentRefsStatus = "absent"
-                if produced is None or produced.produced_handoff is None:
-                    if last_run is None:
-                        card.status = CardStatus.FAILED
-                        card.last_error = f"Invalid handoff: {handoff_service.HANDOFF_MISSING}"
-                        _clear_pending_execution(card)
-                        await session.commit()
-                        await self.broadcast_card(card)
-                        return
-                    agent_model_id, agent_model_identifier = await self._resolve_run_agent_model(session, last_run)
-                    normalized_handoff, detail = await handoff_service.normalize_handoff_output(
-                        session,
-                        raw_output=last_run.output or "",
-                        project_id=card.project_id,
-                        epic_id=card.epic_id,
-                        agent_model_id=agent_model_id,
-                        agent_model_identifier=agent_model_identifier,
-                    )
-                    if normalized_handoff is None:
-                        if (
-                            last_run.status == AgentRunStatus.FAILED
-                            and last_run.error
-                            and last_run.error.startswith("Invalid handoff:")
-                            and detail == handoff_service.HANDOFF_MISSING
-                        ):
-                            error_msg = last_run.error
-                        else:
-                            raw_detail = (detail or handoff_service.HANDOFF_MISSING).strip()
-                            error_msg = (
-                                raw_detail
-                                if raw_detail.startswith("Invalid handoff:")
-                                else f"Invalid handoff: {raw_detail}"
-                            )
-                        last_run.status = AgentRunStatus.FAILED
-                        last_run.error = error_msg
-                        card.status = CardStatus.FAILED
-                        card.last_error = last_run.error
-                        _clear_pending_execution(card)
-                        await session.commit()
-                        await self._broadcast_runs(card.project_id, [last_run])
-                        await self.broadcast_card(card)
-                        return
-                    last_run.status = AgentRunStatus.SUCCESS
-                    last_run.error = None
-                    last_run.produced_handoff = normalized_handoff.model_dump()
-                    last_run.warnings = [
-                        *list(last_run.warnings or []),
-                        {"code": "handoff_normalized", "detail": handoff_service.HANDOFF_NORMALIZED_DETAIL},
-                    ]
-                    produced = last_run
-                    normalized_run = last_run
-                    agent_refs_status = "recovered"  # only the system's references: the text is not trusted
-                else:
-                    agent_refs, agent_refs_status = handoff_service.agent_refs_of(produced.produced_handoff)
-                assert produced.produced_handoff is not None
-                # The Runner's survey is the truth for files, commits and PR; the card's PR stands in (D3).
-                refs = handoff_service.merge_refs(
-                    handoff_service.parse_system_refs(msg.handoff_system_refs), agent_refs, card.pr_url
-                )
-                handoff = await handoff_service.create_version(
-                    session,
-                    card,
-                    card.column,
-                    HandoffContent.model_validate(produced.produced_handoff),
-                    origin=HandoffOrigin.AGENT,
-                    agent_run_id=produced.id,
-                    refs=refs,
-                    agent_refs_status=agent_refs_status,
-                )
-                if normalized_run is not None:
-                    await self._broadcast_runs(card.project_id, [normalized_run])
-                await handoff_service.broadcast(handoff)
-
+            # The handoff of each producing step was saved when that step ended (epic 04edd5a0, D7).
             if isolated:
                 # Play ends for review in the current column: no advance, no archive, regardless of flag.
                 card.status = CardStatus.READY_FOR_REVIEW
@@ -3186,13 +3357,15 @@ class Orchestrator:
 
     async def _send_back_for_conflict(self, session: AsyncSession, card: TaskCard, error: str | None) -> None:
         """The card's PR conflicts with its epic's feature branch: back to the last agent column before the
-        final one, with the pending item in its handoff, and that column runs (R9)."""
+        final one, carrying the merge-conflict platform notice, and that column runs (R9, epic 04edd5a0, D8)."""
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
         # The feature branch of the card's repository, the one its PR targets (D13).
         branch = await self._card_feature_branch(session, card, epic) or "da feature"
         label = (await self._card_repository(session, card)).label
         target = await epic_execution.merge_conflict_column(session, card)
         card.merge_conflict_at = utcnow()
+        # The notice rides on the card, not on a handoff version: it reaches the agents whatever their manifest (D8).
+        card.platform_notices = [epic_execution.conflict_notice(branch, label)]
         card.last_error = error or f"Conflito ao mergear na feature branch {branch} de {label}"
         if target is None:
             card.status = CardStatus.FAILED
@@ -3200,10 +3373,6 @@ class Orchestrator:
             await session.commit()
             await self.broadcast_card(card)
             return
-        handoff = await handoff_service.create_version(
-            session, card, FINAL_KEY, epic_execution.conflict_handoff(branch, label), origin=HandoffOrigin.AGENT
-        )
-        await handoff_service.broadcast(handoff)
         card.status = CardStatus.IDLE
         await self.move_card(session, card, target, inherit_slot=True)
 
@@ -3535,7 +3704,6 @@ class Orchestrator:
         return StepSpec(
             step_index=0,
             agent_id=turn.agent_id or uuid.UUID(int=0),
-            chain_previous=False,
             fallback=_fallback_spec(turn.agent_snapshot),
             **{
                 k: v

@@ -2,7 +2,7 @@ from app.models.app_settings import AppSettings
 from app.models.audit_event import AuditEvent
 from app.models.board import BoardColumn, KanbanBoard
 from app.models.clone import CloneRequest, RunnerRepoStat
-from app.models.agent import Agent, AgentRun, AgentTag, PipelineStep, agent_tag_links
+from app.models.agent import Agent, AgentRun, AgentRunContext, AgentTag, PipelineStep, agent_tag_links
 from app.models.discover import DiscoverIdea, DiscoverIdeaFile, DiscoverIdeaLink, DiscoverMessage, DiscoverTurn
 from app.models.discover_restart import DiscoverRestart
 from app.models.epic import Epic
@@ -83,6 +83,7 @@ __all__ = [
     "AdrCommentStatus",
     "Agent",
     "AgentRun",
+    "AgentRunContext",
     "AgentTag",
     "agent_tag_links",
     "AgentRunLog",

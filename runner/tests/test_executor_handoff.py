@@ -9,21 +9,23 @@ import pytest
 
 from agentic_runner.executor import (
     DEFAULT_AGENT_COMMAND,
-    MAX_CHAIN_CHARS,
     READ_ONLY_TOOL_FLAGS,
     Executor,
     build_card_prompt as build_card_parts,
+    build_handoff_retry_prompt,
     render_command,
-    truncate_section,
 )
-from agentic_runner.handoff import HANDOFF_INSTRUCTION, render_handoff
+from agentic_runner.handoff import DEFAULT_PRODUCE, build_handoff_instruction
+
 from agentic_runner.tools import git as git_tools
 from agentic_runner.tools.agent_output import AgentOutputParser, merge_usage
 from agentic_runner.verdict import VERDICT_INSTRUCTION
 from tests.conftest import ANTHROPIC_PREFIX, PROJECT_ID, Recorder, card_job, git
 
+HANDOFF_INSTRUCTION = build_handoff_instruction(DEFAULT_PRODUCE)
 CONTENT = {"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"], "risks": []}
-HANDOFF = {"column_key": "doing", "column_name": "Doing", "version": 2, "content": CONTENT}
+# What the backend composed and rendered for a step (epic 04edd5a0, D11): the runner only injects it.
+CONTEXT = "## Handoff da coluna Doing\n\n### Resumo\nBuilt the login\n\n### Decisões\n- JWT"
 
 FAKE_HANDOFF_CLAUDE = r'''
 import json, os, subprocess, sys
@@ -179,68 +181,18 @@ def test_instruction_only_for_the_last_step_of_a_producing_column() -> None:
     assert last_prompt.index(VERDICT_INSTRUCTION) < last_prompt.index("## Task: Setup")
 
 
-REFS = {
-    "files": [
-        {"path": "src/a.py", "access": "changed", "change": "modified", "note": "entrada"},
-        {"path": "src/old.py", "access": "changed", "change": "deleted"},
-        {"path": "src/new.py", "access": "changed", "change": "renamed", "previous_path": "src/prev.py"},
-        {"path": "docs/x.md", "access": "read", "note": "contexto"},
-    ],
-    "commits": [{"sha": "abcdef1234567890"}],
-    "pr_url": "https://github.com/o/r/pull/1",
-    "checks": [{"name": "pytest", "result": "failed", "note": "2 falhas"}],
-}
-GUIDANCE = "Comece pelos arquivos listados; leia outros só se precisar."
-
-
-def test_consumed_handoff_reaches_every_step() -> None:
-    job = card_job([{"name": "A"}, {"name": "B"}, {"name": "C"}, {"name": "D"}], handoff=HANDOFF)
+def test_the_context_of_a_step_reaches_its_prompt_as_it_came() -> None:
+    job = card_job([{"name": "A"}, {"name": "B"}])
     for step in job["steps"]:
-        prompt = build_card_prompt(job, step)
-        assert "## Handoff da coluna Doing" in prompt
-        assert "### Decisões\n- JWT" in prompt
-
-
-def test_refs_section_and_guidance_reach_every_step() -> None:
-    job = card_job([{"name": "A"}, {"name": "B"}], handoff={**HANDOFF, "refs": REFS})
-    for step in job["steps"]:
-        prompt = build_card_prompt(job, step)
-        assert "### Referências" in prompt and GUIDANCE in prompt
-        assert "#### Alterados\n- src/a.py — entrada\n- src/old.py (removido)\n- src/prev.py → src/new.py (renomeado)" in prompt
-        assert "#### Lidos e relevantes\n- docs/x.md — contexto" in prompt
-        assert "#### Commits\n- abcdef1" in prompt and "abcdef12" not in prompt
-        assert "#### Pull request\n- https://github.com/o/r/pull/1" in prompt
-        assert "#### Testes e lint\n- pytest: falhou — 2 falhas" in prompt
-
-
-@pytest.mark.parametrize("refs", [None, {}, {"files": [], "commits": [], "pr_url": None, "checks": []}])
-def test_no_refs_means_no_section_and_no_guidance(refs: dict[str, Any] | None) -> None:
-    job = card_job([{"name": "A"}, {"name": "B"}], handoff={**HANDOFF, "refs": refs})
-    for step in job["steps"]:
-        prompt = build_card_prompt(job, step)
-        assert "## Handoff da coluna Doing" in prompt
-        assert "Referências" not in prompt and GUIDANCE not in prompt
-
-
-def test_long_file_list_is_delivered_whole_below_the_cut() -> None:
-    files = [{"path": f"src/mod{i}.py", "access": "read"} for i in range(500)]
-    job = card_job([{"name": "A"}], handoff={**HANDOFF, "refs": {"files": files}})
-    warnings: list[dict[str, str]] = []
-    prompt = build_card_prompt(job, job["steps"][0], None, warnings)
-    assert "- src/mod0.py" in prompt and "- src/mod499.py" in prompt and warnings == []
-
-
-def test_truncate_section_does_not_repeat_the_same_warning() -> None:
-    warnings: list[dict[str, str]] = []
-    truncate_section("x" * (MAX_CHAIN_CHARS + 1), warnings, "handoff_truncated", "Handoff")
-    truncate_section("x" * (MAX_CHAIN_CHARS + 1), warnings, "handoff_truncated", "Handoff")
-    assert len(warnings) == 1
+        prompt = build_card_prompt(job, step, CONTEXT)
+        assert CONTEXT in prompt
+        assert prompt.index("## Task: Setup") < prompt.index(CONTEXT)
 
 
 def test_columns_without_handoff_keep_the_same_prompt() -> None:
     job = card_job([{"name": "A"}])
     plain = build_card_prompt(job, job["steps"][0])
-    flagged = card_job([{"name": "A"}], produce_handoff=False, handoff=None)
+    flagged = card_job([{"name": "A"}], produce_handoff=False)
     assert build_card_prompt(flagged, flagged["steps"][0]) == plain
     assert "Handoff" not in plain
 
@@ -590,39 +542,20 @@ async def test_non_producing_column_ignores_blocks(repo: Path) -> None:
     assert run["status"] == "success" and "handoff" not in run
 
 
-async def test_first_agent_receives_the_handoff_section(repo: Path) -> None:
+async def test_each_agent_receives_the_context_of_its_own_step(repo: Path, step_contexts: dict[int, str]) -> None:
     rec = Recorder()
+    step_contexts[1] = "## Handoff da coluna Doing\n\n### Resumo\nfor-the-second"
     await Executor(repo.parent, rec).run_card_job(
         card_job(
             [
-                {"name": "A", "command": count_in_prompt("Handoff da coluna Doing")},
-                {"name": "B", "command": count_in_prompt("Handoff da coluna Doing")},
+                {"name": "A", "command": count_in_prompt("Built the login")},
+                {"name": "B", "command": count_in_prompt("for-the-second")},
+                {"name": "C", "command": count_in_prompt("Handoff da coluna")},
             ],
-            handoff=HANDOFF,
+            context_text=CONTEXT,
         )
     )
-    assert [r["output"] for r in rec.of("AGENT_RUN_FINISHED")] == ["1", "1"]
-
-
-async def test_long_handoff_is_truncated_with_warning(repo: Path) -> None:
-    rec = Recorder()
-    big = {**HANDOFF, "content": {**CONTENT, "summary": "x" * (MAX_CHAIN_CHARS + 10)}}
-    await Executor(repo.parent, rec).run_card_job(card_job([{"name": "A", "command": "echo ok"}], handoff=big))
-    run = rec.of("AGENT_RUN_FINISHED")[0]
-    assert run["status"] == "success"
-    assert [w["code"] for w in run["warnings"]] == ["handoff_truncated"]
-    assert run["handoff_chars"] == MAX_CHAIN_CHARS
-
-
-async def test_handoff_chars_is_reported_on_every_run_and_absent_without_handoff(repo: Path) -> None:
-    rec = Recorder()
-    steps = [{"name": "A", "command": "echo ok"}, {"name": "B", "command": "echo ok"}]
-    await Executor(repo.parent, rec).run_card_job(card_job(steps, handoff=HANDOFF))
-    expected = len(render_handoff(HANDOFF))
-    assert [r["handoff_chars"] for r in rec.of("AGENT_RUN_FINISHED")] == [expected, expected]
-    plain = Recorder()
-    await Executor(repo.parent, plain).run_card_job(card_job([{"name": "A", "command": "echo ok"}]))
-    assert "handoff_chars" not in plain.of("AGENT_RUN_FINISHED")[0]
+    assert [r["output"] for r in rec.of("AGENT_RUN_FINISHED")] == ["1", "1", "0"]
 
 
 COMMIT_AND_EMIT = (
@@ -641,7 +574,8 @@ async def test_system_refs_cover_what_was_committed_and_the_pr(repo: Path, fake_
     )
     done = rec.of("JOB_FINISHED")[0]
     assert done["status"] == "success"
-    refs = done["handoff_system_refs"]
+    assert "handoff_system_refs" not in done
+    refs = rec.of("AGENT_RUN_FINISHED")[0]["handoff_system_refs"]
     assert sorted(f["path"] for f in refs["files"]) == ["a.txt", "b.txt", "c.txt"]
     assert {f["access"] for f in refs["files"]} == {"changed"} and {f["change"] for f in refs["files"]} == {"created"}
     assert len(refs["commits"]) == 2 and all(len(c["sha"]) == 40 for c in refs["commits"])
@@ -654,7 +588,7 @@ async def test_system_refs_are_empty_without_commits_or_pr_and_survey_runs_once(
     rec = Recorder()
     steps_ = [{"name": "A", "command": "echo ok"}, {"name": "B", "command": emits(CONTENT)}]
     await Executor(repo.parent, rec).run_card_job(card_job(steps_, produce_handoff=True))
-    assert rec.of("JOB_FINISHED")[0]["handoff_system_refs"] == {}
+    assert rec.of("AGENT_RUN_FINISHED")[-1]["handoff_system_refs"] == {}
     assert len(fake_gh.calls) == 1  # one survey for the whole job, none for the first step
 
 
@@ -890,3 +824,72 @@ async def test_unlistable_tracked_files_discard_without_retry(
     assert run["handoff"] == CONTENT and run["status"] == "success"
     assert run["warnings"][0]["reason"] == "unverifiable"
     assert rec.of("JOB_FINISHED")[0]["status"] == "success"
+
+
+# ---------- instruction and extraction guided by the manifest (epic 04edd5a0, D6/D7) ----------
+
+PLAN_MANIFEST = {
+    "produce": {
+        "default_fields": ["summary", "decisions"],
+        "extras": [
+            {"key": "estrategia", "description": "", "max_chars": 30},
+            {"key": "pontos_de_atencao", "description": "", "max_chars": 2000},
+        ],
+    }
+}
+
+
+def test_instruction_comes_from_the_manifest_of_every_producer_step_in_the_fixed_part() -> None:
+    job = card_job([{"name": "A", "context_manifest": PLAN_MANIFEST}, {"name": "B"}], produce_handoff=False)
+    first, last = job["steps"]
+    instruction = build_handoff_instruction(PLAN_MANIFEST["produce"])
+    assert instruction in build_card_parts(job, first).fixed
+    assert instruction not in build_card_parts(job, first).variable
+    assert "Handoff" not in build_card_parts(job, last).fixed  # not a producer: no instruction
+
+
+def test_instruction_is_the_same_text_on_different_boards() -> None:
+    one = card_job([{"name": "A", "context_manifest": PLAN_MANIFEST}], board_name="Kanban A")
+    other = card_job([{"name": "A", "context_manifest": PLAN_MANIFEST}], board_name="Kanban B", branch_name="other")
+    assert build_card_parts(one, one["steps"][0]).fixed == build_card_parts(other, other["steps"][0]).fixed
+
+
+def test_instruction_names_only_declared_extras() -> None:
+    job = card_job([{"name": "A", "context_manifest": PLAN_MANIFEST}])
+    fixed = build_card_parts(job, job["steps"][0]).fixed
+    assert "`estrategia` (text, at most 30 characters" in fixed and "`pontos_de_atencao`" in fixed
+    assert "`risks`" not in fixed
+
+
+def test_without_a_manifest_the_last_step_of_a_producing_column_keeps_the_default_instruction() -> None:
+    job = card_job([{"name": "A"}], produce_handoff=True)
+    assert HANDOFF_INSTRUCTION in build_card_parts(job, job["steps"][0]).fixed
+
+
+def test_retry_prompt_carries_the_instruction_of_the_manifest() -> None:
+    prompt = build_handoff_retry_prompt("field 'summary' missing or invalid", PLAN_MANIFEST["produce"])
+    assert build_handoff_instruction(PLAN_MANIFEST["produce"]) in prompt and "`estrategia`" in prompt
+
+
+async def test_read_only_retry_runs_for_any_producer_step_and_cuts_extras(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = "<handoff>{\"decisions\": []}</handoff>"
+    fixed = {"summary": "Plano", "decisions": ["d"], "extras": {"estrategia": "e" * 50, "outro": "x"}}
+    turn1 = stream_turn(first, session_id="sess-plan", msg_id="m1")
+    turn2 = stream_turn(f"<handoff>{json.dumps(fixed)}</handoff>", session_id="sess-plan", msg_id="m2")
+    fake = FakeHandoffClaude(tmp_path, monkeypatch, plan=[{"events": turn1}, {"events": turn2}])
+    rec = Recorder()
+    executor = Executor(repo.parent, rec, agent_command=fake.command)
+    # The column does not flag a handoff: the step produces because its manifest says so.
+    await executor.run_card_job(card_job([{"name": "Planner", "context_manifest": PLAN_MANIFEST}], produce_handoff=False))
+
+    calls = fake.calls()
+    assert len(calls) == 2 and calls[1]["resume"] == "sess-plan" and calls[1]["can_write_env"] == "0"
+    assert "`estrategia`" in calls[1]["prompt"]
+    run = rec.of("AGENT_RUN_FINISHED")[0]
+    assert run["handoff"] == {
+        "summary": "Plano", "decisions": ["d"], "pending": [], "risks": [], "extras": {"estrategia": "e" * 30},
+    }
+    codes = [w["code"] for w in run["warnings"]]
+    assert codes == ["handoff_retried", "handoff_extra_truncated", "handoff_extra_ignored"]

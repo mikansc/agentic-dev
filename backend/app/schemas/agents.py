@@ -15,6 +15,9 @@ from pydantic import (
 from sqlalchemy import inspect as sa_inspect
 
 from app.models.enums import AgentRunOutcome, AgentRunStatus, ModelHarness, PipelineScope
+from app.schemas.context_manifest import ContextManifest
+from app.schemas.context_validation import ManifestWarning
+from app.schemas.handoff import STANDARD_FIELDS
 from app.schemas.model_catalog import ModelRef
 from app.schemas.usage import RunUsageRead
 from app.services.fallback_errors import FallbackReasonCode
@@ -78,6 +81,8 @@ class AgentCreate(BaseModel):
     # Optional single fallback model (any CLI harness) and its reasoning effort (epic f80aaa16, D1).
     fallback_model_id: uuid.UUID | None = None
     fallback_effort: str | None = None
+    # Omitted: the service applies the RF-02 default (epic 04edd5a0, D1).
+    context_manifest: ContextManifest | None = None
     is_global: bool = False
     # Organizational tags of the global catalog; existence is checked by the service (epic b88e5fc2, D4).
     tag_ids: list[uuid.UUID] = Field(default_factory=list)
@@ -107,6 +112,8 @@ class AgentUpdate(BaseModel):
     # Accepted as null to clear the fallback model or effort (epic f80aaa16, D1).
     fallback_model_id: uuid.UUID | None = None
     fallback_effort: str | None = None
+    # Omitted keeps the current manifest; null is rejected.
+    context_manifest: ContextManifest | None = None
     is_global: bool | None = None
     # Omitted keeps the current tags; a list replaces them (`[]` clears); null is rejected.
     tag_ids: list[uuid.UUID] | None = None
@@ -117,6 +124,13 @@ class AgentUpdate(BaseModel):
         if value is None:
             raise ValueError("must not be null")
         return _unique_tag_ids(value)
+
+    @field_validator("context_manifest")
+    @classmethod
+    def _manifest(cls, value: ContextManifest | None) -> ContextManifest:
+        if value is None:
+            raise ValueError("must not be null")
+        return value
 
     @field_validator("name", "prompt")
     @classmethod
@@ -179,6 +193,9 @@ class AgentRead(BaseModel):
     fallback_effort: str | None
     # Read only: written by the rollout, never by the API (epic 1cc2aba3, D12).
     rollout_summary: dict[str, Any] | None = None
+    # NULL for agents saved before migration 0067. Returned as stored, not revalidated: a manifest saved under
+    # looser limits must not turn listing and detail into a 500 if the contract tightens; strictness is on input.
+    context_manifest: dict[str, Any] | None = None
     tags: list[AgentTagRef] = Field(default_factory=list)
     version: int
     usage_count: int = 0
@@ -191,6 +208,8 @@ class AgentDetail(AgentRead):
     # Skills the agent's latest run of the current version in the project reported as `skill_not_found`; empty
     # once that run no longer warns of them (epic 1cc2aba3, D11).
     skills_not_found: list[str] = Field(default_factory=list)
+    # Non-blocking manifest alerts (epic 04edd5a0, D20).
+    warnings: list[ManifestWarning] = Field(default_factory=list)
 
 
 # ---------- pipeline steps ----------
@@ -205,21 +224,24 @@ class AgentSummary(BaseModel):
     actions: list[str] = Field(default_factory=list)
     can_write: bool
     is_global: bool = False
+    context_manifest: dict[str, Any] | None = None
 
 
 class StepWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agent_id: uuid.UUID
-    chain_previous: bool = False
     # Accepted (and ignored) so clients can send back what they read.
     agent: dict[str, Any] | None = None
+    # Same for the read-only manifest alerts (epic 04edd5a0, D20).
+    warnings: list[Any] | None = None
 
 
 class StepRead(BaseModel):
     agent_id: uuid.UUID
-    chain_previous: bool
     agent: AgentSummary
+    # Non-blocking manifest alerts of this step (epic 04edd5a0, D20).
+    warnings: list[ManifestWarning] = Field(default_factory=list)
 
 
 class FallbackSpec(BaseModel):
@@ -262,7 +284,12 @@ class StepSpec(BaseModel):
     # Reasoning effort snapshot (epic f075e931, D7): null when the agent uses no explicit level.
     # Additive in protocol v12: runners 9 to 11 ignore the key and run with the CLI default.
     effort: str | None = None
-    chain_previous: bool = False
+    # v23 (epic 04edd5a0, D5, D10): the run this step becomes (set when the dispatch creates its runs), the agent's
+    # context manifest and whether the step delivers a handoff (its manifest has a `produce`, or it closes a producing
+    # column); the Runner builds the delivery instruction from them. Card jobs only.
+    agent_run_id: uuid.UUID | None = None
+    context_manifest: dict[str, Any] | None = None
+    produces: bool = False
     # Provider credentials resolved at send time (perfis de provedor, D4): never part of the persisted
     # `agent_snapshot` (`Agent.snapshot()` does not carry it), hidden from repr and omitted from the wire when unset.
     agent_env: dict[str, str] | None = Field(default=None, repr=False)
@@ -368,6 +395,74 @@ class FallbackLogsRead(BaseModel):
     truncated: bool = False
 
 
+class RunContextSourceRead(BaseModel):
+    """A handoff version the run's context drew from (epic 04edd5a0, D9)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    handoff_id: uuid.UUID | None = None
+    agent_name: str | None = None
+    agent_version: int | None = None
+    seq: int | None = None
+    column_key: str | None = None
+
+
+class RunContextFieldsReport(BaseModel):
+    """Fields of the variable context: received, missing (expected by the manifest, or not) and cut."""
+
+    received: list[str] = []
+    # Sections the consumer's manifest expected and the composition lacked (`context_section_missing`).
+    missing: list[str] = []
+    # Standard sections neither received nor expected: absent without the manifest asking for them.
+    missing_unexpected: list[str] = []
+    # Whether the composition was cut to fit the cap; the detail is in the `context_truncated` warning.
+    truncated: bool = False
+
+
+class RunContextWarningRead(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    code: str
+    detail: str = ""
+    section: str | None = None
+
+
+class RunContextSummaryRead(BaseModel):
+    """What a run received, without the text (listing): origins, fields, size and warnings (D9)."""
+
+    consumed: list[RunContextSourceRead] = []
+    fields_report: RunContextFieldsReport = RunContextFieldsReport()
+    warnings: list[RunContextWarningRead] = []
+    total_chars: int = 0
+    recorded_at: datetime | None = None
+
+    @classmethod
+    def from_record(cls, record: Any) -> "RunContextSummaryRead":
+        """Reads an `AgentRunContext` row; its `text` is never touched, so a deferred one stays unloaded."""
+        raw = record.fields if isinstance(record.fields, dict) else {}
+        received = [str(name) for name in raw.get("received") or []]
+        missing = [str(name) for name in raw.get("missing") or []]
+        standard = [name for name in STANDARD_FIELDS if name not in received and name not in missing]
+        return cls(
+            consumed=[RunContextSourceRead.model_validate(s) for s in record.sources or [] if isinstance(s, dict)],
+            fields_report=RunContextFieldsReport(
+                received=received,
+                missing=missing,
+                missing_unexpected=standard,
+                truncated=bool(raw.get("truncated")),
+            ),
+            warnings=[RunContextWarningRead.model_validate(w) for w in record.warnings or [] if isinstance(w, dict)],
+            total_chars=record.chars or 0,
+            recorded_at=record.created_at,
+        )
+
+
+class RunContextRead(RunContextSummaryRead):
+    """The detail of a run's context: the summary plus the exact text of the variable context."""
+
+    context_text: str = ""
+
+
 class AgentRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -406,6 +501,9 @@ class AgentRunRead(BaseModel):
     consumed_handoff: ConsumedHandoffRead | None = None
     # Epic f80aaa16 (D5): only for a step whose fallback was triggered. Never carries the primary's logs.
     fallback: AgentRunFallbackRead | None = None
+    # Epic 04edd5a0 (D9): the context the run received, without its text; only when the query loaded it, and None for
+    # runs without a registry. The text comes from `GET /cards/{card_id}/runs/{run_id}/context`.
+    context: RunContextSummaryRead | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -415,7 +513,7 @@ class AgentRunRead(BaseModel):
         if isinstance(data, dict) or not hasattr(data, "__mapper__"):
             return data
         unloaded = sa_inspect(data).unloaded
-        derived = ("usage", "usage_record_id", "board_prefix", "board_name", "fallback")
+        derived = ("usage", "usage_record_id", "board_prefix", "board_name", "fallback", "context")
         values = {
             name: None if name in unloaded else getattr(data, name) for name in cls.model_fields if name not in derived
         }
@@ -424,6 +522,8 @@ class AgentRunRead(BaseModel):
         values["usage"] = effective
         values["usage_record_id"] = None if effective is None else effective.id
         info = None if "fallback_info" in unloaded else data.fallback_info
+        record = None if "context" in unloaded else data.context
+        values["context"] = None if record is None else RunContextSummaryRead.from_record(record)
         values["fallback"] = _fallback_read(info, None if "usages" in unloaded else usages)
         # The board's readable identity (D8): derived from the joined relation, never from the card's current board.
         board = None if "board" in unloaded else data.board
