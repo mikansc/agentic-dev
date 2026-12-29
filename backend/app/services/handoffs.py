@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CardHandoff, CardStatus, HandoffOrigin, PipelineStep, ProjectRepository, TaskCard, User
 from app.schemas.handoff import (
+    EXTRA_KEY_MAX,
     REF_LIST_MAX,
     AgentHandoffRefs,
     HandoffCheckRef,
@@ -167,6 +168,20 @@ class ComposedDispatch(NamedTuple):
 NO_SUMMARY = "(sem resumo)"
 
 
+def _extra_label(key: str, author: str, taken: dict[str, str]) -> str:
+    """"key (author)" for a homonymous extra, cut to the key limit and made unique among the labels already taken."""
+    label = f"{key} ({author})"
+    if len(label) > EXTRA_KEY_MAX:
+        max_author = EXTRA_KEY_MAX - len(key) - 3  # space, "(", ")"
+        label = f"{key} ({author[:max_author]})" if max_author >= 1 else label[:EXTRA_KEY_MAX]
+    candidate, n = label.strip(), 2
+    while candidate in taken:
+        tail = f" #{n}"
+        candidate = label[: EXTRA_KEY_MAX - len(tail)].strip() + tail
+        n += 1
+    return candidate
+
+
 def _dispatch_content(composed: composer.ComposedContext) -> HandoffContent:
     summaries = list(reversed(composed.summaries))  # oldest first
     summary = (
@@ -175,7 +190,10 @@ def _dispatch_content(composed: composer.ComposedContext) -> HandoffContent:
         else "\n\n".join(f"{item.author}: {item.text}" for item in summaries)
     )
     homonyms = {e.key for e in composed.extras if sum(1 for o in composed.extras if o.key == e.key) > 1}
-    extras = {(f"{e.key} ({e.author})" if e.key in homonyms else e.key): e.text for e in composed.extras}
+    extras: dict[str, str] = {}
+    for e in composed.extras:
+        label = _extra_label(e.key, e.author, extras) if e.key in homonyms else e.key
+        extras[label] = e.text
     return HandoffContent(
         summary=summary or NO_SUMMARY,
         decisions=composed.decisions,

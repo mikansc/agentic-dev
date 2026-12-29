@@ -178,3 +178,24 @@ def test_manifest_adapter_defaults_and_reads_sections() -> None:
     assert cc.read_spec_from_manifest({"read": {"scope": "bogus"}}).scope == "previous_step"
     produced = cc.produce_spec_from_manifest({"produce": {"fields": ["summary"], "extras": [{"key": "k"}]}})
     assert produced == cc.ProduceSpec(frozenset({"summary"}), frozenset({"k"}))
+
+
+def test_dispatch_content_keeps_homonymous_long_extras_distinct_and_valid() -> None:
+    from app.services import handoffs as handoff_service
+
+    key = "k" * 64
+    composed = cc.ComposedContext(
+        extras=[
+            cc.ComposedExtra(author="A" * 200, agent_id=uuid.uuid4(), seq=2, text="one", key=key),
+            cc.ComposedExtra(author="A" * 200, agent_id=uuid.uuid4(), seq=1, text="two", key=key),
+            cc.ComposedExtra(author="B" * 60, agent_id=uuid.uuid4(), seq=2, text="five", key="plano"),
+            cc.ComposedExtra(author="B" * 60, agent_id=uuid.uuid4(), seq=1, text="six", key="plano"),
+            cc.ComposedExtra(author="Ana", agent_id=uuid.uuid4(), seq=1, text="three", key="short"),
+            cc.ComposedExtra(author="Bia", agent_id=uuid.uuid4(), seq=1, text="four", key="short"),
+        ]
+    )
+    content = handoff_service._dispatch_content(composed)
+    assert sorted(content.extras.values()) == ["five", "four", "one", "six", "three", "two"]
+    assert all(len(k) <= 64 for k in content.extras)
+    assert any(k.startswith("plano (") and k.endswith(")") for k in content.extras)
+    assert {"short (Ana)", "short (Bia)"} <= set(content.extras)
