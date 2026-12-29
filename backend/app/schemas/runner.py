@@ -117,6 +117,8 @@ class RunnerRead(BaseModel):
     total_size_bytes: int = 0
     # Protocol of the live session; None while the machine is offline (only a connection knows it).
     protocol_version: int | None = None
+    # CLI tools with a catalog model that this live session is too old to run, e.g. `codex` below v23 (D7, D16).
+    unsupported_harnesses: list[str] = Field(default_factory=list)
     # Clones that went away outside the platform: shown apart from the cloned projects (D6, D7).
     removed_projects: list[RunnerRemovedProject] = Field(default_factory=list)
     removed_clones: list[RunnerRemovedClone] = Field(default_factory=list)

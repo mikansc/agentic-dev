@@ -17,8 +17,8 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.harnesses import cli_harnesses
-from app.models import Project, ProjectRepository, Runner, RunnerRepoStat, TokenScope
+from app.core.harnesses import HARNESS_REGISTRY, cli_harnesses
+from app.models import ModelCatalogEntry, Project, ProjectRepository, Runner, RunnerRepoStat, TokenScope
 from app.models.enums import ModelHarness
 from app.models.mixins import utcnow
 from app.schemas.runner import (
@@ -264,6 +264,20 @@ def _last_activity(stat: RunnerRepoStat | None, project: Project) -> datetime:
     return project.created_at
 
 
+def unsupported_harnesses(protocol_version: int | None, catalog_harnesses: Iterable[str]) -> list[str]:
+    """CLI tools with a catalog model that a machine at `protocol_version` cannot run yet (D16).
+
+    Empty while the protocol is unknown (an offline machine), so only a live session is flagged."""
+    if protocol_version is None:
+        return []
+    in_catalog = frozenset(catalog_harnesses)
+    return [
+        spec.id.value
+        for spec in HARNESS_REGISTRY.values()
+        if spec.kind == "cli" and spec.id.value in in_catalog and spec.min_protocol > protocol_version
+    ]
+
+
 async def read_runners(
     session: AsyncSession, owner_id: uuid.UUID, live: dict[uuid.UUID, RunnerConnection]
 ) -> list[RunnerRead]:
@@ -276,6 +290,8 @@ async def read_runners(
     # Deferred: clones imports this module for the served projects, so a top-level import would cycle.
     from app.services.clones import known_clone_path, off_default_branch
 
+    # CLI tools with at least one catalog model: the only ones an outdated machine is flagged for (D16).
+    catalog_harnesses = set(await session.scalars(select(ModelCatalogEntry.harness).distinct()))
     runners = list(
         (await session.scalars(select(Runner).where(Runner.owner_id == owner_id).order_by(Runner.name, Runner.id))).all()
     )
@@ -478,6 +494,7 @@ async def read_runners(
                 harnesses=sorted(conn.harnesses) if conn is not None else stored_harnesses(runner),
                 total_size_bytes=total_size_bytes,
                 protocol_version=protocol_version,
+                unsupported_harnesses=unsupported_harnesses(protocol_version, catalog_harnesses),
                 removed_projects=removed_projects,
                 removed_clones=removed_clones,
             )

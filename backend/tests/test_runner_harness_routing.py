@@ -875,3 +875,32 @@ def test_no_clone_with_only_v22_machine_fails_fast_as_outdated_for_codex(client:
         assert failed["status"] == "failed"
         assert failed["last_error"] == CODEX_OUTDATED
         assert pending(client, project) is None
+
+
+# ---------- RunnerRead.unsupported_harnesses (D16) ----------
+
+
+def test_v22_machine_is_flagged_only_while_the_catalog_has_a_codex_model(client: TestClient) -> None:
+    token = issue_token(client, name="v22")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, harnesses=["claude"], protocol_version=22)
+        assert _runners_me(client)[0]["unsupported_harnesses"] == []  # no Codex model registered yet
+
+        model_id = _make_codex_model(client)
+        assert _runners_me(client)[0]["unsupported_harnesses"] == ["codex"]
+
+        assert client.delete(f"/api/v1/models/{model_id}").status_code == 204
+        assert _runners_me(client)[0]["unsupported_harnesses"] == []
+
+
+def test_v23_and_offline_machines_are_not_flagged(client: TestClient) -> None:
+    _make_codex_model(client)
+    token = issue_token(client, name="v23")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, harnesses=["claude"], protocol_version=23)
+        assert _runners_me(client)[0]["unsupported_harnesses"] == []
+        simulate_protocol(_runners_me(client)[0]["id"], 22)
+        assert _runners_me(client)[0]["unsupported_harnesses"] == ["codex"]
+    [offline] = _runners_me(client)
+    assert offline["online"] is False
+    assert offline["unsupported_harnesses"] == []
