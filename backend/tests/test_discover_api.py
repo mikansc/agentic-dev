@@ -1758,6 +1758,12 @@ def retry_turn_url(idea: dict[str, Any], turn_id: str) -> str:
 
 def test_retry_turn_runs_the_failed_turn_again_and_archives_its_error(client: TestClient) -> None:
     project = make_project(client)
+    async def archived(session: AsyncSession) -> list[tuple[str, bool, uuid.UUID | None]]:
+        rows = await session.scalars(
+            select(DiscoverMessage).where(DiscoverMessage.idea_id == uuid.UUID(idea["id"])).order_by(DiscoverMessage.seq)
+        )
+        return [(m.kind, m.archived_at is not None, m.restart_id) for m in rows]
+
     with runner_online(client, project) as runner:
         idea = create(client, project, "Primeira")
         sync_runner(runner)
@@ -1767,6 +1773,8 @@ def test_retry_turn_runs_the_failed_turn_again_and_archives_its_error(client: Te
         sent = dispatches(runner)
         # Read while the runner is online: losing it would fail the new turn with an error message.
         reread = client.get(f"/api/v1/ideas/{idea['id']}").json()
+        archived_rows = run_db(archived)
+        restarts_count = run_db(lambda s: s.scalar(select(func.count()).select_from(DiscoverRestart)))
 
     assert turn_id == failed["messages"][-1]["turn_id"] == idea["active_turn"]["id"]
     assert response.status_code == 202, response.text
@@ -1776,15 +1784,8 @@ def test_retry_turn_runs_the_failed_turn_again_and_archives_its_error(client: Te
     assert body["messages"][0]["turn_id"] == body["active_turn"]["id"] != turn_id
     assert body["retry_turn_id"] is None and reread["retry_turn_id"] is None
     assert sent[-1]["message"] == "Primeira" and sent[-1]["turn_id"] == body["active_turn"]["id"]
-
-    async def archived(session: AsyncSession) -> list[tuple[str, bool, uuid.UUID | None]]:
-        rows = await session.scalars(
-            select(DiscoverMessage).where(DiscoverMessage.idea_id == uuid.UUID(idea["id"])).order_by(DiscoverMessage.seq)
-        )
-        return [(m.kind, m.archived_at is not None, m.restart_id) for m in rows]
-
-    assert run_db(archived) == [("text", False, None), ("error", True, None)]
-    assert run_db(lambda s: s.scalar(select(func.count()).select_from(DiscoverRestart))) == 0
+    assert archived_rows == [("text", False, None), ("error", True, None)]
+    assert restarts_count == 0
 
 
 def test_retry_turn_again_after_a_second_failure_keeps_a_single_error(client: TestClient) -> None:
