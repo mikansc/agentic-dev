@@ -40,12 +40,8 @@ EXTRA_KEY_MAX = 64
 HandoffExtraKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=EXTRA_KEY_MAX)]
 
 
-class HandoffContent(BaseModel):
-    """The standard fields and the agent's extras; lists may be empty, unknown keys are dropped.
-
-    Without a `produce` in the validation context (`context={"produce": {...}}`) the four standard fields are
-    required, as in `contracts/handoff-cases.json`. With it (epic 04edd5a0, D6) only the produced ones are,
-    and the others are optional, left empty or None."""
+class HandoffContentBase(BaseModel):
+    """Fields and serialization of a handoff's content, without required-field checks (used when reading persisted rows)."""
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
@@ -63,6 +59,14 @@ class HandoffContent(BaseModel):
         if not data.get("extras"):
             data.pop("extras", None)
         return data
+
+
+class HandoffContent(HandoffContentBase):
+    """The standard fields and the agent's extras; lists may be empty, unknown keys are dropped.
+
+    Without a `produce` in the validation context (`context={"produce": {...}}`) the four standard fields are
+    required, as in `contracts/handoff-cases.json`. With it (epic 04edd5a0, D6) only the produced ones are,
+    and the others are optional, left empty or None."""
 
     @model_validator(mode="after")
     def _required_fields(self, info: ValidationInfo) -> "HandoffContent":
@@ -283,7 +287,7 @@ class CardHandoffRead(BaseModel):
     warnings: list[dict[str, Any]] | None = None
     edited_by: HandoffAuthor | None
     created_at: datetime
-    content: HandoffContent
+    content: HandoffContentBase
     refs: CardHandoffRefsRead | None = None
 
 

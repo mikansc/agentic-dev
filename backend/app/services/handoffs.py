@@ -131,7 +131,7 @@ def _view(handoff: CardHandoff) -> composer.VersionView:
         agent_id=handoff.agent_id,
         agent_name=handoff.agent_name,
         agent_version=handoff.agent_version,
-        content=HandoffContent.model_validate(handoff.content),
+        content=HandoffContent.model_validate(handoff.content, context={"produce": ()}),
         refs=_stored_refs(handoff),
     )
 
@@ -477,7 +477,7 @@ async def _read(session: AsyncSession, card: TaskCard, handoff: CardHandoff) -> 
         warnings=handoff.warnings,
         edited_by=HandoffAuthor.model_validate(author) if author is not None else None,
         created_at=handoff.created_at,
-        content=HandoffContent.model_validate(handoff.content),
+        content=HandoffContent.model_validate(handoff.content, context={"produce": ()}),
         refs=_read_refs(_stored_refs(handoff), await _repo_url(session, card)),
     )
 

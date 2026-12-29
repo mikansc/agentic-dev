@@ -384,3 +384,37 @@ def test_dispatch_without_a_manifest_reads_the_previous_step_by_highest_seq(clie
     # No manifest on the agents yet: the RF-02 default reads the previous step, the version of highest seq.
     assert (content.summary, content.decisions, content.risks) == ("nova A", ["z"], ["ra2"])
     assert result.source_id == result.composed.sources[0].handoff_id
+
+
+def test_version_saved_without_summary_can_be_read_and_composed(client: TestClient) -> None:
+    _, card = _setup(client, FLAGS)
+    partial = HandoffContent.model_validate({"decisions": ["d1"]}, context={"produce": {"decisions"}})
+
+    async def save(session: AsyncSession) -> CardHandoff:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        return await handoff_service.create_version(
+            session, row, "doing", partial, origin=HandoffOrigin.AGENT, agent_id=uuid.uuid4(), agent_name="A"
+        )
+
+    run_db(save)
+
+    listed = client.get(f"/api/v1/cards/{card['id']}/handoffs")
+    assert listed.status_code == 200, listed.text
+    latest_content = listed.json()["columns"][0]["latest"]["content"]
+    assert latest_content["summary"] is None and latest_content["decisions"] == ["d1"]
+
+    single = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1")
+    assert single.status_code == 200, single.text
+    assert single.json()["content"]["summary"] is None and single.json()["content"]["decisions"] == ["d1"]
+
+    async def compose(session: AsyncSession) -> handoff_service.ComposedDispatch | None:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        steps = await board_service.get_column_steps(session, row.board_id, "review")
+        return await handoff_service.compose_for_dispatch(session, row, steps)
+
+    result = run_db(compose)
+    assert result is not None
+    assert result.handoff.content.summary == handoff_service.NO_SUMMARY
+    assert result.handoff.content.decisions == ["d1"]
