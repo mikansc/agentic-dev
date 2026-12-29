@@ -603,6 +603,7 @@ async def section_comparison(session: AsyncSession, loaded: Loaded, options: Opt
 
 
 ROLLOUT_ID = "0063"
+MANIFEST_ROLLOUT_ID = "0068"
 
 
 @dataclass(frozen=True)
@@ -629,6 +630,9 @@ async def load_rollout_agents(session: AsyncSession, options: Options, project: 
         query = query.where(Agent.name.in_(options.agents))
     found = []
     for project_id, name, version, summary in (await session.execute(query.order_by(Agent.name, Agent.id))).all():
+        # The manifest rollout (0068) keeps the 0063 summary of the agent as `previous_summary`.
+        if isinstance(summary, dict) and summary.get("rollout") == MANIFEST_ROLLOUT_ID:
+            summary = summary.get("previous_summary")
         if isinstance(summary, dict) and summary.get("rollout") == ROLLOUT_ID:
             found.append(RolloutAgent(project_id, name, version, summary))
     return found

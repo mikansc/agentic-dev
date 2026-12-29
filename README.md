@@ -1036,6 +1036,14 @@ com o aviso "Runner desatualizado" e roda quando houver um runner atualizado. Di
 protocolo 14. Revise os agentes depois de implantar: quem usava uma ação rara fora da janela precisa marcá-la de novo.
 Detalhes na [nota de release](docs/releases/acoes-e-skills-dos-agentes.md).
 
+### Atualizando para o manifesto de contexto
+
+A migração `0068` gera o manifesto de contexto de cada agente a partir da configuração atual de colunas e handoff,
+copia os agentes usados com configurações diferentes (sufixo `— <quadro> / <coluna>`, mesmo escopo) e converte todo o
+histórico de handoffs, inclusive de cards arquivados. **Ela aborta o deploy se houver card em execução**: drene os
+cards, atualize os Runners para o protocolo 23 e ensaie em uma cópia da base antes. Passo a passo no
+[runbook da virada](docs/runbooks/virada-manifesto-de-contexto.md).
+
 ### Atualizando para saídas estruturadas multi-provedor
 
 A migração `0030` estende Perfis de Provedor (7 provedores, mantendo `Anthropic` nos existentes), Modelos (`harness = "litellm"` e `instructor_mode`) e Configurações (`structured_output_model_id`), sem desconectar runners ativos: o protocolo WebSocket permanece na versão `v9` (sem close `4426`). A normalização via `Instructor`/`LiteLLM` em Discover, Refinamento Técnico e Geração de Cards vale assim que o backend sobe, e a retomada `--resume` somente leitura no Handoff com preservação de `commit_hash` entra em vigor conforme cada máquina atualiza o `agentic-runner`. Detalhes na [nota de release](docs/releases/saidas-estruturadas-instructor.md).
