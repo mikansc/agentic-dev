@@ -37,6 +37,7 @@ import type {
   EpicReport,
   EpicSummary,
   FallbackLogs,
+  RunContextDetail,
   GitHubIssueFilters,
   GitHubIssuePage,
   GitHubLabelList,
@@ -518,6 +519,8 @@ export const api = {
   getCardRuns: (cardId: string) => data<AgentRun[]>(http.get(`/cards/${cardId}/runs`)),
   getCardRunFallbackLogs: (cardId: string, runId: string) =>
     data<FallbackLogs>(http.get(`/cards/${cardId}/runs/${runId}/fallback-logs`)),
+  getCardRunContext: (cardId: string, runId: string) =>
+    data<RunContextDetail>(http.get(`/cards/${cardId}/runs/${runId}/context`)),
   getCardChain: (cardId: string) => data<CardChain>(http.get(`/cards/${cardId}/chain`)),
   getCardHandoffs: (cardId: string) => data<CardHandoffs>(http.get(`/cards/${cardId}/handoffs`)),
   getCardHandoffVersion: (cardId: string, seq: number) =>

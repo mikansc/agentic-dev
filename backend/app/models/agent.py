@@ -89,7 +89,8 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
     skills: Mapped[list[str]] = mapped_column(JSONType, default=list)
     # MCP operations the agent selected, by name from the catalog (epic 1cc2aba3, D4); empty by default.
     actions: Mapped[list[str]] = mapped_column(JSONType, default=list, server_default=text("'[]'"))
-    # Outcome of the rollout that filled the selection; read only, not an execution field (D12/D13).
+    # Outcome of the rollouts, read only, not an execution field: 0063 filled the selection (epic 1cc2aba3, D12/D13);
+    # 0068 converted the manifest (epic 04edd5a0, D12) and keeps the 0063 summary as `previous_summary`.
     rollout_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     # Optional explicit shell command for the runner instead of invoking the default agent CLI.
     command: Mapped[str | None] = mapped_column(Text, default=None)
@@ -266,6 +267,11 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     # The handoff version the run received (feature 027); loaded only by readers that show it.
     consumed_handoff: Mapped["CardHandoff | None"] = relationship(
         viewonly=True, lazy="raise", primaryjoin="foreign(AgentRun.consumed_handoff_id) == CardHandoff.id"
+    )
+    # The registry of the context the run received (epic 04edd5a0, D9); loaded only by readers that show it, and
+    # without its `text` (deferred). None for runs that predate the registry.
+    context: Mapped["AgentRunContext | None"] = relationship(
+        viewonly=True, lazy="raise", uselist=False, foreign_keys="AgentRunContext.agent_run_id"
     )
 
 

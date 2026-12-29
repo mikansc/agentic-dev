@@ -285,8 +285,8 @@ export interface AgentActionsCatalog {
 }
 
 /** Outcome of the rollout that filled the agent's actions and skills (migration 0063, epic 1cc2aba3, D4/D9). */
-export interface RolloutSummary {
-  rollout: string;
+export interface ActionsRolloutSummary {
+  rollout: '0063';
   /** The version the rollout gave the agent: the note shows while the agent is still on it. */
   version: number;
   window: { days: number; from: string; to: string };
@@ -296,6 +296,25 @@ export interface RolloutSummary {
   removed_forbidden: string[];
   no_history: boolean;
 }
+
+/** Note of the manifest rollout (migration 0068, epic 04edd5a0, D12): converted, copied or defaulted agent. */
+export interface ManifestRolloutSummary {
+  rollout: '0068';
+  /** The version the rollout gave the agent: the note shows while the agent is still on it. */
+  version: number;
+  kind: 'converted' | 'clone' | 'default';
+  manifest: ContextManifest;
+  /** Where the agent was used (column steps), at most 20. */
+  uses: { board: string; column: string; column_key: string; position: number }[];
+  /** The 0063 summary the agent had before, kept for the reports. */
+  previous_summary: ActionsRolloutSummary | null;
+  /** Copies made from this agent because it had more than one configuration. */
+  clones?: { id: string; name: string; board: string; column: string }[];
+  /** The agent this one is a copy of. */
+  cloned_from?: { id: string; name: string };
+}
+
+export type RolloutSummary = ActionsRolloutSummary | ManifestRolloutSummary;
 
 export interface Agent extends Omit<AgentInput, 'tag_ids' | 'context_manifest'> {
   id: string;
@@ -1307,6 +1326,37 @@ export interface IdeaTurnFallback {
   primary_logs_truncated?: boolean;
 }
 
+/** A handoff version a run's context drew from (epic 04edd5a0, D9). */
+export interface RunContextSource {
+  handoff_id: string | null;
+  agent_name: string | null;
+  agent_version: number | null;
+  seq: number | null;
+  column_key: string | null;
+}
+
+/** Fields of the variable context: received, missing (expected by the manifest or not) and cut. */
+export interface RunContextFields {
+  received: string[];
+  missing: string[];
+  missing_unexpected: string[];
+  truncated: boolean;
+}
+
+/** What a run received, without the text (listing); `null` on a run recorded before the registry. */
+export interface RunContextSummary {
+  consumed: RunContextSource[];
+  fields_report: RunContextFields;
+  warnings: Array<{ code: string; detail: string; section?: string | null }>;
+  total_chars: number;
+  recorded_at: string | null;
+}
+
+/** Detail of a run's context: the summary plus the exact text of the variable context. */
+export interface RunContextDetail extends RunContextSummary {
+  context_text: string;
+}
+
 export interface AgentRun {
   id: string;
   job_id: string;
@@ -1349,6 +1399,8 @@ export interface AgentRun {
   consumed_handoff?: { id: string; column_key: ColumnKey; version: number } | null;
   /** Fallback triggered for this step (epic f80aaa16, D5); never carries the primary's logs. */
   fallback?: AgentRunFallback | null;
+  /** Context the run received, without the text (epic 04edd5a0, D9); null/absent when there is no registry. */
+  context?: RunContextSummary | null;
 }
 
 // ---------- column handoff (feature 027) ----------
