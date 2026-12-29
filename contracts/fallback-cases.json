@@ -1,5 +1,10 @@
 [
   {
+    "id": "rf11_quota_status_code_whitespace_separators",
+    "error_text": "Status code  : 429",
+    "expected": "quota_or_rate_limit"
+  },
+  {
     "id": "rf11_quota_http_429",
     "error_text": "API error: HTTP 429 Too Many Requests",
     "expected": "quota_or_rate_limit"
