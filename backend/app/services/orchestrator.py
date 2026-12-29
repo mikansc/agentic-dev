@@ -1258,7 +1258,7 @@ class Orchestrator:
             ):
                 missing = self.connections.missing_harnesses(owner_id, harnesses)
                 card.status = CardStatus.FAILED
-                card.last_error = missing_harness_error(missing)
+                card.last_error = missing_harness_error(missing.absent, missing.outdated, missing.combined)
                 card.current_job_id = None
                 _clear_pending_execution(card)
                 await session.commit()
@@ -3230,7 +3230,7 @@ class Orchestrator:
                 owner_id, harnesses
             ):
                 missing = self.connections.missing_harnesses(owner_id, harnesses)
-                await epic_execution.fail_queued_job(session, epic, missing_harness_error(missing))
+                await epic_execution.fail_queued_job(session, epic, missing_harness_error(missing.absent, missing.outdated, missing.combined))
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
@@ -3537,7 +3537,7 @@ class Orchestrator:
             and not self.connections.has_compatible_runner(owner_id, harnesses)
         ):
             missing = self.connections.missing_harnesses(owner_id, harnesses)
-            await self._fail_discover_job(session, turn.job_id, missing_harness_error(missing), broadcast=False)
+            await self._fail_discover_job(session, turn.job_id, missing_harness_error(missing.absent, missing.outdated, missing.combined), broadcast=False)
             await self._broadcast_idea_state(session, idea)
             return False
         active_repos = await repository_service.active_repositories(session, idea.project_id)

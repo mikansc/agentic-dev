@@ -32,6 +32,15 @@ from tests.test_epic_execution import refine_and_approve
 from tests.test_waiting_clone import next_of
 
 
+def _make_codex_model(client: TestClient, *, title: str = "GPT Codex", identifier: str = "gpt-codex") -> str:
+    response = client.post(
+        "/api/v1/models",
+        json={"title": title, "identifier": identifier, "harness": "codex"},
+    )
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
 def _make_agy_model(client: TestClient, *, title: str = "Gemini 4 Neon", identifier: str = "gemini-4-neon") -> str:
     response = client.post(
         "/api/v1/models",
@@ -389,7 +398,8 @@ def test_mixed_harness_chain_fails_fast_when_harnesses_are_split_across_machines
         card = _card(client, project["id"], "Split machines")
         failed = _move(client, card)
         assert failed["status"] == "failed"
-        assert failed["last_error"] == missing_harness_error(["agy", "claude"])
+        assert failed["last_error"] == missing_harness_error(combined=["agy", "claude"])
+        assert "Antigravity e Claude" in failed["last_error"]
         assert _dispatches(sync_runner(ws_a)) == []
         assert _dispatches(sync_runner(ws_b)) == []
 
@@ -728,3 +738,109 @@ def test_supports_fallback_starts_at_protocol_17(protocol_version: int, expected
         protocol_version=protocol_version,
     )
     assert conn.supports_fallback is expected
+
+
+# ---------- Codex routing: absent x outdated Runner (epic 0a700664, D7, D12) ----------
+
+CODEX_ABSENT = (
+    "Nenhum Runner online tem o Codex instalado. Instale o Codex na máquina e clique em 'Verificar agora'."
+)
+CODEX_OUTDATED = (
+    "O Runner da sua máquina é de uma versão que ainda não reconhece o Codex. Atualize o Runner e reconecte."
+)
+
+
+def _codex_chain(client: TestClient, project: dict[str, Any], *, with_claude: bool) -> None:
+    codex_agent = make_agent(client, project["id"], name="CodexStep", model_id=_make_codex_model(client))
+    steps: list[dict[str, Any]] = [{"agent_id": codex_agent["id"]}]
+    if with_claude:
+        claude_agent = make_agent(client, project["id"], name="ClaudeStep")
+        steps.insert(0, {"agent_id": claude_agent["id"]})
+        steps[1]["chain_previous"] = True
+    set_column_pipelines(client, project["id"], {"doing": (steps, False)})
+
+
+def test_messages_are_distinct_and_use_the_tool_name() -> None:
+    assert missing_harness_error(absent=["codex"]) == CODEX_ABSENT
+    assert missing_harness_error(outdated=["codex"]) == CODEX_OUTDATED
+    assert CODEX_ABSENT != CODEX_OUTDATED
+
+
+def test_v22_runner_with_claude_codex_chain_fails_fast_as_outdated(client: TestClient) -> None:
+    project = make_project(client)
+    _codex_chain(client, project, with_claude=True)
+    token = issue_token(client, name="v22")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=22)
+        failed = _move(client, _card(client, project["id"]))
+        assert failed["status"] == "failed"
+        assert failed["last_error"] == CODEX_OUTDATED
+        assert _dispatches(sync_runner(ws)) == []
+
+
+def test_v23_runner_without_codex_fails_fast_as_absent(client: TestClient) -> None:
+    project = make_project(client)
+    _codex_chain(client, project, with_claude=True)
+    token = issue_token(client, name="v23")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        _register(ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude"], protocol_version=23)
+        failed = _move(client, _card(client, project["id"]))
+        assert failed["status"] == "failed"
+        assert failed["last_error"] == CODEX_ABSENT
+        assert _dispatches(sync_runner(ws)) == []
+
+
+def test_claude_codex_chain_goes_only_to_the_machine_with_both(client: TestClient) -> None:
+    project = make_project(client)
+    slug = repo_slug(project["repo_url"])
+    _codex_chain(client, project, with_claude=True)
+    token_a = issue_token(client, name="claude-only")["token"]
+    token_b = issue_token(client, name="both")["token"]
+    with (
+        client.websocket_connect("/ws/runners") as ws_a,
+        client.websocket_connect("/ws/runners") as ws_b,
+    ):
+        _register(ws_a, token_a, name="alpha", repos=[slug], harnesses=["claude"])
+        _register(ws_b, token_b, name="beta", repos=[slug], harnesses=["claude", "codex"])
+        card = _card(client, project["id"], "Claude then Codex")
+        assert _move(client, card)["status"] == "running"
+        assert _dispatches(sync_runner(ws_a)) == []
+        [dispatch] = _dispatches(sync_runner(ws_b))
+        assert [s["harness"] for s in dispatch["steps"]] == ["claude", "codex"]
+
+
+def test_claude_codex_chain_split_across_machines_lists_every_tool(client: TestClient) -> None:
+    project = make_project(client)
+    slug = repo_slug(project["repo_url"])
+    _codex_chain(client, project, with_claude=True)
+    token_a = issue_token(client, name="claude-only")["token"]
+    token_b = issue_token(client, name="codex-only")["token"]
+    with (
+        client.websocket_connect("/ws/runners") as ws_a,
+        client.websocket_connect("/ws/runners") as ws_b,
+    ):
+        _register(ws_a, token_a, name="alpha", repos=[slug], harnesses=["claude"])
+        _register(ws_b, token_b, name="beta", repos=[slug], harnesses=["codex"])
+        failed = _move(client, _card(client, project["id"]))
+        assert failed["status"] == "failed"
+        assert failed["last_error"] == missing_harness_error(combined=["claude", "codex"])
+        assert "Claude e Codex" in failed["last_error"]
+        assert _dispatches(sync_runner(ws_a)) == _dispatches(sync_runner(ws_b)) == []
+
+
+@pytest.mark.parametrize("harness", ["claude", "agy"])
+def test_v22_runner_keeps_running_claude_and_antigravity(client: TestClient, harness: str) -> None:
+    project = make_project(client)
+    model_id = _make_agy_model(client) if harness == "agy" else None
+    agent = make_agent(client, project["id"], name="Step", model_id=model_id)
+    set_column_pipelines(client, project["id"], {"doing": ([{"agent_id": agent["id"]}], False)})
+    token = issue_token(client, name="v22")["token"]
+    with client.websocket_connect("/ws/runners") as ws:
+        reply = _register(
+            ws, token, repos=[repo_slug(project["repo_url"])], harnesses=["claude", "agy"], protocol_version=22
+        )
+        assert reply["type"] == "RUNNER_REGISTERED"
+        card = _card(client, project["id"])
+        assert _move(client, card)["status"] == "running"
+        [dispatch] = _dispatches(sync_runner(ws))
+        assert dispatch["steps"][0]["harness"] == harness
