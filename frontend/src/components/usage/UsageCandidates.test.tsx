@@ -85,6 +85,33 @@ describe('UsageCandidates', () => {
     expect(new URLSearchParams(deleted!.getAttribute('href')!.split('?')[1]).get('agent')).toBe('deleted:p1:Old');
   });
 
+  it('links the agent name to its edit URL and keeps "Ver chamadas" as the row action', async () => {
+    const agentId = '3f1c2a54-8d6e-4b7a-9c10-2e5f6a7b8c9d';
+    vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [makeAgentCallGroup({ agent_id: agentId })] });
+    render();
+    const card = await screen.findByTestId('candidate');
+    expect(within(card).getByRole('link', { name: 'Editar agente Implementer' })).toHaveAttribute(
+      'href',
+      `/projects/p1/settings/agents?agent=${agentId}`,
+    );
+    expect(within(card).getByRole('link', { name: 'Ver chamadas' })).toBeInTheDocument();
+  });
+
+  it('keeps deleted agents and platform calls as text', async () => {
+    vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({
+      items: [
+        makeAgentCallGroup({ agent_id: null, agent_name: 'Old', deleted: true }),
+        makeAgentCallGroup({ agent_id: null, agent_name: 'Plataforma', stage_key: 'platform' }),
+      ],
+    });
+    render();
+    const cards = await screen.findAllByTestId('candidate');
+    for (const card of cards) {
+      expect(within(card).getAllByRole('link').map((l) => l.textContent)).toEqual(['Ver chamadas']);
+    }
+    expect(cards[0]).toHaveTextContent('Old (excluído)');
+  });
+
   it('asks for the groups of the selected period', async () => {
     const spy = vi.spyOn(api, 'getAgentCallGroups').mockResolvedValue({ items: [] });
     render('/projects/p1/settings/usage?period=custom&from=2026-10-01&to=2026-10-15');

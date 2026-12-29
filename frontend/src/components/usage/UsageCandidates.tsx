@@ -19,6 +19,7 @@ import {
 } from '../../components/ui';
 import type { AgentCallGroup } from '../../types/api';
 import { formatOriginTokens, formatTokens, formatUsd, tokenBreakdown } from '../../utils/formatUsage';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import { EstimateHint } from './UsageCards';
 import {
   MAIN_ORIGIN_COLUMN,
@@ -54,7 +55,12 @@ function GroupCard({ group, projectId }: { group: AgentCallGroup; projectId: str
     >
       <Row $gap={2} $justify="space-between">
         <Text $weight={600}>
-          {group.agent_name}
+          <AgentEditLink
+            variant="inline"
+            projectId={projectId}
+            agentId={group.deleted ? null : group.agent_id}
+            name={group.agent_name}
+          />
           {group.deleted && <Muted> (excluído)</Muted>}
           <Muted> · {group.stage_label ?? group.stage_key ?? 'Sem etapa'}</Muted>
         </Text>

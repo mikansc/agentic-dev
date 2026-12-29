@@ -51,6 +51,11 @@
 - **Quando** o runner aplica a seleção de ações e a lista de skills do agente,
 - **Então** as ações não selecionadas e as bloqueadas somem do primeiro turno, as skills fora da lista são desligadas e a aba **Respostas** mostra os avisos `skill_not_found` (skill listada inexistente, sem falhar o passo) e `tool_flags_missing` (comando do runner sem `{tool_flags}`).
 
+### CA08 - Atalho para editar o agente a partir da execução do card
+- **Dado** a cadeia de agentes e a lista de execuções de um card,
+- **Quando** o usuário clica no nome do agente,
+- **Então** abre `?agent=<uuid>` em Propriedades → Agentes, sem acionar Play, retry ou parada; sem UUID válido o nome é texto.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** `agentic_execution` governa apenas automações de entrada/avanço; `run`, `retry`, `restart_step` e `run_step` executam sempre que solicitados pelo usuário, com a flag ligada ou desligada, **exceto** em cards `type = "epic"` (vinculados ou eventuais registros legados sem épico), que nunca podem disparar agentes nem ligar `agentic_execution` (`409 epic_card_agent_forbidden`, `can_restart = false`, `can_run = false` e controles ocultos no `LogViewer`).
 - **RN05:** Jobs de card exigem runner com protocolo 20 (`CARD_ACTIONS_PROTOCOL_VERSION`); o texto do agente chega em parte fixa (system prompt via `{system_prompt_flags}`) e parte variável (`{prompt}`), concatenadas quando o template não tem o placeholder, o agente tem comando próprio ou o harness não é o Claude.

@@ -48,6 +48,10 @@
 - **FA05 - Reativação de vínculo desvinculado:**
   1. `POST /projects/{id}/repositories` com o mesmo slug de um vínculo desvinculado limpa `unlinked_at`/`unlinked_by_id`, preserva id, posição e histórico, aplica a configuração editável enviada e revalida o alias ativo; rótulo conflitante com outro vínculo ativo é recusado com `409 duplicate_alias`.
 
+- **FA06 - Atalho para editar o agente nas abas de Pipelines:**
+  1. Em **Propriedades → Pipelines** (`PipelineSettings`, `StepEditor`), cada passo com agente tem um atalho para `?agent=<uuid>` em `/projects/:projectId/settings/agents`, montado por `agentEditPath(projectId, agentId)` (`frontend/src/routes/paths.ts`) e renderizado por `AgentEditLink` (`frontend/src/components/agents/AgentEditLink.tsx`); passo sem agente válido mostra o atalho desabilitado com a dica `Nenhum agente válido selecionado`.
+  2. O modal de agente aberto pelo atalho segue a confirmação de descarte do UC013 (FA08).
+
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|

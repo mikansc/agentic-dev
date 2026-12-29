@@ -42,6 +42,11 @@
 - **Quando** o painel `UsageCandidates` é exibido,
 - **Então** cada grupo traz os tokens por **Agente principal**, **Subagentes** e **Origem não identificada** (selo `parcial` quando há chamada cortada) e o aviso `Divisão por origem disponível desde <data>` quando o grupo tem chamadas sem a divisão.
 
+### CA06 - Atalho para editar o agente sem conflito com as ações da linha
+- **Dado** as listas **Chamadas**, **Detalhe da chamada** e **Candidatos à economia**,
+- **Quando** o usuário clica no nome de um agente existente,
+- **Então** abre `?agent=<uuid>` em Propriedades → Agentes, sem disparar a ação da linha (a data continua abrindo o detalhe da chamada e **Ver chamadas** continua filtrando a lista); agentes excluídos e chamadas internas da plataforma ficam como texto.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** `UsageRecordStep` registra apenas contagens numéricas e assinatura/alvo resumido de ferramentas (`MAX_TOOL_TARGET_CHARS = 200`), jamais armazenando prompts ou respostas inteiras.
 - **RN02:** Chamadas sem dados de uso (`state = "none"`) ficam excluídas do numerador e denominador dos 5 sinais para evitar distorção.

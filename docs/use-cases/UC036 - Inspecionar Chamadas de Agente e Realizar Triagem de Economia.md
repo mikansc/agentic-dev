@@ -53,6 +53,11 @@
   1. Não há harness OpenRouter: as execuções usam o harness `claude` com `ANTHROPIC_BASE_URL`. O parser do Runner repassa o `usage` de cada mensagem e não inventa valor.
   2. Conclusão **provisória** (caso B ou C do runbook, sem captura controlada ainda): o provedor não informa os tokens por mensagem no stream normal; por isso não houve correção de parser e a marca `não informado pelo provedor` cobre os passos zerados, sem alterar totais, custos nem sinais. Ver `docs/runbooks/openrouter-tokens-por-passo.md` (o resultado da captura é preenchido por quem opera a instância).
 
+- **FA06 - Atalho para editar o agente em Chamadas, Detalhe da chamada e Candidatos à economia:**
+  1. Em **Chamadas** (`CallRow`), a data continua sendo o link principal para o detalhe da chamada; o agente é um link inline secundário para `?agent=<uuid>` em `/projects/:projectId/settings/agents`, montado por `agentEditPath(projectId, agentId)` (`frontend/src/routes/paths.ts`) e renderizado por `AgentEditLink` (`frontend/src/components/agents/AgentEditLink.tsx`), e a versão segue em texto atenuado.
+  2. No **Detalhe da chamada** (`UsageCallDetail`), `agent_name` do título é link; em **Candidatos à economia** (`GroupCard`), o nome do agente é link e **Ver chamadas** permanece como ação da linha.
+  3. UUID ausente ou inválido (`null`, `column:<key>`, agente excluído ou chamada interna da plataforma) mantém o nome como texto, sem link (agentes excluídos e chamadas da plataforma).
+
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|

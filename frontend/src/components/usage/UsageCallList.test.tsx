@@ -70,6 +70,34 @@ describe('UsageCallList', () => {
     expect(within(row).getByRole('link')).toHaveAttribute('href', '/projects/p1/settings/usage/calls/c1');
   });
 
+  it('links the agent to its edit URL beside the date link that opens the call', async () => {
+    const agentId = '3f1c2a54-8d6e-4b7a-9c10-2e5f6a7b8c9d';
+    vi.mocked(api.getAgentCalls).mockResolvedValue(
+      makeAgentCallPage({ items: [makeAgentCall({ id: 'c1', agent_id: agentId })] }),
+    );
+    render();
+    const row = (await screen.findAllByTestId('call-row'))[0]!;
+    const links = within(row).getAllByRole('link');
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute('href', '/projects/p1/settings/usage/calls/c1');
+    expect(within(row).getByRole('link', { name: 'Editar agente Implementer' })).toHaveAttribute(
+      'href',
+      `/projects/p1/settings/agents?agent=${agentId}`,
+    );
+    expect(row).toHaveTextContent('Implementer v3');
+  });
+
+  it('keeps the agent as text for platform calls (no agent id)', async () => {
+    vi.mocked(api.getAgentCalls).mockResolvedValue(
+      makeAgentCallPage({ items: [makeAgentCall({ id: 'c1', agent_id: null, agent_name: 'Plataforma' })] }),
+    );
+    render();
+    const row = (await screen.findAllByTestId('call-row'))[0]!;
+    expect(within(row).getAllByRole('link')).toHaveLength(1);
+    expect(within(row).getByRole('link')).toHaveAttribute('href', '/projects/p1/settings/usage/calls/c1');
+    expect(row).toHaveTextContent('Plataforma');
+  });
+
   it('keeps a call with zero tokens as "0": "não informado pelo provedor" belongs to the steps of the detail', async () => {
     const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, total: 0 };
     vi.mocked(api.getAgentCalls).mockResolvedValue(
