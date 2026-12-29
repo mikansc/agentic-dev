@@ -1319,8 +1319,9 @@ def test_failed_comment_never_fails_the_preparation_and_logs_its_reason(
                 adr_comment_status="failed",
                 adr_comment_error=f"Não foi possível publicar o comentário de ADRs no PR: {error}",
             )
+        # Read while the runner is online: exiting `runner_online` disconnects it and fails `generate_cards`.
+        body = client.get(epic_url(epic)).json()
 
-    body = client.get(epic_url(epic)).json()
     assert body["status"] == "preparing" and body["job_action"] == "generate_cards"
     state = body["repositories"][0]
     assert state["status"] == "done" and state["adr_comment_status"] == "failed"
