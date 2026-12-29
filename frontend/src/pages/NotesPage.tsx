@@ -4,16 +4,22 @@ import { NoteCaptureForm } from '../components/notes/NoteCaptureForm';
 import { NoteFilters, toNoteListParams, type NoteProjectFilter } from '../components/notes/NoteFilters';
 import { NotesList } from '../components/notes/NotesList';
 import { Notice, PageHeader, Stack } from '../components/ui';
+import { useCurrentUsername } from '../hooks/useCurrentUsername';
 import { queryKeys } from '../hooks/useWebSocket';
 import { api, errorMessage as getApiErrorMessage } from '../services/api';
+import { readNotesView, writeNotesView, type NotesView } from '../services/preferences';
 import type { NoteCreate, NoteStatus, NoteUpdate } from '../types/api';
 
 export function NotesPage() {
   const queryClient = useQueryClient();
+  const { username } = useCurrentUsername();
   const [status, setStatus] = useState<NoteStatus>('active');
   const [projectFilter, setProjectFilter] = useState<NoteProjectFilter>('all');
   const [busyNoteId, setBusyNoteId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [view, setView] = useState<NotesView>(() => readNotesView(username) ?? 'list');
+
+  useEffect(() => setView(readNotesView(username) ?? 'list'), [username]);
 
   const projectsQuery = useQuery({
     queryKey: queryKeys.projects,
@@ -105,6 +111,11 @@ export function NotesPage() {
         projectFilter={projectFilter}
         onProjectFilterChange={setProjectFilter}
         projects={projects}
+        view={view}
+        onViewChange={(next) => {
+          setView(next);
+          writeNotesView(username, next);
+        }}
       />
 
       <NotesList
@@ -118,6 +129,7 @@ export function NotesPage() {
         hasNextPage={Boolean(notesQuery.hasNextPage)}
         isFetchingNextPage={notesQuery.isFetchingNextPage}
         busyNoteId={busyNoteId}
+        view={view}
         onLoadMore={() => void notesQuery.fetchNextPage()}
         isRetrying={notesQuery.isFetching}
         onRetry={() => void (notesQuery.isFetchNextPageError ? notesQuery.fetchNextPage() : notesQuery.refetch())}
