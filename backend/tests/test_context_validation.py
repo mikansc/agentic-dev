@@ -83,3 +83,57 @@ def test_card_chain_view_carries_the_alerts_of_each_step(client: TestClient) -> 
     steps = client.get(f"/api/v1/cards/{card['id']}/chain").json()["steps"]
     assert [w["code"] for w in steps[0]["warnings"]] == ["command_without_prompt"]
     assert steps[1]["warnings"] == []
+def test_editing_a_manifest_that_breaks_a_chain_is_blocked_with_usages(client: TestClient) -> None:
+    project = make_project(client)
+    producer = make_agent(client, project["id"], name="Producer", context_manifest=PRODUCES)
+    reader = make_agent(client, project["id"], name="Reader", context_manifest=PREVIOUS)
+    assert _pipeline(client, project, [{"agent_id": producer["id"]}, {"agent_id": reader["id"]}]).status_code == 200
+    url = f"/api/v1/projects/{project['id']}/agents/{producer['id']}"
+    blocked = client.patch(url, json={"context_manifest": {"produce": None}})
+    assert blocked.status_code == 409, blocked.text
+    body = blocked.json()
+    assert body["code"] == "manifest_breaks_chain"
+    usage = body["usages"][0]
+    assert (usage["project_name"], usage["target"], usage["board_prefix"]) == (project["name"], "doing", usage["board_prefix"])
+    assert usage["board_name"] and usage["target_name"]
+    assert client.get(url).json()["version"] == 1
+    # A change that keeps the chain valid goes through.
+    ok = client.patch(url, json={"context_manifest": {"produce": {"default_fields": ["risks"]}}})
+    assert ok.status_code == 200, ok.text
+
+
+def test_a_global_agent_edit_is_blocked_by_a_chain_of_another_project(client: TestClient) -> None:
+    owner = make_project(client)
+    other = make_project(client, name="Other", repo_url="https://github.com/acme/other")
+    producer = make_agent(client, owner["id"], name="Shared", is_global=True, context_manifest=PRODUCES)
+    reader = make_agent(client, other["id"], name="Reader", context_manifest=PREVIOUS)
+    assert _pipeline(client, other, [{"agent_id": producer["id"]}, {"agent_id": reader["id"]}]).status_code == 200
+    resp = client.patch(
+        f"/api/v1/projects/{owner['id']}/agents/{producer['id']}", json={"context_manifest": {"produce": None}}
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["usages"][0]["project_name"] == "Other"
+
+
+def test_an_already_broken_chain_does_not_block_unrelated_edits(client: TestClient) -> None:
+    project = make_project(client)
+    plain = make_agent(client, project["id"], name="Plain")
+    url = f"/api/v1/projects/{project['id']}/agents/{plain['id']}"
+    assert client.patch(url, json={"context_manifest": {"read": {"card": False}}}).status_code == 200
+
+
+def test_agent_detail_warns_outside_kanban_and_command_without_prompt(client: TestClient) -> None:
+    project = make_project(client)
+    agent = make_agent(client, project["id"], name="Solo", command="run.sh", context_manifest={"read": {"scope": True}})
+    detail = client.get(f"/api/v1/projects/{project['id']}/agents/{agent['id']}").json()
+    assert {w["code"] for w in detail["warnings"]} == {"command_without_prompt", "outside_kanban"}
+    plain = make_agent(client, project["id"], name="Plain")
+    assert client.get(f"/api/v1/projects/{project['id']}/agents/{plain['id']}").json()["warnings"] == []
+
+
+def test_a_project_agent_cannot_be_edited_from_another_project(client: TestClient) -> None:
+    owner = make_project(client)
+    other = make_project(client, name="Other", repo_url="https://github.com/acme/other")
+    agent = make_agent(client, owner["id"], name="Mine")
+    resp = client.patch(f"/api/v1/projects/{other['id']}/agents/{agent['id']}", json={"context_manifest": {}})
+    assert resp.status_code == 404
