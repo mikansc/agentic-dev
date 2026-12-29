@@ -8,8 +8,8 @@ from sqlalchemy.orm import undefer
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
-from app.models import FINAL_KEY, AgentRun, AgentRunLog, Epic, KanbanBoard, TaskCard
-from app.schemas.agents import AgentRunRead, FallbackLogsRead
+from app.models import FINAL_KEY, AgentRun, AgentRunContext, AgentRunLog, Epic, KanbanBoard, TaskCard
+from app.schemas.agents import AgentRunRead, FallbackLogsRead, RunContextRead, RunContextSummaryRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
 from app.schemas.task_card import (
@@ -245,6 +245,23 @@ async def read_card_run_fallback_logs(
         logs=run.fallback_primary_logs,
         truncated=bool(info.get("primary_logs_truncated", False)),
     )
+
+
+@router.get("/cards/{card_id}/runs/{run_id}/context", response_model=RunContextRead)
+async def read_card_run_context(card_id: uuid.UUID, run_id: uuid.UUID, session: SessionDep) -> RunContextRead:
+    """What the run received: origins, fields, size, warnings and the exact text of the variable context (D9).
+
+    The text never includes the agent's fixed prompt or the platform instructions."""
+    await get_card(session, card_id)
+    record = await session.scalar(
+        select(AgentRunContext)
+        .join(AgentRun, AgentRun.id == AgentRunContext.agent_run_id)
+        .options(undefer(AgentRunContext.text))
+        .where(AgentRun.id == run_id, AgentRun.card_id == card_id)
+    )
+    if record is None:
+        raise NotFoundError("Run context not found")
+    return RunContextRead(**RunContextSummaryRead.from_record(record).model_dump(), context_text=record.text or "")
 
 
 @router.get("/cards/{card_id}/chain", response_model=CardChainRead)

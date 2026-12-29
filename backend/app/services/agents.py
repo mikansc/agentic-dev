@@ -486,7 +486,12 @@ async def list_runs(session: AsyncSession, *conditions: ColumnElement[bool]) -> 
     query = (
         select(AgentRun)
         .where(*conditions)
-        .options(selectinload(AgentRun.usages), selectinload(AgentRun.consumed_handoff))
+        .options(
+            selectinload(AgentRun.usages),
+            selectinload(AgentRun.consumed_handoff),
+            # The context registry without its text (deferred), so the listing stays light (epic 04edd5a0, D9).
+            selectinload(AgentRun.context),
+        )
     )
     runs = (await session.scalars(query)).all()
     job_started: dict[uuid.UUID, datetime] = {}

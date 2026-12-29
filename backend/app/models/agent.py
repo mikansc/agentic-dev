@@ -267,6 +267,11 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     consumed_handoff: Mapped["CardHandoff | None"] = relationship(
         viewonly=True, lazy="raise", primaryjoin="foreign(AgentRun.consumed_handoff_id) == CardHandoff.id"
     )
+    # The registry of the context the run received (epic 04edd5a0, D9); loaded only by readers that show it, and
+    # without its `text` (deferred). None for runs that predate the registry.
+    context: Mapped["AgentRunContext | None"] = relationship(
+        viewonly=True, lazy="raise", uselist=False, foreign_keys="AgentRunContext.agent_run_id"
+    )
 
 
 class AgentRunContext(UUIDPrimaryKey, Timestamps, Base):
