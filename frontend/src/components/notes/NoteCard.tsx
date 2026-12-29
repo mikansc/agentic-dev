@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import type { NotesView } from '../../services/preferences';
 import { NOTE_TEXT_MAX, type Note, type NoteUpdate, type Project } from '../../types/api';
 import { Badge, Button, ErrorText, InsetCard, Label, Muted, Row, Select, Stack, Text, TextArea } from '../ui';
 import { validateNoteText } from './NoteCaptureForm';
@@ -8,6 +9,7 @@ interface NoteCardProps {
   projects: Project[];
   projectName?: string;
   isBusy: boolean;
+  view?: NotesView;
   onUpdate: (noteId: string, body: NoteUpdate) => Promise<boolean>;
   onArchive: (noteId: string) => Promise<unknown>;
   onReopen: (noteId: string) => Promise<unknown>;
@@ -18,6 +20,7 @@ export function NoteCard({
   projects,
   projectName,
   isBusy,
+  view = 'list',
   onUpdate,
   onArchive,
   onReopen,
@@ -62,7 +65,7 @@ export function NoteCard({
   });
 
   return (
-    <InsetCard>
+    <InsetCard as="li" data-view={view}>
       {editing ? (
         <form onSubmit={(event) => void handleSave(event)} noValidate>
           <Stack $gap={3}>

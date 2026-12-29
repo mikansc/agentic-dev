@@ -13,6 +13,7 @@ describe('useInfiniteQuery next-page error', () => {
 
   it('NotesPage keeps page 1 and retries offset 1 when page 2 fails', async () => {
     const user = setupUser();
+    vi.spyOn(api, 'getMe').mockRejectedValue(new Error('no auth'));
     vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p1', name: 'Alpha' })]);
     const listSpy = vi
       .spyOn(api, 'listNotes')

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
+import type { NotesView } from '../../services/preferences';
 import type { Note, NoteStatus, NoteUpdate, Project } from '../../types/api';
-import { Button, EmptyState, LoadingState, Notice, PlainList, Row, Stack } from '../ui';
+import { Button, CardGrid, EmptyState, LoadingState, Notice, Row, Stack } from '../ui';
 import { NoteCard } from './NoteCard';
 
 interface NotesListProps {
@@ -16,6 +17,7 @@ interface NotesListProps {
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   busyNoteId?: string | null;
+  view?: NotesView;
   onLoadMore: () => void;
   onRetry: () => void;
   onUpdate: (noteId: string, body: NoteUpdate) => Promise<boolean>;
@@ -35,6 +37,7 @@ export function NotesList({
   hasNextPage,
   isFetchingNextPage,
   busyNoteId,
+  view = 'list',
   onLoadMore,
   onRetry,
   onUpdate,
@@ -83,21 +86,21 @@ export function NotesList({
 
   return (
     <Stack $gap={3}>
-      <PlainList $gap={3}>
+      <CardGrid $view={view} $gap={3}>
         {notes.map((note) => (
-          <li key={note.id}>
-            <NoteCard
-              note={note}
-              projects={projects}
-              projectName={note.project_id ? projectNames.get(note.project_id) : undefined}
-              isBusy={busyNoteId === note.id}
-              onUpdate={onUpdate}
-              onArchive={onArchive}
-              onReopen={onReopen}
-            />
-          </li>
+          <NoteCard
+            key={note.id}
+            note={note}
+            projects={projects}
+            projectName={note.project_id ? projectNames.get(note.project_id) : undefined}
+            isBusy={busyNoteId === note.id}
+            view={view}
+            onUpdate={onUpdate}
+            onArchive={onArchive}
+            onReopen={onReopen}
+          />
         ))}
-      </PlainList>
+      </CardGrid>
 
       {errorNotice}
 
