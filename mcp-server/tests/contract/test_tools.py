@@ -2550,6 +2550,8 @@ async def test_get_card_handoff_validates_seq_and_version_args(mcp: Client, mock
     assert is_error and text.startswith("validacao: version exige agent_id")
     is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "seq": 1, "version": 1})
     assert is_error and text.startswith("validacao: use seq ou version")
+    is_error, text = await call(mcp, "get_card_handoff", {"card_id": C, "seq": 1, "agent_id": A})
+    assert is_error and text.startswith("validacao: use seq ou agent_id")
     assert mock_api.requests == []
 
 

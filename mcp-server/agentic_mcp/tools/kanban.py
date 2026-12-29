@@ -434,6 +434,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
     ) -> dict[str, Any]:
         if seq is not None and version is not None:
             raise ToolError("validacao", "use seq ou version, não os dois")
+        if seq is not None and agent_id is not None:
+            raise ToolError("validacao", "use seq ou agent_id, não os dois")
         if version is not None and agent_id is None:
             raise ToolError("validacao", "version exige agent_id")
         card_id = await resolve_card(client, card_id, project_id)
