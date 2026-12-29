@@ -65,7 +65,7 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
             aria-label={`Agente do passo ${index + 1}`}
             disabled={disabled}
             value={agent ? step.agent_id : ''}
-            onChange={(e) => onChange({ ...step, agent_id: e.target.value })}
+            onChange={(e) => onChange({ ...step, agent_id: e.target.value, warnings: undefined })}
           >
             {!agent && (
               <option value="" disabled>
@@ -110,8 +110,8 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
           />
         )}
       </StepMetaRow>
-      {step.warnings?.map((message) => (
-        <Notice key={message} $tone="warning">
+      {step.warnings?.map((message, i) => (
+        <Notice key={`${i}-${message}`} $tone="warning">
           {message}
         </Notice>
       ))}

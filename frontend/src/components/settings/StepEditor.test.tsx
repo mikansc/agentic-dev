@@ -36,6 +36,18 @@ describe('StepEditor', () => {
     expect(screen.getByRole('combobox', { name: 'Agente do passo 1' })).toBeEnabled();
   });
 
+  it('drops the warnings of the previous agent when the step agent changes', async () => {
+    const first = makeAgent({ id: 'a1', name: 'Reviewer' });
+    const second = makeAgent({ id: 'a2', name: 'Writer' });
+    const onChange = vi.fn();
+    const step: StepDraft = { uid: 's1', agent_id: 'a1', chain_previous: false, warnings: ['Alerta do Reviewer.'] };
+    renderWithProviders(
+      <StepEditor step={step} index={0} agents={[first, second]} onChange={onChange} onRemove={vi.fn()} onOpenAgent={vi.fn()} />,
+    );
+    await setupUser().selectOptions(screen.getByRole('combobox', { name: 'Agente do passo 1' }), 'a2');
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agent_id: 'a2', warnings: undefined }));
+  });
+
   it('shows the title of the agent model', () => {
     renderStep(makeAgent({ skills: ['git'], model: makeModel({ title: 'Sonnet Rápido', identifier: 'claude-sonnet-5-5' }) }));
     expect(screen.getByText('Sonnet Rápido · git')).toBeInTheDocument();
