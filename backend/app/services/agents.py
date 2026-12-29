@@ -24,6 +24,7 @@ from app.models import (
 )
 from app.models.agent import EXECUTION_FIELDS
 from app.schemas.agent_tags import normalize_tag_name
+from app.schemas.context_manifest import ContextManifest
 from app.schemas.agents import AgentCreate, AgentDetail, AgentRead, AgentUpdate, Usage
 from app.services.errors import ConflictError, NotFoundError, ValidationFailed
 
@@ -353,8 +354,9 @@ async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: Agent
     _validate_effort(fallback_entry, data.fallback_effort, field="fallback_effort")
     _validate_fallback_against_primary(data.model_id, data.fallback_model_id)
     tags = await _find_tags(session, data.tag_ids)
-    payload = data.model_dump(exclude={"is_global", "tag_ids"})
+    payload = data.model_dump(exclude={"is_global", "tag_ids", "context_manifest"})
     payload["command"] = command
+    payload["context_manifest"] = (data.context_manifest or ContextManifest()).model_dump(mode="json")
     agent = Agent(
         project_id=target_project_id, version=1, model=entry, fallback_model=fallback_entry, tags=tags, **payload
     )
@@ -381,6 +383,10 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
         changes["command"] = _normalize_command(changes["command"])
     if "actions" in changes:
         _validate_actions(changes["actions"])
+    if "context_manifest" in changes:
+        # Compared as stored JSON (defaults filled in), so an equivalent manifest does not bump the version (D16).
+        manifest = ContextManifest.model_validate(changes["context_manifest"])
+        changes["context_manifest"] = manifest.model_dump(mode="json")
     target_project_id = None if promoting else agent.project_id
     final_name = changes.get("name", agent.name)
     if promoting or ("name" in changes and changes["name"] != agent.name):

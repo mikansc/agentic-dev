@@ -203,6 +203,32 @@ export interface CatalogModelUsage {
   role: CatalogModelUsageRole;
 }
 
+/** Default handoff fields an agent can read or deliver (epic 04edd5a0, D1). */
+export type ContextDefaultField = 'summary' | 'decisions' | 'pending' | 'risks' | 'refs';
+
+/** A free field the agent delivers; `key` is unique per agent and `max_chars` follows contracts/context-limits.json. */
+export interface ContextExtra {
+  key: string;
+  description: string;
+  max_chars: number;
+}
+
+/** What an agent reads and delivers on Kanban cards (`ContextManifest`, schema_version 1). */
+export interface ContextManifest {
+  schema_version: 1;
+  read: {
+    card: boolean;
+    epic: boolean;
+    scope: boolean;
+    source: 'all_producers';
+    default_fields: ContextDefaultField[];
+    /** Keys of the extras of other agents this one subscribes to. */
+    extras: string[];
+  };
+  /** `null`: the agent delivers no handoff. */
+  produce: { default_fields: ContextDefaultField[]; extras: ContextExtra[] } | null;
+}
+
 export interface AgentInput {
   name: string;
   description: string;
@@ -222,6 +248,8 @@ export interface AgentInput {
   is_global?: boolean;
   /** Organizational tags of the global catalog; they never restrict execution nor change the version (epic b88e5fc2, D4). */
   tag_ids: string[];
+  /** Sent only when creating or when the manifest section was edited, so saving never bumps the version by accident (D18). */
+  context_manifest?: ContextManifest;
 }
 
 /** A tag as carried by an agent (`AgentTagRef`): the catalog entry without the usage counts. */
@@ -269,8 +297,10 @@ export interface RolloutSummary {
   no_history: boolean;
 }
 
-export interface Agent extends Omit<AgentInput, 'tag_ids'> {
+export interface Agent extends Omit<AgentInput, 'tag_ids' | 'context_manifest'> {
   id: string;
+  /** `null` for agents saved before the manifest existed (migration 0067). */
+  context_manifest: ContextManifest | null;
   project_id: string | null;
   is_global: boolean;
   model: ModelRef | null;

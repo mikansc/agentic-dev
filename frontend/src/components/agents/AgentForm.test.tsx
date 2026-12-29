@@ -8,6 +8,7 @@ import type { AgentTag, RolloutSummary } from '../../types/api';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
 import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
+import { defaultManifest } from './contextManifest';
 
 const summary: RolloutSummary = {
   rollout: '0063',
@@ -88,6 +89,7 @@ describe('AgentForm', () => {
         fallback_effort: null,
         is_global: false,
         tag_ids: [],
+        context_manifest: defaultManifest(),
       });
       expect(onClose).toHaveBeenCalled();
     });
@@ -1114,5 +1116,74 @@ describe('AgentForm', () => {
       await waitFor(() => expect(create).toHaveBeenCalled());
       expect(create.mock.calls[0]?.[1]?.tag_ids).toEqual(['t1']);
     });
+  });
+});
+
+describe('AgentForm: manifesto de contexto', () => {
+  beforeEach(() => {
+    vi.spyOn(api, 'listHarnesses').mockResolvedValue(DEFAULT_HARNESSES);
+    vi.spyOn(api, 'getAgentActions').mockResolvedValue(makeAgentActionsCatalog());
+    vi.spyOn(api, 'listModels').mockResolvedValue([]);
+    vi.spyOn(api, 'listAgentTags').mockResolvedValue([]);
+    vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages: [] }));
+  });
+
+  it('creates a new agent with the default manifest: reads card, epic and every default field, delivers nothing', async () => {
+    const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+    renderWithProviders(<AgentForm projectId="p1" agent={null} onClose={vi.fn()} />);
+    expect(screen.getByRole('checkbox', { name: 'Card' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Épico' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Escopo' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Entregar resumo' })).not.toBeChecked();
+    await user.type(screen.getByLabelText('Nome'), 'Dev');
+    await user.type(screen.getByRole('textbox', { name: 'Prompt' }), 'Do it');
+    await user.click(screen.getByRole('button', { name: /Salvar agente/ }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    const body = create.mock.calls[0]?.[1];
+    expect(body?.context_manifest?.read).toMatchObject({
+      card: true,
+      epic: true,
+      scope: false,
+      default_fields: ['summary', 'decisions', 'pending', 'risks', 'refs'],
+    });
+    expect(body?.context_manifest?.produce).toBeNull();
+  });
+
+  it('does not send the manifest when an existing agent is saved without touching that section', async () => {
+    const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ context_manifest: null })} onClose={vi.fn()} />);
+    await user.type(screen.getByLabelText('Descrição'), 'x');
+    await user.click(screen.getByRole('button', { name: /Salvar agente/ }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0]?.[2]).not.toHaveProperty('context_manifest');
+  });
+
+  it('sends the edited manifest and counts extras against the contract limits', async () => {
+    const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent()} onClose={vi.fn()} />);
+    expect(screen.getByText('0/8 extras · 0/24000 caracteres')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Adicionar extra' }));
+    expect(screen.getByText('1/8 extras · 2000/24000 caracteres')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Chave do extra 1'), 'Bad');
+    expect(screen.getByRole('alert')).toHaveTextContent('A chave "Bad" é inválida');
+    expect(screen.getByRole('button', { name: /Salvar agente/ })).toBeDisabled();
+    await user.clear(screen.getByLabelText('Chave do extra 1'));
+    await user.type(screen.getByLabelText('Chave do extra 1'), 'plano');
+    await user.click(screen.getByRole('button', { name: /Salvar agente/ }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0]?.[2].context_manifest?.produce?.extras).toEqual([
+      { key: 'plano', description: '', max_chars: 2000 },
+    ]);
+  });
+
+  it('stores produce as null once the last delivered field is unchecked', async () => {
+    const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+    renderWithProviders(<AgentForm projectId="p1" agent={makeAgent()} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('checkbox', { name: 'Entregar resumo' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Entregar resumo' }));
+    await user.type(screen.getByLabelText('Descrição'), 'x');
+    await user.click(screen.getByRole('button', { name: /Salvar agente/ }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0]?.[2].context_manifest?.produce).toBeNull();
   });
 });
