@@ -13,6 +13,7 @@ import {
 } from '../../types/api';
 import { formatTokens, formatUsd } from '../../utils/formatUsage';
 import { CanWriteBadge, HarnessBadge } from '../agents/AgentCatalog';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import {
   Collapsible,
   FALLBACK_WITHOUT_SECOND_ATTEMPT,
@@ -208,7 +209,12 @@ function RunStep({ run, showUsage, projectId }: { run: AgentRun; showUsage: bool
     <InsetCard as="li" $gap={2} $radius="sm" $padding={2} data-testid={`run-step-${run.step_index}`}>
       <Row $gap={2}>
         <strong>
-          {run.step_index + 1}. {agent.name}
+          {run.step_index + 1}.{' '}
+          {projectId ? (
+            <AgentEditLink variant="inline" projectId={projectId} agentId={run.agent_id} name={agent.name} />
+          ) : (
+            agent.name
+          )}
         </strong>
         <Muted>v{agent.version}</Muted>
         {agent.effort != null && <HarnessBadge title="Esforço registrado no snapshot">{agent.effort}</HarnessBadge>}

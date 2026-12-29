@@ -142,6 +142,23 @@ describe('AgentRunList', () => {
     );
   });
 
+  it('links only the historical agent name to the current registry and keeps the version as text (D9)', () => {
+    const run = makeRun({ agent_id: '0b6f1d2e-3c4a-4b5d-8e9f-1a2b3c4d5e6f', agent_snapshot: { ...makeRun().agent_snapshot, name: 'Nome Antigo', version: 7 } });
+    renderWithProviders(<AgentRunList runs={[run]} projectId="p1" />, { route: '/' });
+    const link = screen.getByRole('link', { name: 'Editar agente Nome Antigo' });
+    expect(link).toHaveAttribute('href', '/projects/p1/settings/agents?agent=0b6f1d2e-3c4a-4b5d-8e9f-1a2b3c4d5e6f');
+    expect(link).toHaveTextContent('Nome Antigo');
+    expect(link).not.toHaveTextContent('v7');
+    expect(screen.getByText('v7')).toBeInTheDocument();
+  });
+
+  it('shows a deleted agent (null agent_id) as plain text', () => {
+    const run = makeRun({ agent_id: null, agent_snapshot: { ...makeRun().agent_snapshot, name: 'Removido' } });
+    renderWithProviders(<AgentRunList runs={[run]} projectId="p1" />, { route: '/' });
+    expect(screen.getByText('Removido')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Editar agente/ })).not.toBeInTheDocument();
+  });
+
   it('explains that an old runner ignored the step effort (D10/D14)', () => {
     const run = makeRun({ status: 'success', warnings: [{ code: 'effort_ignored', detail: '' }] });
     renderWithProviders(<AgentRunList runs={[run]} />);
