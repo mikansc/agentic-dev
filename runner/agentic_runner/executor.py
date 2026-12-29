@@ -619,12 +619,13 @@ class CardPrompt:
         return CardPrompt(self.fixed, "\n\n".join(p for p in (self.variable, extra) if p))
 
 
-# Delimitation of the card prompt's parts (epic f8e061c6, D8, `scheme: 1`). Each segment of the prompt belongs to one part:
-# the agent's own prompt (`agent`); the card's title, description and branch/column line (`card`); the epic context
-# (`epic`); the fixed instructions, the allowed skills, the handoff and verdict instructions (`instructions`); the
-# previous column's handoff (`handoff`); and the previous agent's output (`chained`). A section's heading counts in its part.
-PROMPT_PARTS_SCHEME = 1
-PROMPT_PART_NAMES = ("agent", "card", "epic", "instructions", "handoff", "chained")
+# Delimitation of the card prompt's parts (epic 04edd5a0, D15, `scheme: 2`). Each segment of the prompt belongs to one
+# part: the agent's own prompt (`agent`); the card's title, description and branch/column line (`card`); the epic
+# context (`epic`); the fixed instructions, the allowed skills, the handoff and verdict instructions (`instructions`);
+# the variable context composed by the backend, which includes handoffs (`context`); and platform notices
+# (`platform_notices`, 0 when absent). A section's heading counts in its part.
+PROMPT_PARTS_SCHEME = 2
+PROMPT_PART_NAMES = ("agent", "card", "epic", "instructions", "context", "platform_notices")
 
 PromptSegments = list[tuple[str, str]]
 
@@ -659,7 +660,7 @@ def split_card_prompt_parts(
     # Epic 04edd5a0, D5, D11: the context of the step is composed and rendered by the backend (the first one comes in
     # JOB_DISPATCH, the next ones in STEP_CONTEXT) and goes in as received, without a cut.
     if context:
-        variable.append(("handoff", context))
+        variable.append(("context", context))
     return [seg for seg in fixed if seg[1]], [seg for seg in variable if seg[1]]
 
 
