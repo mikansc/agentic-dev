@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { NotesView } from '../../services/preferences';
 import type { Note, NoteStatus, NoteUpdate, Project } from '../../types/api';
-import { Button, CardGrid, EmptyState, LoadingState, Notice, PlainList, Row, Stack } from '../ui';
+import { Button, CardGrid, EmptyState, LoadingState, Notice, Row, Stack } from '../ui';
 import { NoteCard } from './NoteCard';
 
 interface NotesListProps {
@@ -84,11 +84,9 @@ export function NotesList({
     );
   }
 
-  const List = view === 'grid' ? CardGrid : PlainList;
-
   return (
     <Stack $gap={3}>
-      <List $gap={3}>
+      <CardGrid $view={view} $gap={3}>
         {notes.map((note) => (
           <li key={note.id}>
             <NoteCard
@@ -103,7 +101,7 @@ export function NotesList({
             />
           </li>
         ))}
-      </List>
+      </CardGrid>
 
       {errorNotice}
 

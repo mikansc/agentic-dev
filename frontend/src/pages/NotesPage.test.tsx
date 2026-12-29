@@ -467,5 +467,32 @@ describe('NotesPage', () => {
         expect(updateSpy).toHaveBeenCalledWith('n1', { text: 'Nota editada na grade', project_id: 'p1' });
       });
     });
+
+    it('preserves inline edit draft and list element when toggling between list and grid', async () => {
+      const note = makeNote({ id: 'n1', text: 'Texto original', project_id: null, status: 'active' });
+      vi.spyOn(api, 'listNotes').mockResolvedValue({ items: [note], next_offset: null });
+
+      renderWithProviders(<NotesPage />, { route: '/notes' });
+      const text = await screen.findByText('Texto original');
+      const initialList = text.closest('ul')!;
+
+      await user.click(screen.getByRole('button', { name: 'Editar' }));
+      const editArea = screen.getByLabelText('Editar texto da nota');
+      await user.clear(editArea);
+      await user.type(editArea, 'Rascunho em andamento');
+      await user.selectOptions(screen.getByLabelText('Editar projeto da nota'), 'p2');
+
+      await user.click(screen.getByRole('radio', { name: /grade/i }));
+
+      expect(screen.getByLabelText('Editar texto da nota')).toHaveValue('Rascunho em andamento');
+      expect(screen.getByLabelText('Editar projeto da nota')).toHaveValue('p2');
+      expect(screen.getByLabelText('Editar texto da nota').closest('ul')).toBe(initialList);
+
+      await user.click(screen.getByRole('radio', { name: 'Lista' }));
+
+      expect(screen.getByLabelText('Editar texto da nota')).toHaveValue('Rascunho em andamento');
+      expect(screen.getByLabelText('Editar projeto da nota')).toHaveValue('p2');
+      expect(screen.getByLabelText('Editar texto da nota').closest('ul')).toBe(initialList);
+    });
   });
 });

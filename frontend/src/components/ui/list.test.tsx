@@ -147,14 +147,27 @@ describe('CardGrid primitive', () => {
     expect(cssOf(<CardGrid $gap={0}><li>item</li></CardGrid>)).toContain('gap:0px');
   });
 
+  it('switches to a vertical flex list when $view="list"', () => {
+    const css = cssOf(
+      <CardGrid $view="list" $gap={2}>
+        <li>item</li>
+      </CardGrid>,
+    );
+    expect(css).toContain('display:flex');
+    expect(css).toContain('flex-direction:column');
+    expect(css).toContain('gap:8px');
+    expect(css).not.toContain('display:grid');
+  });
+
   it('does not leak the $ props to the DOM', () => {
     const { container } = renderWithTheme(
-      <CardGrid $gap={2} $divided $bordered>
+      <CardGrid $view="list" $gap={2} $divided $bordered>
         <li>item</li>
       </CardGrid>,
     );
     const list = container.firstElementChild as HTMLElement;
     expect(list.tagName).toBe('UL');
+    expect(list).not.toHaveAttribute('$view');
     expect(list).not.toHaveAttribute('$gap');
     expect(list).not.toHaveAttribute('$divided');
     expect(list).not.toHaveAttribute('$bordered');
