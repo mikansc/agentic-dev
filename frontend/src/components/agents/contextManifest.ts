@@ -67,8 +67,12 @@ export function formatManifestSummary(manifest: ContextManifest | null | undefin
   if (m.read.scope) readParts.push('escopo');
   const readFields = m.read.default_fields.map((f) => DEFAULT_FIELD_LABELS[f].toLowerCase());
   const source = m.read.source === 'previous_step' ? 'passo anterior' : 'todos';
-  if (readFields.length > 0) readParts.push(`${readFields.join(', ')} (${source})`);
-  if (m.read.extras.length > 0) readParts.push(`extras: ${m.read.extras.join(', ')}`);
+  if (readFields.length > 0) {
+    readParts.push(`${readFields.join(', ')} (${source})`);
+    if (m.read.extras.length > 0) readParts.push(`extras: ${m.read.extras.join(', ')}`);
+  } else if (m.read.extras.length > 0) {
+    readParts.push(`extras: ${m.read.extras.join(', ')} (${source})`);
+  }
   const readText = readParts.length > 0 ? readParts.join(' · ') : 'nada';
 
   const produceParts: string[] = [];
