@@ -23,6 +23,7 @@ import { projectSettingsPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import type { AgentCallDetail, AgentCallStep, OriginBucket, OriginSplit, TokenTotals } from '../../types/api';
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import { callStateTag } from './UsageCallList';
 import {
   callStatusLabel,
@@ -138,7 +139,7 @@ export function CallDetailView({ call, projectId }: { call: AgentCallDetail; pro
       <Panel aria-label="Resumo da chamada">
         <Row $gap={2}>
           <SummaryHeading>
-            {call.agent_name}
+            <AgentEditLink variant="inline" projectId={projectId} agentId={call.agent_id} name={call.agent_name} />
             {call.agent_version !== null && ` v${call.agent_version}`}
           </SummaryHeading>
           {tag}

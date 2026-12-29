@@ -28,6 +28,7 @@ import { usageCallPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import type { AgentCall, AgentCallSort, AgentCallStageOption, UsageState } from '../../types/api';
 import { formatDuration, formatTokens, formatUsd } from '../../utils/formatUsage';
+import { AgentEditLink } from '../agents/AgentEditLink';
 import { EstimateHint } from './UsageCards';
 import { callStatusLabel, STATE_LABELS } from './labels';
 
@@ -51,7 +52,7 @@ export function CallRow({ call, projectId }: { call: AgentCall; projectId: strin
       </Td>
       <Td>{call.stage_label ?? '—'}</Td>
       <Td>
-        {call.agent_name}
+        <AgentEditLink variant="inline" projectId={projectId} agentId={call.agent_id} name={call.agent_name} />
         {call.agent_version !== null && <Muted> v{call.agent_version}</Muted>}
       </Td>
       <Td>{callStatusLabel(call.run_status)}</Td>
