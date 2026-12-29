@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import styled from 'styled-components';
 import { ChatInput } from '../components/discover/ChatInput';
@@ -19,6 +19,7 @@ import {
   type StartBlock,
 } from '../components/discover/ideaState';
 import { MessageBubble } from '../components/discover/MessageBubble';
+import { mapFallbacksToAnchorMessages } from '../components/runs/FallbackPresentation';
 import { RestartDialog } from '../components/discover/RestartDialog';
 import { StartRefinementDialog } from '../components/discover/StartRefinementDialog';
 import { ThinkingIndicator } from '../components/discover/ThinkingIndicator';
@@ -105,6 +106,15 @@ export function IdeaChatPage() {
   const queryClient = useQueryClient();
   const agentMissing = useDiscoverAgentMissing(project.id);
   const idea = useQuery({ queryKey: queryKeys.idea(ideaId), queryFn: () => api.getIdea(ideaId) });
+  const turnFallbacks = useQuery({
+    queryKey: queryKeys.ideaTurnFallbacks(ideaId),
+    queryFn: () => api.getIdeaTurnFallbacks(ideaId),
+    enabled: Boolean(ideaId) && Boolean(idea.data) && idea.data?.status !== 'awaiting',
+  });
+  const fallbackByMessageId = useMemo(
+    () => (idea.data ? mapFallbacksToAnchorMessages(idea.data.messages, turnFallbacks.data) : new Map()),
+    [idea.data, turnFallbacks.data],
+  );
   useDocumentTitle(idea.data?.title, SECTION_LABELS.discover, project.name);
   // The epic a closed idea was confirmed into: restarting it reopens the product (D7).
   const epicId = idea.data?.status === 'closed' ? idea.data.epic_id : null;
@@ -323,26 +333,38 @@ export function IdeaChatPage() {
           {!neverStarted && (
             <ChatThread
               messages={current.messages}
-              renderMessage={(m) => (
-                <MessageBubble
-                  message={m}
-                  markdownBody={m.id === initialMessageId}
-                  answers={answers.get(m.id)}
-                  canRetry={refining && !turn && retryable?.id === m.id}
-                  onRetry={() => retry.mutate(m.id)}
-                  retrying={retry.isPending}
-                  canRetryTurn={refining && !turn && retryableErr?.id === m.id}
-                  onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
-                  retryingTurn={retryTurn.isPending}
-                  onRestart={restartable ? () => setRestartFrom(m.id) : undefined}
-                  onAnswer={
-                    refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
-                  }
-                  answerDisabled={Boolean(turn) || answer.isPending || missing}
-                  reviewHref={refining && current.draft ? reviewHref : undefined}
-                  reviewState={location.state}
-                />
-              )}
+              renderMessage={(m) => {
+                const fb = fallbackByMessageId.get(m.id);
+                return (
+                  <MessageBubble
+                    message={m}
+                    markdownBody={m.id === initialMessageId}
+                    answers={answers.get(m.id)}
+                    canRetry={refining && !turn && retryable?.id === m.id}
+                    onRetry={() => retry.mutate(m.id)}
+                    retrying={retry.isPending}
+                    canRetryTurn={refining && !turn && retryableErr?.id === m.id}
+                    onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
+                    retryingTurn={retryTurn.isPending}
+                    onRestart={restartable ? () => setRestartFrom(m.id) : undefined}
+                    onAnswer={
+                      refining && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined
+                    }
+                    answerDisabled={Boolean(turn) || answer.isPending || missing}
+                    reviewHref={refining && current.draft ? reviewHref : undefined}
+                    reviewState={location.state}
+                    fallback={fb}
+                    fallbackLogs={
+                      fb
+                        ? {
+                            queryKey: queryKeys.ideaTurnFallbackLogs(current.id, fb.turn_id),
+                            load: () => api.getIdeaTurnFallbackLogs(current.id, fb.turn_id),
+                          }
+                        : undefined
+                    }
+                  />
+                );
+              }}
             >
               {turn && (
                 <ThinkingIndicator

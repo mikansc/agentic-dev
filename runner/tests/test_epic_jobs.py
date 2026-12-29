@@ -11,6 +11,7 @@ import pytest
 
 from agentic_runner.discover_worktree import PlanningWorkspace, WorkspaceRepository, epic_workspace_path
 from agentic_runner.executor import Executor, build_card_generation_prompt
+from tests.test_fallback import fake_cli, fallback_of, order  # noqa: F401 - fake_cli is a fixture
 from tests.conftest import PROJECT_ID, REPO_URL, FakeGh, Recorder, epic_job, git, steps
 
 BRANCH = "epic/e-1-auth"
@@ -975,3 +976,47 @@ async def test_generate_cards_mounts_and_guards_multiple_repositories(
     assert (ws_path / "web" / "README.md").read_text() == "web\n"
     [run] = rec.of("AGENT_RUN_FINISHED")
     assert any(w["code"] == "write_attempt" for w in run["warnings"])
+
+
+async def test_generate_cards_falls_back_once_in_the_same_read_only_workspace_and_slot(
+    repo: Path,
+    remote: Path,
+    other: Path,
+    tmp_path: Path,
+    fake_gh: FakeGh,
+    fake_cli: tuple[str, Path],
+) -> None:
+    """Epic 3d2a411e, D4: the epic job reuses `_run_step`: the fallback answers after the primary hit its rate
+    limit, the live log carries the separator line, and neither attempt's token leaks."""
+    push_feature_branch(other)
+    command, calls = fake_cli
+    rec = Recorder()
+    runner = Executor(repo.parent, rec, data_dir=tmp_path / "data", agent_command=command)
+    repositories = [
+        {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "acme/repo", "folder": "repo"}
+    ]
+    job = epic_job(
+        "generate_cards",
+        epic_id=EPIC_ID,
+        feature_branch=BRANCH,
+        repositories=repositories,
+        steps=steps(
+            {
+                "name": "Gerador",
+                "model": "rate-limited",
+                "agent_env": {"ANTHROPIC_AUTH_TOKEN": "primary-secret-token"},
+                "fallback": fallback_of(agent_env={"ANTHROPIC_AUTH_TOKEN": "fallback-secret-token"}),
+            }
+        ),
+        context={"prd": "# PRD", "decisions": [], "scope": "all", "existing_cards": []},
+    )
+    await runner.run_epic_job(job)
+
+    assert order(calls) == ["rate-limited", "ok-fallback"]
+    result = finished(rec)
+    assert result["status"] == "success" and result["output"] == "done by ok-fallback"
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert run["fallback"]["status"] == "success" and run["primary_attempt"]["model"] == "rate-limited"
+    assert "trying fallback model Fallback Model once" in rec.output()
+    wire = json.dumps(rec.messages)
+    assert "primary-secret-token" not in wire and "fallback-secret-token" not in wire

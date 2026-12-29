@@ -167,7 +167,7 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 21; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
+O runner fala o protocolo 22; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
 recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
 Atualize com `uv sync` e rode `agentic-runner setup`.
 

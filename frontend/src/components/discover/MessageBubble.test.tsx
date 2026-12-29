@@ -164,4 +164,98 @@ describe('MessageBubble', () => {
     renderWithProviders(<MessageBubble message={makeIdeaMessage({ author: 'agent', kind: 'text' })} />);
     expect(restartButton()).not.toBeInTheDocument();
   });
+
+  describe('compact fallback notice', () => {
+    const fallback = {
+      turn_id: 't1',
+      status: 'success' as const,
+      reason_code: 'quota_or_rate_limit' as const,
+      reason_summary: 'Cota esgotada',
+      primary_model: 'claude-opus-4-6',
+      model: 'claude-haiku-4-5',
+      title: 'Haiku',
+      primary_error: '429 rate limit exceeded',
+      primary_logs_available: true,
+      primary_logs_truncated: false,
+    };
+
+    it('renders collapsed by default without cost/tokens and loads logs only when expanded', async () => {
+      const load = vi.fn().mockResolvedValue({ logs: 'trace principal', truncated: true });
+      const msg = makeIdeaMessage({ id: 'a1', author: 'agent', kind: 'text', body: 'Resposta final', turn_id: 't1' });
+      renderWithProviders(
+        <MessageBubble
+          message={msg}
+          fallback={fallback}
+          fallbackLogs={{ queryKey: ['ideaTurnFallbackLogs', 'i1', 't1'], load }}
+        />,
+      );
+
+      const notice = screen.getByTestId('compact-fallback-notice');
+      expect(notice).toHaveTextContent(
+        'Modelo principal (claude-opus-4-6) falhou (Cota esgotada). Executado com fallback para Haiku.',
+      );
+      expect(notice).not.toHaveTextContent('tokens');
+      expect(notice).not.toHaveTextContent('US$');
+      expect(notice).not.toHaveTextContent('Ver chamada em Consumo');
+      expect(load).not.toHaveBeenCalled();
+
+      const toggle = screen.getByRole('button', { name: /tentativa principal/i });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('trace principal');
+      expect(screen.getByText('429 rate limit exceeded')).toBeInTheDocument();
+      expect(screen.getByText('Logs truncados nos últimos 256 KB.')).toBeInTheDocument();
+    });
+
+    it('shows unavailable message when primary logs are missing and does not call load', async () => {
+      const load = vi.fn();
+      const msg = makeIdeaMessage({ id: 'a1', author: 'agent', kind: 'text', body: 'Resposta', turn_id: 't1' });
+      renderWithProviders(
+        <MessageBubble
+          message={msg}
+          fallback={{ ...fallback, primary_logs_available: false }}
+          fallbackLogs={{ queryKey: ['ideaTurnFallbackLogs', 'i1', 't1'], load }}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: /tentativa principal/i }));
+      expect(load).not.toHaveBeenCalled();
+      expect(screen.getByText('Logs da tentativa principal não estão disponíveis.')).toBeInTheDocument();
+    });
+
+    it('shows a danger Notice with Tentar novamente when loading logs fails', async () => {
+      const load = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Falha temporária'))
+        .mockResolvedValueOnce({ logs: 'ok apos retry', truncated: false });
+      const msg = makeIdeaMessage({ id: 'a1', author: 'agent', kind: 'text', body: 'Resposta', turn_id: 't1' });
+      renderWithProviders(
+        <MessageBubble
+          message={msg}
+          fallback={fallback}
+          fallbackLogs={{ queryKey: ['ideaTurnFallbackLogs', 'i1', 't1'], load }}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: /tentativa principal/i }));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
+      expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('ok apos retry');
+      expect(load).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['error', error],
+      ['prd_status', makeIdeaMessage({ id: 'p1', author: 'system', kind: 'prd_status', payload: { status: 'failed' } })],
+      ['questions', questions],
+      ['interrupted user', makeIdeaMessage({ id: 'u1', author: 'user', kind: 'text', state: 'interrupted', body: 'Oi' })],
+    ])('renders the compact fallback notice on a %s anchor message', (_kind, message) => {
+      renderWithProviders(<MessageBubble message={message} fallback={{ ...fallback, status: 'outdated_runner' }} />);
+      const notice = screen.getByTestId('compact-fallback-notice');
+      expect(notice).toHaveAttribute('data-fallback-status', 'outdated_runner');
+      expect(notice).toHaveTextContent('runner está desatualizado');
+    });
+  });
 });

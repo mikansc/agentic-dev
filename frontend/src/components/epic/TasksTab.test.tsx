@@ -1,10 +1,11 @@
 import { act, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { epicLogKey, logStore } from '../../hooks/logStore';
+import { applyServerEvent } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoard, makeCard, makeEpic, makeEpicRepository } from '../../test/factories';
+import { makeBoard, makeCard, makeEpic, makeEpicRepository, makeRun } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import type { Epic } from '../../types/api';
+import type { AgentRunFallback, Epic } from '../../types/api';
 import { TasksTab } from './TasksTab';
 
 let user: ReturnType<typeof setupUser>;
@@ -16,6 +17,7 @@ beforeEach(() => {
 beforeEach(() => {
   vi.spyOn(api, 'getEpicProgress').mockResolvedValue({ total: 0, done: 0, by_column: [], by_repository: [] });
   vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
+  vi.spyOn(api, 'getEpicCardGenerationRun').mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -229,6 +231,83 @@ describe('TasksTab per repository (epic 1e9a218d, D12, D20)', () => {
       'api12',
       'web01',
     ]);
+  });
+});
+
+describe('TasksTab fallback of the card generation (epic 3d2a411e, D7)', () => {
+  const fallback: AgentRunFallback = {
+    status: 'success',
+    reason_summary: 'Cota diária atingida.',
+    model: 'gpt-5',
+    title: 'GPT-5',
+    primary_model: 'claude-sonnet-4',
+    primary_error: 'rate limit exceeded',
+    primary_logs_available: true,
+    primary_usage_record_id: 'call-primary',
+    primary_usage: {
+      state: 'complete',
+      input_tokens: 2000,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      cost_usd: 0.2,
+      duration_ms: 1000,
+      num_turns: 1,
+      models: [],
+    },
+  };
+  const generation = (overrides = {}) =>
+    makeRun({ id: 'run-gen', card_id: null, epic_id: 'e1', scope: 'card_generation', status: 'success', ...overrides });
+  const executing = () => makeEpic({ status: 'executing' });
+
+  it('keeps the notice of the latest generation after a reload, with the primary attempt on demand', async () => {
+    vi.spyOn(api, 'getEpicCardGenerationRun').mockResolvedValue(generation({ fallback }));
+    const logs = vi
+      .spyOn(api, 'getEpicRunFallbackLogs')
+      .mockResolvedValue({ logs: 'STDERR: 429 Too Many Requests', truncated: false });
+    render(executing());
+
+    expect(await screen.findByTestId('fallback-notice')).toHaveTextContent(
+      'Modelo principal (claude-sonnet-4) falhou (Cota diária atingida). Executado com fallback para GPT-5.',
+    );
+    expect(logs).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/ }));
+
+    const details = screen.getByTestId('fallback-primary-details');
+    expect(within(details).getByText('rate limit exceeded')).toBeInTheDocument();
+    expect(within(details).getByTestId('run-usage')).toHaveTextContent('US$ 0,20 · 2 mil tokens');
+    expect(within(details).getByRole('link', { name: 'Ver chamada em Consumo' })).toHaveAttribute(
+      'href',
+      '/projects/p1/settings/usage/calls/call-primary',
+    );
+    expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('STDERR: 429 Too Many Requests');
+    expect(logs).toHaveBeenCalledWith('p1', 'e1', 'run-gen');
+    // The restrictions notice of non-default providers is not repeated here (RF-12).
+    expect(screen.queryByText(/restri/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['there was no generation yet', null],
+    ['the latest generation did not use the fallback', generation()],
+  ])('shows nothing when %s', async (_name, run) => {
+    const spy = vi.spyOn(api, 'getEpicCardGenerationRun').mockResolvedValue(run);
+    render(executing());
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+    await screen.findByText('Progresso');
+    expect(screen.queryByTestId('fallback-notice')).not.toBeInTheDocument();
+  });
+
+  it('drops the notice when a newer generation without fallback arrives', async () => {
+    const spy = vi.spyOn(api, 'getEpicCardGenerationRun').mockResolvedValue(generation({ fallback }));
+    const { client } = render(executing());
+    expect(await screen.findByTestId('fallback-notice')).toBeInTheDocument();
+
+    spy.mockResolvedValue(generation({ id: 'run-new', job_id: 'job-new', status: 'pending', fallback: null }));
+    act(() => {
+      applyServerEvent(client, 'p1', { type: 'AGENT_RUN_UPDATED', run: generation({ id: 'run-new', job_id: 'job-new' }) });
+    });
+    await vi.waitFor(() => expect(screen.queryByTestId('fallback-notice')).not.toBeInTheDocument());
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 });
 

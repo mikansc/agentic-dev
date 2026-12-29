@@ -1,11 +1,12 @@
 import { act, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { applyServerEvent } from '../../hooks/useWebSocket';
+import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { makeRun } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { AgentRunFallback, FallbackStatus, RunUsage } from '../../types/api';
 import { AgentRunList, CardRuns } from './AgentRunList';
+import { PrimaryAttemptSection } from './FallbackPresentation';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -585,5 +586,61 @@ describe('AgentRunList', () => {
         expect(screen.getByTestId('card-usage-total')).toHaveTextContent('Total do card: US$ 0,25 · 1,5 mil tokens');
       },
     );
+  });
+});
+
+describe('PrimaryAttemptSection (shared fallback presentation, epic 3d2a411e, D7)', () => {
+  const fallback: AgentRunFallback = {
+    status: 'success',
+    model: 'gpt-5',
+    title: 'GPT-5',
+    primary_model: 'claude-sonnet-4',
+    primary_error: 'rate limit exceeded',
+    primary_logs_available: true,
+    primary_usage_record_id: 'call-primary',
+    primary_usage: {
+      state: 'complete',
+      input_tokens: 2000,
+      output_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      cost_usd: 0.2,
+      duration_ms: 1000,
+      num_turns: 1,
+      models: [],
+    },
+  };
+
+  it('reads the logs only after expanding, through the loader the caller injects', async () => {
+    const user = setupUser();
+    const load = vi.fn().mockResolvedValue({ logs: 'epic primary log', truncated: false });
+    renderWithProviders(
+      <PrimaryAttemptSection
+        fallback={fallback}
+        showUsage
+        projectId="p1"
+        logs={{ queryKey: queryKeys.epicRunFallbackLogs('p1', 'e1', 'run-1'), load }}
+      />,
+      { route: '/projects/p1/epics/e1' },
+    );
+    expect(load).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
+
+    expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('epic primary log');
+    expect(load).toHaveBeenCalledTimes(1);
+    const details = screen.getByTestId('fallback-primary-details');
+    expect(within(details).getByText('rate limit exceeded')).toBeInTheDocument();
+    expect(within(details).getByRole('link', { name: 'Ver chamada em Consumo' })).toHaveAttribute(
+      'href',
+      '/projects/p1/settings/usage/calls/call-primary',
+    );
+  });
+
+  it('says the logs are unavailable when the caller has no loader', async () => {
+    const user = setupUser();
+    renderWithProviders(<PrimaryAttemptSection fallback={fallback} showUsage={false} />);
+    await user.click(screen.getByRole('button', { name: /Tentativa principal \(falhou\)/i }));
+    expect(screen.getByText('Logs da tentativa principal não estão disponíveis.')).toBeInTheDocument();
   });
 });

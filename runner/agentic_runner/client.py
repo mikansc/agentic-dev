@@ -56,7 +56,9 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 # v21: `write_adrs`, `adr_comment` and `adr_comment_id` in EPIC_DISPATCH, `adr_comment_status`, `adr_comment_error`,
 #      `adr_comment_id` and `adr_comment_url` in EPIC_FINISHED: the single ADR comment on the epic's feature PR when
 #      ADR writing is off, epic 3d2480e6, D3. Additive: a runner at 19 or 20 still prepares the epic.
-PROTOCOL_VERSION = 21
+# v22: automatic fallback in DISCOVER_DISPATCH (epic 3d2a411e, D2): `step.fallback` and optional
+#      `fallback`/`primary_attempt` in DISCOVER_FINISHED.
+PROTOCOL_VERSION = 22
 # The largest message the runner accepts from the cloud (the library's default is 1 MiB): a DISCOVER_DISPATCH
 # carries the idea's context, up to 200,000 characters of files, plus the conversation transcript.
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024

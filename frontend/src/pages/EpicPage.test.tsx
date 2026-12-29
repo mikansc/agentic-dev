@@ -67,6 +67,7 @@ describe('EpicPage (feature 029)', () => {
     vi.spyOn(api, 'getEpic').mockResolvedValue(
       makeEpic({ cards: [makeCard({ board_id: 'b2' }), makeCard({ id: 'c2', board_id: 'b2', is_archived: true })] }),
     );
+    vi.spyOn(api, 'getEpicCardGenerationRun').mockResolvedValue(null);
     vi.spyOn(api, 'getEpicProgress').mockResolvedValue({
       total: 2,
       done: 1,

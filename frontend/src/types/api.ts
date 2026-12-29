@@ -1202,6 +1202,25 @@ export interface FallbackLogs {
   truncated: boolean;
 }
 
+/** Compact fallback metadata of a Discover/technical turn (epic 3d2a411e, D6/D7). Omits usage, record id, tokens and cost. */
+export interface IdeaTurnFallback {
+  turn_id: string;
+  status: FallbackStatus;
+  reason_code?: FallbackReasonCode | null;
+  reason_summary?: string | null;
+  model?: string | null;
+  title?: string | null;
+  harness?: string | null;
+  effort?: string | null;
+  error?: string | null;
+  primary_model?: string | null;
+  primary_harness?: string | null;
+  primary_effort?: string | null;
+  primary_error?: string | null;
+  primary_logs_available?: boolean;
+  primary_logs_truncated?: boolean;
+}
+
 export interface AgentRun {
   id: string;
   job_id: string;

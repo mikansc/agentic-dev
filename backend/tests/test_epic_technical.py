@@ -1350,3 +1350,62 @@ def test_single_repo_omitted_repositories_defaults_to_sole_link(client: TestClie
     assert body["decisions"][0]["current"]["repositories"] == [
         {"id": sole["id"], "label": sole["label"], "unlinked": False}
     ]
+
+
+def test_tech_close_fallback_invalid_envelope_fails_with_composed_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Epic 3d2a411e (D3/RF-10): TECH_CLOSE under fallback normalizes once with fallback model, then fails."""
+    from app.models.discover import DiscoverTurn
+    from app.models.enums import DiscoverTurnKind, DiscoverTurnStatus
+    from app.services import discover, discover_envelope
+
+    seen_models: list[str | None] = []
+
+    async def fake_normalize(session: Any, output: str, kind: Any, **kwargs: Any) -> Any:
+        seen_models.append(kwargs.get("agent_model_identifier"))
+        return None
+
+    monkeypatch.setattr(discover_envelope, "normalize_discover_envelope", fake_normalize)
+
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = conversation(client, start(client, epic))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+        sync_runner(runner)
+
+        async def work(session: AsyncSession) -> DiscoverTurn:
+            found = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+            turn = await session.scalar(
+                select(DiscoverTurn).where(
+                    DiscoverTurn.idea_id == found.id,
+                    DiscoverTurn.kind == DiscoverTurnKind.TECH_CLOSE,
+                    DiscoverTurn.status == DiscoverTurnStatus.RUNNING,
+                )
+            )
+            assert turn is not None
+            turn.fallback_info = {
+                "status": "success",
+                "model": "backup-tech-model",
+                "title": "Backup Tech",
+                "harness": "agy",
+                "primary_error": "API Error: 529 overloaded_error",
+            }
+            await discover.finish_turn(
+                session, found, turn, DiscoverTurnStatus.SUCCEEDED, output="not valid decisions json"
+            )
+            await session.commit()
+            return turn
+
+        turn = run_db(work)
+
+    assert seen_models == ["backup-tech-model"]
+    assert turn.status == DiscoverTurnStatus.FAILED
+    assert turn.fallback_info is not None
+    assert turn.fallback_info["status"] == "failed"
+    assert turn.error is not None
+    assert "529" in turn.error
+    assert "Backup Tech" in turn.error
+

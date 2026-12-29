@@ -68,6 +68,12 @@ export const queryKeys = {
     ['decisionVersions', projectId, epicId, key] as const,
   epicUsage: (projectId: string, epicId: string) => ['epicUsage', projectId, epicId] as const,
   epicReport: (projectId: string, epicId: string) => ['epicReport', projectId, epicId] as const,
+  /** The epic's most recent card generation run, with its fallback metadata (epic 3d2a411e, D6). */
+  epicCardGenerationRun: (projectId: string, epicId: string) =>
+    ['epicCardGenerationRun', projectId, epicId] as const,
+  /** Primary attempt logs of a card generation run, read on demand and immutable once finished. */
+  epicRunFallbackLogs: (projectId: string, epicId: string, runId: string) =>
+    ['epicRunFallbackLogs', projectId, epicId, runId] as const,
   cardLogs: (cardId: string) => ['cardLogs', cardId] as const,
   agents: (projectId: string) => ['agents', projectId] as const,
   agent: (projectId: string, agentId: string) => ['agents', projectId, agentId] as const,
@@ -79,6 +85,10 @@ export const queryKeys = {
   ideas: (projectId: string, filters?: IdeaQuery) =>
     filters === undefined ? (['ideas', projectId] as const) : (['ideas', projectId, filters] as const),
   idea: (ideaId: string) => ['idea', ideaId] as const,
+  /** Compact fallback metadata for turns of a Discover/technical conversation (epic 3d2a411e, D6). */
+  ideaTurnFallbacks: (ideaId: string) => ['ideaTurnFallbacks', ideaId] as const,
+  /** Primary attempt logs of a Discover/technical turn, read on demand and immutable once finished. */
+  ideaTurnFallbackLogs: (ideaId: string, turnId: string) => ['ideaTurnFallbackLogs', ideaId, turnId] as const,
   notes: ['notes'] as const,
   notesList: (filters: Omit<NoteListParams, 'offset'> = {}) => ['notes', filters] as const,
   githubIssues: (projectId: string, repositoryId: string, filters: object) =>
@@ -214,6 +224,11 @@ export const queryKeyInvalidationMatrix = {
     sources: ['epic', 'card'],
     events: { CARD_UPDATED: 'invalidate', CARD_DELETED: 'invalidate', EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove' },
   },
+  epicCardGenerationRun: {
+    sources: ['epic', 'agentRun'],
+    events: { EPIC_UPDATED: 'invalidate', EPIC_DELETED: 'remove', AGENT_RUN_UPDATED: 'invalidate' },
+  },
+  epicRunFallbackLogs: { sources: ['epic', 'agentRun'], events: { EPIC_DELETED: 'remove' } },
   cardLogs: { sources: ['card', 'agentRun'], events: { CARD_DELETED: 'remove' } },
   agents: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
   agent: { sources: ['agent'], events: { AGENTS_CHANGED: 'invalidate' } },
@@ -226,6 +241,8 @@ export const queryKeyInvalidationMatrix = {
   cardHandoffs: { sources: ['card', 'handoff'], events: { CARD_DELETED: 'remove', CARD_HANDOFF: 'invalidate' } },
   ideas: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
   idea: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  ideaTurnFallbacks: { sources: ['idea'], events: { DISCOVER_UPDATED: 'invalidate' } },
+  ideaTurnFallbackLogs: { sources: ['idea'], events: {}, reason: 'immutable primary-attempt logs per turn_id' },
   notes: { sources: ['note'], events: {}, reason: OWN_MUTATIONS },
   notesList: { sources: ['note'], events: {}, reason: OWN_MUTATIONS },
   githubIssues: { sources: ['github'], events: {}, reason: 'external GitHub data, no WebSocket event' },
@@ -446,6 +463,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       break;
     case 'EPIC_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.epic(projectId, event.epic_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.epicCardGenerationRun(projectId, event.epic_id) });
       invalidateEpicDerived(client, projectId, event.epic_id);
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       // Archiving hides the epic's cards from the boards and renames its option in the finalized filters.
@@ -457,6 +475,8 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       client.removeQueries({ queryKey: queryKeys.epicProgress(projectId, event.epic_id) });
       client.removeQueries({ queryKey: queryKeys.epicReport(projectId, event.epic_id) });
       client.removeQueries({ queryKey: queryKeys.epicUsage(projectId, event.epic_id) });
+      client.removeQueries({ queryKey: queryKeys.epicCardGenerationRun(projectId, event.epic_id) });
+      client.removeQueries({ queryKey: ['epicRunFallbackLogs', projectId, event.epic_id] });
       void client.invalidateQueries({ queryKey: queryKeys.epics(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.archivedEpics(projectId) });
       void client.invalidateQueries({ queryKey: ['board', projectId] });
@@ -469,6 +489,10 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
       if (run.card_id) {
         client.setQueryData<AgentRun[]>(queryKeys.cardRuns(run.card_id), (old) => upsertRun(old, run));
         void client.invalidateQueries({ queryKey: queryKeys.cardChain(run.card_id) });
+      }
+      if (run.epic_id && run.scope === 'card_generation') {
+        // Refetched rather than rewritten: events may arrive out of order, and the endpoint holds the newest run.
+        void client.invalidateQueries({ queryKey: queryKeys.epicCardGenerationRun(projectId, run.epic_id) });
       }
       break;
     }
@@ -488,6 +512,7 @@ export function applyServerEvent(client: QueryClient, projectId: string, event: 
     case 'DISCOVER_UPDATED':
       void client.invalidateQueries({ queryKey: queryKeys.ideas(projectId) });
       void client.invalidateQueries({ queryKey: queryKeys.idea(event.idea_id) });
+      void client.invalidateQueries({ queryKey: queryKeys.ideaTurnFallbacks(event.idea_id) });
       // The idea changed: an open restart dialog refetches what the reset discards, whatever the message (`queryKeys.restartPreview`).
       void client.invalidateQueries({ queryKey: ['restartPreview', event.idea_id] });
       // The context changed: an open file viewer refetches (a file someone deleted answers 404 and says so; `queryKeys.ideaFile`).

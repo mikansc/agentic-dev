@@ -109,6 +109,7 @@ def test_title_release_note_and_docs_describe_the_detached_title() -> None:
 
 def test_documented_runner_protocol_matches_code() -> None:
     card_actions_version = _protocol_constant("CARD_ACTIONS_PROTOCOL_VERSION")
+    adr_comment_version = _protocol_constant("ADR_COMMENT_PROTOCOL_VERSION")
     version = _protocol_constant("RUNNER_PROTOCOL_VERSION")
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert f"o runner fala o protocolo {version} " in readme, f"README does not state the runner protocol {version}"
@@ -118,5 +119,7 @@ def test_documented_runner_protocol_matches_code() -> None:
     )
     assert "obrigatório" in previous_note, "release notes do not mark the runner update as mandatory"
     note = (REPO_ROOT / "docs" / "releases" / "gravacao-opcional-de-adrs.md").read_text(encoding="utf-8")
-    assert f"protocolo {version}" in note, f"ADR release note does not state runner protocol {version}"
+    assert f"protocolo {adr_comment_version}" in note, (
+        f"ADR release note does not state runner protocol {adr_comment_version}"
+    )
     assert "não é obrigatório" in note, "ADR release note does not mark the runner update as optional"

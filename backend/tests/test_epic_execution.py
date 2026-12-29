@@ -945,6 +945,216 @@ def test_play_in_an_epic_final_column_never_dispatches_merge_pull_request(client
     assert [s["step_index"] for s in dispatch["steps"]] == [0]
 
 
+# ---------- fallback na geração de cards (epic 3d2a411e, D4) ----------
+
+
+def _generator_with_fallback(client: TestClient, project: dict[str, Any]) -> dict[str, Any]:
+    primary = make_model(client, "Principal", "primary-model")
+    backup = make_model(client, "Reserva", "backup-model")
+    generator = next(
+        a for a in client.get(f"/api/v1/projects/{project['id']}/agents").json() if a["name"] == "Gerador de cards"
+    )
+    patched = client.patch(
+        f"/api/v1/projects/{project['id']}/agents/{generator['id']}",
+        json={"model_id": primary["id"], "fallback_model_id": backup["id"]},
+    )
+    assert patched.status_code == 200, patched.text
+    return backup
+
+
+def _finish_generation_via_fallback(runner: Any, generate: dict[str, Any], output: str) -> None:
+    """The step's primary failed (rate limit) and its fallback answered `output`."""
+    runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": generate["job_id"], "step_index": 0})
+    usage = {
+        "state": "complete",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "models": [],
+    }
+    runner.send_json(
+        {
+            "type": "AGENT_RUN_FINISHED",
+            "job_id": generate["job_id"],
+            "step_index": 0,
+            "status": "success",
+            "output": output,
+            "warnings": [],
+            "usage": usage,
+            "fallback": {"status": "success", "model": "backup-model", "title": "Reserva", "harness": "claude"},
+            "primary_attempt": {
+                "model": "primary-model",
+                "harness": "claude",
+                "error": "rate limit exceeded",
+                "reason_code": "quota_or_rate_limit",
+                "reason_summary": "Cota ou limite de taxa",
+                "usage": usage,
+                "logs": "primary log\n",
+                "logs_truncated": False,
+            },
+        }
+    )
+
+
+def test_only_generate_cards_carries_the_fallback_and_prepare_stays_without_it(client: TestClient) -> None:
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        _, _, prepare = refine_and_approve(client, project, runner)
+        assert not prepare.get("steps")
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+    [step] = generate["steps"]
+    assert step["model"] == "primary-model"
+    assert step["fallback"]["model"] == "backup-model"
+
+
+def test_invalid_envelope_from_the_fallback_fails_both_attempts_and_keeps_prepared_repositories(
+    client: TestClient,
+) -> None:
+    import uuid
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models import AgentRun, EpicRepository, PrepareStatus, UsageRecord
+    from tests.conftest import run_db
+
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, generate, "Não consegui.")
+        # No third attempt: the job ends and nothing else is dispatched.
+        assert finish(runner, generate, output="Não consegui.") == []
+
+        failed = client.get(epic_url(epic)).json()
+        assert failed["status"] == "prepare_failed"
+        error = failed["prepare_error"]
+        assert "rate limit exceeded" in error and "Resposta do gerador de cards inválida" in error
+        assert error.index("rate limit exceeded") < error.index("Resposta do gerador de cards inválida")
+
+        async def inspect_db(session: AsyncSession) -> tuple[AgentRun, list[UsageRecord], list[EpicRepository]]:
+            run = await session.scalar(select(AgentRun).where(AgentRun.job_id == uuid.UUID(generate["job_id"])))
+            assert run is not None
+            await session.refresh(run, ["usages"])
+            rows = (await session.scalars(select(EpicRepository).where(EpicRepository.epic_id == uuid.UUID(epic["id"])))).all()
+            return run, list(run.usages), list(rows)
+
+        run, usages, rows = run_db(inspect_db)
+        assert run.status.value == "failed" and run.outcome is not None and run.outcome.value == "error"
+        assert run.fallback_info["status"] == "failed" and run.fallback_info["error"] == "Resposta do gerador de cards inválida"
+        assert run.error == error
+        assert {u.attempt_index: u.run_status for u in usages} == {1: "failed", 2: "failed"}
+        assert rows and all(r.prepare_status == PrepareStatus.DONE for r in rows)
+
+        # "Tentar de novo" repeats only the card generation, with the fallback again.
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [again] = dispatches(runner)
+        assert again["action"] == "generate_cards" and again["steps"][0]["fallback"]["model"] == "backup-model"
+
+
+def test_invalid_repository_from_the_fallback_fails_the_run_with_both_reasons(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import epic_execution
+
+    monkeypatch.setattr(
+        epic_execution, "resolve_card_repositories", lambda cards, links, folders: ([], "Repositório inválido: x")
+    )
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, generate, "```json\n" + json.dumps(CARDS) + "\n```")
+        assert finish(runner, generate, output="```json\n" + json.dumps(CARDS) + "\n```") == []
+    failed = client.get(epic_url(epic)).json()
+    assert failed["status"] == "prepare_failed"
+    assert failed["prepare_error"].index("rate limit exceeded") < failed["prepare_error"].index("Repositório inválido: x")
+    assert [c for c in failed["cards"] if c["type"] != "epic"] == []
+
+
+def test_a_primary_only_failure_keeps_the_plain_invalid_cards_error(client: TestClient) -> None:
+    """Without a fallback in play, the epic error stays the plain one (RF-10 negative control)."""
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        assert [s.get("fallback") for s in generate["steps"]] == [None]
+        finish(runner, generate, output="Não consegui.")
+    assert client.get(epic_url(epic)).json()["prepare_error"] == "Resposta do gerador de cards inválida"
+
+
+# ---------- endpoints do fallback da geração de cards (epic 3d2a411e, D6) ----------
+
+
+def _card_generation_run_url(epic: dict[str, Any], project: dict[str, Any]) -> str:
+    return f"/api/v1/projects/{project['id']}/epics/{epic['id']}/card-generation-run"
+
+
+def test_card_generation_run_is_null_before_any_generation(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, _ = refine_and_approve(client, project, runner)
+    response = client.get(_card_generation_run_url(epic, project))
+    assert response.status_code == 200 and response.json() is None
+
+
+def test_card_generation_run_returns_only_the_latest_run_without_the_primary_logs(client: TestClient) -> None:
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [first] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, first, "Não consegui.")
+        finish(runner, first, output="Não consegui.")
+        assert client.post(epic_url(epic, "/prepare/retry")).status_code == 200
+        [second] = dispatches(runner)
+        runner.send_json({"type": "AGENT_RUN_STARTED", "job_id": second["job_id"], "step_index": 0})
+        sync_runner(runner)
+
+        latest = client.get(_card_generation_run_url(epic, project)).json()
+        assert latest["job_id"] == second["job_id"] and latest["scope"] == "card_generation"
+        assert latest.get("fallback") is None  # the newest generation has no fallback yet: the old one is not shown
+        assert "primary log" not in str(latest)
+
+
+def test_fallback_logs_are_served_on_demand_and_scoped_to_the_epic_generation(client: TestClient) -> None:
+    project = make_project(client)
+    other = make_project(client, name="Outro projeto")
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, generate, "Não consegui.")
+        finish(runner, generate, output="Não consegui.")
+
+    run = client.get(_card_generation_run_url(epic, project)).json()
+    assert run["fallback"]["status"] == "failed" and run["fallback"]["primary_logs_available"] is True
+    assert "primary log" not in str(run)
+    base = f"/api/v1/projects/{project['id']}/epics/{epic['id']}/runs"
+    ok = client.get(f"{base}/{run['id']}/fallback-logs")
+    assert ok.status_code == 200 and ok.json() == {"logs": "primary log\n", "truncated": False}
+    # Another project, an unknown run, and a run of another scope never answer.
+    assert client.get(f"/api/v1/projects/{other['id']}/epics/{epic['id']}/runs/{run['id']}/fallback-logs").status_code == 404
+    assert client.get(f"{base}/{'0' * 8}-0000-0000-0000-{'0' * 12}/fallback-logs").status_code == 404
+    assert client.get(f"/api/v1/projects/{other['id']}/epics/{epic['id']}/card-generation-run").status_code == 404
+
+
+def test_epic_read_keeps_its_contract_without_fallback_fields(client: TestClient) -> None:
+    project = make_project(client)
+    _generator_with_fallback(client, project)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        [generate] = finish(runner, prepare, pr_url="https://github.com/acme/demo/pull/7", pr_state="open")
+        _finish_generation_via_fallback(runner, generate, "Não consegui.")
+        finish(runner, generate, output="Não consegui.")
+    body = client.get(epic_url(epic)).json()
+    assert not [k for k in body if "fallback" in k]
+
+
 # ---------- ADR writing off: the single ADR comment on the feature PR (epic 3d2480e6, D3, D4) ----------
 
 
@@ -960,7 +1170,8 @@ def repository_state(client: TestClient, epic: dict[str, Any]) -> dict[str, Any]
 
 
 def test_protocol_21_is_additive() -> None:
-    assert ADR_COMMENT_PROTOCOL_VERSION == RUNNER_PROTOCOL_VERSION == 21
+    assert ADR_COMMENT_PROTOCOL_VERSION == 21
+    assert RUNNER_PROTOCOL_VERSION == 22
 
 
 def test_dispatch_with_adrs_on_is_the_same_as_before_and_carries_no_comment(client: TestClient) -> None:
@@ -1108,8 +1319,9 @@ def test_failed_comment_never_fails_the_preparation_and_logs_its_reason(
                 adr_comment_status="failed",
                 adr_comment_error=f"Não foi possível publicar o comentário de ADRs no PR: {error}",
             )
+        # Read while the runner is online: exiting `runner_online` disconnects it and fails `generate_cards`.
+        body = client.get(epic_url(epic)).json()
 
-    body = client.get(epic_url(epic)).json()
     assert body["status"] == "preparing" and body["job_action"] == "generate_cards"
     state = body["repositories"][0]
     assert state["status"] == "done" and state["adr_comment_status"] == "failed"

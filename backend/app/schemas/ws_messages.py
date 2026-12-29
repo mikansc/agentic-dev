@@ -61,10 +61,13 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # `adr_comment_error`, `adr_comment_id` and `adr_comment_url` to EPIC_FINISHED (epic 3d2480e6, D3): the single ADR
 # comment on the feature PR of an epic with ADR writing off. Additive: a runner at 19 or 20 ignores the new fields,
 # so the epic is prepared anyway (without the comment, reported as failed) and the minimum stays 19.
+# v22 adds automatic fallback to DISCOVER_DISPATCH (epic 3d2a411e, D2): `step.fallback` (with `agent_env` sent only
+# to runners at 22 or more) and optional `fallback`/`primary_attempt` in DISCOVER_FINISHED. Runners at 19, 20 or 21
+# keep running healthy Discover/technical turns and get `outdated_runner` on an eligible failure.
 MIN_RUNNER_PROTOCOL_VERSION = 19
 CARD_ACTIONS_PROTOCOL_VERSION = 20
 ADR_COMMENT_PROTOCOL_VERSION = 21
-RUNNER_PROTOCOL_VERSION = 21
+RUNNER_PROTOCOL_VERSION = 22
 
 EpicAction = Literal["prepare", "update_adrs", "generate_cards", "comment_adrs"]
 
@@ -330,6 +333,10 @@ class DiscoverFinished(_Msg):
     # The session could not be resumed and the turn was replayed from the transcript (R3).
     session_reset: bool = False
     usage: RunUsage | None = None
+    # v22 (epic 3d2a411e, D2/D5): only when the primary failed for an eligible reason and the step had a fallback.
+    # `usage` above is then the fallback attempt's, `primary_attempt.usage` the primary's.
+    fallback: "FallbackReport | None" = None
+    primary_attempt: "PrimaryAttemptReport | None" = None
 
 
 class AgentRunStarted(_Msg):

@@ -54,6 +54,7 @@ import type {
   IdeaLinkInput,
   IdeaPage,
   IdeaQuery,
+  IdeaTurnFallback,
   DiscoverAnswer,
   ColumnKey,
   AuditEventPage,
@@ -402,6 +403,12 @@ export const api = {
     data<Epic>(http.patch(`/projects/${projectId}/epics/${epicId}`, body)),
   getEpicProgress: (projectId: string, epicId: string) =>
     data<EpicProgress>(http.get(`/projects/${projectId}/epics/${epicId}/progress`)),
+  /** The epic's most recent card generation run, or null before the first one (epic 3d2a411e, D6). */
+  getEpicCardGenerationRun: (projectId: string, epicId: string) =>
+    data<AgentRun | null>(http.get(`/projects/${projectId}/epics/${epicId}/card-generation-run`)),
+  /** Redacted tail of the failed primary attempt of a card generation run, on demand. */
+  getEpicRunFallbackLogs: (projectId: string, epicId: string, runId: string) =>
+    data<FallbackLogs>(http.get(`/projects/${projectId}/epics/${epicId}/runs/${runId}/fallback-logs`)),
   getEpicUsage: (projectId: string, epicId: string) =>
     data<EpicUsage>(http.get(`/projects/${projectId}/epics/${epicId}/usage`)),
   /** Starts the technical refinement: the conversation (a technical idea) and its initial round (feature 029). */
@@ -520,6 +527,11 @@ export const api = {
   listIdeas: (projectId: string, params: IdeaQuery & { limit?: number; offset?: number } = {}) =>
     data<IdeaPage>(http.get(`/projects/${projectId}/ideas`, { params, paramsSerializer: { indexes: null } })),
   getIdea: (ideaId: string) => data<Idea>(http.get(`/ideas/${ideaId}`)),
+  /** Fallback metadata of the idea's turns that triggered fallback, omitting usage, cost and logs (D6). */
+  getIdeaTurnFallbacks: (ideaId: string) => data<IdeaTurnFallback[]>(http.get(`/ideas/${ideaId}/turn-fallbacks`)),
+  /** On-demand redacted tail logs (up to 256 KB) of a turn's failed primary attempt (D6). */
+  getIdeaTurnFallbackLogs: (ideaId: string, turnId: string) =>
+    data<FallbackLogs>(http.get(`/ideas/${ideaId}/turns/${turnId}/fallback-logs`)),
   createIdea: (projectId: string, text: string) => data<Idea>(http.post(`/projects/${projectId}/ideas`, { text })),
   /** Edits the text of an `awaiting` idea; `expectedRevision` is the `context_revision` the editor read. */
   updateIdeaText: (ideaId: string, text: string, expectedRevision: number) =>

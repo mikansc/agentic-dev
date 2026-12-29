@@ -224,5 +224,9 @@ class DiscoverTurn(UUIDPrimaryKey, Base):
     envelope_normalized: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     output: Mapped[str | None] = mapped_column(Text, default=None)
     error: Mapped[str | None] = mapped_column(Text, default=None)
+    # Fallback metadata (epic 3d2a411e, D5); NULL when fallback was not triggered.
+    fallback_info: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
+    # Deferred so listing turns never loads up to 256 KB of primary-attempt logs.
+    fallback_primary_logs: Mapped[str | None] = mapped_column(Text, deferred=True, default=None)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
