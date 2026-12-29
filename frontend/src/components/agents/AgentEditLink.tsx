@@ -28,7 +28,7 @@ export function AgentEditLink({ projectId, agentId, name, variant }: Props) {
   if (!isLinkableAgentId(agentId)) {
     if (variant === 'inline') return <Text>{name ?? ''}</Text>;
     return (
-      <Tooltip content={AGENT_EDIT_UNAVAILABLE}>
+      <Tooltip content={AGENT_EDIT_UNAVAILABLE} focusable={false}>
         <Button $variant="ghost" type="button" disabled aria-disabled="true" aria-label={label}>
           <ExternalLink size={14} />
         </Button>
@@ -40,7 +40,7 @@ export function AgentEditLink({ projectId, agentId, name, variant }: Props) {
   if (variant === 'inline') {
     return (
       <SmartLink to={to} aria-label={label}>
-        {name}
+        {name || 'Agente'}
       </SmartLink>
     );
   }

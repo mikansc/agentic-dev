@@ -28,23 +28,13 @@ describe("AgentEditLink", () => {
         { route: "/" },
       );
       const link = screen.getByRole("link", { name: "Editar agente Reviewer" });
-      expect(link.getAttribute("href")).toContain(`agent=${UUID}`);
+      expect(link).toHaveAttribute(
+        "href",
+        `/projects/p1/settings/agents?agent=${UUID}`,
+      );
       expect(link).not.toHaveAttribute("target");
     },
   );
-
-  it("uses the agent edit path as destination", () => {
-    renderWithProviders(
-      <AgentEditLink
-        projectId="p1"
-        agentId={UUID}
-        name="Reviewer"
-        variant="icon"
-      />,
-      { route: "/" },
-    );
-    expect(screen.getByRole("link").getAttribute("href")).toMatch(/\?agent=/);
-  });
 
   it.each([null, "column:doing"])(
     "disables the icon variant for %s with an explanatory tooltip",
@@ -64,7 +54,11 @@ describe("AgentEditLink", () => {
       });
       expect(button).toBeDisabled();
       expect(button).toHaveAttribute("aria-disabled", "true");
-      await setupUser().tab();
+      const user = setupUser();
+      await user.tab();
+      expect(button).not.toHaveFocus();
+      expect(document.body).toHaveFocus();
+      await user.hover(button.parentElement as HTMLElement);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
         "Nenhum agente válido selecionado",
       );
@@ -83,5 +77,13 @@ describe("AgentEditLink", () => {
     );
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.getByText("Reviewer")).toBeInTheDocument();
+  });
+
+  it("keeps the inline link visible when the agent has no name", () => {
+    renderWithProviders(
+      <AgentEditLink projectId="p1" agentId={UUID} name="" variant="inline" />,
+      { route: "/" },
+    );
+    expect(screen.getByRole("link")).toHaveTextContent("Agente");
   });
 });
