@@ -21,6 +21,8 @@ class CardHandoff(UUIDPrimaryKey, Timestamps, Base):
     __table_args__ = (
         UniqueConstraint("card_id", "seq", name="uq_card_handoffs_card_seq"),
         Index("ix_card_handoffs_card_created", "card_id", "created_at"),
+        # NULLs (rows before 0067) never collide in either database.
+        UniqueConstraint("card_id", "seq", name="uq_card_handoffs_card_seq"),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -50,3 +52,12 @@ class CardHandoff(UUIDPrimaryKey, Timestamps, Base):
     refs: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     # What became of the references the agent declared: accepted | discarded | absent | recovered.
     agent_refs_status: Mapped[str | None] = mapped_column(String(32), default=None)
+
+    # Producer of the version and its place in the chain (epic 04edd5a0, D3). All NULL for versions saved before
+    # migration 0067; `seq` counts up per card and is unique with it.
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"), default=None)
+    agent_version: Mapped[int | None] = mapped_column(Integer, default=None)
+    agent_name: Mapped[str | None] = mapped_column(String(200), default=None)
+    step_index: Mapped[int | None] = mapped_column(Integer, default=None)
+    seq: Mapped[int | None] = mapped_column(Integer, default=None)
+    warnings: Mapped[list[dict[str, str]] | None] = mapped_column(JSONType, default=None)

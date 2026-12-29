@@ -46,6 +46,7 @@ from app.models import (
     TECHNICAL_TARGET,
     Agent,
     AgentRun,
+    AgentRunContext,
     AgentRunLog,
     AgentRunStatus,
     AppSettings,
@@ -135,6 +136,9 @@ _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 # Validade dos PATs criados pelo seed; nenhum deles deve ficar válido para sempre.
 _SEED_TOKEN_TTL = timedelta(days=30)
 
+# Contexto de exemplo registrado numa execução do seed (tabela agent_run_contexts).
+CONTEXT_EXAMPLE = "Resumo: endpoint e testes do handoff implementados."
+
 # Ordem de exclusão no `--reset`: dependentes antes das tabelas que eles referenciam.
 # Coberta por teste contra `Base.metadata.tables` (ver `tests/test_seed.py`).
 RESET_ORDER: tuple[str, ...] = (
@@ -145,6 +149,7 @@ RESET_ORDER: tuple[str, ...] = (
     "usage_records",
     "card_handoffs",
     "agent_run_logs",
+    "agent_run_contexts",
     "agent_runs",
     "task_cards",
     "tech_decision_versions",
@@ -2176,6 +2181,16 @@ async def _seed_activity(session: AsyncSession, context: _Context) -> None:
     runs["ade-2"].consumed_handoff_id = await session.scalar(
         select(CardHandoff.id).where(
             CardHandoff.card_id == cards["ade-3"].id, CardHandoff.column_key == "doing"
+        )
+    )
+    session.add(
+        AgentRunContext(
+            agent_run_id=runs["ade-2"].id,
+            sources=[{"handoff_id": str(runs["ade-2"].consumed_handoff_id), "agent_name": implementer.name}],
+            fields={"received": ["summary", "decisions", "pending", "risks"], "missing": ["refs"], "truncated": []},
+            chars=len(CONTEXT_EXAMPLE),
+            text=CONTEXT_EXAMPLE,
+            warnings=[],
         )
     )
 
