@@ -62,7 +62,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "o nome ou o ID (UUID) de list_repo_templates; omitido, o backend usa o template embutido 'em branco'. "
             "owner omitido cria na conta pessoal do usuário. Os parâmetros aceitos por cada template estão em "
             "list_repo_templates. Em projeto novo, o MCP não cria token de runner: runner_setup explica como "
-            "gerar um na interface."
+            "gerar um na interface. write_adrs (projeto novo; omitido, o backend aplica true) define se as ADRs dos "
+            "épicos aprovados são gravadas; não pode ser informado junto com project_id."
         ),
     )
     async def create_project_from_template(
@@ -118,8 +119,23 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             dict[str, str | bool] | None,
             Field(description="Valores dos parâmetros declarados pelo template; veja list_repo_templates."),
         ] = None,
+        write_adrs: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "Só para projeto novo: se as ADRs dos épicos aprovados são gravadas nos repositórios; omitido, "
+                    "o backend aplica true. Não informe junto com project_id."
+                )
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         if project_id is not None:
+            if write_adrs is not None:
+                raise ToolError(
+                    "validacao",
+                    "write_adrs não se aplica quando project_id é informado; a escolha pertence ao projeto existente "
+                    "(use update_project)",
+                )
             clean_project_id = project_id.strip()
             if not clean_project_id:
                 raise ToolError("validacao", "project_id não pode estar em branco")
@@ -161,6 +177,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "license_template": license_template,
             "parameters": parameters or {},
         }
+        if write_adrs is not None:
+            body["write_adrs"] = write_adrs
         result: dict[str, Any] = await client.post("/projects/from-template", json=body)
         # Allowlist: a new field from the backend never reaches the assistant without an explicit decision.
         return {

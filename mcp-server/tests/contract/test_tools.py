@@ -556,6 +556,7 @@ CONFIG_CALLS = [
         "/projects",
         body={
             "name": "Demo",
+            "write_adrs": True,
             "repositories": [
                 {"repo_url": "https://github.com/acme/demo", "default_branch": "main", "adr_dir": "docs/adr"}
             ],
@@ -580,6 +581,7 @@ CONFIG_CALLS = [
         body={
             "name": "Demo",
             "description": "Multi",
+            "write_adrs": True,
             "repositories": [
                 {
                     "repo_url": "https://github.com/acme/api",
@@ -602,6 +604,26 @@ CONFIG_CALLS = [
         "PATCH",
         f"/projects/{P}",
         body={"description": "Novo texto"},
+    ),
+    Call(
+        "create_project",
+        {"name": "Demo", "write_adrs": False, "repositories": [{"repo_url": "https://github.com/acme/demo"}]},
+        "POST",
+        "/projects",
+        body={
+            "name": "Demo",
+            "write_adrs": False,
+            "repositories": [
+                {"repo_url": "https://github.com/acme/demo", "default_branch": "main", "adr_dir": "docs/adr"}
+            ],
+        },
+    ),
+    Call(
+        "update_project",
+        {"project_id": P, "write_adrs": False},
+        "PATCH",
+        f"/projects/{P}",
+        body={"write_adrs": False},
     ),
     Call(
         "update_project",
@@ -1148,6 +1170,7 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
         "id": P,
         "name": "Demo",
         "description": None,
+        "write_adrs": False,
         "repositories": [
             {
                 "id": "r1",
@@ -1168,7 +1191,7 @@ async def test_list_projects_returns_a_page_of_summaries(mcp: Client, mock_api: 
     _, text = await call(mcp, "list_projects", {"limit": 2})
     page = json.loads(text)
     assert (page["total"], page["limit"], page["next_offset"]) == (3, 2, 2)
-    fields = ("id", "name", "description", "repositories")
+    fields = ("id", "name", "description", "write_adrs", "repositories")
     assert page["items"][0] == {k: project[k] for k in fields}
 
 
@@ -1293,6 +1316,49 @@ async def test_long_prd_is_truncated(mcp: Client, mock_api: MockApi) -> None:
     _, text = await call(mcp, "get_epic", {"project_id": P, "epic_id": E})
     body = json.loads(text)
     assert len(body["prd"]) == 20_000 and body["truncated"] is True
+
+
+async def test_get_epic_passes_write_adrs_and_adr_comment_fields_through(mcp: Client, mock_api: MockApi) -> None:
+    epic = {
+        "id": E,
+        "write_adrs": False,
+        "decisions": [],
+        "cards": [],
+        "repositories": [{"id": "r1", "adr_comment_id": 42, "adr_comment_url": "https://github.com/acme/demo/pull/1#c42"}],
+    }
+    mock_api.respond(f"GET /projects/{P}/epics/{E}", epic)
+    _, text = await call(mcp, "get_epic", {"project_id": P, "epic_id": E})
+    body = json.loads(text)
+    assert body["write_adrs"] is False
+    assert body["repositories"] == epic["repositories"]
+
+
+async def test_get_project_description_mentions_write_adrs(mcp: Client) -> None:
+    catalog = await tools(mcp)
+    for name in ("list_projects", "get_project", "get_epic"):
+        assert "write_adrs" in (catalog[name].description or ""), name
+
+
+async def test_create_project_from_template_forwards_write_adrs_for_a_new_project(
+    mcp: Client, mock_api: MockApi
+) -> None:
+    mock_api.respond("POST /projects/from-template", {"project": {"id": P}, "repository": {}, "warnings": []})
+    is_error, text = await call(mcp, "create_project_from_template", {"repo_name": "demo", "write_adrs": False})
+    assert not is_error, text
+    assert mock_api.requests[-1].body["write_adrs"] is False
+    await call(mcp, "create_project_from_template", {"repo_name": "demo"})
+    assert "write_adrs" not in mock_api.requests[-1].body
+
+
+async def test_create_project_from_template_rejects_write_adrs_with_project_id(
+    mcp: Client, mock_api: MockApi
+) -> None:
+    for value in (True, False):
+        is_error, text = await call(
+            mcp, "create_project_from_template", {"project_id": P, "repo_name": "billing", "write_adrs": value}
+        )
+        assert is_error and text.startswith("validacao:")
+    assert mock_api.requests == []
 
 
 async def test_technical_message_before_the_refinement_starts(mcp: Client, mock_api: MockApi) -> None:

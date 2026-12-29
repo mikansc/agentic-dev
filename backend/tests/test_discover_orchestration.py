@@ -2146,3 +2146,224 @@ def test_a_turn_dispatched_to_a_runner_below_18_fails_with_the_same_message(clie
     failed = get_idea(client, idea["id"])
     assert sent == [] and failed["active_turn"] is None
     assert [(m["kind"], m["body"]) for m in failed["messages"] if m["kind"] == "error"] == [("error", CONTEXT_OUTDATED)]
+
+
+# ---------- discover fallback orchestration (epic 3d2a411e, D2/D5) ----------
+
+
+def _seed_discover_fallback(turn_id: str | None = None, *, idea_id: str | None = None, fallback: dict[str, Any]) -> uuid.UUID:
+    async def work(session: AsyncSession) -> uuid.UUID:
+        if turn_id is not None:
+            turn = await session.get(DiscoverTurn, uuid.UUID(turn_id))
+        else:
+            assert idea_id is not None
+            turn = await session.scalar(
+                select(DiscoverTurn).where(DiscoverTurn.idea_id == uuid.UUID(idea_id)).order_by(DiscoverTurn.started_at.desc())
+            )
+        assert turn is not None
+        turn.agent_snapshot = {**(turn.agent_snapshot or {}), "fallback": fallback}
+        await session.commit()
+        return turn.id
+
+    return run_db(work)
+
+
+def test_discover_fallback_finished_persists_info_logs_and_two_usage_records(client: TestClient) -> None:
+    from sqlalchemy.orm import undefer
+
+    from app.models.enums import DiscoverTurnStatus
+    from app.models.usage import UsageRecord
+
+    project = make_project(client)
+    secret = "sk-ant-api03-test-secret-value-123456789012"
+    fallback_spec = {
+        "model": "backup-model",
+        "title": "Backup Model",
+        "harness": "agy",
+        "effort": "high",
+    }
+    with runner_speaking(client, project, 21) as ws:
+        idea = make_idea(client, project["id"], IDEA_TEXT, dispatch=True)
+        [msg] = dispatched(ws)
+        turn_id = _seed_discover_fallback(turn_id=msg["turn_id"], fallback=fallback_spec)
+        oversized = ("x" * (270 * 1024)) + f" Bearer {secret}\n"
+        ws.send_json(
+            {
+                "type": "DISCOVER_FINISHED",
+                "job_id": msg["job_id"],
+                "idea_id": idea["id"],
+                "turn_id": msg["turn_id"],
+                "status": "success",
+                "output": "Fallback reply",
+                "session_id": "sess-fallback",
+                "usage": {"state": "complete", "input_tokens": 200, "output_tokens": 40, "cost_usd": 0.4},
+                "fallback": {
+                    "status": "success",
+                    "model": "backup-model",
+                    "title": "Backup Model",
+                    "harness": "agy",
+                    "effort": "high",
+                },
+                "primary_attempt": {
+                    "model": "primary-model",
+                    "harness": "claude",
+                    "error": "429 rate limit exceeded",
+                    "reason_code": "quota_or_rate_limit",
+                    "reason_summary": "Limite de uso ou cota esgotada no provedor.",
+                    "usage": {"state": "partial", "input_tokens": 100, "output_tokens": 5},
+                    "logs": oversized,
+                    "logs_truncated": False,
+                },
+            }
+        )
+        sync_runner(ws)
+
+    async def inspect(session: AsyncSession) -> tuple[DiscoverTurn, list[UsageRecord]]:
+        t = await session.scalar(
+            select(DiscoverTurn).options(undefer(DiscoverTurn.fallback_primary_logs)).where(DiscoverTurn.id == turn_id)
+        )
+        assert t is not None
+        rows = list(
+            await session.scalars(
+                select(UsageRecord)
+                .where(UsageRecord.discover_turn_id == turn_id)
+                .order_by(UsageRecord.attempt_index)
+            )
+        )
+        return t, rows
+
+    turn, rows = run_db(inspect)
+    assert turn.status == DiscoverTurnStatus.SUCCEEDED
+    assert turn.fallback_info is not None
+    assert turn.fallback_info["status"] == "success"
+    assert turn.fallback_info["primary_logs_available"] is True
+    assert turn.fallback_info["primary_logs_truncated"] is True
+    assert turn.fallback_primary_logs is not None
+    assert len(turn.fallback_primary_logs.encode("utf-8")) <= 256 * 1024
+    assert secret not in turn.fallback_primary_logs
+    assert [(r.attempt_index, r.run_status, r.input_tokens) for r in rows] == [
+        (1, "failed", 100),
+        (2, "success", 200),
+    ]
+    assert turn.fallback_info["primary_usage_record_id"] == str(rows[0].id)
+
+
+def test_discover_runner_below_21_reports_outdated_runner_on_eligible_failure(client: TestClient) -> None:
+    from app.models.enums import DiscoverTurnStatus
+
+    project = make_project(client)
+    fallback_spec = {
+        "model": "backup-model",
+        "title": "Backup Model",
+        "harness": "claude",
+    }
+    with runner_speaking(client, project, 20) as ws:
+        idea = make_idea(client, project["id"], IDEA_TEXT, dispatch=True)
+        [msg] = dispatched(ws)
+        turn_id = _seed_discover_fallback(turn_id=msg["turn_id"], fallback=fallback_spec)
+        ws.send_json(
+            {
+                "type": "DISCOVER_FINISHED",
+                "job_id": msg["job_id"],
+                "idea_id": idea["id"],
+                "turn_id": msg["turn_id"],
+                "status": "failed",
+                "error": "API Error: 429 rate_limit_error",
+                "output": "",
+            }
+        )
+        sync_runner(ws)
+
+    async def inspect(session: AsyncSession) -> DiscoverTurn:
+        t = await session.get(DiscoverTurn, turn_id)
+        assert t is not None
+        return t
+
+    turn = run_db(inspect)
+    assert turn.status == DiscoverTurnStatus.FAILED
+    assert turn.fallback_info is not None
+    assert turn.fallback_info["status"] == "outdated_runner"
+    assert turn.error is not None
+    assert "429" in turn.error
+    assert "Backup Model" in turn.error
+
+
+def test_discover_session_is_cleared_after_fallback_and_not_resumed_next_turn(client: TestClient) -> None:
+    """Epic 3d2a411e (D3/RF-05): fallback clears idea.agent_session_id and resumed_session_id returns None."""
+    from app.models.enums import DiscoverTurnStatus
+
+    project = make_project(client)
+    idea = make_idea(client, project["id"], IDEA_TEXT, dispatch=False)
+
+    async def work(session: AsyncSession) -> tuple[str | None, str | None]:
+        found = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+        found.agent_session_id = "sess-primary-before"
+        msgs = await discover.list_messages(session, found.id)
+        turn = await discover.start_turn(session, found, DiscoverTurnKind.CHAT, msgs[0])
+        turn.fallback_info = {
+            "status": "success",
+            "model": "backup-model",
+            "title": "Backup Model",
+            "harness": "agy",
+            "primary_error": "429 rate limit",
+        }
+        await discover.finish_turn(
+            session, found, turn, DiscoverTurnStatus.SUCCEEDED, output="Resposta do fallback", session_id="sess-fb"
+        )
+        await session.commit()
+        resumed = await discover.resumed_session_id(session, found, turn.agent_snapshot)
+        return found.agent_session_id, resumed
+
+    stored_session, next_resumed = run_db(work)
+    assert stored_session is None
+    assert next_resumed is None
+
+
+def test_discover_fallback_invalid_chat_json_fails_with_composed_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Epic 3d2a411e (D3/RF-10): malformed JSON from fallback normalizes once with fallback model, then fails."""
+    from app.models.enums import DiscoverTurnStatus
+    from app.services import discover_envelope
+
+    seen_models: list[str | None] = []
+
+    async def fake_normalize(session: Any, output: str, kind: Any, **kwargs: Any) -> Any:
+        seen_models.append(kwargs.get("agent_model_identifier"))
+        return None
+
+    monkeypatch.setattr(discover_envelope, "normalize_discover_envelope", fake_normalize)
+
+    project = make_project(client)
+    idea = make_idea(client, project["id"], IDEA_TEXT, dispatch=False)
+
+    async def work(session: AsyncSession) -> DiscoverTurn:
+        found = await discover.lock_idea(session, uuid.UUID(idea["id"]))
+        msgs = await discover.list_messages(session, found.id)
+        turn = await discover.start_turn(session, found, DiscoverTurnKind.CHAT, msgs[0])
+        turn.fallback_info = {
+            "status": "success",
+            "model": "backup-model",
+            "title": "Backup Model",
+            "harness": "claude",
+            "primary_error": "API Error: 429 rate_limit_error",
+        }
+        await discover.finish_turn(
+            session, found, turn, DiscoverTurnStatus.SUCCEEDED, output='{"type": "questions", broken'
+        )
+        await session.commit()
+        return turn
+
+    turn = run_db(work)
+    assert seen_models == ["backup-model"]
+    assert turn.status == DiscoverTurnStatus.FAILED
+    assert turn.fallback_info is not None
+    assert turn.fallback_info["status"] == "failed"
+    assert turn.fallback_info["error"] == "Resposta inválida do agente"
+    assert turn.error is not None
+    assert "429" in turn.error
+    assert "Backup Model" in turn.error
+    assert "Resposta inválida do agente" in turn.error
+    assert "fechamento" not in turn.error.lower()
+
+

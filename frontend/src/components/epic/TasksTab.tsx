@@ -6,11 +6,13 @@ import { queryKeys } from '../../hooks/useWebSocket';
 import { epicBoardPath } from '../../routes/paths';
 import { api, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
+import { FallbackNotice, PrimaryAttemptSection } from '../runs/FallbackPresentation';
 import {
   Button,
   ErrorText,
   IconLink,
   Muted,
+  Notice,
   Panel,
   PlainList,
   Row,
@@ -41,9 +43,16 @@ function repositorySteps(epic: Epic): { key: string; label: string; state: StepS
   const steps = epic.repositories.map((repo) => {
     // A queued job is the current step even before a runner takes it.
     const queued = repo.status === 'pending' && epic.job_repository_id === repo.repository_id;
+    const actionLabel = epic.write_adrs
+      ? repo.action === 'update_adrs'
+        ? 'atualizando ADRs'
+        : 'criando branch e ADRs'
+      : repo.action === 'update_adrs'
+        ? 'atualizando comentário de ADRs no PR'
+        : 'criando branch e comentário de ADRs no PR';
     return {
       key: repo.repository_id,
-      label: `${repo.label}: ${repo.action === 'update_adrs' ? 'atualizando ADRs' : 'criando branch e ADRs'}`,
+      label: `${repo.label}: ${actionLabel}`,
       state: queued ? 'current' : STEP_STATE[repo.status ?? 'pending'],
     };
   });
@@ -57,10 +66,12 @@ function repositorySteps(epic: Epic): { key: string; label: string; state: StepS
 function preparationSteps(epic: Epic): { key: string; label: string; state: StepState }[] {
   if (epic.repositories.length > 0) return repositorySteps(epic);
   const action: EpicJobAction | null = epic.job_action;
-  if (action === 'update_adrs') return [{ key: 'adrs', label: 'Atualizando ADRs', state: 'current' }];
+  const updateLabel = epic.write_adrs ? 'Atualizando ADRs' : 'Atualizando comentário de ADRs no PR';
+  const branchLabel = epic.write_adrs ? 'Criando branch e ADRs' : 'Criando branch e comentário de ADRs no PR';
+  if (action === 'update_adrs') return [{ key: 'adrs', label: updateLabel, state: 'current' }];
   const generating = action === 'generate_cards';
   return [
-    { key: 'branch', label: 'Criando branch e ADRs', state: generating ? 'done' : 'current' },
+    { key: 'branch', label: branchLabel, state: generating ? 'done' : 'current' },
     { key: 'cards', label: 'Gerando cards', state: generating ? 'current' : 'todo' },
   ];
 }
@@ -125,6 +136,35 @@ function FeaturePrs({ epic }: { epic: Epic }) {
 function EpicJobLog({ epicId }: { epicId: string }) {
   const lines = useLiveLogs(epicLogKey(epicId));
   return <Terminal lines={lines} emptyText="Os logs do job aparecem aqui enquanto ele roda." />;
+}
+
+/**
+ * Persistent notice of the epic's most recent card generation when it fell back to another model (epic 3d2a411e,
+ * D7): the notice, plus the primary attempt (consumption, original error and logs on demand). It only follows
+ * the latest run, so a newer generation without fallback makes it disappear.
+ */
+function CardGenerationFallback({ epic }: { epic: Epic }) {
+  const run = useQuery({
+    queryKey: queryKeys.epicCardGenerationRun(epic.project_id, epic.id),
+    queryFn: () => api.getEpicCardGenerationRun(epic.project_id, epic.id),
+  });
+  const fallback = run.data?.fallback;
+  if (!run.data || !fallback) return null;
+  const runId = run.data.id;
+  return (
+    <Stack as="section" $gap={2} aria-label="Fallback na geração de cards">
+      <FallbackNotice fallback={fallback} />
+      <PrimaryAttemptSection
+        fallback={fallback}
+        showUsage
+        projectId={epic.project_id}
+        logs={{
+          queryKey: queryKeys.epicRunFallbackLogs(epic.project_id, epic.id, runId),
+          load: () => api.getEpicRunFallbackLogs(epic.project_id, epic.id, runId),
+        }}
+      />
+    </Stack>
+  );
 }
 
 /**
@@ -194,6 +234,94 @@ function Preparation({ epic }: { epic: Epic }) {
 }
 
 /**
+ * Warning notices and live progress for the single PR ADR comment (`write_adrs === false`, D6, D19, D20).
+ * Kept separate from `Preparation` because a comment failure never blocks or changes `epic.status`.
+ */
+function AdrCommentPanel({ epic }: { epic: Epic }) {
+  const queryClient = useQueryClient();
+  const apply = (next: Epic) => queryClient.setQueryData(queryKeys.epic(epic.project_id, epic.id), next);
+  const publish = useMutation({
+    mutationFn: (repositoryId: string) => api.publishEpicAdrComment(epic.project_id, epic.id, repositoryId),
+    onSuccess: apply,
+  });
+
+  const failedRepos = epic.write_adrs
+    ? []
+    : epic.repositories.filter((repo) => repo.adr_comment_status === 'failed');
+  const publishing = epic.job_action === 'comment_adrs';
+
+  if (failedRepos.length === 0 && !publishing) return null;
+
+  const waitingFor = jobRepository(epic);
+  const canPublish =
+    !epic.archived_at &&
+    (epic.status === 'executing' || epic.status === 'prepare_failed') &&
+    epic.job_action === null &&
+    !publish.isPending;
+
+  return (
+    <Stack as="section" $gap={2} aria-label="Comentário de ADRs no PR">
+      {publishing && (
+        <Stack $gap={2}>
+          <Text $weight={700}>
+            {waitingFor
+              ? `Publicando comentário de ADRs em ${waitingFor.label}`
+              : 'Publicando comentário de ADRs'}
+          </Text>
+          {epic.job_state === 'queued' && (
+            <Muted>Aguardando vaga ou o runner para publicar o comentário de ADRs…</Muted>
+          )}
+          {epic.job_state === 'waiting_clone' && (
+            <Muted>
+              {waitingFor
+                ? `Aguardando o clone de ${waitingFor.label}…`
+                : 'Aguardando o clone do projeto…'}
+            </Muted>
+          )}
+          {epic.job_state === 'running' && (
+            <Muted>
+              {waitingFor
+                ? `Atualizando o comentário único de ADRs no PR de ${waitingFor.label}…`
+                : 'Atualizando o comentário único de ADRs no PR…'}
+            </Muted>
+          )}
+          <EpicJobLog epicId={epic.id} />
+        </Stack>
+      )}
+      {failedRepos.map((repo) => {
+        const disabled = !canPublish || !repo.has_branch || !repo.feature_pr_url || repo.adr_count === 0;
+        return (
+          <Notice
+            key={repo.repository_id}
+            $tone="warning"
+            role="alert"
+            action={
+              <Button
+                type="button"
+                $size="sm"
+                disabled={disabled}
+                onClick={() => publish.mutate(repo.repository_id)}
+              >
+                <RotateCcw size={13} aria-hidden /> Publicar de novo
+              </Button>
+            }
+          >
+            <Stack $gap={1}>
+              <Text $weight={600}>Não foi possível publicar o comentário de ADRs em {repo.label}.</Text>
+              {repo.adr_comment_error && <Text>{repo.adr_comment_error}</Text>}
+              <Muted>
+                As ADRs continuam disponíveis em <strong>Ver ADR</strong>.
+              </Muted>
+            </Stack>
+          </Notice>
+        );
+      })}
+      {publish.error && <ErrorText role="alert">{dispatchErrorMessage(publish.error)}</ErrorText>}
+    </Stack>
+  );
+}
+
+/**
  * Progress of the epic's cards: done over total and the active ones per board column. The cards themselves are
  * followed on the Kanban, filtered by the epic (no columns are copied here, SC-004).
  */
@@ -213,6 +341,8 @@ export function TasksTab({ epic }: { epic: Epic }) {
   return (
     <Panel $gap={4}>
       <Preparation epic={epic} />
+      <CardGenerationFallback epic={epic} />
+      <AdrCommentPanel epic={epic} />
       <FeaturePrs epic={epic} />
       <Row>
         <Text $weight={700}>Progresso</Text>

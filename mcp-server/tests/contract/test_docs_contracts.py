@@ -67,10 +67,10 @@ EPIC_7F145A2B_ADR_DECISIONS = ("D1", "D2", "D3", "D4", "D8")
 EPIC_1CC2ABA3_ADR_DECISIONS = ("D2", "D4", "D5", "D7", "D8", "D9", "D10", "D12")
 
 
-def _runner_protocol_version() -> int:
+def _protocol_constant(name: str) -> int:
     source = WS_MESSAGES_FILE.read_text(encoding="utf-8")
-    match = re.search(r"^RUNNER_PROTOCOL_VERSION\s*=\s*(\d+)", source, re.MULTILINE)
-    assert match is not None, "RUNNER_PROTOCOL_VERSION not found in ws_messages.py"
+    match = re.search(rf"^{name}\s*=\s*(\d+)", source, re.MULTILINE)
+    assert match is not None, f"{name} not found in ws_messages.py"
     return int(match.group(1))
 
 
@@ -108,9 +108,18 @@ def test_title_release_note_and_docs_describe_the_detached_title() -> None:
 
 
 def test_documented_runner_protocol_matches_code() -> None:
-    version = _runner_protocol_version()
+    card_actions_version = _protocol_constant("CARD_ACTIONS_PROTOCOL_VERSION")
+    adr_comment_version = _protocol_constant("ADR_COMMENT_PROTOCOL_VERSION")
+    version = _protocol_constant("RUNNER_PROTOCOL_VERSION")
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert f"o runner fala o protocolo {version} " in readme, f"README does not state the runner protocol {version}"
-    note = (REPO_ROOT / "docs" / "releases" / "acoes-e-skills-dos-agentes.md").read_text(encoding="utf-8")
-    assert f"protocolo {version}" in note, f"release notes do not state the mandatory runner update to {version}"
-    assert "obrigatório" in note, "release notes do not mark the runner update as mandatory"
+    previous_note = (REPO_ROOT / "docs" / "releases" / "acoes-e-skills-dos-agentes.md").read_text(encoding="utf-8")
+    assert f"protocolo {card_actions_version}" in previous_note, (
+        f"release notes do not state the mandatory runner update to {card_actions_version}"
+    )
+    assert "obrigatório" in previous_note, "release notes do not mark the runner update as mandatory"
+    note = (REPO_ROOT / "docs" / "releases" / "gravacao-opcional-de-adrs.md").read_text(encoding="utf-8")
+    assert f"protocolo {adr_comment_version}" in note, (
+        f"ADR release note does not state runner protocol {adr_comment_version}"
+    )
+    assert "não é obrigatório" in note, "ADR release note does not mark the runner update as optional"

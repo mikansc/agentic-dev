@@ -1,11 +1,15 @@
 import type { EpicSummary } from '../../types/api';
 import { SelectMenu } from '../ui';
+import { groupEpicsByCompletion } from './epicFilter';
 
 /** Fixed width (D6) so switching epics never shifts the header; the title is cut by CSS, never truncated. */
 const EPIC_FILTER_WIDTH = 240;
 
 /** Sentinela da opção fixada: o SelectMenu trabalha com string e a página com `epicId` opcional. */
 const ALL_EPICS = '';
+
+/** Título do grupo que separa visualmente os épicos concluídos. */
+const COMPLETED_GROUP = 'Concluídos';
 
 /**
  * Epic filter of the board (D5): the shared `SelectMenu` with the "Todos os épicos" option pinned (D5),
@@ -25,6 +29,7 @@ export function EpicFilterSelect({
   title: string;
   onSelect: (epicId: string | undefined) => void;
 }) {
+  const { inProgress, completed } = groupEpicsByCompletion(epics);
   const label = epicId ? title : 'Todos os épicos';
   return (
     <SelectMenu
@@ -32,7 +37,8 @@ export function EpicFilterSelect({
       value={epicId ?? ALL_EPICS}
       options={[
         { value: ALL_EPICS, label: 'Todos os épicos', pinned: true },
-        ...epics.map((epic) => ({ value: epic.id, label: epic.title })),
+        ...inProgress.map((epic) => ({ value: epic.id, label: epic.title })),
+        ...completed.map((epic) => ({ value: epic.id, label: epic.title, group: COMPLETED_GROUP })),
       ]}
       onChange={(next) => onSelect(next === ALL_EPICS ? undefined : next)}
       placeholder={title}

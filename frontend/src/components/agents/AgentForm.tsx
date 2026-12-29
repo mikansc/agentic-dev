@@ -243,8 +243,9 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
                 </Select>
               </Label>
               <Muted id={fallbackHelpId}>
-                Opcional. Em caso de falha elegível do modelo principal, o conteúdo da etapa será enviado ao modelo de
-                fallback configurado, que pode pertencer a outro provedor.
+                Opcional. Atua em cards do Kanban, Discover, refinamento técnico e geração de cards: em caso de falha
+                elegível do modelo principal, o conteúdo da etapa será enviado ao modelo de fallback configurado, que
+                pode pertencer a outro provedor. Não se aplica a etapas sem inteligência artificial.
               </Muted>
               {sameAsPrimary && (
                 <ErrorText id={fallbackErrorId}>

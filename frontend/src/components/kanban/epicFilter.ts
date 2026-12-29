@@ -20,3 +20,14 @@ export function searchEpics(epics: EpicSummary[], query: string): EpicSummary[] 
   if (!term) return epics;
   return epics.filter((epic) => normalize(epic.title).includes(term));
 }
+
+/**
+ * Splits the epics offered by the filter into the ones still in progress and the completed ones
+ * (`status === 'completed'`), keeping the incoming order inside each group.
+ */
+export function groupEpicsByCompletion(epics: EpicSummary[]): { inProgress: EpicSummary[]; completed: EpicSummary[] } {
+  return {
+    inProgress: epics.filter((epic) => epic.status !== 'completed'),
+    completed: epics.filter((epic) => epic.status === 'completed'),
+  };
+}

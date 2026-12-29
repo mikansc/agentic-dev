@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
@@ -15,6 +15,7 @@ import {
   retryableMessage,
 } from '../discover/ideaState';
 import { MessageBubble } from '../discover/MessageBubble';
+import { mapFallbacksToAnchorMessages } from '../runs/FallbackPresentation';
 import { RestartDialog } from '../discover/RestartDialog';
 import { ThinkingIndicator } from '../discover/ThinkingIndicator';
 
@@ -71,6 +72,15 @@ export function TechnicalChat({
 }: Props) {
   const queryClient = useQueryClient();
   const idea = useQuery({ queryKey: queryKeys.idea(conversationId), queryFn: () => api.getIdea(conversationId) });
+  const turnFallbacks = useQuery({
+    queryKey: queryKeys.ideaTurnFallbacks(conversationId),
+    queryFn: () => api.getIdeaTurnFallbacks(conversationId),
+    enabled: Boolean(conversationId) && Boolean(idea.data),
+  });
+  const fallbackByMessageId = useMemo(
+    () => (idea.data ? mapFallbacksToAnchorMessages(idea.data.messages, turnFallbacks.data) : new Map()),
+    [idea.data, turnFallbacks.data],
+  );
 
   const apply = (next: Idea) => queryClient.setQueryData(queryKeys.idea(next.id), next);
   const send = useMutation({
@@ -136,22 +146,34 @@ export function TechnicalChat({
     <>
       <ChatThread
         messages={current.messages}
-        renderMessage={(m) => (
-          <MessageBubble
-            message={m}
-            answers={answers.get(m.id)}
-            canRetry={writable && !turn && retryable?.id === m.id}
-            onRetry={() => retry.mutate(m.id)}
-            retrying={retry.isPending}
-            canRetryTurn={writable && !turn && retryableErr?.id === m.id}
-            onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
-            retryingTurn={retryTurn.isPending}
-            onAnswer={open && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined}
-            answerDisabled={Boolean(turn) || answer.isPending || Boolean(blockedReason)}
-            statusText={TECH_STATUS_TEXT}
-            onRestart={restartable && !turn ? () => setRestartFrom(m.id) : undefined}
-          />
-        )}
+        renderMessage={(m) => {
+          const fb = fallbackByMessageId.get(m.id);
+          return (
+            <MessageBubble
+              message={m}
+              answers={answers.get(m.id)}
+              canRetry={writable && !turn && retryable?.id === m.id}
+              onRetry={() => retry.mutate(m.id)}
+              retrying={retry.isPending}
+              canRetryTurn={writable && !turn && retryableErr?.id === m.id}
+              onRetryTurn={() => m.turn_id && retryTurn.mutate(m.turn_id)}
+              retryingTurn={retryTurn.isPending}
+              onAnswer={open && pending?.id === m.id ? (a) => answer.mutate({ messageId: m.id, answers: a }) : undefined}
+              answerDisabled={Boolean(turn) || answer.isPending || Boolean(blockedReason)}
+              statusText={TECH_STATUS_TEXT}
+              onRestart={restartable && !turn ? () => setRestartFrom(m.id) : undefined}
+              fallback={fb}
+              fallbackLogs={
+                fb
+                  ? {
+                      queryKey: queryKeys.ideaTurnFallbackLogs(current.id, fb.turn_id),
+                      load: () => api.getIdeaTurnFallbackLogs(current.id, fb.turn_id),
+                    }
+                  : undefined
+              }
+            />
+          );
+        }}
       >
         {turn && (
           <ThinkingIndicator

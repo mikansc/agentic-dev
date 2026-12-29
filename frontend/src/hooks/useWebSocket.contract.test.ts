@@ -57,6 +57,8 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   decisionVersions: [PROJECT, EPIC, 'd1'],
   epicUsage: [PROJECT, EPIC],
   epicReport: [PROJECT, EPIC],
+  epicCardGenerationRun: [PROJECT, EPIC],
+  epicRunFallbackLogs: [PROJECT, EPIC, 'run-1'],
   cardLogs: [card.id],
   agents: [PROJECT],
   agent: [PROJECT, 'a1'],
@@ -66,6 +68,8 @@ const keyArgs: { [K in KeyName]: Factories[K] extends (...args: infer A) => unkn
   cardHandoffs: [card.id],
   ideas: [PROJECT, {}],
   idea: ['i1'],
+  ideaTurnFallbacks: ['i1'],
+  ideaTurnFallbackLogs: ['i1', 't1'],
   notes: null,
   notesList: [{}],
   githubIssues: [PROJECT, REPOSITORY, {}],
@@ -110,7 +114,11 @@ const sampleEvents: { [T in EventType]: Extract<ServerEvent, { type: T }> } = {
   EPIC_LOG: { type: 'EPIC_LOG', epic_id: EPIC, stream: 'stdout', chunk: 'x' },
   EPIC_UPDATED: { type: 'EPIC_UPDATED', epic_id: EPIC, status: 'planning', archived: true, product_in_review: false },
   EPIC_DELETED: { type: 'EPIC_DELETED', epic_id: EPIC },
-  AGENT_RUN_UPDATED: { type: 'AGENT_RUN_UPDATED', run: makeRun({ card_id: card.id }) },
+  // Carries both a card and an epic scope so each branch of the handler (card runs, card generation run) runs.
+  AGENT_RUN_UPDATED: {
+    type: 'AGENT_RUN_UPDATED',
+    run: makeRun({ card_id: card.id, epic_id: EPIC, scope: 'card_generation' }),
+  },
   AGENTS_CHANGED: { type: 'AGENTS_CHANGED', project_id: PROJECT },
   AGENT_TAGS_CHANGED: { type: 'AGENT_TAGS_CHANGED', project_id: PROJECT },
   BOARDS_UPDATED: { type: 'BOARDS_UPDATED', project_id: PROJECT },
@@ -208,6 +216,12 @@ describe('queryKeys invalidation contract (issue #431)', () => {
 
     const unmatched = prefixes.filter(({ value, key }) => JSON.stringify(key.slice(0, value.length)) !== JSON.stringify(value));
     expect(unmatched.map(({ name }) => name)).toEqual([]);
-    expect(prefixes.map(({ name }) => name).sort()).toEqual(['agentCallGroups', 'auditEvents', 'board', 'cardByKey']);
+    expect(prefixes.map(({ name }) => name).sort()).toEqual([
+      'agentCallGroups',
+      'auditEvents',
+      'board',
+      'cardByKey',
+      'epic',
+    ]);
   });
 });

@@ -240,8 +240,9 @@ function RepositoryFormModal({ project, link, onClose, onSaved }: RepositoryForm
           </Label>
           {adrMessage && <ErrorText id={adrErrorId}>{adrMessage}</ErrorText>}
           <Muted id={`${adrErrorId}-help`}>
-            Onde as ADRs das decisões técnicas são gravadas na feature branch ao aprovar um épico. Caminho relativo ao
-            repositório.
+            {project.write_adrs
+              ? 'Onde as ADRs das decisões técnicas são gravadas na feature branch ao aprovar um épico. Caminho relativo ao repositório.'
+              : 'Não está em uso enquanto «Gravar ADRs nos repositórios» estiver desligado; o valor é preservado se a opção for religada.'}
           </Muted>
         </Stack>
         {generalError && <ErrorText role="alert">{generalError}</ErrorText>}
@@ -350,7 +351,14 @@ export function ProjectRepositories({ project }: { project: Project }) {
                   </IconLink>
                 </Row>
                 <Muted>
-                  Branch base: <InlineCode>{link.default_branch}</InlineCode> · ADRs: <InlineCode>{link.adr_dir}</InlineCode>
+                  Branch base: <InlineCode>{link.default_branch}</InlineCode> ·{' '}
+                  {current.write_adrs ? (
+                    <>
+                      ADRs: <InlineCode>{link.adr_dir}</InlineCode>
+                    </>
+                  ) : (
+                    'ADRs no comentário do PR'
+                  )}
                   {link.worktree_setup_command !== null && (
                     <>
                       {' '}
@@ -373,7 +381,7 @@ export function ProjectRepositories({ project }: { project: Project }) {
       </PlainList>
       {editing && (
         <RepositoryFormModal
-          project={project}
+          project={current}
           link={editing.link}
           onClose={() => setEditing(null)}
           onSaved={saved}

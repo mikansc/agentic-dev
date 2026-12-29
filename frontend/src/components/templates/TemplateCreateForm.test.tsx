@@ -445,4 +445,49 @@ describe('TemplateCreateForm residual 409', () => {
     expect(await screen.findByText('Não foi possível criar e vincular o repositório')).toBeInTheDocument();
     expect(screen.getByText(/admin\/billing ficou no github/i)).toBeInTheDocument();
   });
+
+  it('shows write_adrs on by default for new projects, hides it for existing projects and forwards it on create and 409 link', async () => {
+    const user = setupUser();
+    vi.spyOn(api, 'listProjects').mockResolvedValue([makeProject({ id: 'p-1', name: 'Core' })]);
+    const createFromTemplate = vi
+      .spyOn(api, 'createProjectFromTemplate')
+      .mockRejectedValueOnce(conflict());
+    const createProject = vi.spyOn(api, 'createProject').mockResolvedValue(makeProject({ id: 'p-new' }));
+
+    renderWithProviders(
+      <>
+        <TemplateCreateForm templates={[TEMPLATE]} owners={makeGitHubOwnerList()} />
+        <LocationProbe />
+      </>,
+      { route: '/templates', path: '/templates' },
+    );
+
+    const toggle = await screen.findByRole('switch', { name: /Gravar ADRs nos repositórios/ });
+    expect(toggle).toBeChecked();
+
+    await user.click(screen.getByRole('radio', { name: 'Projeto existente' }));
+    expect(screen.queryByRole('switch', { name: /Gravar ADRs nos repositórios/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: 'Novo projeto' }));
+    const restored = screen.getByRole('switch', { name: /Gravar ADRs nos repositórios/ });
+    expect(restored).toBeChecked();
+    await user.click(restored);
+    expect(restored).not.toBeChecked();
+
+    await user.type(screen.getByLabelText(/nome do repositório/i), 'widgets');
+    await user.click(screen.getByRole('button', { name: 'Criar projeto' }));
+
+    await waitFor(() =>
+      expect(createFromTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({ repo_name: 'widgets', write_adrs: false }),
+      ),
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Vincular repositório existente' }));
+    await waitFor(() =>
+      expect(createProject).toHaveBeenCalledWith(
+        expect.objectContaining({ write_adrs: false }),
+      ),
+    );
+  });
 });

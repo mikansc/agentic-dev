@@ -20,6 +20,7 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   user = setupUser();
+  vi.spyOn(api, 'getIdeaTurnFallbacks').mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -541,5 +542,49 @@ describe('TechnicalTab error coordination and TECH_CLOSE retry (D4, D5)', () => 
 
     await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
     expect(retryTurn).toHaveBeenCalledWith('tc1', 't-close');
+  });
+
+  it('shows a single compact fallback notice and loads logs lazily in technical refinement', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue({
+      ...conversation,
+      messages: [
+        ...conversation.messages,
+        makeIdeaMessage({
+          id: 't-err',
+          seq: 2,
+          author: 'system',
+          kind: 'error',
+          turn_id: 't-fb',
+          body: 'Falha ao gerar decisões',
+        }),
+      ],
+    });
+    vi.spyOn(api, 'getIdeaTurnFallbacks').mockResolvedValue([
+      {
+        turn_id: 't-fb',
+        status: 'failed',
+        reason_code: 'auth_invalid_or_expired',
+        reason_summary: 'Credencial expirada',
+        primary_model: 'claude-opus-4-6',
+        title: 'Haiku',
+        error: 'timeout',
+        primary_logs_available: true,
+        primary_logs_truncated: false,
+      },
+    ]);
+    const logsSpy = vi
+      .spyOn(api, 'getIdeaTurnFallbackLogs')
+      .mockResolvedValue({ logs: 'erro técnico principal', truncated: false });
+
+    render(makeEpic({ technical_conversation_id: 'tc1', open_round: round }));
+    const notice = await screen.findByTestId('compact-fallback-notice');
+    expect(notice).toHaveTextContent(
+      'Modelo principal (claude-opus-4-6) falhou (Credencial expirada). O fallback para Haiku também falhou: timeout',
+    );
+    expect(logsSpy).not.toHaveBeenCalled();
+
+    await user.click(within(notice).getByRole('button', { name: /tentativa principal/i }));
+    expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('erro técnico principal');
+    expect(logsSpy).toHaveBeenCalledWith('tc1', 't-fb');
   });
 });

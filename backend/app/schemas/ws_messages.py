@@ -57,11 +57,19 @@ ColumnKey = Annotated[str, Field(min_length=1, max_length=COLUMN_KEY_MAX)]
 # agent's selected Agentic Dev actions and what the runner must deny. A runner below 20 would ignore them and
 # leave every action within the agent's reach, so card jobs only go to runners at 20 or more (the card waits in the
 # queue with a notice); discover, epic and card generation jobs keep going to any runner. The minimum stays 19.
+# v21 adds `write_adrs`, `adr_comment` and `adr_comment_id` to EPIC_DISPATCH and `adr_comment_status`,
+# `adr_comment_error`, `adr_comment_id` and `adr_comment_url` to EPIC_FINISHED (epic 3d2480e6, D3): the single ADR
+# comment on the feature PR of an epic with ADR writing off. Additive: a runner at 19 or 20 ignores the new fields,
+# so the epic is prepared anyway (without the comment, reported as failed) and the minimum stays 19.
+# v22 adds automatic fallback to DISCOVER_DISPATCH (epic 3d2a411e, D2): `step.fallback` (with `agent_env` sent only
+# to runners at 22 or more) and optional `fallback`/`primary_attempt` in DISCOVER_FINISHED. Runners at 19, 20 or 21
+# keep running healthy Discover/technical turns and get `outdated_runner` on an eligible failure.
 MIN_RUNNER_PROTOCOL_VERSION = 19
 CARD_ACTIONS_PROTOCOL_VERSION = 20
-RUNNER_PROTOCOL_VERSION = 20
+ADR_COMMENT_PROTOCOL_VERSION = 21
+RUNNER_PROTOCOL_VERSION = 22
 
-EpicAction = Literal["prepare", "update_adrs", "generate_cards"]
+EpicAction = Literal["prepare", "update_adrs", "generate_cards", "comment_adrs"]
 
 
 class _Msg(BaseModel):
@@ -301,6 +309,12 @@ class EpicFinished(_Msg):
     pr_url: str | None = None
     pr_state: Literal["open", "closed", "merged"] | None = None
     output: str | None = None
+    # v21 (epic 3d2480e6, D3): the outcome of the single ADR comment on the feature PR; absent from runners below
+    # 21 and when the epic writes ADR files. `deleted`/`skipped`: the comment was removed / there was nothing to do.
+    adr_comment_status: Literal["published", "failed", "deleted", "skipped"] | None = None
+    adr_comment_error: str | None = None
+    adr_comment_id: int | None = None
+    adr_comment_url: str | None = None
 
 
 class DiscoverFinished(_Msg):
@@ -319,6 +333,10 @@ class DiscoverFinished(_Msg):
     # The session could not be resumed and the turn was replayed from the transcript (R3).
     session_reset: bool = False
     usage: RunUsage | None = None
+    # v22 (epic 3d2a411e, D2/D5): only when the primary failed for an eligible reason and the step had a fallback.
+    # `usage` above is then the fallback attempt's, `primary_attempt.usage` the primary's.
+    fallback: "FallbackReport | None" = None
+    primary_attempt: "PrimaryAttemptReport | None" = None
 
 
 class AgentRunStarted(_Msg):
@@ -660,6 +678,13 @@ class EpicDispatch(_Msg):
     adrs: list[EpicAdrFile] = Field(default_factory=list)
     commit_message: str | None = None
     pr: EpicPullRequest | None = None
+    # v21 (epic 3d2480e6, D3): False writes no ADR file; the ADRs go in `adr_comment`, the single comment of the
+    # feature PR (None when no ADR applies), updated in place through `adr_comment_id` when known.
+    write_adrs: bool = True
+    adr_comment: str | None = None
+    adr_comment_id: int | None = None
+    # v21, `comment_adrs` (epic 3d2480e6, D5): the repository's feature PR that receives the comment.
+    pr_url: str | None = None
     steps: list[StepSpec] = Field(default_factory=list)
     context: dict[str, Any] = Field(default_factory=dict)
     # v16 (D4): the project's planning workspace. For a card generation, only the affected repositories, each

@@ -80,6 +80,7 @@ class ProvisionRequest:
     project_defaults: TemplateProjectDefaults = field(default_factory=TemplateProjectDefaults)
     gitignore_template: str | None = None
     license_template: str | None = None
+    write_adrs: bool = True
 
 
 @dataclass(frozen=True)
@@ -342,6 +343,7 @@ async def _register_new_project(
         ProjectCreate(
             name=request.project_name,
             description=request.description,
+            write_adrs=request.write_adrs,
             repositories=[
                 ProjectRepositoryCreate(
                     repo_url=repository.html_url,
@@ -351,6 +353,7 @@ async def _register_new_project(
         ),
         worktree_setup_command=defaults.worktree_setup_command,
         adr_dir=defaults.adr_dir,
+        from_template=True,
     )
 
 

@@ -292,5 +292,186 @@
     "id": "rf12_exclusion_permission_denied_hyphen",
     "error_text": "permission-denied: HTTP 429 Too Many Requests",
     "expected": null
+  },
+  {
+    "id": "d1_pos_5_hour_limit_reached",
+    "error_text": "Claude AI usage limit: 5-hour limit reached",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_5h_usage",
+    "error_text": "Error: 5h usage limit hit",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_5_hours_limit",
+    "error_text": "You are over the 5 hours limit",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_pt_5_horas",
+    "error_text": "Erro: limite de 5 horas atingido",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_pt_limite_5h",
+    "error_text": "limite de 5h excedido",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_hit_your_limit",
+    "error_text": "You've hit your limit",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_hit_your_limit_curly",
+    "error_text": "You’ve hit your limit",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_hit_your_5_hour_limit",
+    "error_text": "You have hit your 5-hour limit",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_limit_resets_at",
+    "error_text": "Limit reached · resets at 3pm",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_limit_resets_in",
+    "error_text": "Usage limit; resets in 2 hours",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_pt_limite_uso_atingido",
+    "error_text": "Limite de uso atingido",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_pt_limite_uso_excedido",
+    "error_text": "limite de uso excedido, tente mais tarde",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_out_of_extra_usage",
+    "error_text": "You're out of extra usage",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_insufficient_usage_credits",
+    "error_text": "Insufficient usage credits",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_exhausted_usage_credits",
+    "error_text": "Exhausted usage credits for this plan",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_no_remaining_usage_credits",
+    "error_text": "No remaining usage credits",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_usage_credits_exhausted",
+    "error_text": "Your usage credits are exhausted",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_pt_falta_creditos_uso",
+    "error_text": "Falta de créditos de uso",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_pt_sem_creditos_uso",
+    "error_text": "Erro: sem créditos de uso",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_pt_creditos_esgotados",
+    "error_text": "Seus créditos esgotados",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_pt_creditos_insuficientes",
+    "error_text": "créditos de uso insuficientes",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_neg_bare_limit",
+    "error_text": "limit",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_bare_credits",
+    "error_text": "credits",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_five_hours_mention",
+    "error_text": "The job took 5 hours to finish",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_credits_mention",
+    "error_text": "Added end credits to the video",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_limite_bare",
+    "error_text": "limite",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_creditos_bare",
+    "error_text": "créditos",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_no_usage_data",
+    "error_text": "no usage data available",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_context_with_limit",
+    "error_text": "context_length_exceeded: input over the limit, resets in 5 minutes",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_policy_with_credits",
+    "error_text": "policy violation: out of credits for refusal",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_permission_denied_limit",
+    "error_text": "permission-denied: you've hit your limit",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_limite_de_uso_de_memoria",
+    "error_text": "limite de uso de memória do processo",
+    "expected": null
+  },
+  {
+    "id": "d1_neg_limit_parameter_resets_in",
+    "error_text": "the limit parameter resets in the next call",
+    "expected": null
+  },
+  {
+    "id": "d1_pos_hit_your_limit_resets_at",
+    "error_text": "You've hit your limit · resets at 3pm",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_pos_five_hour_space_limit",
+    "error_text": "5 hour limit reached",
+    "expected": "quota_or_rate_limit"
+  },
+  {
+    "id": "d1_neg_cancelled_flag",
+    "error_text": "limite de uso atingido",
+    "expected": null,
+    "cancelled": true
   }
 ]

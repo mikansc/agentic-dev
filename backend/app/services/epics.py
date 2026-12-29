@@ -1,15 +1,17 @@
 """Epics: the work of one idea, from the approved PRD to the merge of its feature branch (feature 029)."""
 
+import logging
 import uuid
 from collections.abc import Iterable
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, undefer
 
 from app.core.current_user import CurrentUser
 from app.models import (
     INITIAL_KEY,
+    AgentRun,
     BoardColumn,
     CardStatus,
     CardType,
@@ -19,6 +21,8 @@ from app.models import (
     EpicStatus,
     IdeaKind,
     KanbanBoard,
+    PipelineScope,
+    Project,
     TaskCard,
     TechDecision,
     TechRound,
@@ -34,6 +38,7 @@ from app.schemas.epic import (
     EpicUpdate,
     RepositoryCount,
 )
+from app.schemas.agents import FallbackLogsRead
 from app.schemas.task_card import TaskCardRead
 from app.schemas.tech_decision import TechDecisionRead, TechRoundRead
 from app.services import epic_execution, epic_repositories, epic_technical, project_repositories
@@ -46,6 +51,8 @@ from app.services.errors import (
     RoundOpenError,
     TechnicalChangedError,
 )
+
+logger = logging.getLogger(__name__)
 
 
 async def get_epic(session: AsyncSession, epic_id: uuid.UUID, *, with_cards: bool = False) -> Epic:
@@ -173,6 +180,11 @@ async def approve_epic(
     if not affected:
         raise NoAffectedRepositoriesError(epic_repositories.NO_AFFECTED)
     await epic_repositories.apply_approval(session, epic, affected)
+    first_approval = epic.write_adrs is None
+    if first_approval:
+        project = await session.get(Project, epic.project_id)
+        assert project is not None
+        epic.write_adrs = project.write_adrs
     epic.approved_at = utcnow()
     epic.approved_by_id = user.id
     epic.approved_revision = revision
@@ -180,6 +192,20 @@ async def approve_epic(
     epic.status = EpicStatus.PREPARING
     epic.prepare_error = None
     await session.commit()
+    logger.info(
+        "epic_approved epic_id=%s project_id=%s write_adrs=%s first_approval=%s",
+        epic.id,
+        epic.project_id,
+        epic.write_adrs,
+        first_approval,
+        extra={
+            "event": "epic_approved",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "write_adrs": epic.write_adrs,
+            "first_approval": first_approval,
+        },
+    )
     await on_approved(session, epic, user.id)
     await broadcast_epic(epic)
 
@@ -267,6 +293,7 @@ _COMPUTED = {
     "technical_conversation_id",
     "prd_approved_by",
     "approved_by",
+    "write_adrs",
     "cards",
     "job_state",
     "product_in_review",
@@ -300,9 +327,16 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
         ).all()
     )
     fields = {name: getattr(epic, name) for name in EpicRead.model_fields if name not in _COMPUTED and hasattr(epic, name)}
+    if epic.write_adrs is not None:
+        effective_write_adrs = epic.write_adrs
+    else:
+        effective_write_adrs = bool(
+            await session.scalar(select(Project.write_adrs).where(Project.id == epic.project_id))
+        )
     return EpicRead.model_validate(
         {
             **fields,
+            "write_adrs": effective_write_adrs,
             "cards_total": total,
             "cards_done": done,
             "feature_prs": (await epic_repositories.feature_prs(session, [epic.id])).get(epic.id, []),
@@ -355,3 +389,34 @@ async def progress(session: AsyncSession, epic: Epic) -> EpicProgress:
             if (counts := per_repository.get(link.id)) is not None
         ],
     )
+
+
+async def latest_card_generation_run(session: AsyncSession, epic: Epic) -> AgentRun | None:
+    """The epic's most recent card generation run, or None before the first one (RF-09, D6).
+
+    Only that run: older generations never show in the Tarefas tab. Its usages ride along; the primary
+    attempt's logs stay deferred and are read on demand by `card_generation_fallback_logs` (RNF-05)."""
+    return await session.scalar(
+        select(AgentRun)
+        .options(selectinload(AgentRun.usages))
+        .where(AgentRun.epic_id == epic.id, AgentRun.scope == PipelineScope.CARD_GENERATION)
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+        .limit(1)
+    )
+
+
+async def card_generation_fallback_logs(session: AsyncSession, epic: Epic, run_id: uuid.UUID) -> FallbackLogsRead:
+    """Redacted tail of the failed primary attempt of one of the epic's card generation runs (D6)."""
+    run = await session.scalar(
+        select(AgentRun)
+        .options(undefer(AgentRun.fallback_primary_logs))
+        .where(
+            AgentRun.id == run_id,
+            AgentRun.epic_id == epic.id,
+            AgentRun.scope == PipelineScope.CARD_GENERATION,
+        )
+    )
+    if run is None or run.fallback_primary_logs is None:
+        raise NotFoundError("Fallback logs not found")
+    info = run.fallback_info if isinstance(run.fallback_info, dict) else {}
+    return FallbackLogsRead(logs=run.fallback_primary_logs, truncated=bool(info.get("primary_logs_truncated", False)))

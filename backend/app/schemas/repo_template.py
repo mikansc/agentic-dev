@@ -313,6 +313,7 @@ class ProjectFromTemplateCreate(_TemplateInstantiationBase):
     """Instantiation of one template as a new repository and project (RF-06, D5)."""
 
     project_name: str | None = Field(default=None, min_length=1, max_length=200)
+    write_adrs: bool = True
 
     @field_validator("project_name")
     @classmethod

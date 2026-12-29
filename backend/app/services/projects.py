@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from sqlalchemy import delete, or_, select
@@ -21,6 +22,8 @@ from app.services.errors import (
     ValidationFailed,
 )
 
+logger = logging.getLogger(__name__)
+
 # Distinguishes an omitted internal override from an explicit `None` in `create_project`.
 _UNSET: object = object()
 
@@ -38,6 +41,7 @@ async def create_project(
     *,
     worktree_setup_command: str | None | object = _UNSET,
     adr_dir: str | object = _UNSET,
+    from_template: bool = False,
 ) -> Project:
     """Creates the project, its repository links, default board and default agents.
 
@@ -49,7 +53,7 @@ async def create_project(
             "Informe ao menos um repositório para criar o projeto.",
             errors=[{"loc": ["repositories"], "msg": "at least one repository is required"}],
         )
-    project = Project(name=data.name, description=data.description)
+    project = Project(name=data.name, description=data.description, write_adrs=data.write_adrs)
     # The default board copies the global auto-advance once: later changes never reach existing boards.
     project.boards = [await board_service.new_default_board(session, project)]
     session.add(project)
@@ -92,12 +96,36 @@ async def create_project(
     await session.flush()
     await ensure_default_agents(session, project)
     await session.commit()
+    logger.info(
+        "project_created project_id=%s write_adrs=%s from_template=%s",
+        project.id,
+        project.write_adrs,
+        from_template,
+        extra={
+            "event": "project_created",
+            "project_id": str(project.id),
+            "write_adrs": project.write_adrs,
+            "from_template": from_template,
+        },
+    )
     return project
 
 async def update_project(session: AsyncSession, project: Project, data: ProjectUpdate) -> Project:
+    previous_write_adrs = project.write_adrs
     for key, value in data.model_dump(exclude_unset=True).items():
         setattr(project, key, value)
     await session.commit()
+    if project.write_adrs != previous_write_adrs:
+        logger.info(
+            "project_write_adrs_changed project_id=%s write_adrs=%s",
+            project.id,
+            project.write_adrs,
+            extra={
+                "event": "project_write_adrs_changed",
+                "project_id": str(project.id),
+                "write_adrs": project.write_adrs,
+            },
+        )
     return project
 
 
@@ -107,6 +135,7 @@ async def to_read(session: AsyncSession, project: Project) -> ProjectRead:
         id=project.id,
         name=project.name,
         description=project.description,
+        write_adrs=project.write_adrs,
         repositories=[await repository_service.to_read(link) for link in links],
         created_at=project.created_at,
         updated_at=project.updated_at,

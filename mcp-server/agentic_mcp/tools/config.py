@@ -43,7 +43,7 @@ class ProjectRepositoryInput(BaseModel):
         default=None, description="Comando executado dentro de cada worktree nova, antes dos agentes."
     )
     adr_dir: str = Field(
-        default="docs/adr", description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas."
+        default="docs/adr", description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas; só é usado quando write_adrs do projeto é true."
     )
 
 
@@ -120,7 +120,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Cria um projeto com um ou mais repositórios GitHub vinculados, o quadro e as colunas padrão. Cada item de "
             "repositories aceita repo_url, alias, default_branch, worktree_setup_command e adr_dir; o acesso do usuário "
-            "a cada repositório é validado no GitHub. O MCP não cria token de runner: o campo runner_setup explica como "
+            "a cada repositório é validado no GitHub. write_adrs (padrão true) define se as ADRs dos épicos aprovados "
+            "são gravadas nos repositórios. O MCP não cria token de runner: o campo runner_setup explica como "
             "gerar um na interface."
         ),
     )
@@ -131,10 +132,14 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             Field(description="Vínculos de repositório GitHub do projeto (ao menos um, sem repositórios repetidos)."),
         ],
         description: Annotated[str | None, Field(description="Descrição do projeto.")] = None,
+        write_adrs: Annotated[
+            bool, Field(description="Se as ADRs dos épicos aprovados são gravadas nos repositórios (padrão true).")
+        ] = True,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "name": name,
             "description": description,
+            "write_adrs": write_adrs,
             "repositories": [repository.model_dump(exclude_none=True) for repository in repositories],
         }
         project: dict[str, Any] = await client.post("/projects", json=body)
@@ -144,7 +149,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Altera o nome ou a descrição de um projeto; só os campos enviados mudam. Para editar os repositórios "
+            "Altera o nome, a descrição ou write_adrs (gravação das ADRs dos épicos aprovados) de um projeto; só os campos enviados mudam. Para editar os repositórios "
             "vinculados, use add_project_repository, update_project_repository e unlink_project_repository."
         ),
     )
@@ -152,8 +157,13 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         project_id: ProjectId,
         name: Annotated[str | None, Field(description="Novo nome.")] = None,
         description: Annotated[str | None, Field(description="Nova descrição (texto vazio remove).")] = None,
+        write_adrs: Annotated[
+            bool | None,
+            Field(description="Liga ou desliga a gravação das ADRs dos épicos aprovados; omitido, não altera."),
+        ] = None,
     ) -> dict[str, Any]:
-        body = {key: value for key, value in {"name": name, "description": description}.items() if value is not None}
+        fields: dict[str, Any] = {"name": name, "description": description, "write_adrs": write_adrs}
+        body = {key: value for key, value in fields.items() if value is not None}
         result: dict[str, Any] = await client.patch(f"/projects/{project_id}", json=body)
         return result
 
@@ -178,7 +188,12 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         ] = None,
         adr_dir: Annotated[
             str,
-            Field(description="Diretório do repositório onde as ADRs dos épicos aprovados são gravadas (relativo, sem '..')."),
+            Field(
+                description=(
+                    "Diretório do repositório onde as ADRs dos épicos aprovados são gravadas (relativo, sem '..'); "
+                    "só é usado quando write_adrs do projeto é true."
+                )
+            ),
         ] = "docs/adr",
     ) -> dict[str, Any]:
         repository = ProjectRepositoryInput(
@@ -215,7 +230,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         ] = None,
         adr_dir: Annotated[
             str | None,
-            Field(description="Novo diretório de ADRs do repositório (relativo, sem '..')."),
+            Field(description="Novo diretório de ADRs do repositório (relativo, sem '..'); só é usado quando write_adrs do projeto é true."),
         ] = None,
     ) -> dict[str, Any]:
         fields = {

@@ -517,6 +517,24 @@ def _fallback_secrets(fallback_step: Mapping[str, Any]) -> list[str]:
     return _step_secrets(fallback_step, adapter)
 
 
+def _job_secrets(job: Mapping[str, Any]) -> list[str]:
+    """Secrets of every step of an epic job and of its fallbacks, so a failure that quotes either attempt's
+    credential never reaches the log or `EPIC_FINISHED.error` (RNF-01)."""
+    secrets: list[str] = []
+    for step in job.get("steps") or []:
+        if not isinstance(step, Mapping):
+            continue
+        try:
+            adapter = _resolve_step_adapter(step)
+        except ValueError:
+            adapter = None
+        secrets.extend(_step_secrets(step, adapter))
+        fallback = step.get("fallback")
+        if isinstance(fallback, Mapping):
+            secrets.extend(_fallback_secrets(build_fallback_step(step, fallback)))
+    return secrets
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -2345,6 +2363,9 @@ class Executor:
         epic_id, job_id, action = job["epic_id"], job["job_id"], job.get("action")
 
         log = LogCoalescer(self.emit, {"epic_id": epic_id, "job_id": job_id})
+        # Principal and fallback credentials, redacted from the final error handling too (RNF-01).
+        job_secrets = _job_secrets(job)
+        log.set_secrets(job_secrets)
 
         handlers: dict[str, Callable[[dict[str, Any], Path, Log], Awaitable[dict[str, Any]]]] = {
             "prepare": self._epic_prepare,
@@ -2370,6 +2391,16 @@ class Executor:
                             force_read_only=True,
                         )
                         result["output"] = output
+            elif action == "comment_adrs":
+                # "Publicar de novo" (epic 3d2480e6, D5): only upserts the PR comment through `gh`; no worktree is
+                # created and no setup command runs. The epic's worktree lock still serialises it with the epic's
+                # other jobs.
+                async with self.slots:
+                    worktrees = await self._project_worktrees(job)
+                    clone = worktrees.origin
+                    await self._note_partial_clone(clone, log)
+                    async with worktrees.lock(worktrees.epic_path(str(epic_id))):
+                        result.update(await self._sync_adr_comment(job, clone, job.get("pr_url"), log))
             else:
                 handler = handlers.get(str(action))
                 if handler is None:
@@ -2393,15 +2424,15 @@ class Executor:
         except asyncio.CancelledError:
             result.update(status="cancelled", error="Job cancelled")
         except RepositoryError as exc:
-            await log("stderr", f"✖ {exc}\n")
+            await log("stderr", f"✖ {redact_secrets(str(exc), job_secrets)}\n")
             missing = exc.reason is not None if exc.reported else await self._clone_missing(job, exc)
             if missing:
                 result["error_code"] = "clone_missing"
-            result.update(status="failed", error=str(exc))
+            result.update(status="failed", error=redact_secrets(str(exc), job_secrets))
         except Exception as exc:  # noqa: BLE001 - any failure is reported to the control plane
             logger.exception("Epic job %s (%s) failed", job_id, action)
-            await log("stderr", f"✖ {exc}\n")
-            result.update(status="failed", error=str(exc))
+            await log("stderr", f"✖ {redact_secrets(str(exc), job_secrets)}\n")
+            result.update(status="failed", error=redact_secrets(str(exc), job_secrets))
         await log.flush()
         self._log_finished(result, job_target(job))
         await self._report(result)
@@ -2426,10 +2457,14 @@ class Executor:
             await log("stderr", f"Aviso: não foi possível atualizar o corpo do PR de {branch}: {exc}\n")
 
     async def _epic_prepare(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
-        """Feature branch with the approved ADRs, pushed, and a draft PR to the base branch."""
+        """Feature branch with the approved ADRs, pushed, and a draft PR to the base branch.
+
+        With ADR writing off (epic 3d2480e6, D3) no ADR file is written: the branch starts with an empty commit
+        and the ADRs go in the PR's single comment."""
         branch, base = job["feature_branch"], job["base_branch"]
+        writes = job.get("write_adrs", True) is not False
         message = job.get("commit_message") or "docs(adr): decisões técnicas do épico"
-        if await git.write_files_and_commit(path, self._adr_files(job), message):
+        if writes and await git.write_files_and_commit(path, self._adr_files(job), message):
             await log("system", f"ADRs gravadas e commitadas: {len(job.get('adrs') or [])}\n")
         elif await git.branch_exists(path, f"origin/{base}") and await git.commits_ahead(path, f"origin/{base}") == 0:
             # A PR needs a commit beyond the base: an epic without ADRs starts with an empty one.
@@ -2443,21 +2478,57 @@ class Executor:
         )
         await self._sync_feature_pr_body(path, branch, pr.get("body"), log)
         await log("system", f"Pull request: {url}\n")
-        return {"pr_url": url, "pr_state": "open"}
+        return {"pr_url": url, "pr_state": "open", **await self._sync_adr_comment(job, path, url, log)}
 
     async def _epic_update_adrs(self, job: dict[str, Any], path: Path, log: Log) -> dict[str, Any]:
-        """The re-approved ADRs on the feature branch: committed and pushed only when something changed."""
+        """The re-approved ADRs on the feature branch: committed and pushed only when something changed. With ADR
+        writing off, nothing is committed: the PR's single ADR comment is updated instead."""
         branch = job["feature_branch"]
         await git.pull_ff_only(path, branch)
         message = job.get("commit_message") or "docs(adr): atualiza decisões técnicas do épico"
-        if await git.write_files_and_commit(path, self._adr_files(job), message):
+        comment_only = job.get("write_adrs", True) is False
+        if comment_only:
+            await log("system", "ADRs sem arquivos: nada a commitar\n")
+        elif await git.write_files_and_commit(path, self._adr_files(job), message):
             await git.push(path, branch)
             await log("system", "ADRs atualizadas e enviadas\n")
         else:
             await log("system", "ADRs sem mudanças; nada a commitar\n")
         pr = job.get("pr") or {}
         await self._sync_feature_pr_body(path, branch, pr.get("body"), log)
+        if comment_only:
+            return await self._sync_adr_comment(job, path, await github.pull_request_url(path, branch), log)
         return {}
+
+    async def _sync_adr_comment(self, job: dict[str, Any], path: Path, pr_url: str | None, log: Log) -> dict[str, Any]:
+        """Publishes, updates or removes the PR's single ADR comment (ADR writing off, epic 3d2480e6, D3, D4).
+
+        Never fails the job: an error becomes `adr_comment_status = "failed"` with a message in pt-BR, and the
+        epic goes on. Nothing is published partially."""
+        if job.get("write_adrs", True) is not False:
+            return {}
+        body, comment_id = job.get("adr_comment"), job.get("adr_comment_id")
+        try:
+            if body:
+                if not pr_url:
+                    raise github.GitHubError("o PR da branch não foi encontrado")
+                comment = await github.upsert_adr_comment(path, pr_url, body, comment_id)
+                await log("system", f"Comentário de ADRs publicado: {comment.url}\n")
+                return {"adr_comment_status": "published", "adr_comment_id": comment.id, "adr_comment_url": comment.url}
+            if comment_id is not None:
+                await github.delete_adr_comment(path, int(comment_id))
+                await log("system", "Comentário de ADRs removido: não há mais ADRs aplicáveis\n")
+                return {"adr_comment_status": "deleted"}
+            return {"adr_comment_status": "skipped"}
+        except github.CommentTooLargeError as exc:
+            error = (
+                f"O comentário de ADRs excede o limite de {github.MAX_GITHUB_COMMENT_CHARS:,} caracteres do GitHub "
+                f"e não foi publicado ({exc})"
+            ).replace(",", ".")
+        except (github.GitHubError, OSError) as exc:
+            error = f"Não foi possível publicar o comentário de ADRs no PR: {exc}"
+        await log("stderr", f"Aviso: {error}\n")
+        return {"adr_comment_status": "failed", "adr_comment_error": error[:2000]}
 
     # ---------- discover turns ----------
 
@@ -2560,19 +2631,22 @@ class Executor:
         session_id: str | None,
         log: Log,
         parsers: list[OutputParser],
+        *,
+        step_override: dict[str, Any] | None = None,
+        extra_secrets: Sequence[str] = (),
     ) -> OutputParser:
         """One run of the discover agent, read-only: whatever it changes in the workspace is reverted.
 
         Its parser is appended to `parsers` before it runs, so the turn reports the usage of every attempt.
         """
         cwd = workspace.path
-        step = job["step"]
+        step = step_override if step_override is not None else job["step"]
         prompt = build_discover_prompt(job, with_context=session_id is None)
         try:
             adapter = _resolve_step_adapter(step)
         except ValueError as exc:
             raise AgentFailed(str(exc)) from exc
-        secrets = _step_secrets(step, adapter)
+        secrets = [*_step_secrets(step, adapter), *extra_secrets]
         if adapter is None:
             command = str(step["command"])
             parser: OutputParser = AgentOutputParser(cwd)
@@ -2599,7 +2673,15 @@ class Executor:
         parsers.append(parser)
         try:
             await self._run_agent(
-                step, prompt, log, cwd=cwd, command=command, stderr=stderr, parser=parser, force_read_only=True
+                step,
+                prompt,
+                log,
+                cwd=cwd,
+                command=command,
+                stderr=stderr,
+                parser=parser,
+                extra_secrets=extra_secrets,
+                force_read_only=True,
             )
         except AgentFailed as exc:
             if adapter is not None and adapter.is_session_not_found("".join(stderr), exc.parser, session_id):
@@ -2614,6 +2696,89 @@ class Executor:
             raise SessionNotFound(f"Session {session_id} not found", parser)
         if denials := parser.permission_denials:
             await log("system", f"⛔ {format_denials(denials, cwd, requires_write)}\n")
+        return parser
+
+    async def _run_discover_fallback(
+        self,
+        job: dict[str, Any],
+        workspace: PlanningWorkspace,
+        step: dict[str, Any],
+        fallback_step: dict[str, Any],
+        primary_exc: AgentFailed,
+        trigger: FallbackTrigger,
+        log: Log,
+        parsers: list[OutputParser],
+        result: dict[str, Any],
+        *,
+        secrets: Sequence[str],
+        primary_logs: _PrimaryLogBuffer | None = None,
+    ) -> OutputParser:
+        """The turn's single fallback attempt after an eligible primary failure (epic 3d2a411e, D2).
+
+        Always runs read-only in a fresh session (`session_id=None`, full transcript and context).
+        Separates `primary_attempt.usage` from the fallback's `usage` and composes errors on failure.
+        """
+        fallback: Mapping[str, Any] = step["fallback"]
+        label = fallback_label(fallback)
+        primary_error = redact_secrets(str(primary_exc), secrets)
+        primary: dict[str, Any] = {
+            "model": step.get("model"),
+            "harness": step.get("harness") or "claude",
+            "error": primary_error,
+            "reason_code": trigger.reason_code,
+            "reason_summary": trigger.summary_pt_br,
+        }
+        if (usage := functools.reduce(merge_usage, (p.usage for p in parsers), None)) is not None:
+            primary["usage"] = usage
+        if primary_logs is not None:
+            logs_text, logs_truncated = primary_logs.snapshot()
+            if logs_text is not None:
+                primary["logs"] = logs_text
+                primary["logs_truncated"] = logs_truncated
+        # From here on the turn's `usage` is the fallback's; the primary's travels in `primary_attempt` (D2).
+        parsers.clear()
+        report: dict[str, Any] = {
+            "status": "failed",
+            "model": fallback.get("model"),
+            "title": fallback.get("title"),
+            "harness": fallback_step["harness"],
+            "effort": fallback.get("effort"),
+        }
+        result.update(primary_attempt=primary, fallback=report)
+
+        def unavailable(status: str, detail: str) -> AgentFailed:
+            report.update(status=status, error=detail)
+            return AgentFailed(compose_failure(primary_error, label, detail), primary_exc.parser)
+
+        await log("system", f"↻ Primary model failed ({trigger.summary_pt_br}); trying fallback model {label} once\n")
+        if fallback.get("profile_unavailable"):
+            raise unavailable("profile_unavailable", FALLBACK_PROFILE_UNAVAILABLE)
+        # Validate the fallback's CLI only now, after the primary failed (RF-09, RF-14).
+        try:
+            adapter = get_adapter(fallback_step["harness"])
+            self._ensure_adapter_available(adapter, discover=True)
+        except (ValueError, AgentFailed) as exc:
+            raise unavailable("unavailable_harness", f"não executado: {redact_secrets(str(exc), secrets)}") from exc
+        try:
+            parser = await self._discover_attempt(
+                job,
+                workspace,
+                None,
+                log,
+                parsers,
+                step_override=fallback_step,
+                extra_secrets=secrets,
+            )
+        except asyncio.CancelledError:
+            # Cancelled by hand during the fallback: the turn ends as cancelled, never with another attempt.
+            report["status"] = "cancelled"
+            raise
+        except Exception as exc:
+            detail = redact_secrets(str(exc), secrets)
+            report.update(status="failed", error=detail)
+            err_parser = exc.parser if isinstance(exc, AgentFailed) else None
+            raise AgentFailed(compose_failure(primary_error, label, detail), err_parser) from exc
+        report["status"] = "success"
         return parser
 
     async def run_discover_job(self, job: dict[str, Any]) -> None:
@@ -2635,11 +2800,24 @@ class Executor:
         parsers: list[OutputParser] = []
         repositories: list[WorkspaceRepository] = []
         step = job.get("step") or {}
+        fallback_raw = step.get("fallback") if isinstance(step, Mapping) else None
+        fallback_step = build_fallback_step(step, fallback_raw) if isinstance(fallback_raw, Mapping) else None
         try:
             adapter = _resolve_step_adapter(step)
         except ValueError:
             adapter = None
-        secrets = _step_secrets(step, adapter)
+        fallback_secrets = _fallback_secrets(fallback_step) if fallback_step is not None else []
+        secrets = [*_step_secrets(step, adapter), *fallback_secrets]
+        primary_logs: _PrimaryLogBuffer | None = None
+        primary_log_fn: Log = log
+        if fallback_step is not None:
+            log.set_secrets(secrets)
+            primary_logs = _PrimaryLogBuffer(secrets)
+
+            async def primary_log_fn(stream: str, text: str, _buf: _PrimaryLogBuffer = primary_logs) -> None:
+                _buf.append(text)
+                await log(stream, text)
+
         try:
             # No slot: the turn reads its own workspace and never waits for a card or epic job (R4, FR-011).
             # Every clone is ready before the turn starts (D4); the turn claims them all at once.
@@ -2648,13 +2826,47 @@ class Executor:
                 await workspace.prepare(repositories, log)
                 session_id = job.get("session_id") or None
                 try:
-                    parser = await self._discover_attempt(job, workspace, session_id, log, parsers)
-                except SessionNotFound:
-                    # Resuming failed (the session lived in the legacy worktree, or this machine never had it):
-                    # redo the turn once from the transcript in a new session (R3, D4).
-                    await log("system", f"Session {session_id} not found; restarting the conversation from its history\n")
-                    result["session_reset"] = True
-                    parser = await self._discover_attempt(job, workspace, None, log, parsers)
+                    try:
+                        parser = await self._discover_attempt(
+                            job,
+                            workspace,
+                            session_id,
+                            primary_log_fn,
+                            parsers,
+                            extra_secrets=fallback_secrets,
+                        )
+                    except SessionNotFound:
+                        # Resuming failed (the session lived in the legacy worktree, or this machine never had it):
+                        # redo the turn once from the transcript in a new session (R3, D4).
+                        await log(
+                            "system",
+                            f"Session {session_id} not found; restarting the conversation from its history\n",
+                        )
+                        result["session_reset"] = True
+                        parser = await self._discover_attempt(
+                            job,
+                            workspace,
+                            None,
+                            primary_log_fn,
+                            parsers,
+                            extra_secrets=fallback_secrets,
+                        )
+                except AgentFailed as exc:
+                    if fallback_step is None or (trigger := self._fallback_trigger(exc, secrets)) is None:
+                        raise
+                    parser = await self._run_discover_fallback(
+                        job,
+                        workspace,
+                        step,
+                        fallback_step,
+                        exc,
+                        trigger,
+                        log,
+                        parsers,
+                        result,
+                        secrets=secrets,
+                        primary_logs=primary_logs,
+                    )
             result.update(
                 status="success",
                 output=redact_secrets(parser.output, secrets),

@@ -29,6 +29,7 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
         CheckConstraint("agent_run_id IS NULL OR discover_turn_id IS NULL", name="run_xor_turn"),
         CheckConstraint("state = 'complete' OR cost_usd IS NULL", name="cost_only_when_complete"),
         UniqueConstraint("agent_run_id", "attempt_index", name="uq_usage_records_agent_run_attempt"),
+        UniqueConstraint("discover_turn_id", "attempt_index", name="uq_usage_records_discover_turn_attempt"),
         Index("ix_usage_records_occurred_at_project_id", "occurred_at", "project_id"),
         # The call groups of one project in a period.
         Index("ix_usage_records_project_id_occurred_at", "project_id", "occurred_at"),
@@ -50,7 +51,7 @@ class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
     )
     attempt_index: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     discover_turn_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("discover_turns.id", ondelete="SET NULL"), unique=True, default=None
+        ForeignKey("discover_turns.id", ondelete="SET NULL"), default=None
     )
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     # The epic the usage belongs to; kept apart from the run so it survives deleting the card or run.

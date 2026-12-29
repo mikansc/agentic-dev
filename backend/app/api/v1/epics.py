@@ -6,7 +6,8 @@ from sqlalchemy import select
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
 from app.core.permissions import Permission, require
-from app.models import Epic
+from app.models import AgentRun, Epic
+from app.schemas.agents import AgentRunRead, FallbackLogsRead
 from app.schemas.epic import (
     ArchiveRequest,
     DeleteRequest,
@@ -34,6 +35,14 @@ router = APIRouter(tags=["epics"])
 
 async def _get(session: SessionDep, project_id: uuid.UUID, epic_id: uuid.UUID) -> Epic:
     epic = await service.get_epic(session, epic_id, with_cards=True)
+    if epic.project_id != project_id:
+        raise NotFoundError("Epic not found")
+    return epic
+
+
+async def _get_light(session: SessionDep, project_id: uuid.UUID, epic_id: uuid.UUID) -> Epic:
+    """The epic of the project without loading its cards."""
+    epic = await service.get_epic(session, epic_id)
     if epic.project_id != project_id:
         raise NotFoundError("Epic not found")
     return epic
@@ -93,6 +102,21 @@ async def epic_usage(
     """Tokens and US$ spent on the epic, over its whole history (Discover, card generation and cards), with its
     share per repository; `repository_id` (an id or `none`) narrows it (D18)."""
     return await usage_service.epic_usage(session, (await _get(session, project_id, epic_id)).id, repository_id)
+
+
+@router.get("/projects/{project_id}/epics/{epic_id}/card-generation-run", response_model=AgentRunRead | None)
+async def card_generation_run(project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep) -> AgentRun | None:
+    """The most recent card generation run of the epic (null before the first), with its fallback metadata and
+    usages but never the primary attempt's logs (epic 3d2a411e, D6)."""
+    return await service.latest_card_generation_run(session, await _get_light(session, project_id, epic_id))
+
+
+@router.get("/projects/{project_id}/epics/{epic_id}/runs/{run_id}/fallback-logs", response_model=FallbackLogsRead)
+async def card_generation_fallback_logs(
+    project_id: uuid.UUID, epic_id: uuid.UUID, run_id: uuid.UUID, session: SessionDep
+) -> FallbackLogsRead:
+    """Redacted tail logs (up to 256 KB) of the failed primary attempt of a card generation run, on demand."""
+    return await service.card_generation_fallback_logs(session, await _get_light(session, project_id, epic_id), run_id)
 
 
 @router.post(
@@ -167,6 +191,21 @@ async def generate_cards(
     epic = await _get(session, project_id, epic_id)
     await repo_access.require_dispatch_access(session, user, project_id, action="epics.generate_cards")
     await execution_service.generate_for_changes(session, epic, user.id)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post(
+    "/projects/{project_id}/epics/{epic_id}/repositories/{repository_id}/adr-comment/publish",
+    response_model=EpicRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def publish_adr_comment(
+    project_id: uuid.UUID, epic_id: uuid.UUID, repository_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """"Publicar de novo": queues the job that republishes the repository's single ADR comment on its feature PR."""
+    epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id, action="epics.publish_adr_comment")
+    await execution_service.publish_adr_comment(session, epic, repository_id, user.id)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 

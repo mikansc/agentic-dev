@@ -11,6 +11,7 @@ import pytest
 
 from agentic_runner.discover_worktree import PlanningWorkspace, WorkspaceRepository, epic_workspace_path
 from agentic_runner.executor import Executor, build_card_generation_prompt
+from tests.test_fallback import fake_cli, fallback_of, order  # noqa: F401 - fake_cli is a fixture
 from tests.conftest import PROJECT_ID, REPO_URL, FakeGh, Recorder, epic_job, git, steps
 
 BRANCH = "epic/e-1-auth"
@@ -157,6 +158,235 @@ async def test_update_adrs_pulls_and_commits_only_changes(
     await runner.run_epic_job({**update, "job_id": "e-job-3"})
     assert rec.of("EPIC_FINISHED")[-1]["status"] == "success"
     assert git(remote, "rev-parse", BRANCH).strip() == head
+
+
+# ---------- ADR writing off: the single ADR comment on the feature PR (epic 3d2480e6, D3, D4) ----------
+
+MARKER = "<!-- agentic-dev:epic-adrs epic_id=e-1 -->"
+START_MESSAGE = "chore(epic): inicia branch de Auth"
+
+
+def comment_body(text: str = "OAuth") -> str:
+    return f"{MARKER}\n> aviso automático\n\n## D1 — {text}\n\n# ADR: {text}\n"
+
+
+def off_job(action: str = "prepare", **extra: Any) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "write_adrs": False,
+        "adrs": [],
+        "adr_dir": None,
+        "commit_message": START_MESSAGE,
+        "adr_comment": comment_body(),
+        "adr_comment_id": None,
+    }
+    return prepare_job(**{**fields, **extra}) if action == "prepare" else epic_job(
+        action, job_id="e-job-2", feature_branch=BRANCH, **{**fields, **extra}
+    )
+
+
+async def test_prepare_with_adrs_off_writes_no_file_and_publishes_one_comment(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(off_job())
+
+    done = finished(rec)
+    assert done["status"] == "success"
+    assert fake_gh.prs[BRANCH]["draft"] is True
+    assert git(remote, "rev-list", "--count", f"main..{BRANCH}").strip() == "1"
+    assert git(remote, "log", "-1", "--format=%s", BRANCH).strip() == START_MESSAGE
+    assert git(remote, "ls-tree", "-r", "--name-only", BRANCH).split() == ["README.md"]
+    [comment] = fake_gh.comments.values()
+    assert comment["body"] == comment_body()
+    assert (done["adr_comment_status"], done["adr_comment_id"]) == ("published", comment["id"])
+    assert done["adr_comment_url"].endswith(f"#issuecomment-{comment['id']}")
+
+
+async def test_prepare_with_adrs_off_and_no_applicable_adr_creates_no_comment(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(off_job(adr_comment=None))
+
+    assert finished(rec)["status"] == "success"
+    assert finished(rec)["adr_comment_status"] == "skipped"
+    assert fake_gh.api_calls == []
+
+
+async def test_prepare_with_adrs_on_never_touches_comments(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(prepare_job(write_adrs=True, adr_comment=comment_body()))
+
+    assert remote_file(remote, BRANCH, ADR) == "# ADR: OAuth\n"
+    assert "adr_comment_status" not in finished(rec)
+    assert fake_gh.api_calls == []
+
+
+async def test_update_adrs_with_adrs_off_patches_the_same_comment_without_a_commit(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.run_epic_job(off_job())
+    [first] = fake_gh.comments.values()
+    head = git(remote, "rev-parse", BRANCH).strip()
+
+    await runner.run_epic_job(off_job("update_adrs", adr_comment=comment_body("OAuth v2"), adr_comment_id=first["id"]))
+
+    done = rec.of("EPIC_FINISHED")[-1]
+    assert done["status"] == "success"
+    assert done["adr_comment_id"] == first["id"]
+    [only] = fake_gh.comments.values()
+    assert only["body"] == comment_body("OAuth v2")
+    # The first publication lists, then posts; the update goes straight to the stored id: no search, no second POST.
+    assert [call[call.index("--method") + 1] if "--method" in call else "GET" for call in fake_gh.api_calls] == [
+        "GET",
+        "POST",
+        "PATCH",
+    ]
+    assert git(remote, "rev-parse", BRANCH).strip() == head
+
+
+async def test_a_deleted_comment_is_republished_and_a_known_marker_is_reused(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.run_epic_job(off_job())
+    [first] = fake_gh.comments.values()
+
+    # The stored id is stale and no comment carries the marker anymore: a new one is posted.
+    stale = {**first, "id": 7}
+    fake_gh.update(comments={})
+    await runner.run_epic_job(off_job("update_adrs", adr_comment_id=stale["id"]))
+    [second] = fake_gh.comments.values()
+    assert second["id"] != first["id"]
+    assert rec.of("EPIC_FINISHED")[-1]["adr_comment_id"] == second["id"]
+
+    # No id stored, but the comment exists: the marker finds it, nothing is duplicated.
+    await runner.run_epic_job(off_job("update_adrs", adr_comment=comment_body("OAuth v3"), adr_comment_id=None))
+    [third] = fake_gh.comments.values()
+    assert third["id"] == second["id"]
+    assert third["body"] == comment_body("OAuth v3")
+
+
+async def test_comment_is_deleted_when_no_adr_applies_anymore_and_a_missing_one_counts_as_deleted(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.run_epic_job(off_job())
+    [first] = fake_gh.comments.values()
+
+    await runner.run_epic_job(off_job("update_adrs", adr_comment=None, adr_comment_id=first["id"]))
+    assert rec.of("EPIC_FINISHED")[-1]["adr_comment_status"] == "deleted"
+    assert fake_gh.comments == {}
+
+    await runner.run_epic_job(off_job("update_adrs", adr_comment=None, adr_comment_id=first["id"]))
+    assert rec.of("EPIC_FINISHED")[-1]["status"] == "success"
+    assert rec.of("EPIC_FINISHED")[-1]["adr_comment_status"] == "deleted"
+
+
+async def test_comment_above_the_github_limit_is_refused_whole_without_blocking_the_job(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    exact = comment_body() + "x" * (65_536 - len(comment_body()))
+    await executor(repo, tmp_path, rec).run_epic_job(off_job(adr_comment=exact + "y"))
+
+    done = finished(rec)
+    assert done["status"] == "success"
+    assert done["adr_comment_status"] == "failed"
+    assert "65.536" in done["adr_comment_error"]
+    assert fake_gh.api_calls == [] and fake_gh.comments == {}
+    assert fake_gh.prs[BRANCH]["draft"] is True
+
+    # Exactly at the limit it is published as is.
+    await executor(repo, tmp_path, Recorder()).run_epic_job(off_job("update_adrs", adr_comment=exact))
+    [comment] = fake_gh.comments.values()
+    assert len(comment["body"]) == 65_536
+
+
+@pytest.mark.parametrize("method, message", [("POST", "HTTP 500"), ("POST", "Validation Failed (HTTP 422)")])
+async def test_github_errors_on_the_comment_report_failed_and_keep_the_job_successful(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh, method: str, message: str
+) -> None:
+    fake_gh.update(fail={f"api {method}": message})
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(off_job())
+
+    done = finished(rec)
+    assert done["status"] == "success"
+    assert done["pr_url"] == fake_gh.prs[BRANCH]["url"]
+    assert done["adr_comment_status"] == "failed"
+    assert message in done["adr_comment_error"] and "comentário de ADRs" in done["adr_comment_error"]
+    assert fake_gh.comments == {}
+
+
+def comment_job(pr_url: str | None, **extra: Any) -> dict[str, Any]:
+    """The `comment_adrs` dispatch ("Publicar de novo", epic 3d2480e6, D5)."""
+    fields: dict[str, Any] = {
+        "write_adrs": False,
+        "adr_comment": comment_body(),
+        "adr_comment_id": None,
+        "pr_url": pr_url,
+        "setup_command": "touch setup-ran",
+    }
+    return epic_job("comment_adrs", job_id="e-job-3", feature_branch=BRANCH, **{**fields, **extra})
+
+
+async def test_comment_adrs_republishes_the_same_comment_without_worktree_or_setup(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    runner = executor(repo, tmp_path, rec)
+    await runner.run_epic_job(off_job())
+    [first] = fake_gh.comments.values()
+    worktrees = git(repo, "worktree", "list")
+    head = git(remote, "rev-parse", BRANCH).strip()
+    url = fake_gh.prs[BRANCH]["url"]
+
+    # The stored id is lost: the marker finds the comment, nothing is duplicated.
+    await runner.run_epic_job(comment_job(url, adr_comment=comment_body("OAuth v2")))
+
+    done = rec.of("EPIC_FINISHED")[-1]
+    assert (done["action"], done["status"], done["adr_comment_status"]) == ("comment_adrs", "success", "published")
+    assert done["adr_comment_id"] == first["id"]
+    [only] = fake_gh.comments.values()
+    assert only["body"] == comment_body("OAuth v2")
+    assert git(repo, "worktree", "list") == worktrees
+    assert git(remote, "rev-parse", BRANCH).strip() == head
+    assert not list(tmp_path.rglob("setup-ran"))
+
+
+async def test_comment_adrs_reports_a_github_failure_without_failing_the_job(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    runner = executor(repo, tmp_path, Recorder())
+    await runner.run_epic_job(off_job())
+    url = fake_gh.prs[BRANCH]["url"]
+    fake_gh.update(comments={}, fail={"api POST": "HTTP 500"})
+    rec = Recorder()
+
+    await executor(repo, tmp_path, rec).run_epic_job(comment_job(url))
+
+    done = finished(rec)
+    assert (done["status"], done["adr_comment_status"]) == ("success", "failed")
+    assert "HTTP 500" in done["adr_comment_error"]
+
+
+async def test_comment_adrs_without_the_pr_url_reports_failed(
+    repo: Path, remote: Path, tmp_path: Path, fake_gh: FakeGh
+) -> None:
+    rec = Recorder()
+    await executor(repo, tmp_path, rec).run_epic_job(comment_job(None))
+
+    done = finished(rec)
+    assert (done["status"], done["adr_comment_status"]) == ("success", "failed")
+    assert "PR da branch" in done["adr_comment_error"]
+    assert fake_gh.comments == {}
 
 
 EPIC_ID = "6a5b4c3d-2e1f-4a0b-9c8d-7e6f5a4b3c2d"
@@ -746,3 +976,47 @@ async def test_generate_cards_mounts_and_guards_multiple_repositories(
     assert (ws_path / "web" / "README.md").read_text() == "web\n"
     [run] = rec.of("AGENT_RUN_FINISHED")
     assert any(w["code"] == "write_attempt" for w in run["warnings"])
+
+
+async def test_generate_cards_falls_back_once_in_the_same_read_only_workspace_and_slot(
+    repo: Path,
+    remote: Path,
+    other: Path,
+    tmp_path: Path,
+    fake_gh: FakeGh,
+    fake_cli: tuple[str, Path],
+) -> None:
+    """Epic 3d2a411e, D4: the epic job reuses `_run_step`: the fallback answers after the primary hit its rate
+    limit, the live log carries the separator line, and neither attempt's token leaks."""
+    push_feature_branch(other)
+    command, calls = fake_cli
+    rec = Recorder()
+    runner = Executor(repo.parent, rec, data_dir=tmp_path / "data", agent_command=command)
+    repositories = [
+        {"repository_id": PROJECT_ID, "repo_url": REPO_URL, "base_branch": BRANCH, "label": "acme/repo", "folder": "repo"}
+    ]
+    job = epic_job(
+        "generate_cards",
+        epic_id=EPIC_ID,
+        feature_branch=BRANCH,
+        repositories=repositories,
+        steps=steps(
+            {
+                "name": "Gerador",
+                "model": "rate-limited",
+                "agent_env": {"ANTHROPIC_AUTH_TOKEN": "primary-secret-token"},
+                "fallback": fallback_of(agent_env={"ANTHROPIC_AUTH_TOKEN": "fallback-secret-token"}),
+            }
+        ),
+        context={"prd": "# PRD", "decisions": [], "scope": "all", "existing_cards": []},
+    )
+    await runner.run_epic_job(job)
+
+    assert order(calls) == ["rate-limited", "ok-fallback"]
+    result = finished(rec)
+    assert result["status"] == "success" and result["output"] == "done by ok-fallback"
+    [run] = rec.of("AGENT_RUN_FINISHED")
+    assert run["fallback"]["status"] == "success" and run["primary_attempt"]["model"] == "rate-limited"
+    assert "trying fallback model Fallback Model once" in rec.output()
+    wire = json.dumps(rec.messages)
+    assert "primary-secret-token" not in wire and "fallback-secret-token" not in wire

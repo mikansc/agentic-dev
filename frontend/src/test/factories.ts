@@ -71,6 +71,7 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     id: 'p1',
     name: 'Demo',
     description: null,
+    write_adrs: true,
     repositories: [makeProjectRepository()],
     created_at: '2026-10-25T00:00:00Z',
     updated_at: '2026-10-25T00:00:00Z',
@@ -292,6 +293,10 @@ export function makeEpicRepository(overrides: Partial<EpicRepository> = {}): Epi
     failures: 0,
     cards_total: 0,
     cards_done: 0,
+    adr_count: 1,
+    adr_comment_status: null,
+    adr_comment_error: null,
+    adr_comment_url: null,
     ...overrides,
   };
 }
@@ -309,6 +314,7 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     approved_by_id: null,
     approved_by: null,
     approved_revision: null,
+    write_adrs: true,
     target_board_id: null,
     feature_branch: null,
     cards_generated_revision: null,
