@@ -224,6 +224,7 @@ class AgentSummary(BaseModel):
     actions: list[str] = Field(default_factory=list)
     can_write: bool
     is_global: bool = False
+    context_manifest: dict[str, Any] | None = None
 
 
 class StepWrite(BaseModel):

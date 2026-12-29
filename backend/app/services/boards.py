@@ -426,8 +426,7 @@ async def get_columns(session: AsyncSession, board: KanbanBoard) -> BoardColumns
 def _column_errors(
     data: BoardColumnsUpdate, current: dict[str, BoardColumn], step_counts: Mapping[str, int]
 ) -> list[dict[str, object]]:
-    """Checks of research R9: fixed columns in place, unknown keys, names, length; and the handoff
-    flags of feature 027 (R11): none on the initial column, producing needs agents."""
+    """Checks of research R9: fixed columns in place, unknown keys, names and length."""
     errors: list[dict[str, object]] = []
     items = data.columns
     if not 2 <= len(items) <= MAX_COLUMNS:
@@ -453,15 +452,6 @@ def _column_errors(
         seen_names.add(name.casefold())
         if item.description is not None and len(item.description.strip()) > COLUMN_DESCRIPTION_MAX:
             errors.append({"loc": ["columns", i, "description"], "msg": f"at most {COLUMN_DESCRIPTION_MAX} characters"})
-        # A new column has no agents yet: it can produce only after its agents are saved.
-        handoff = _handoff_error(
-            initial=i == 0,
-            produces=item.handoff_produces,
-            consumes=item.handoff_consumes,
-            has_agents=bool(step_counts.get(item.key or "")),
-        )
-        if handoff is not None:
-            errors.append({"loc": ["columns", i, *handoff["loc"]], "msg": handoff["msg"]})
     return errors
 
 
@@ -523,8 +513,6 @@ async def replace_columns(session: AsyncSession, board: KanbanBoard, data: Board
         column.position = position
         # The final column has no next column, so it never auto-advances.
         column.auto_advance = item.auto_advance and position != last
-        column.handoff_produces = item.handoff_produces
-        column.handoff_consumes = item.handoff_consumes
     board.columns_version += 1
     await session.commit()
     await _broadcast(board.project_id)
@@ -622,14 +610,6 @@ async def update_board_pipeline(
     session: AsyncSession, board: KanbanBoard, data: BoardPipelineUpdate
 ) -> BoardPipelineRead:
     await _validate_steps(session, board, data.columns)
-    producing = {c.key for c in await active_columns(session, board.id) if c.handoff_produces}
-    emptied = [
-        {"loc": ["columns", key], "msg": "column_handoff_requires_agents"}
-        for key, steps in data.columns.items()
-        if key in producing and not steps
-    ]
-    if emptied:
-        raise ValidationFailed("Uma coluna que produz handoff precisa de ao menos um agente", errors=emptied)
     report = await context_validation.validate_chain(
         session, board, {key: [s.agent_id for s in steps] for key, steps in data.columns.items()}
     )

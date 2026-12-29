@@ -658,12 +658,23 @@ async def list_for_card(session: AsyncSession, card: TaskCard) -> CardHandoffsRe
         )
         for key, items in by_column.items()
     ]
+    producing = await _producing_columns(session, card.board_id)
     producers = [
         HandoffProducer(key=c.key, name=c.name)
         for c in await board_service.active_columns(session, card.board_id)
-        if c.handoff_produces
+        if c.key in producing
     ]
     return CardHandoffsRead(producers=producers, columns=columns)
+
+
+async def _producing_columns(session: AsyncSession, board_id: uuid.UUID) -> set[str]:
+    """Column keys that hold at least one agent whose manifest declares `produce` (epic 04edd5a0, D11)."""
+    steps = (await session.scalars(select(PipelineStep).where(PipelineStep.board_id == board_id))).all()
+    return {
+        step.target
+        for step in steps
+        if step.agent is not None and produce_from_manifest(step.agent.context_manifest) is not None
+    }
 
 
 async def get_version(session: AsyncSession, card: TaskCard, column_key: str, version: int) -> CardHandoffRead:
@@ -698,9 +709,13 @@ async def create_human(
     if card.status == CardStatus.RUNNING or card.current_job_id is not None:
         raise CardRunningError("O card está em execução; edite o handoff quando terminar.")
     column = await board_service.find_column(session, card.board_id, data.column_key)
-    if column is None or column.removed_at is not None or not column.handoff_produces:
+    if (
+        column is None
+        or column.removed_at is not None
+        or data.column_key not in await _producing_columns(session, card.board_id)
+    ):
         raise HandoffColumnNotProducerError(
-            "Só colunas ativas que produzem handoff recebem uma nova versão",
+            "Só colunas ativas com agente que produz handoff recebem uma nova versão",
             errors=[{"loc": ["column_key"], "msg": "handoff_column_not_producer"}],
         )
     # The edit is a new version of the same agent: it takes the author, and the references, of that agent's
