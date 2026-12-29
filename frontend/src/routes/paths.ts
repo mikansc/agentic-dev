@@ -149,7 +149,7 @@ export function parseProjectPath(pathname: string): { projectId: string; section
 /** Same section and tab, other project. An idea belongs to its project, so Discover goes back to the idea list. */
 export function switchProjectPath(pathname: string, projectId: string): string {
   // Query and hash belong to the project being left (`?agent=`, `?card=`), so they never travel to the other one.
-  const current = parseProjectPath(pathname.split(/[?#]/)[0]);
+  const current = parseProjectPath(pathname.split(/[?#]/)[0] ?? '');
   if (!current) return projectPath(projectId);
   return projectPath(projectId, current.section, current.section === 'discover' ? null : current.tab);
 }
