@@ -16,7 +16,7 @@ function step(uid: string, agent_id: string): StepDraft {
 
 function render(entries: StepDraft[], onChange = vi.fn(), availableAgents = agents) {
   renderWithProviders(
-    <StepList entries={entries} agents={availableAgents} onChange={onChange} onOpenAgents={vi.fn()} />,
+    <StepList entries={entries} agents={availableAgents} onChange={onChange} projectId="p1" />,
   );
   return { onChange, user: setupUser() };
 }

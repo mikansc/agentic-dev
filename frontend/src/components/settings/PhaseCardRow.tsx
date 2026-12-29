@@ -107,7 +107,7 @@ interface StepProps {
   stepsByKey: Record<string, StepDraft[]>;
   agents: Agent[];
   onStepsChange: (phaseKey: string, steps: StepDraft[]) => void;
-  onOpenAgents: () => void;
+  projectId: string;
 }
 
 interface CardProps extends StepProps {
@@ -128,14 +128,14 @@ function AutoAdvanceIcon({ phase }: { phase: RowItem }) {
   );
 }
 
-function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, onOpenAgents, disabled }: StepProps & { phase: RowItem; disabled: boolean }) {
+function PhaseSteps({ phase, stepsByKey, agents, onStepsChange, projectId, disabled }: StepProps & { phase: RowItem; disabled: boolean }) {
   return (
     <StepList
       entries={stepsByKey[phase.key] ?? []}
       agents={agents}
       disabled={disabled}
       onChange={(steps) => onStepsChange(phase.key, steps)}
-      onOpenAgents={onOpenAgents}
+      projectId={projectId}
     />
   );
 }
