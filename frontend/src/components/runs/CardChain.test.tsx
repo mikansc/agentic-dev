@@ -69,6 +69,19 @@ describe('CardChain', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows the manifest warnings of each step', async () => {
+    vi.spyOn(api, 'getCardChain').mockResolvedValue(
+      chain([
+        step({ step_index: 0, warnings: [{ code: 'command_without_prompt', message: 'Comando sem {prompt} no passo 1.' }] }),
+        step({ step_index: 1 }),
+      ]),
+    );
+    renderWithProviders(<CardChain cardId="card-1" />);
+    const first = await screen.findByTestId('chain-step-0');
+    expect(within(first).getByText('Comando sem {prompt} no passo 1.')).toBeInTheDocument();
+    expect(within(screen.getByTestId('chain-step-1')).queryByText(/prompt/)).not.toBeInTheDocument();
+  });
+
   it('shows only "Parar agente" on the running step and stops it', async () => {
     vi.spyOn(api, 'getCardChain').mockResolvedValue(
       chain(

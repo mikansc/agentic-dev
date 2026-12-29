@@ -5,7 +5,7 @@ import { api, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import type { CardStatus, ChainStep, ChainStepStatus } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
-import { Button, ErrorText, InsetCard, Muted, PlainList, Row } from '../ui';
+import { Button, ErrorText, InsetCard, Muted, Notice, PlainList, Row } from '../ui';
 import { RUN_STATUS_LABELS, Status } from './AgentRunList';
 
 const CHAIN_STATUS_LABELS: Record<ChainStepStatus, string> = { ...RUN_STATUS_LABELS, not_run: 'Não executado' };
@@ -108,6 +108,11 @@ export function CardChain({ cardId, readOnly = false }: { cardId: string; readOn
                     </Button>
                   ) : null)}
               </Row>
+              {step.warnings?.map((warning) => (
+                <Notice key={warning.message} $tone="warning">
+                  {warning.message}
+                </Notice>
+              ))}
             </InsetCard>
           );
         })}

@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { RowItem } from '../components/settings/PhaseCardRow';
 import { nextStepUid } from '../components/settings/PipelineBox';
 import type { StepDraft } from '../components/settings/StepEditor';
-import { api, errorCode, errorMessage } from '../services/api';
+import { api, errorCode, manifestErrorMessage } from '../services/api';
 import type { BoardColumn, BoardColumns, BoardPipeline } from '../types/api';
 import { useBoardColumns, useBoardPipeline } from './useBoards';
 import { queryKeys } from './useWebSocket';
@@ -202,7 +202,7 @@ export function useBoardColumnsAutosave(boardId: string) {
           queue.current = queue.current.slice(1);
           if (intent.kind === 'addColumn') queue.current = queue.current.filter((i) => keyOf(i) !== intent.tempId);
           // e.g. column_has_cards: "Há 3 cards ativos nesta coluna. Mova-os antes de remover."
-          setError(errorMessage(e));
+          setError(manifestErrorMessage(e));
         }
       }
       setPending(queue.current);
@@ -227,10 +227,10 @@ export function useBoardColumnsAutosave(boardId: string) {
   const stepsByKey: Record<string, StepDraft[]> = {};
   for (const [key, steps] of Object.entries(pipeline?.columns ?? {})) {
     const previous = [...(shownUids.current.get(key) ?? [])];
-    stepsByKey[key] = steps.map(({ agent_id, chain_previous }) => {
+    stepsByKey[key] = steps.map(({ agent_id, chain_previous, warnings }) => {
       const match = previous.findIndex((p) => p.agent_id === agent_id);
       const uid = match === -1 ? nextStepUid() : previous.splice(match, 1)[0]!.uid;
-      return { uid, agent_id, chain_previous };
+      return { uid, agent_id, chain_previous, warnings: warnings?.map((w) => w.message) };
     });
   }
   let columns = confirmed?.columns ?? [];

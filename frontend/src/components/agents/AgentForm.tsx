@@ -4,7 +4,7 @@ import { useId, useState, type FormEvent } from 'react';
 import styled from 'styled-components';
 import { useHarnesses, useModels } from '../../hooks/useModels';
 import { queryKeys } from '../../hooks/useWebSocket';
-import { api, errorMessage } from '../../services/api';
+import { api, manifestErrorMessage } from '../../services/api';
 import { modelLabel, type Agent, type AgentInput, type ContextManifest } from '../../types/api';
 import {
   Button,
@@ -286,6 +286,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             fallbackModel={selectedFallback}
             command={form.command}
             skillsNotFound={editing ? detail.data?.skills_not_found : undefined}
+            manifestWarnings={editing ? detail.data?.warnings : undefined}
           />
           <Label>
             Descrição
@@ -413,7 +414,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               </CommandLabel>
             )}
           </div>
-          {save.error && <ErrorText role="alert">{errorMessage(save.error)}</ErrorText>}
+          {save.error && <ErrorText role="alert">{manifestErrorMessage(save.error)}</ErrorText>}
           <Row $justify="flex-end">
             <Button type="button" onClick={onClose}>
               Cancelar

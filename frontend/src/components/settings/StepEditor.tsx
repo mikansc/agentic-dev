@@ -3,7 +3,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { ExternalLink, GripVertical, Link2, Trash2 } from 'lucide-react';
 import styled from 'styled-components';
 import { modelLabel, type Agent } from '../../types/api';
-import { Button, CheckboxField, DragHandle, InsetCard, Muted, Row, Select, Text } from '../ui';
+import { Button, CheckboxField, DragHandle, InsetCard, Muted, Notice, Row, Select, Text } from '../ui';
 import { CanWriteBadge } from '../agents/AgentCatalog';
 import { GlobalBadge, agentOptionLabel } from '../agents/GlobalBadge';
 
@@ -11,6 +11,8 @@ export interface StepDraft {
   uid: string;
   agent_id: string;
   chain_previous: boolean;
+  /** Alertas do manifesto do agente neste passo; só leitura, vêm do servidor (epic 04edd5a0, D20). */
+  warnings?: string[];
 }
 
 interface Props {
@@ -108,6 +110,11 @@ export function StepEditor({ step, index, agents, onChange, onRemove, onOpenAgen
           />
         )}
       </StepMetaRow>
+      {step.warnings?.map((message) => (
+        <Notice key={message} $tone="warning">
+          {message}
+        </Notice>
+      ))}
     </InsetCard>
   );
 }

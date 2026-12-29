@@ -220,7 +220,7 @@ export interface ContextManifest {
     card: boolean;
     epic: boolean;
     scope: boolean;
-    source: 'all_producers';
+    source: 'all_producers' | 'previous_step';
     default_fields: ContextDefaultField[];
     /** Keys of the extras of other agents this one subscribes to. */
     extras: string[];
@@ -329,7 +329,16 @@ export interface AgentUsage {
   board_name?: string | null;
 }
 
+/** Non-blocking manifest alert (epic 04edd5a0, D20): the message already says the cause and the next step. */
+export interface ManifestWarning {
+  code: string;
+  message: string;
+  column?: string | null;
+}
+
 export interface AgentDetail extends Agent {
+  /** Manifest alerts; absent in older responses. */
+  warnings?: ManifestWarning[];
   usages: AgentUsage[];
   /** Skills the latest run of the current version warned as not found; absent in older responses. */
   skills_not_found?: string[];
@@ -348,6 +357,8 @@ export interface PipelineStep {
   agent_id: string;
   chain_previous: boolean;
   agent?: AgentSummary;
+  /** Manifest alerts of the step; absent in older responses. */
+  warnings?: ManifestWarning[];
 }
 
 export interface ProjectRepository {
@@ -1420,6 +1431,8 @@ export interface ChainStep {
   agent: AgentSummary;
   agent_version: number;
   chain_previous: boolean;
+  /** Manifest alerts of the step; absent in older responses. */
+  warnings?: ManifestWarning[];
   latest_run: AgentRun | null;
   status: ChainStepStatus;
   can_restart: boolean;

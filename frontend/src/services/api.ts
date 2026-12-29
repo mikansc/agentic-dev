@@ -6,6 +6,7 @@ import type {
   AgentInput,
   AgentRun,
   AgentRunLog,
+  AgentUsage,
   AppSettings,
   AppSettingsUpdate,
   ArchivedCardFilters,
@@ -213,6 +214,27 @@ export function errorMessage(error: unknown): string {
     return error.message;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Message of a manifest validation failure (epic 04edd5a0, D12/D13): `chain_invalid` lists each offending step;
+ * `manifest_breaks_chain` lists project, board and column of every chain the edit would break. Other errors keep
+ * `errorMessage`.
+ */
+export function manifestErrorMessage(error: unknown): string {
+  const code = errorCode(error);
+  if (code === 'chain_invalid') {
+    const errors = errorField<{ msg: string }[]>(error, 'errors') ?? [];
+    if (errors.length > 0) return errors.map((e) => e.msg).join(' ');
+  }
+  if (code === 'manifest_breaks_chain') {
+    const usages = errorField<AgentUsage[]>(error, 'usages') ?? [];
+    const where = usages
+      .map((u) => `${u.project_name} › ${u.board_name ?? u.board_prefix ?? 'quadro'} › ${u.target_name}`)
+      .join('; ');
+    return where ? `${errorMessage(error)} Cadeias afetadas: ${where}.` : errorMessage(error);
+  }
+  return errorMessage(error);
 }
 
 const data = <T>(p: Promise<{ data: T }>): Promise<T> => p.then((r) => r.data);
