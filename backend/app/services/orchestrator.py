@@ -88,6 +88,7 @@ from app.schemas.ws_messages import (
     JobDispatch,
     JobFinished,
     LogStreamMsg,
+    valid_github_pr_url,
     PlatformNotice,
     SlotQueueEvent,
     StepContext,
@@ -3263,7 +3264,16 @@ class Orchestrator:
             card.current_runner_protocol_version = None
             card.commit_hash = msg.commit_hash or card.commit_hash
             card.last_summary = msg.summary
-            card.pr_url = msg.pr_url or card.pr_url
+            if msg.pr_url:
+                clean_pr_url = valid_github_pr_url(msg.pr_url)
+                if clean_pr_url is not None:
+                    card.pr_url = clean_pr_url
+                else:
+                    logger.warning(
+                        "Ignoring invalid pr_url in JOB_FINISHED for card %s: %r",
+                        card.id,
+                        msg.pr_url[:200],
+                    )
             if msg.pr_merged:
                 card.pr_merged_at = utcnow()
                 card.merge_conflict_at = None
