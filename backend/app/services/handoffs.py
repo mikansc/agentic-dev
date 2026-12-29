@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, CardHandoff, CardStatus, HandoffOrigin, PipelineStep, ProjectRepository, TaskCard, User
+from app.models import Agent, AgentRunContext, CardHandoff, CardStatus, HandoffOrigin, PipelineStep, ProjectRepository, TaskCard, User
 from app.schemas.context_manifest import DEFAULT_FIELDS, ContextProduce
 from app.schemas.handoff import (
     EXTRA_KEY_MAX,
@@ -45,6 +45,7 @@ from app.schemas.handoff import (
 from app.schemas.ws_messages import CardHandoffEvent
 from app.services import boards as board_service
 from app.services import context_composer as composer
+from app.services.context_render import render_handoff
 from app.services import structured_output
 from app.services import usage as usage_service
 from app.services.connection_manager import manager
@@ -333,6 +334,64 @@ async def compose_for_dispatch(
         refs=composed.refs,
     )
     return ComposedDispatch(handoff, row.id, composed)
+
+
+def render_context(composed: ComposedDispatch | None) -> str | None:
+    """The exact text a step receives as variable context, or None when nothing was composed (D5, D11)."""
+    return None if composed is None else render_handoff(composed.handoff)
+
+
+def _context_fields(composed: ComposedDispatch | None) -> dict[str, list[str]]:
+    """Fields received, missing and cut of a composition, for the delivery registry (D9)."""
+    if composed is None:
+        return {"received": [], "missing": [], "truncated": []}
+    context = composed.composed
+    received = [
+        name
+        for name, present in (
+            ("summary", bool(context.summaries)),
+            ("decisions", bool(context.decisions)),
+            ("pending", bool(context.pending)),
+            ("risks", bool(context.risks)),
+            ("refs", context.refs is not None and not context.refs.is_empty()),
+        )
+        if present
+    ]
+    received += [f"extras.{key}" for key in sorted({e.key for e in context.extras})]
+    missing = [w["section"] for w in context.warnings if w.get("code") == composer.SECTION_MISSING]
+    truncated = [w["code"] for w in context.warnings if w.get("code") == composer.CONTEXT_TRUNCATED]
+    return {"received": received, "missing": missing, "truncated": truncated}
+
+
+def record_context(
+    session: AsyncSession, agent_run_id: uuid.UUID, composed: ComposedDispatch | None, text: str | None
+) -> AgentRunContext:
+    """Adds the immutable registry of what a run received (D9): added to the session, committed by the caller.
+    A run that received nothing still has its row, empty."""
+    sources = (
+        []
+        if composed is None
+        else [
+            {
+                "handoff_id": str(s.handoff_id),
+                "agent_name": s.agent_name,
+                "agent_version": s.agent_version,
+                "seq": s.seq,
+                "column_key": s.column_key,
+            }
+            for s in composed.composed.sources
+        ]
+    )
+    record = AgentRunContext(
+        agent_run_id=agent_run_id,
+        sources=sources,
+        fields=_context_fields(composed),
+        chars=len(text or ""),
+        text=text,
+        warnings=[] if composed is None else list(composed.composed.warnings),
+    )
+    session.add(record)
+    return record
 
 
 def _stored_refs(handoff: CardHandoff) -> HandoffRefs | None:
