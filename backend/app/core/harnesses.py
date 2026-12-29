@@ -162,6 +162,10 @@ class MissingHarnesses:
     outdated: tuple[str, ...] = ()
     combined: tuple[str, ...] = ()
 
+    def error(self) -> str:
+        """The user-facing PT-BR error for this classification."""
+        return missing_harness_error(self.absent, self.outdated, self.combined)
+
 
 def harness_display_name(harness_id: str) -> str:
     """The user-facing tool name of `harness_id`; the raw ID for a harness the registry does not know."""

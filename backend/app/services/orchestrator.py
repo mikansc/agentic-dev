@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from app.core.agent_actions import denied_actions
 from app.core.config import get_settings
 from app.core.database import db
-from app.core.harnesses import missing_harness_error, required_harnesses
+from app.core.harnesses import required_harnesses
 from app.models import (
     CARD_GENERATION_TARGET,
     Agent,
@@ -1258,7 +1258,7 @@ class Orchestrator:
             ):
                 missing = self.connections.missing_harnesses(owner_id, harnesses)
                 card.status = CardStatus.FAILED
-                card.last_error = missing_harness_error(missing.absent, missing.outdated, missing.combined)
+                card.last_error = missing.error()
                 card.current_job_id = None
                 _clear_pending_execution(card)
                 await session.commit()
@@ -3230,7 +3230,7 @@ class Orchestrator:
                 owner_id, harnesses
             ):
                 missing = self.connections.missing_harnesses(owner_id, harnesses)
-                await epic_execution.fail_queued_job(session, epic, missing_harness_error(missing.absent, missing.outdated, missing.combined))
+                await epic_execution.fail_queued_job(session, epic, missing.error())
                 await session.commit()
                 await self.broadcast_epic(epic)
                 return
@@ -3537,7 +3537,7 @@ class Orchestrator:
             and not self.connections.has_compatible_runner(owner_id, harnesses)
         ):
             missing = self.connections.missing_harnesses(owner_id, harnesses)
-            await self._fail_discover_job(session, turn.job_id, missing_harness_error(missing.absent, missing.outdated, missing.combined), broadcast=False)
+            await self._fail_discover_job(session, turn.job_id, missing.error(), broadcast=False)
             await self._broadcast_idea_state(session, idea)
             return False
         active_repos = await repository_service.active_repositories(session, idea.project_id)
