@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link2, Play, RotateCcw, Square } from 'lucide-react';
+import { Play, RotateCcw, Square } from 'lucide-react';
 import { queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import type { CardStatus, ChainStep, ChainStepStatus } from '../../types/api';
 import { CanWriteBadge } from '../agents/AgentCatalog';
+import { formatManifestSummary } from '../agents/contextManifest';
 import { Button, ErrorText, InsetCard, Muted, Notice, PlainList, Row } from '../ui';
 import { RUN_STATUS_LABELS, Status } from './AgentRunList';
 
@@ -55,11 +56,6 @@ export function CardChain({ cardId, readOnly = false }: { cardId: string; readOn
             >
               <Row $justify="space-between" $gap={2}>
                 <Row $gap={2} $minWidth={0}>
-                  {step.chain_previous && (
-                    <span title="Recebe a resposta do agente anterior">
-                      <Link2 size={12} aria-hidden />
-                    </span>
-                  )}
                   <strong>
                     {step.step_index + 1}. {step.agent.name}
                   </strong>
@@ -108,6 +104,7 @@ export function CardChain({ cardId, readOnly = false }: { cardId: string; readOn
                     </Button>
                   ) : null)}
               </Row>
+              <Muted>{formatManifestSummary(step.agent.context_manifest)}</Muted>
               {step.warnings?.map((warning) => (
                 <Notice key={warning.message} $tone="warning">
                   {warning.message}

@@ -134,14 +134,12 @@ describe('Board', () => {
       description: 'Revisão da spec',
       role: 'free',
       auto_advance: false,
-      handoff_produces: false,
-      handoff_consumes: false,
       active_cards: 1,
     });
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(columns);
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({
       columns: {
-        doing: [{ agent_id: 'a1', chain_previous: false, agent: { name: 'Dev', model: null, skills: [], can_write: true } }],
+        doing: [{ agent_id: 'a1', agent: { name: 'Dev', model: null, skills: [], can_write: true } }],
       },
     });
 

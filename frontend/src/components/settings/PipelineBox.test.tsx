@@ -10,8 +10,8 @@ const agents = [
   makeAgent({ id: 'a2', name: 'Reviewer', skills: [], model: null }),
 ];
 
-function step(uid: string, agent_id: string, chain_previous = false): StepDraft {
-  return { uid, agent_id, chain_previous };
+function step(uid: string, agent_id: string): StepDraft {
+  return { uid, agent_id };
 }
 
 function render(entries: StepDraft[], onChange = vi.fn(), availableAgents = agents) {
@@ -38,7 +38,7 @@ describe('StepList', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     const next = onChange.mock.calls[0]![0] as StepDraft[];
     expect(next).toHaveLength(2);
-    expect(next[1]).toMatchObject({ agent_id: 'a1', chain_previous: false });
+    expect(next[1]).toMatchObject({ agent_id: 'a1' });
     expect(next[1]!.uid).toMatch(/^a\d+$/);
   });
 

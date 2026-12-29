@@ -146,8 +146,6 @@ export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardC
       description: null,
       role: i === 0 ? 'initial' : i === last ? 'final' : 'free',
       auto_advance: false,
-      handoff_produces: false,
-      handoff_consumes: false,
       active_cards: 0,
       ...(overrides[i] ?? {}),
     })),

@@ -21,14 +21,14 @@ beforeEach(() => {
 });
 
 /** A client with the board pipeline already loaded, so the manual-run button is decided on the first render. */
-function pipelineClient(columns: Record<string, { agent_id: string; chain_previous: boolean }[]> = {}) {
+function pipelineClient(columns: Record<string, { agent_id: string }[]> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(queryKeys.boardPipeline('b1'), { columns });
   return client;
 }
 
 describe('LogViewer', () => {
-  const columnAgents = [{ agent_id: 'agent-1', chain_previous: false }];
+  const columnAgents = [{ agent_id: 'agent-1' }];
   const withColumnAgents = () => vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: { doing: columnAgents } });
 
   beforeEach(() => {
@@ -147,7 +147,6 @@ describe('LogViewer', () => {
           agent_id: 'agent-1',
           agent: { name: 'Coder', model: null, skills: [], can_write: true },
           agent_version: 3,
-          chain_previous: false,
           latest_run: null,
           status: 'failed',
           can_restart: true,
@@ -235,7 +234,6 @@ describe('LogViewer', () => {
           agent_id: 'agent-1',
           agent: { name: 'Coder', model: null, skills: [], can_write: true },
           agent_version: 1,
-          chain_previous: false,
           latest_run: null,
           status: 'failed',
           can_restart: true,
@@ -249,7 +247,6 @@ describe('LogViewer', () => {
           agent_id: 'agent-2',
           agent: { name: 'Runner', model: null, skills: [], can_write: false },
           agent_version: 1,
-          chain_previous: false,
           latest_run: null,
           status: 'not_run',
           can_restart: false,
@@ -263,7 +260,6 @@ describe('LogViewer', () => {
           agent_id: 'agent-3',
           agent: { name: 'Stopper', model: null, skills: [], can_write: false },
           agent_version: 1,
-          chain_previous: false,
           latest_run: null,
           status: 'running',
           can_restart: false,

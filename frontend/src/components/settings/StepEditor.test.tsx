@@ -6,7 +6,7 @@ import type { Agent } from '../../types/api';
 import { StepEditor, type StepDraft } from './StepEditor';
 
 function renderStep(agent: Agent, index = 0, onChange = vi.fn(), agents: Agent[] = [agent]) {
-  const step: StepDraft = { uid: 's1', agent_id: agent.id, chain_previous: false };
+  const step: StepDraft = { uid: 's1', agent_id: agent.id };
   renderWithProviders(
     <StepEditor
       step={step}
@@ -26,7 +26,6 @@ describe('StepEditor', () => {
     const step: StepDraft = {
       uid: 's1',
       agent_id: 'a1',
-      chain_previous: false,
       warnings: ['O comando fixo do agente "Reviewer" não usa {prompt}.'],
     };
     renderWithProviders(
@@ -40,7 +39,7 @@ describe('StepEditor', () => {
     const first = makeAgent({ id: 'a1', name: 'Reviewer' });
     const second = makeAgent({ id: 'a2', name: 'Writer' });
     const onChange = vi.fn();
-    const step: StepDraft = { uid: 's1', agent_id: 'a1', chain_previous: false, warnings: ['Alerta do Reviewer.'] };
+    const step: StepDraft = { uid: 's1', agent_id: 'a1', warnings: ['Alerta do Reviewer.'] };
     renderWithProviders(
       <StepEditor step={step} index={0} agents={[first, second]} onChange={onChange} onRemove={vi.fn()} onOpenAgent={vi.fn()} />,
     );
@@ -68,21 +67,36 @@ describe('StepEditor', () => {
     expect(screen.getByRole('button', { name: 'Remover Reviewer' })).toBeInTheDocument();
   });
 
-  it('hides the chain checkbox on the first step', () => {
-    renderStep(makeAgent(), 0);
-
+  it('never renders the legacy chain_previous checkbox', () => {
+    renderStep(makeAgent(), 1);
     expect(screen.queryByRole('checkbox', { name: /Usar resposta do passo anterior/ })).not.toBeInTheDocument();
   });
 
-  it('toggles chaining on later steps', async () => {
-    const { onChange, step } = renderStep(makeAgent(), 1);
-
-    const user = setupUser();
-    const chain = screen.getByRole('checkbox', { name: 'Usar resposta do passo anterior no passo 2' });
-    expect(chain).not.toBeChecked();
-    await user.click(chain);
-
-    expect(onChange).toHaveBeenCalledWith({ ...step, chain_previous: true });
+  it('shows the agent manifest summary including scope and extras', () => {
+    renderStep(
+      makeAgent({
+        context_manifest: {
+          schema_version: 1,
+          read: {
+            card: true,
+            epic: true,
+            scope: true,
+            source: 'previous_step',
+            default_fields: ['summary', 'risks'],
+            extras: ['notes'],
+          },
+          produce: {
+            default_fields: ['summary'],
+            extras: [{ key: 'report', description: 'Relatório', max_chars: 1000 }],
+          },
+        },
+      }),
+    );
+    expect(
+      screen.getByText(
+        'Lê: card · épico · escopo · resumo, riscos (passo anterior) · extras: notes | Entrega: resumo, extra: report',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('disambiguates local and global homonyms in the select and shows GlobalBadge only for global agents', async () => {
@@ -101,7 +115,7 @@ describe('StepEditor', () => {
 
     const user = setupUser();
     await user.selectOptions(select, 'global-rev');
-    expect(onChange).toHaveBeenCalledWith({ uid: 's1', agent_id: 'global-rev', chain_previous: false });
+    expect(onChange).toHaveBeenCalledWith({ uid: 's1', agent_id: 'global-rev' });
   });
 
   it('shows GlobalBadge alongside CanWriteBadge when the selected agent is global', () => {

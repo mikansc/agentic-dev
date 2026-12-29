@@ -7,39 +7,34 @@ import { makeBoardColumns } from '../test/factories';
 import type { BoardColumns, BoardPipeline } from '../types/api';
 import { applyColumnIntent, useBoardColumnsAutosave } from './useBoardColumnsAutosave';
 
-const flags = (columns: BoardColumns['columns'], key: string) => {
-  const column = columns.find((c) => c.key === key)!;
-  return { produces: column.handoff_produces, consumes: column.handoff_consumes };
-};
+describe('applyColumnIntent', () => {
+  const { columns } = makeBoardColumns();
 
-describe('applyColumnIntent handoff flags (AD-94)', () => {
-  const { columns } = makeBoardColumns([{}, {}, { handoff_produces: true, handoff_consumes: true }]);
-
-  it('adds a column with the flags of the intent', () => {
+  it('adds a column before the final one', () => {
     const next = applyColumnIntent(columns, {
       kind: 'addColumn',
       tempId: 'tmp_x',
       name: 'Spec',
       description: null,
       auto_advance: false,
-      handoff_produces: false,
-      handoff_consumes: true,
     });
-    expect(flags(next, 'tmp_x')).toEqual({ produces: false, consumes: true });
+    expect(next.at(-2)?.key).toBe('tmp_x');
+    expect(next.at(-2)?.name).toBe('Spec');
   });
 
-  it('edits the flags of a column', () => {
+  it('edits a column', () => {
     const next = applyColumnIntent(columns, {
       kind: 'editColumn',
       key: 'doing',
-      name: 'Doing',
-      description: null,
-      auto_advance: false,
-      handoff_produces: false,
-      handoff_consumes: true,
+      name: 'Doing 2',
+      description: 'Updated',
+      auto_advance: true,
     });
-    expect(flags(next, 'doing')).toEqual({ produces: false, consumes: true });
-    expect(flags(next, 'todo')).toEqual({ produces: false, consumes: false });
+    expect(next.find((c) => c.key === 'doing')).toMatchObject({
+      name: 'Doing 2',
+      description: 'Updated',
+      auto_advance: true,
+    });
   });
 });
 
@@ -58,28 +53,20 @@ describe('useBoardColumnsAutosave', () => {
     return renderHook(() => useBoardColumnsAutosave('b1'), { wrapper });
   }
 
-  it('saves a pending setSteps before the editColumn that turns on produces', async () => {
+  it('saves a pending setSteps before a subsequent editColumn', async () => {
     const order: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    let stepsSaved = false;
     vi.spyOn(api, 'putBoardPipeline').mockImplementation(async (_id, body) => {
       order.push('pipeline');
       await gate;
-      stepsSaved = true;
       return { columns: body } as BoardPipeline;
     });
     vi.spyOn(api, 'putBoardColumns').mockImplementation(async (_id, body) => {
       order.push('columns');
-      // The backend rule column_handoff_requires_agents: the agents must already be saved.
-      const doing = body.columns.find((c) => c.key === 'doing')!;
-      if (doing.handoff_produces && !stepsSaved) throw new Error('column_handoff_requires_agents');
       columns = {
         columns_version: columns.columns_version + 1,
-        columns: columns.columns.map((c) => {
-          const sent = body.columns.find((b) => b.key === c.key)!;
-          return { ...c, handoff_produces: sent.handoff_produces, handoff_consumes: sent.handoff_consumes };
-        }),
+        columns: body.columns.map((c, i) => ({ ...columns.columns[0]!, ...c, key: c.key ?? `c_${i}`, role: 'free' })),
       };
       return columns;
     });
@@ -90,20 +77,17 @@ describe('useBoardColumnsAutosave', () => {
       result.current.dispatch({
         kind: 'setSteps',
         columnKey: 'doing',
-        steps: [{ uid: 's1', agent_id: 'dev', chain_previous: false }],
+        steps: [{ uid: 's1', agent_id: 'dev' }],
       });
       result.current.dispatch({
         kind: 'editColumn',
         key: 'doing',
-        name: 'Doing',
+        name: 'Doing 2',
         description: null,
-        auto_advance: false,
-        handoff_produces: true,
-        handoff_consumes: false,
+        auto_advance: true,
       });
     });
-    // The edit shows at once, while the steps are still being saved.
-    expect(flags(result.current.columns, 'doing').produces).toBe(true);
+    expect(result.current.columns.find((c) => c.key === 'doing')?.name).toBe('Doing 2');
     expect(api.putBoardColumns).not.toHaveBeenCalled();
 
     release();
@@ -111,10 +95,10 @@ describe('useBoardColumnsAutosave', () => {
     expect(order).toEqual(['pipeline', 'columns']);
     expect(result.current.error).toBeNull();
     const body = vi.mocked(api.putBoardColumns).mock.calls[0]![1];
-    expect(body.columns.find((c) => c.key === 'doing')).toMatchObject({ handoff_produces: true, handoff_consumes: false });
+    expect(body.columns.find((c) => c.key === 'doing')).toMatchObject({ name: 'Doing 2', auto_advance: true });
   });
 
-  it('sends the flags of a new column in the PUT', async () => {
+  it('sends a new column in the PUT without legacy handoff flags', async () => {
     vi.spyOn(api, 'putBoardColumns').mockImplementation(async (_id, body) => {
       columns = {
         columns_version: 1,
@@ -132,8 +116,6 @@ describe('useBoardColumnsAutosave', () => {
         name: 'Spec',
         description: null,
         auto_advance: false,
-        handoff_produces: false,
-        handoff_consumes: true,
       }),
     );
     await waitFor(() => expect(result.current.status).toBe('saved'));
@@ -143,8 +125,6 @@ describe('useBoardColumnsAutosave', () => {
       name: 'Spec',
       description: null,
       auto_advance: false,
-      handoff_produces: false,
-      handoff_consumes: true,
     });
   });
 });
