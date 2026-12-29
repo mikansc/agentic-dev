@@ -43,7 +43,15 @@ EXECUTION_FIELDS = (
     "effort",
     "fallback_model_id",
     "fallback_effort",
+    "context_manifest",
 )
+
+
+def _default_context_manifest() -> dict[str, Any]:
+    """RF-02 default for agents created without a manifest (lazy import: schemas depend on the models)."""
+    from app.schemas.context_manifest import default_manifest
+
+    return default_manifest()
 
 
 class Agent(UUIDPrimaryKey, Timestamps, Base):
@@ -94,6 +102,9 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
         ForeignKey("model_catalog.id", ondelete="RESTRICT"), index=True, default=None
     )
     fallback_effort: Mapped[str | None] = mapped_column(String(20), default=None)
+    # Context manifest (epic 04edd5a0, D1): what the agent reads and delivers on Kanban cards, validated by
+    # app.schemas.context_manifest.ContextManifest. NULL for agents saved before migration 0067 (no backfill).
+    context_manifest: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=_default_context_manifest)
     version: Mapped[int] = mapped_column(Integer, default=1)
 
     project: Mapped["Project | None"] = relationship(back_populates="agents")
@@ -137,6 +148,7 @@ class Agent(UUIDPrimaryKey, Timestamps, Base):
                 if self.fallback_model is not None and self.fallback_model.provider_profile_id is not None
                 else None
             ),
+            "context_manifest": self.context_manifest,
             "version": self.version,
         }
 
@@ -255,6 +267,27 @@ class AgentRun(UUIDPrimaryKey, Timestamps, Base):
     consumed_handoff: Mapped["CardHandoff | None"] = relationship(
         viewonly=True, lazy="raise", primaryjoin="foreign(AgentRun.consumed_handoff_id) == CardHandoff.id"
     )
+
+
+class AgentRunContext(UUIDPrimaryKey, Timestamps, Base):
+    """The context a run received, recorded once when the backend composes it (epic 04edd5a0, D9).
+
+    1:1 with `agent_runs` and insert-only: what the card, epic, scope, handoff versions and extras contributed, with
+    the fields received, missing and cut, the size and the exact text of the variable context.
+    """
+
+    __tablename__ = "agent_run_contexts"
+    __table_args__ = (UniqueConstraint("agent_run_id", name="uq_agent_run_contexts_agent_run_id"),)
+
+    agent_run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
+    # Handoff versions delivered, e.g. [{"handoff_id", "agent_name", "agent_version", "seq", "fields"}].
+    sources: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, default=None)
+    # Fields received, missing and cut: {"received": [...], "missing": [...], "truncated": [...]}.
+    fields: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
+    chars: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Exact text of the variable context; loaded on demand.
+    text: Mapped[str | None] = mapped_column(Text, deferred=True, default=None)
+    warnings: Mapped[list[dict[str, str]] | None] = mapped_column(JSONType, default=None)
 
 
 # Link between agents and the global tag catalog (epic b88e5fc2, D1). Not part of EXECUTION_FIELDS or the snapshot.
