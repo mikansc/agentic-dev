@@ -589,8 +589,6 @@ def test_a_merge_conflict_cites_the_branch_of_the_cards_repository(client: TestC
         [resolve] = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
 
     assert (resolve["column"], resolve["base_branch"]) == ("review", branch)
-    assert (
-        f"- resolver conflito com a feature branch `{branch}` de web: atualize o branch do card a partir dela"
-        in resolve["context_text"]
-    )
+    [notice] = resolve["platform_notices"]
+    assert f"feature branch `{branch}` de web" in notice["text"]
     assert client.get(f"/api/v1/cards/{card['id']}").json()["merge_conflict_at"] is not None

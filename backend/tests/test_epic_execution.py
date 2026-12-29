@@ -444,8 +444,10 @@ def test_merge_conflict_sends_the_card_back_to_its_last_agent_column(client: Tes
         [resolve] = [m for m in messages if m["type"] == "JOB_DISPATCH"]
 
     assert resolve["column"] == "review" and resolve["base_branch"] == branch
-    assert resolve["context_text"].startswith("## Handoff da coluna")
-    assert f"`{branch}`" in resolve["context_text"] and "### Pendências" in resolve["context_text"]
+    # The conflict is a platform notice of the card, not a synthetic handoff version (epic 04edd5a0, D8).
+    assert resolve["context_text"] is None
+    [notice] = resolve["platform_notices"]
+    assert notice["kind"] == "merge_conflict" and f"`{branch}`" in notice["text"]
     back = client.get(f"/api/v1/cards/{card['id']}").json()
     assert back["column"] == "review" and back["merge_conflict_at"] is not None and not back["is_archived"]
 

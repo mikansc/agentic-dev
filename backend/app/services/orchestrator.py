@@ -88,6 +88,7 @@ from app.schemas.ws_messages import (
     JobDispatch,
     JobFinished,
     LogStreamMsg,
+    PlatformNotice,
     SlotQueueEvent,
     StepContext,
     WorktreeRelease,
@@ -213,6 +214,19 @@ def step_specs(
             spec.denied_actions = denied_actions(spec.actions)
         specs.append(spec)
     return specs
+
+
+def platform_notices_for(
+    card: TaskCard, steps: list[PipelineStep], job_indexes: list[int], step_index: int
+) -> list[PlatformNotice]:
+    """The platform notices `step_index` receives (epic 04edd5a0, D8): the card's pending notices go to the steps of
+    the job that write in the column, or to the job's first step when none writes. Independent of the manifest."""
+    if not card.platform_notices or card.column == FINAL_KEY or not job_indexes:
+        return []
+    writers = [i for i in job_indexes if i < len(steps) and steps[i].agent.can_write]
+    if step_index not in (writers or job_indexes[:1]):
+        return []
+    return [PlatformNotice.model_validate(n) for n in card.platform_notices]
 
 
 def _clear_pending_execution(card: TaskCard) -> None:
@@ -1242,10 +1256,7 @@ class Orchestrator:
         handoff = None
         # Epic 04edd5a0, D4/D11: the context is composed from the board's versions at every dispatch (Play, restart,
         # retry); a consuming column without any version still runs, with no handoff.
-        if (card.merge_conflict_at is not None and card.column != FINAL_KEY) or (
-            column is not None and column.handoff_consumes
-        ):
-            # The conflict's pending item reaches the agent even where handoffs are not consumed (R9).
+        if column is not None and column.handoff_consumes:
             handoff = await handoff_service.compose_for_dispatch(session, card, steps, start_index)
         project = await session.get(Project, card.project_id)
         assert project is not None
@@ -1800,6 +1811,9 @@ class Orchestrator:
             actions=actions,
             epic=await self._dispatch_epic(session, card, epic, feature_branch),
             context_text=context_text,
+            platform_notices=platform_notices_for(
+                card, steps, [start_index] if isolated else list(range(start_index, len(steps))), start_index
+            ),
             setup_command=repository.worktree_setup_command,
         )
         runner.active_jobs[job_id] = ActiveJob(
@@ -2918,6 +2932,12 @@ class Orchestrator:
                 text = handoff_service.render_context(composed)
                 handoff_service.record_context(session, next_run.id, composed, text)
                 await session.commit()
+            if card.platform_notices:
+                column_steps = await board_service.get_column_steps(session, card.board_id, card.column)
+                job_indexes = sorted(
+                    await session.scalars(select(AgentRun.step_index).where(AgentRun.job_id == run.job_id))
+                )
+                reply.platform_notices = platform_notices_for(card, column_steps, job_indexes, next_run.step_index)
         reply.context_text = text
         await self.connections.send_to_runner(conn, reply)
 
@@ -2926,10 +2946,7 @@ class Orchestrator:
     ) -> handoff_service.ComposedDispatch | None:
         """The context of the step at `step_index`, composed now from the newest versions (RF-09, D4)."""
         column = await board_service.find_column(session, card.board_id, card.column)
-        if not (
-            (card.merge_conflict_at is not None and card.column != FINAL_KEY)
-            or (column is not None and column.handoff_consumes)
-        ):
+        if column is None or not column.handoff_consumes:
             return None
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
         return await handoff_service.compose_for_dispatch(session, card, steps, step_index)
@@ -3226,6 +3243,7 @@ class Orchestrator:
             if msg.pr_merged:
                 card.pr_merged_at = utcnow()
                 card.merge_conflict_at = None
+                card.platform_notices = None
             if msg.status == "failed" and msg.error_code == "merge_conflict":
                 await self._send_back_for_conflict(session, card, msg.error)
                 return
@@ -3318,13 +3336,15 @@ class Orchestrator:
 
     async def _send_back_for_conflict(self, session: AsyncSession, card: TaskCard, error: str | None) -> None:
         """The card's PR conflicts with its epic's feature branch: back to the last agent column before the
-        final one, with the pending item in its handoff, and that column runs (R9)."""
+        final one, carrying the merge-conflict platform notice, and that column runs (R9, epic 04edd5a0, D8)."""
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
         # The feature branch of the card's repository, the one its PR targets (D13).
         branch = await self._card_feature_branch(session, card, epic) or "da feature"
         label = (await self._card_repository(session, card)).label
         target = await epic_execution.merge_conflict_column(session, card)
         card.merge_conflict_at = utcnow()
+        # The notice rides on the card, not on a handoff version: it reaches the agents whatever their manifest (D8).
+        card.platform_notices = [epic_execution.conflict_notice(branch, label)]
         card.last_error = error or f"Conflito ao mergear na feature branch {branch} de {label}"
         if target is None:
             card.status = CardStatus.FAILED
@@ -3332,10 +3352,6 @@ class Orchestrator:
             await session.commit()
             await self.broadcast_card(card)
             return
-        handoff = await handoff_service.create_version(
-            session, card, FINAL_KEY, epic_execution.conflict_handoff(branch, label), origin=HandoffOrigin.AGENT
-        )
-        await handoff_service.broadcast(handoff)
         card.status = CardStatus.IDLE
         await self.move_card(session, card, target, inherit_slot=True)
 
