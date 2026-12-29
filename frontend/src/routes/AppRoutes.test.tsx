@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, type AxiosResponse } from 'axios';
-import { MemoryRouter, useNavigate } from 'react-router';
+import { createMemoryRouter, Outlet, RouterProvider, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -15,7 +15,7 @@ import { LocationProbe } from '../test/location';
 import { setupUser } from '../test/utils';
 import { makeAgentCallDetail, makeAgentCallPage, makeUsageSummary } from '../test/usage';
 import type { Project } from '../types/api';
-import { AppRoutes } from './AppRoutes';
+import { appRoutes } from './AppRoutes';
 import { parseProjectPath } from './paths';
 
 let user: ReturnType<typeof setupUser>;
@@ -136,14 +136,14 @@ async function preload(client: QueryClient, route: string | { pathname: string; 
 export async function renderApp(route: string | { pathname: string; state: unknown }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await preload(client, route);
+  const router = createMemoryRouter(
+    [{ element: <><Outlet /><LocationProbe /><HistoryBack /></>, children: appRoutes }],
+    { initialEntries: [route] },
+  );
   render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
-        <MemoryRouter initialEntries={[route]}>
-          <AppRoutes />
-          <LocationProbe />
-          <HistoryBack />
-        </MemoryRouter>
+        <RouterProvider router={router} />
       </ThemeProvider>
     </QueryClientProvider>,
   );

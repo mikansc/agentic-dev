@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { Link, MemoryRouter } from 'react-router';
+import { Link } from 'react-router';
+import { RouterHarness } from '../../test/router';
 import { ServerStyleSheet, ThemeProvider } from 'styled-components';
 import { render, screen } from '@testing-library/react';
 import { theme } from '../../styles/theme';
@@ -204,7 +205,7 @@ describe('DropdownMenu', () => {
   it('renders items as links when polymorphic', async () => {
     const user = setupUser();
     render(
-      <MemoryRouter>
+      <RouterHarness>
         <ThemeProvider theme={theme}>
           <div style={{ position: 'relative' }}>
             <button type="button">Menu</button>
@@ -218,7 +219,7 @@ describe('DropdownMenu', () => {
             </DropdownMenu>
           </div>
         </ThemeProvider>
-      </MemoryRouter>,
+      </RouterHarness>,
     );
 
     const internal = screen.getByRole('menuitem', { name: 'Épicos' });

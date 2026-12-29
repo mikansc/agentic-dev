@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { RouterHarness } from '../test/router';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentTag } from '../types/api';
 import { AGENT_SEARCH_DEBOUNCE_MS, parseAgentFilters, useAgentFilters } from './useAgentFilters';
@@ -29,9 +30,9 @@ function createWrapper(initialEntry: string) {
   }
   function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <MemoryRouter initialEntries={[initialEntry]}>
+      <RouterHarness route={initialEntry}>
         <LocationObserver>{children}</LocationObserver>
-      </MemoryRouter>
+      </RouterHarness>
     );
   }
   return { Wrapper, getSearch: () => latestSearch };

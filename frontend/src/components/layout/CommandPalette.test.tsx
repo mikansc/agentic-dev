@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { RouterHarness } from '../../test/router';
 import { ThemeProvider } from 'styled-components';
 import { useCommandPalette } from '../../hooks/useCommandPalette';
 import { TEMPLATES_CREATE_LABEL } from '../../routes/paths';
@@ -53,10 +54,10 @@ function renderPalette(shell: ShellValue = makeShell()) {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ThemeProvider theme={theme}>
         <ShellContext.Provider value={shell}>
-          <MemoryRouter initialEntries={['/']}>
+          <RouterHarness route={'/'}>
             <Harness />
             <LocationDisplay />
-          </MemoryRouter>
+          </RouterHarness>
         </ShellContext.Provider>
       </ThemeProvider>
     </QueryClientProvider>,

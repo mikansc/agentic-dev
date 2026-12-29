@@ -1,12 +1,13 @@
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { RouterHarness } from '../test/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IDEA_SEARCH_DEBOUNCE_MS, useIdeaFilters } from './useIdeaFilters';
 
 const setup = (url = '/projects/p1/discover') => {
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <MemoryRouter initialEntries={[url]}>{children}</MemoryRouter>
+    <RouterHarness route={url}>{children}</RouterHarness>
   );
   return renderHook(() => ({ ideas: useIdeaFilters(), search: useLocation().search }), { wrapper });
 };
