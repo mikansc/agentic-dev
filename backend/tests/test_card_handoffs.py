@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Agent, CardHandoff, HandoffOrigin, PipelineStep, TaskCard
+from app.schemas.context_manifest import ContextManifest
 from app.schemas.handoff import HandoffContent, HandoffRefs, parse_refs
 from app.services import boards as board_service
 from app.services import handoffs as handoff_service
@@ -370,23 +371,48 @@ async def _set_refs(session: AsyncSession, handoff_id: uuid.UUID) -> None:
     await session.commit()
 
 
-def test_dispatch_without_a_manifest_reads_the_previous_step_by_highest_seq(client: TestClient) -> None:
-    _, card = _setup(client, PRODUCERS)
-    a, b = uuid.uuid4(), uuid.uuid4()
-    _agent_version(card["id"], "doing", a, "A", decisions=["x"], risks=["ra"])
-    _agent_version(card["id"], "doing", b, "B", decisions=["x", "y"], risks=["rb"])
-    _agent_version(card["id"], "doing", a, "A", decisions=["z"], risks=["ra2"], summary="nova A")
+def _review_dispatch(card: dict[str, Any], manifest: dict[str, Any] | None = None) -> handoff_service.ComposedDispatch:
+    """The context the first agent of `review` receives, optionally with `manifest` as its stored context manifest."""
 
     async def work(session: AsyncSession) -> handoff_service.ComposedDispatch | None:
         row = await session.get(TaskCard, uuid.UUID(card["id"]))
         assert row is not None
         steps = await board_service.get_column_steps(session, row.board_id, "review")
+        if manifest is not None:
+            steps[0].agent.context_manifest = manifest
         return await handoff_service.compose_for_dispatch(session, row, steps)
 
     result = run_db(work)
     assert result is not None
+    return result
+
+
+def _two_producers(card: dict[str, Any]) -> None:
+    a, b = uuid.uuid4(), uuid.uuid4()
+    _agent_version(card["id"], "doing", a, "A", decisions=["x"], risks=["ra"])
+    _agent_version(card["id"], "doing", b, "B", decisions=["x", "y"], risks=["rb"])
+    _agent_version(card["id"], "doing", a, "A", decisions=["z"], risks=["ra2"], summary="nova A")
+
+
+def test_dispatch_with_the_default_manifest_reads_every_producer(client: TestClient) -> None:
+    _, card = _setup(client, PRODUCERS)
+    _two_producers(card)
+    result = _review_dispatch(card)
     content = result.handoff.content
-    # No manifest on the agents yet: the RF-02 default reads the previous step, the version of highest seq.
+    # The stored default manifest reads `all_producers` (RF-02): the newest version of each producer takes part,
+    # decisions add up without repeating, pending and risks come from the most recent producer.
+    assert {s.agent_name for s in result.composed.sources} == {"A", "B"}
+    assert "Built the login" in content.summary and "nova A" in content.summary
+    assert (content.decisions, content.risks) == (["x", "y", "z"], ["ra2"])
+
+
+def test_dispatch_of_a_manifest_reading_the_previous_step_takes_the_highest_seq(client: TestClient) -> None:
+    _, card = _setup(client, PRODUCERS)
+    _two_producers(card)
+    manifest = ContextManifest.model_validate({"read": {"source": "previous_step"}}).model_dump(mode="json")
+    result = _review_dispatch(card, manifest)
+    content = result.handoff.content
+    assert [s.agent_name for s in result.composed.sources] == ["A"]
     assert (content.summary, content.decisions, content.risks) == ("nova A", ["z"], ["ra2"])
     assert result.source_id == result.composed.sources[0].handoff_id
 

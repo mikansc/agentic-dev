@@ -2,7 +2,8 @@
 
 import uuid
 
-from app.schemas.handoff import HandoffContent, HandoffFileRef, HandoffRefs
+from app.schemas.context_manifest import ContextManifest
+from app.schemas.handoff import STANDARD_FIELDS, HandoffContent, HandoffFileRef, HandoffRefs
 from app.services import context_composer as cc
 
 BOARD = uuid.uuid4()
@@ -178,6 +179,43 @@ def test_manifest_adapter_defaults_and_reads_sections() -> None:
     assert cc.read_spec_from_manifest({"read": {"scope": "bogus"}}).scope == "previous_step"
     produced = cc.produce_spec_from_manifest({"produce": {"fields": ["summary"], "extras": [{"key": "k"}]}})
     assert produced == cc.ProduceSpec(frozenset({"summary"}), frozenset({"k"}))
+
+
+def stored_manifest(**sections) -> dict:
+    """A manifest as the agent API stores it: the JSON dump of `ContextManifest`, not a hand-written dict."""
+    return ContextManifest.model_validate(sections).model_dump(mode="json")
+
+
+def test_adapter_follows_the_source_of_a_stored_manifest() -> None:
+    assert cc.read_spec_from_manifest(stored_manifest()).scope == "all_producers"  # the stored default (RF-02)
+    previous = stored_manifest(read={"source": "previous_step"})
+    assert cc.read_spec_from_manifest(previous).scope == "previous_step"
+    # `read.scope` is the "Escopo" checkbox (a bool), not the producers selector: it never changes the source.
+    assert cc.read_spec_from_manifest(stored_manifest(read={"scope": True})).scope == "all_producers"
+    assert cc.read_spec_from_manifest(stored_manifest(read={"scope": True, "source": "previous_step"})).scope == (
+        "previous_step"
+    )
+
+
+def test_adapter_reads_the_default_fields_of_a_stored_manifest() -> None:
+    assert cc.read_spec_from_manifest(stored_manifest()).fields == frozenset(STANDARD_FIELDS)
+    only = stored_manifest(read={"default_fields": ["summary", "risks", "refs"]})
+    assert cc.read_spec_from_manifest(only).fields == {"summary", "risks"}  # `refs` is not a text field
+    assert cc.read_spec_from_manifest(stored_manifest(read={"default_fields": []})).fields == frozenset()
+    delivered = stored_manifest(produce={"default_fields": ["summary", "pending"], "extras": [{"key": "plano"}]})
+    assert cc.produce_spec_from_manifest(delivered) == cc.ProduceSpec(
+        frozenset({"summary", "pending"}), frozenset({"plano"})
+    )
+
+
+def test_a_stored_manifest_decides_which_producers_feed_the_context() -> None:
+    versions = [version(A, 1), version(B, 2)]
+    everyone = run(versions, read=cc.read_spec_from_manifest(stored_manifest()))
+    assert [s.text for s in everyone.summaries] == ["resumo Planejador 2", "resumo Analista 1"]
+    previous = run(versions, read=cc.read_spec_from_manifest(stored_manifest(read={"source": "previous_step"})))
+    assert [s.text for s in previous.summaries] == ["resumo Planejador 2"]
+    some = run(versions, read=cc.read_spec_from_manifest(stored_manifest(read={"default_fields": ["decisions"]})))
+    assert some.summaries == [] and some.decisions == ["d1", "d2"]
 
 
 def test_dispatch_content_keeps_homonymous_long_extras_distinct_and_valid() -> None:
