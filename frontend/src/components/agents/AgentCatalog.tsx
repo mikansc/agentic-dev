@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, LayoutGrid, Pencil, PenLine, Plus, Tags, Trash2, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { isAxiosError } from 'axios';
+import { useCallback, useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import styled from 'styled-components';
 import { useAgentFilters } from '../../hooks/useAgentFilters';
 import { useAgentTags } from '../../hooks/useAgentTags';
@@ -8,14 +10,17 @@ import { useCurrentUsername } from '../../hooks/useCurrentUsername';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorField, errorMessage } from '../../services/api';
 import { readAgentCatalogView, writeAgentCatalogView, type AgentCatalogView } from '../../services/preferences';
+import { AGENT_EDIT_PARAM } from '../../routes/paths';
 import { down } from '../../styles/theme';
 import { modelLabel, usageLabel, type Agent, type AgentUsage } from '../../types/api';
+import { isUuid } from '../../utils/uuid';
 import {
   AgentTagBadge,
   Badge,
   Button,
   ErrorText,
   InsetCard,
+  Modal,
   Muted,
   Notice,
   Panel,
@@ -25,6 +30,7 @@ import {
   SegmentedControl,
   Stack,
   Tooltip,
+  useToast,
 } from '../ui';
 import { AgentForm } from './AgentForm';
 import { AgentTagQuickEdit } from './AgentTagQuickEdit';
@@ -36,8 +42,66 @@ import { RolloutNote } from './RolloutNote';
 
 type ViewMode = AgentCatalogView;
 
-/** What the form modal is open for: one state keeps the create, edit and duplicate flows from opening two modals (D13). */
-type FormTarget = { kind: 'new' } | { kind: 'edit'; agent: Agent } | { kind: 'duplicate'; agent: Agent };
+/** Local modes of the form modal; editing lives in the URL (`?agent=<uuid>`, D1), so it is not part of this state. */
+type FormTarget = { kind: 'new' } | { kind: 'duplicate'; agent: Agent };
+
+/** History state set when the edit modal is opened from the list: closing it then goes back one entry (D2). */
+interface AgentEditState {
+  agentEditFromList: true;
+}
+
+const AGENT_NOT_FOUND_MESSAGE = 'Agente não encontrado';
+
+interface AgentEditTarget {
+  /** The agent to edit, once resolved from the list or from its detail. */
+  agent: Agent | null;
+  /** Temporary failure (network, 5xx) while loading the agent: the URL stays and the modal offers a retry. */
+  error: unknown;
+  retry: () => void;
+}
+
+/**
+ * Resolves `?agent=<uuid>` (D4): invalid UUID → toast and clear; else the full list (global agents hidden by the
+ * filters included); else the agent detail (also when the list itself failed), where 404 → toast and clear, and any other error keeps the URL.
+ */
+function useAgentEditTarget(
+  projectId: string,
+  agentId: string | null,
+  list: readonly Agent[] | undefined,
+  listFailed: boolean,
+  clearAgent: () => void,
+): AgentEditTarget {
+  const { showToast } = useToast();
+  const valid = agentId !== null && isUuid(agentId);
+  const fromList = valid && list ? list.find((item) => item.id.toLowerCase() === agentId.toLowerCase()) : undefined;
+
+  const query = useQuery({
+    queryKey: queryKeys.agent(projectId, agentId ?? ''),
+    queryFn: () => api.getAgent(projectId, agentId!),
+    enabled: valid && (list !== undefined || listFailed) && !fromList,
+    retry: false,
+  });
+
+  const notFound = useEffectEvent(() => {
+    showToast({ message: AGENT_NOT_FOUND_MESSAGE });
+    clearAgent();
+  });
+
+  const invalid = agentId !== null && !valid;
+  useEffect(() => {
+    if (invalid) notFound();
+  }, [invalid, agentId]);
+
+  const missing = !fromList && isAxiosError(query.error) && query.error.response?.status === 404;
+  useEffect(() => {
+    if (missing) notFound();
+  }, [missing, query.errorUpdatedAt]);
+
+  const refetch = query.refetch;
+  const retry = useCallback(() => void refetch(), [refetch]);
+  const error = !fromList && !missing && query.error ? query.error : null;
+  return { agent: fromList ?? (valid ? (query.data ?? null) : null), error, retry };
+}
 
 const List = styled.ul<{ $view: ViewMode }>`
   list-style: none;
@@ -210,6 +274,10 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
   } = useAgentFilters({ catalogTags: tagsQuery.data });
   const { username } = useCurrentUsername();
   const [target, setTarget] = useState<FormTarget | null>(null);
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const editId = params.get(AGENT_EDIT_PARAM);
   const [blocked, setBlocked] = useState<{ id: string; usages: AgentUsage[] } | null>(null);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [view, setView] = useState<ViewMode>(() => readAgentCatalogView(username) ?? 'list');
@@ -224,6 +292,40 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
       }),
     [agents.data, search, filters.scope, filters.tagIds, filters.tagMode, filters.untagged],
   );
+  const clearAgent = useCallback(() => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(AGENT_EDIT_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setParams]);
+  const editTarget = useAgentEditTarget(projectId, editId, agents.data, agents.isError, clearAgent);
+  const cameFromList = (location.state as Partial<AgentEditState> | null)?.agentEditFromList === true;
+
+  /** Opening from the list pushes a history entry (Voltar closes the modal); reopening the open agent does nothing (D2). */
+  const openEdit = (agent: Agent) => {
+    if (editId?.toLowerCase() === agent.id.toLowerCase()) return;
+    setTarget(null);
+    const state: AgentEditState = { agentEditFromList: true };
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set(AGENT_EDIT_PARAM, agent.id);
+        return next;
+      },
+      { state },
+    );
+  };
+
+  /** Back one entry when the modal was opened from the list; otherwise replace, so leaving takes a single step. */
+  const closeEdit = () => {
+    if (cameFromList) navigate(-1);
+    else clearAgent();
+  };
+
   const catalogTags = tagsQuery.data ?? [];
   const catalogLoaded = tagsQuery.isSuccess;
 
@@ -237,8 +339,42 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
     },
   });
 
+  const editModal = (
+    editTarget.agent ? (
+      <AgentForm key={editTarget.agent.id} projectId={projectId} agent={editTarget.agent} onClose={closeEdit} />
+    ) : editTarget.error ? (
+      <Modal title="Não foi possível carregar o agente" onClose={closeEdit} $size="sm">
+        <Stack $gap={3}>
+          <ErrorText role="alert">{errorMessage(editTarget.error)}</ErrorText>
+          <Row $gap={2} $justify="flex-end">
+            <Button onClick={closeEdit}>Fechar</Button>
+            <Button $variant="primary" onClick={editTarget.retry}>
+              Tentar novamente
+            </Button>
+          </Row>
+        </Stack>
+      </Modal>
+    ) : (
+      target && (
+        <AgentForm
+          projectId={projectId}
+          agent={target.kind === 'new' ? null : target.agent}
+          duplicate={target.kind === 'duplicate'}
+          onClose={() => setTarget(null)}
+        />
+      )
+    )
+  );
+
   if (agents.isLoading) return <Muted>Carregando agentes…</Muted>;
-  if (agents.error) return <ErrorText role="alert">{errorMessage(agents.error)}</ErrorText>;
+  if (agents.error) {
+    return (
+      <>
+        <ErrorText role="alert">{errorMessage(agents.error)}</ErrorText>
+        {editModal}
+      </>
+    );
+  }
   const list = agents.data ?? [];
 
   return (
@@ -365,7 +501,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
                 key={agent.id}
                 agent={agent}
                 projectId={projectId}
-                onEdit={() => setTarget({ kind: 'edit', agent })}
+                onEdit={() => openEdit(agent)}
                 onDuplicate={() => setTarget({ kind: 'duplicate', agent })}
                 onDelete={() => remove.mutate(agent)}
                 deleting={remove.isPending}
@@ -377,14 +513,7 @@ export function AgentCatalog({ projectId }: { projectId: string }) {
         )}
       </Stack>
       {tagsOpen && <AgentTagsModal onClose={() => setTagsOpen(false)} />}
-      {target && (
-        <AgentForm
-          projectId={projectId}
-          agent={target.kind === 'new' ? null : target.agent}
-          duplicate={target.kind === 'duplicate'}
-          onClose={() => setTarget(null)}
-        />
-      )}
+      {editModal}
     </Panel>
   );
 }

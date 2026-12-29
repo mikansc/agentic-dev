@@ -1,4 +1,6 @@
 import {
+  AGENT_EDIT_PARAM,
+  agentEditPath,
   BACK_TO_DASHBOARD_LABEL,
   boardCardPath,
   boardPath,
@@ -92,9 +94,26 @@ describe('switchProjectPath', () => {
     ['/projects/a/discover', '/projects/b/discover'],
     ['/projects/a/discover/i1', '/projects/b/discover'],
     ['/projects/a/discover/i1/review', '/projects/b/discover'],
+    // `?agent=` is dropped with the query when the project changes, even on the agents page.
+    ['/projects/a/settings/agents?agent=11111111-1111-4111-8111-111111111111', '/projects/b/settings/agents'],
+    ['/projects/a/settings/agents?scope=global&agent=x#top', '/projects/b/settings/agents'],
     ['/', '/projects/b/board'],
   ])('%s → %s', (from, to) => {
     expect(switchProjectPath(from, 'b')).toBe(to);
+  });
+});
+
+describe('agentEditPath', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+
+  it('abre a edição do agente em Propriedades › Agentes', () => {
+    expect(AGENT_EDIT_PARAM).toBe('agent');
+    expect(agentEditPath('p1', id)).toBe(`/projects/p1/settings/agents?agent=${id}`);
+  });
+
+  it('preserva os filtros ativos e substitui um agent anterior', () => {
+    expect(agentEditPath('p1', id, '?scope=project&tag=t1')).toBe(`/projects/p1/settings/agents?scope=project&tag=t1&agent=${id}`);
+    expect(agentEditPath('p1', id, `?agent=other&q=dev`)).toBe(`/projects/p1/settings/agents?agent=${id}&q=dev`);
   });
 });
 
