@@ -916,7 +916,7 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             description="Entrega dos épicos do produto.",
             is_default=True,
             next_card_number=9,
-            columns=_columns(handoff=True),
+            columns=_columns(),
         ),
         "p1-bugs": KanbanBoard(
             project_id=project_a.id,
@@ -925,7 +925,7 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             description="Correções e incidentes do projeto.",
             is_default=False,
             next_card_number=3,
-            columns=_columns(handoff=False),
+            columns=_columns(),
         ),
         "p2-main": KanbanBoard(
             project_id=project_b.id,
@@ -934,7 +934,7 @@ async def _seed_workspace(session: AsyncSession, context: _Context) -> None:
             description="Fluxo principal da loja.",
             is_default=True,
             next_card_number=4,
-            columns=_columns(handoff=True),
+            columns=_columns(),
         ),
     }
     session.add_all(boards.values())
@@ -1812,7 +1812,7 @@ def _agent(
     )
 
 
-def _columns(*, handoff: bool) -> list[BoardColumn]:
+def _columns() -> list[BoardColumn]:
     last = len(DEFAULT_COLUMNS) - 1
     columns: list[BoardColumn] = []
     for position, (key, name) in enumerate(DEFAULT_COLUMNS):
@@ -1824,8 +1824,6 @@ def _columns(*, handoff: bool) -> list[BoardColumn]:
                 position=position,
                 role=role,
                 auto_advance=role != ColumnRole.FINAL and _AUTO_ADVANCE.get(key, False),
-                handoff_produces=handoff and key == "doing",
-                handoff_consumes=handoff and key == "review",
             )
         )
     return columns

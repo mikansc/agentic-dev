@@ -48,10 +48,6 @@ export interface BoardColumn {
   description: string | null;
   role: ColumnRole;
   auto_advance: boolean;
-  /** Handoff between columns (feature 027): the last agent leaves a summary for the next consuming column. */
-  handoff_produces: boolean;
-  /** Every agent of the column receives the handoff of the last other column that produced one. */
-  handoff_consumes: boolean;
   active_cards: number;
 }
 
@@ -370,11 +366,11 @@ export interface AgentSummary {
   actions?: string[];
   can_write: boolean;
   is_global?: boolean;
+  context_manifest?: ContextManifest | null;
 }
 
 export interface PipelineStep {
   agent_id: string;
-  chain_previous: boolean;
   agent?: AgentSummary;
   /** Manifest alerts of the step; absent in older responses. */
   warnings?: ManifestWarning[];
@@ -1521,7 +1517,6 @@ export interface ChainStep {
   agent_id: string;
   agent: AgentSummary;
   agent_version: number;
-  chain_previous: boolean;
   /** Manifest alerts of the step; absent in older responses. */
   warnings?: ManifestWarning[];
   latest_run: AgentRun | null;

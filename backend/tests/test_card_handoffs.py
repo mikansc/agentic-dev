@@ -9,14 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, CardHandoff, HandoffOrigin, TaskCard
+from app.models import Agent, CardHandoff, HandoffOrigin, PipelineStep, TaskCard
 from app.schemas.handoff import HandoffContent, HandoffRefs, parse_refs
 from app.services import boards as board_service
 from app.services import handoffs as handoff_service
 from tests.conftest import get_user, run_db, set_card
 from tests.test_handoff_dispatch import CONTENT, _setup
 
-FLAGS = {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}}
+PRODUCERS = ("doing",)
 
 
 def _post(client: TestClient, card: dict[str, Any], column: str = "doing", **content: Any) -> Any:
@@ -26,7 +26,7 @@ def _post(client: TestClient, card: dict[str, Any], column: str = "doing", **con
 
 
 def test_empty_card_lists_producers_only(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     data = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()
     assert data["agents"] == []
     assert [(p["key"], p["name"], p["agent_name"]) for p in data["producers"]] == [
@@ -37,7 +37,7 @@ def test_empty_card_lists_producers_only(client: TestClient) -> None:
 
 
 def test_create_versions_and_list_them_newest_first(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first = _post(client, card)
     assert first.status_code == 201, first.text
     created = first.json()
@@ -56,7 +56,7 @@ def test_create_versions_and_list_them_newest_first(client: TestClient) -> None:
 
 
 def test_read_one_version(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     _post(client, card)
     _post(client, card, summary="Second")
     old = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1")
@@ -66,21 +66,21 @@ def test_read_one_version(client: TestClient) -> None:
 
 
 def test_running_card_refuses_edits(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     set_card(card["id"], column="doing", status="running")
     response = _post(client, card)
     assert (response.status_code, response.json()["code"]) == (409, "card_running")
 
 
 def test_only_active_producing_columns_take_versions(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     for column in ("review", "nope"):
         response = _post(client, card, column)
         assert (response.status_code, response.json()["code"]) == (422, "handoff_column_not_producer")
 
 
 def test_invalid_content_is_refused(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert _post(client, card, summary="  ").status_code == 422
     assert _post(client, card, risks=[""]).status_code == 422
     response = client.post(
@@ -90,7 +90,7 @@ def test_invalid_content_is_refused(client: TestClient) -> None:
 
 
 def test_human_version_unblocks_a_consumer_and_is_broadcast(client: TestClient) -> None:
-    project, card = _setup(client, FLAGS)
+    project, card = _setup(client, PRODUCERS)
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
         assert _post(client, card).status_code == 201
         for _ in range(10):
@@ -141,7 +141,7 @@ def _stored(handoff_id: uuid.UUID) -> tuple[object, str | None]:
 
 
 def test_handoff_without_refs_reads_null(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert _post(client, card).json()["refs"] is None
     latest = client.get(f"/api/v1/cards/{card['id']}/handoffs").json()["agents"][0]["latest"]
     assert latest["refs"] is None
@@ -149,7 +149,7 @@ def test_handoff_without_refs_reads_null(client: TestClient) -> None:
 
 
 def test_refs_are_saved_and_read(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     saved = _save(card["id"], parse_refs(REFS), "accepted")
     stored, status = _stored(saved)
     parsed = parse_refs(REFS)
@@ -162,14 +162,14 @@ def test_refs_are_saved_and_read(client: TestClient) -> None:
 
 
 def test_empty_refs_are_stored_as_null(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     saved = _save(card["id"], HandoffRefs(), "absent")
     assert _stored(saved) == (None, "absent")
     assert client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()["refs"] is None
 
 
 def test_dispatch_carries_refs(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     _save(card["id"], parse_refs(REFS), None)
 
     async def dispatched(session: AsyncSession) -> HandoffRefs | None:
@@ -188,13 +188,13 @@ def test_dispatch_carries_refs(client: TestClient) -> None:
 
 
 def test_valid_agent_refs_status_is_stored(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     for status in ("accepted", "discarded", "absent", "recovered", None):
         assert _stored(_save(card["id"], None, status))[1] == status
 
 
 def test_invalid_agent_refs_status_is_rejected(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     for status in ("bogus", "", "ACCEPTED"):
         with pytest.raises(ValueError, match="agent_refs_status"):
             _save(card["id"], None, status)  # type: ignore[arg-type]
@@ -218,7 +218,7 @@ def test_commit_url_normalizes_repo_url(repo_url: str | None, expected: str | No
 
 
 def test_commit_read_carries_url_of_card_repository(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     _save(card["id"], parse_refs(REFS), "accepted")
     read = client.get(f"/api/v1/cards/{card['id']}/handoffs/doing/1").json()
     [commit] = read["refs"]["commits"]
@@ -227,7 +227,7 @@ def test_commit_read_carries_url_of_card_repository(client: TestClient) -> None:
 
 
 def test_human_edit_inherits_refs_and_keeps_the_previous_version(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     _save(card["id"], parse_refs(REFS), "accepted")
     created = _post(client, card, summary="Edited").json()
     assert (created["version"], created["origin"]) == (2, "human")
@@ -244,13 +244,13 @@ def test_human_edit_inherits_refs_and_keeps_the_previous_version(client: TestCli
 
 
 def test_human_edit_without_refs_stays_without_refs(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert _post(client, card).json()["refs"] is None
     assert _post(client, card, summary="Edited").json()["refs"] is None
 
 
 def test_human_edit_inherits_only_from_the_same_column(client: TestClient) -> None:
-    _, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_produces": True}})
+    _, card = _setup(client, ("doing", "review"))
     _save(card["id"], parse_refs(REFS), "accepted")
     assert _post(client, card, column="review").json()["refs"] is None
 
@@ -267,7 +267,7 @@ def _stored_by_version(card_id: str, version: int) -> tuple[object, str | None]:
 
 
 def test_refs_in_the_body_are_refused(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     url = f"/api/v1/cards/{card['id']}/handoffs"
     bodies = [
         {"column_key": "doing", "content": CONTENT, "refs": REFS},
@@ -284,7 +284,7 @@ def test_refs_in_the_body_are_refused(client: TestClient) -> None:
 
 
 def test_other_extra_content_fields_stay_ignored(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert _post(client, card, extra="x").status_code == 201
 
 
@@ -318,7 +318,7 @@ def _agent_version(card_id: str, column: str, agent_id: uuid.UUID, name: str, **
 
 
 def test_seq_is_monotonic_per_card_across_columns_and_agents(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     a, b = uuid.uuid4(), uuid.uuid4()
     rows = [
         _agent_version(card["id"], "doing", a, "A"),
@@ -332,7 +332,7 @@ def test_seq_is_monotonic_per_card_across_columns_and_agents(client: TestClient)
 
 
 def test_latest_version_of_an_agent_is_the_highest_seq(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     a, b = uuid.uuid4(), uuid.uuid4()
     _agent_version(card["id"], "doing", a, "A", summary="velha")
     _agent_version(card["id"], "doing", b, "B")
@@ -346,7 +346,7 @@ def test_latest_version_of_an_agent_is_the_highest_seq(client: TestClient) -> No
 
 
 def test_human_edit_takes_the_author_and_refs_of_the_agents_latest_version(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     a = uuid.uuid4()
     saved = _agent_version(card["id"], "doing", a, "A")
     run_db(lambda session: _set_refs(session, saved.id))
@@ -371,7 +371,7 @@ async def _set_refs(session: AsyncSession, handoff_id: uuid.UUID) -> None:
 
 
 def test_dispatch_without_a_manifest_reads_the_previous_step_by_highest_seq(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     a, b = uuid.uuid4(), uuid.uuid4()
     _agent_version(card["id"], "doing", a, "A", decisions=["x"], risks=["ra"])
     _agent_version(card["id"], "doing", b, "B", decisions=["x", "y"], risks=["rb"])
@@ -392,7 +392,7 @@ def test_dispatch_without_a_manifest_reads_the_previous_step_by_highest_seq(clie
 
 
 def test_version_saved_without_summary_can_be_read_and_composed(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     partial = HandoffContent.model_validate({"decisions": ["d1"]}, context={"produce": {"decisions"}})
 
     async def save(session: AsyncSession) -> CardHandoff:
@@ -474,7 +474,7 @@ def _edit(client: TestClient, card: dict[str, Any], agent: dict[str, Any], **con
 
 
 def test_tab_groups_versions_by_agent_with_the_epoch_name(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, second = _agents(client, card)
     _declare_plan(first["agent_id"])
     _producer_version(card["id"], first, extras={"plan": "Step 1"})
@@ -496,7 +496,7 @@ def test_tab_groups_versions_by_agent_with_the_epoch_name(client: TestClient) ->
 
 
 def test_human_edit_creates_a_version_in_the_same_agent_with_extras(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, second = _agents(client, card)
     _declare_plan(second["agent_id"])
     _producer_version(card["id"], first)
@@ -518,7 +518,7 @@ def test_human_edit_creates_a_version_in_the_same_agent_with_extras(client: Test
 
 
 def test_first_edit_of_an_agent_without_versions_uses_its_step_column(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, _ = _agents(client, card)
     saved = _edit(client, card, first)
     assert saved.status_code == 201, saved.text
@@ -530,7 +530,7 @@ def test_first_edit_of_an_agent_without_versions_uses_its_step_column(client: Te
 
 @pytest.mark.parametrize("status", ["running", "queued", "waiting_slot", "waiting_clone"])
 def test_edit_is_refused_while_the_card_is_not_stopped(client: TestClient, status: str) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, _ = _agents(client, card)
     set_card(card["id"], status=status)
     response = _edit(client, card, first)
@@ -538,7 +538,7 @@ def test_edit_is_refused_while_the_card_is_not_stopped(client: TestClient, statu
 
 
 def test_edit_above_the_extra_ceiling_is_refused_not_cut(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, _ = _agents(client, card)
     _declare_plan(first["agent_id"])
     _producer_version(card["id"], first, extras={"plan": "ok"})
@@ -550,7 +550,7 @@ def test_edit_above_the_extra_ceiling_is_refused_not_cut(client: TestClient) -> 
 
 
 def test_edit_above_the_total_ceiling_is_refused(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, _ = _agents(client, card)
     keys = [f"extra_{n}" for n in range(5)]
     _producer_version(card["id"], first, extras={k: "y" for k in keys})
@@ -561,7 +561,7 @@ def test_edit_above_the_total_ceiling_is_refused(client: TestClient) -> None:
 
 
 def test_an_undeclared_extra_absent_from_the_latest_version_cannot_be_created(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, _ = _agents(client, card)
     _producer_version(card["id"], first)
     response = _edit(client, card, first, extras={"new_one": "text"})
@@ -569,7 +569,7 @@ def test_an_undeclared_extra_absent_from_the_latest_version_cannot_be_created(cl
 
 
 def test_edit_keeps_the_references_read_only(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, _ = _agents(client, card)
     response = client.post(
         f"/api/v1/cards/{card['id']}/handoffs",
@@ -579,12 +579,12 @@ def test_edit_keeps_the_references_read_only(client: TestClient) -> None:
 
 
 def test_edit_needs_an_agent_or_a_column(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     assert client.post(f"/api/v1/cards/{card['id']}/handoffs", json={"content": CONTENT}).status_code == 422
 
 
 def test_editing_legacy_column_group_stays_unattributed_when_agent_version_exists(client: TestClient) -> None:
-    _, card = _setup(client, FLAGS)
+    _, card = _setup(client, PRODUCERS)
     first, _ = _agents(client, card)
     # 1. Legacy unattributed version in `doing` (group `column:doing`).
     legacy = _post(client, card, summary="Legacy v1")
@@ -612,8 +612,8 @@ def test_editing_legacy_column_group_stays_unattributed_when_agent_version_exist
 
 
 def test_handoff_versions_and_human_edits_are_isolated_by_board(client: TestClient) -> None:
-    project, card = _setup(client, FLAGS)
-    first, _ = _agents(client, card)
+    project, card = _setup(client, PRODUCERS)
+    first, second = _agents(client, card)
     # Create a version with refs and an extra on the original board.
     saved = _producer_version(card["id"], first, summary="Old board", extras={"legacy_extra": "secret"})
     run_db(lambda session: _set_refs(session, saved))
@@ -627,10 +627,18 @@ def test_handoff_versions_and_human_edits_are_isolated_by_board(client: TestClie
     async def enable_and_move(session: AsyncSession) -> None:
         row = await session.get(TaskCard, uuid.UUID(card["id"]))
         assert row is not None
-        doing = await board_service.find_column(session, uuid.UUID(other_board_id), "doing")
-        assert doing is not None
-        doing.handoff_produces = True
-        row.board_id = uuid.UUID(other_board_id)
+        board_uuid = uuid.UUID(other_board_id)
+        session.add(
+            PipelineStep(
+                project_id=row.project_id,
+                board_id=board_uuid,
+                scope="column",
+                target="doing",
+                position=0,
+                agent_id=uuid.UUID(second["agent_id"]),
+            )
+        )
+        row.board_id = board_uuid
         await session.commit()
 
     run_db(enable_and_move)

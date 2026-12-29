@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import limitsSource from '../../../../contracts/context-limits.json?raw';
 import { contextLimits, parseContextLimits } from './contextLimits';
-import { defaultManifest, manifestErrors, newExtra } from './contextManifest';
+import { defaultManifest, formatManifestSummary, manifestErrors, newExtra } from './contextManifest';
 
 describe('contextLimits', () => {
   it('reads the ceilings from the shared contract', () => {
@@ -50,5 +50,36 @@ describe('manifestErrors', () => {
   it('rejects extras that total more than the delivery ceiling', () => {
     const five = Array.from({ length: 5 }, (_, i) => ({ key: `key${i}`, max_chars: 6000 }));
     expect(manifestErrors(withExtras(five))).toEqual(['Os extras somam no máximo 24000 caracteres.']);
+  });
+});
+
+describe('formatManifestSummary', () => {
+  it('includes the source when reading only extras', () => {
+    const prev = {
+      ...defaultManifest(),
+      read: { card: true, epic: false, scope: false, source: 'previous_step' as const, default_fields: [], extras: ['plano'] },
+    };
+    expect(formatManifestSummary(prev)).toBe('Lê: card · extras: plano (passo anterior) | Entrega: nada');
+
+    const all = {
+      ...prev,
+      read: { ...prev.read, source: 'all_producers' as const },
+    };
+    expect(formatManifestSummary(all)).toBe('Lê: card · extras: plano (todos) | Entrega: nada');
+  });
+
+  it('shows the source once when reading both default fields and extras', () => {
+    const both = {
+      ...defaultManifest(),
+      read: {
+        card: true,
+        epic: false,
+        scope: false,
+        source: 'previous_step' as const,
+        default_fields: ['summary' as const],
+        extras: ['checklist'],
+      },
+    };
+    expect(formatManifestSummary(both)).toBe('Lê: card · resumo (passo anterior) · extras: checklist | Entrega: nada');
   });
 });

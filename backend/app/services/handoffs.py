@@ -701,9 +701,10 @@ async def list_for_card(session: AsyncSession, card: TaskCard) -> CardHandoffsRe
 
 
 async def _producers(session: AsyncSession, card: TaskCard) -> list[HandoffProducer]:
+    producing = await _producing_columns(session, card.board_id)
     producers: list[HandoffProducer] = []
     for column in await board_service.active_columns(session, card.board_id):
-        if not column.handoff_produces:
+        if column.key not in producing:
             continue
         steps = await board_service.get_column_steps(session, card.board_id, column.key)
         seen: set[uuid.UUID] = set()
@@ -730,6 +731,16 @@ async def get_version_by_seq(session: AsyncSession, card: TaskCard, seq: int) ->
     if handoff is None:
         raise HandoffNotFoundError(f"Versão {seq} do handoff não encontrada")
     return await _read(session, card, handoff)
+
+
+async def _producing_columns(session: AsyncSession, board_id: uuid.UUID) -> set[str]:
+    """Column keys that hold at least one agent whose manifest declares `produce` (epic 04edd5a0, D11)."""
+    steps = (await session.scalars(select(PipelineStep).where(PipelineStep.board_id == board_id))).all()
+    return {
+        step.target
+        for step in steps
+        if step.agent is not None and produce_from_manifest(step.agent.context_manifest) is not None
+    }
 
 
 async def get_version(session: AsyncSession, card: TaskCard, column_key: str, version: int) -> CardHandoffRead:
@@ -798,8 +809,9 @@ def _check_extras(
 
 async def _column_of_agent(session: AsyncSession, card: TaskCard, agent_id: uuid.UUID) -> str | None:
     """The active producing column where the agent has a step, when it has no version yet."""
+    producing = await _producing_columns(session, card.board_id)
     for column in await board_service.active_columns(session, card.board_id):
-        if column.handoff_produces and any(
+        if column.key in producing and any(
             s.agent_id == agent_id for s in await board_service.get_column_steps(session, card.board_id, column.key)
         ):
             return column.key
@@ -820,9 +832,13 @@ async def create_human(
     if column_key is None and data.agent_id is not None:
         column_key = previous.column_key if previous is not None else await _column_of_agent(session, card, data.agent_id)
     column = await board_service.find_column(session, card.board_id, column_key) if column_key else None
-    if column is None or column.removed_at is not None or not column.handoff_produces:
+    if (
+        column is None
+        or column.removed_at is not None
+        or column_key not in await _producing_columns(session, card.board_id)
+    ):
         raise HandoffColumnNotProducerError(
-            "Só colunas ativas que produzem handoff recebem uma nova versão",
+            "Só colunas ativas com agente que produz handoff recebem uma nova versão",
             errors=[{"loc": ["column_key"], "msg": "handoff_column_not_producer"}],
         )
     agent_id = data.agent_id or (previous.agent_id if previous is not None else None)

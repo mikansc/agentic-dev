@@ -444,7 +444,7 @@ def test_a_resumed_play_fails_with_chain_changed_without_advancing(
     set_column_pipelines(
         client,
         project["id"],
-        {"doing": ([{"agent_id": agents[0]["id"]}, {"agent_id": agents[2]["id"], "chain_previous": True}], False)},
+        {"doing": ([{"agent_id": agents[0]["id"]}, {"agent_id": agents[2]["id"]}], False)},
     )
 
     with runner_online(client, project) as runner:

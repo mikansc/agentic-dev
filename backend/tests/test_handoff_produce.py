@@ -123,7 +123,7 @@ def _set_manifest(project_id: str, produce: dict[str, Any]) -> None:
 
 
 def test_run_finished_revalidates_the_cuts_against_the_agents_manifest(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    project, card = _setup(client, ("doing",))
     _set_manifest(
         project["id"],
         {"default_fields": ["summary", "decisions", "pending", "risks"], "extras": [{"key": "estrategia", "max_chars": 10}]},
@@ -147,7 +147,7 @@ def test_run_finished_revalidates_the_cuts_against_the_agents_manifest(client: T
 
 
 def test_a_handoff_without_extras_is_stored_as_before(client: TestClient) -> None:
-    project, card = _setup(client, {"doing": {"handoff_produces": True}, "review": {"handoff_consumes": True}})
+    project, card = _setup(client, ("doing",))
     with runner_online(client, project) as runner:
         doing = _move(client, runner, card, "doing")
         assert doing is not None

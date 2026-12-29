@@ -57,3 +57,30 @@ export function manifestErrors(manifest: ContextManifest, limits: ContextLimits 
   }
   return errors;
 }
+
+/** One-line summary of what an agent reads (including scope) and delivers, reused in CardChain and StepEditor. */
+export function formatManifestSummary(manifest: ContextManifest | null | undefined): string {
+  const m = manifest ?? defaultManifest();
+  const readParts: string[] = [];
+  if (m.read.card) readParts.push('card');
+  if (m.read.epic) readParts.push('épico');
+  if (m.read.scope) readParts.push('escopo');
+  const readFields = m.read.default_fields.map((f) => DEFAULT_FIELD_LABELS[f].toLowerCase());
+  const source = m.read.source === 'previous_step' ? 'passo anterior' : 'todos';
+  if (readFields.length > 0) {
+    readParts.push(`${readFields.join(', ')} (${source})`);
+    if (m.read.extras.length > 0) readParts.push(`extras: ${m.read.extras.join(', ')}`);
+  } else if (m.read.extras.length > 0) {
+    readParts.push(`extras: ${m.read.extras.join(', ')} (${source})`);
+  }
+  const readText = readParts.length > 0 ? readParts.join(' · ') : 'nada';
+
+  const produceParts: string[] = [];
+  if (m.produce) {
+    for (const f of m.produce.default_fields) produceParts.push(DEFAULT_FIELD_LABELS[f].toLowerCase());
+    for (const e of m.produce.extras) produceParts.push(`extra: ${e.key}`);
+  }
+  const produceText = produceParts.length > 0 ? produceParts.join(', ') : 'nada';
+
+  return `Lê: ${readText} | Entrega: ${produceText}`;
+}

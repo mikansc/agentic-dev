@@ -163,7 +163,7 @@ export function errorField<T>(error: unknown, field: string): T | undefined {
   return error instanceof AxiosError ? ((error.response?.data as ApiErrorBody | undefined)?.[field] as T) : undefined;
 }
 
-export type StepWrite = Pick<PipelineStep, 'agent_id' | 'chain_previous'>;
+export type StepWrite = Pick<PipelineStep, 'agent_id'>;
 /** Project-level pipelines (features 019 and 029): omitted = unchanged, [] = unlinked, at most one item each. */
 export type PipelineUpdate = Partial<Record<PipelineKey, { agent_id: string }[]>>;
 
@@ -175,8 +175,6 @@ export interface BoardColumnsUpdate {
     name: string;
     description: string | null;
     auto_advance: boolean;
-    handoff_produces: boolean;
-    handoff_consumes: boolean;
   }[];
 }
 
@@ -421,9 +419,6 @@ export const api = {
   listAgents: (projectId: string) => data<Agent[]>(http.get(`/projects/${projectId}/agents`)),
   getAgent: (projectId: string, agentId: string) =>
     data<AgentDetail>(http.get(`/projects/${projectId}/agents/${agentId}`)),
-  /** The project's "PR writer" agent, created from the preset when missing (feature 027). */
-  ensurePrWriterAgent: (projectId: string) =>
-    data<AgentDetail>(http.post(`/projects/${projectId}/agents/presets/pr-writer`)),
   createAgent: (projectId: string, body: AgentInput) =>
     data<AgentDetail>(http.post(`/projects/${projectId}/agents`, body)),
   updateAgent: (projectId: string, agentId: string, body: Partial<AgentInput>) =>

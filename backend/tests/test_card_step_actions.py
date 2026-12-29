@@ -58,11 +58,11 @@ def _sync(runner: WebSocketTestSession) -> None:
 
 
 def _failed_at_coder(
-    client: TestClient, *, auto_advance: bool = False, chain_previous: bool = True
+    client: TestClient, *, auto_advance: bool = False
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any], uuid.UUID]:
     """Planner → Coder → Reviewer in Doing; the last job failed at Coder."""
     project = make_project(client)
-    agents = make_chain(client, project["id"], auto_advance=auto_advance, chain_previous=chain_previous)
+    agents = make_chain(client, project["id"], auto_advance=auto_advance)
     card = chain_card(client, project["id"], "failed", last_error="exit 1")
     job = add_card_run(card, 0, agents[0]["id"], "success", output="the plan")
     add_card_run(card, 1, agents[1]["id"], "failed", job_id=job)
@@ -101,7 +101,7 @@ def test_restart_dispatches_from_the_step_without_the_previous_output_field(clie
 
 
 def test_restart_of_an_unchained_step_sends_no_previous_output(client: TestClient) -> None:
-    project, agents, card, _ = _failed_at_coder(client, chain_previous=False)
+    project, agents, card, _ = _failed_at_coder(client)
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
         assert _restart(client, card["id"], 1, agents[1]["id"]).status_code == 200
@@ -242,7 +242,7 @@ def test_queued_restart_fails_when_the_chain_changed(client: TestClient) -> None
     """Coder is removed while the restart waits: Reviewer moves to step 1, whose last run is Coder's."""
     project, agents, card, _ = _failed_at_coder(client)
     assert _restart(client, card["id"], 1, agents[1]["id"]).json()["status"] == "queued"
-    steps = [{"agent_id": agents[0]["id"]}, {"agent_id": agents[2]["id"], "chain_previous": True}]
+    steps = [{"agent_id": agents[0]["id"]}, {"agent_id": agents[2]["id"]}]
     set_column_pipelines(client, project["id"], {"doing": (steps, False)})
     with client.websocket_connect("/ws/runners") as runner:
         register(runner, project["runner_token"])
@@ -698,7 +698,7 @@ def test_queued_play_fails_with_chain_changed_when_the_agent_changes(client: Tes
     assert _play(client, card["id"], 1, agents[1]["id"]).json()["status"] == "queued"
     steps = [
         {"agent_id": agents[0]["id"]},
-        {"agent_id": agents[2]["id"], "chain_previous": True},
+        {"agent_id": agents[2]["id"]},
     ]
     set_column_pipelines(client, project["id"], {"doing": (steps, False)})
 

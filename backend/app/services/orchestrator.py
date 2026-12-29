@@ -186,7 +186,6 @@ def step_specs(
     isolated: bool = False,
     include_fallback: bool = False,
     restrict: bool = False,
-    produce_last: bool = False,
 ) -> list[StepSpec]:
     """Snapshots each step's agent as it is now: later edits only affect later dispatches.
 
@@ -194,8 +193,7 @@ def step_specs(
     only the step at `start_index` (Play). `include_fallback` attaches the agent's fallback model, and only
     `_send_card_job` asks for it: epic, discover and card generation steps never carry one (RF-08, D2).
     `restrict` marks the step with the agent's selected actions and what the runner must deny (epic 1cc2aba3,
-    D5, D6): also only `_send_card_job` asks for it. `produce_last` is the column's `handoff_produces`: a step
-    delivers a handoff when its manifest has a `produce`, or when it closes a producing column (epic 04edd5a0, D13).
+    D5, D6): also only `_send_card_job` asks for it. A step delivers a handoff when its manifest has a `produce`.
     """
     specs: list[StepSpec] = []
     for i, s in enumerate(steps):
@@ -203,9 +201,7 @@ def step_specs(
             continue
         snapshot = s.agent.snapshot()
         spec = StepSpec(step_index=i, agent_id=s.agent_id, **snapshot)
-        spec.produces = handoff_service.produce_from_manifest(snapshot.get("context_manifest")) is not None or (
-            produce_last and i == len(steps) - 1
-        )
+        spec.produces = handoff_service.produce_from_manifest(snapshot.get("context_manifest")) is not None
         if include_fallback:
             spec.fallback = _fallback_spec(snapshot)
         if restrict:
@@ -1255,8 +1251,8 @@ class Orchestrator:
         column = await board_service.find_column(session, card.board_id, card.column)
         handoff = None
         # Epic 04edd5a0, D4/D11: the context is composed from the board's versions at every dispatch (Play, restart,
-        # retry); a consuming column without any version still runs, with no handoff.
-        if column is not None and column.handoff_consumes:
+        # retry) driven by the agent's manifest; without any version it still runs, with no handoff.
+        if (card.merge_conflict_at is not None and card.column != FINAL_KEY) or steps:
             handoff = await handoff_service.compose_for_dispatch(session, card, steps, start_index)
         project = await session.get(Project, card.project_id)
         assert project is not None
@@ -1731,7 +1727,6 @@ class Orchestrator:
             isolated=isolated,
             include_fallback=card.type != CardType.EPIC,
             restrict=True,
-            produce_last=column is not None and column.handoff_produces,
         )
         try:
             # Resolved at every send, before the card changes state: the token only lives in this message (D4).
@@ -2945,10 +2940,9 @@ class Orchestrator:
         self, session: AsyncSession, card: TaskCard, step_index: int
     ) -> handoff_service.ComposedDispatch | None:
         """The context of the step at `step_index`, composed now from the newest versions (RF-09, D4)."""
-        column = await board_service.find_column(session, card.board_id, card.column)
-        if column is None or not column.handoff_consumes:
-            return None
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
+        if not steps and not (card.merge_conflict_at is not None and card.column != FINAL_KEY):
+            return None
         return await handoff_service.compose_for_dispatch(session, card, steps, step_index)
 
     async def _save_step_handoff(
@@ -3683,7 +3677,6 @@ class Orchestrator:
         return StepSpec(
             step_index=0,
             agent_id=turn.agent_id or uuid.UUID(int=0),
-            chain_previous=False,
             fallback=_fallback_spec(turn.agent_snapshot),
             **{
                 k: v

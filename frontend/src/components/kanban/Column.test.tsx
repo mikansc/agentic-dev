@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 function step(name: string): PipelineStep {
-  return { agent_id: name, chain_previous: false, agent: { name, model: null, skills: [], can_write: false } };
+  return { agent_id: name, agent: { name, model: null, skills: [], can_write: false } };
 }
 
 function renderColumn(props: { cards?: Parameters<typeof Column>[0]['cards']; steps?: PipelineStep[] }) {
