@@ -720,7 +720,13 @@ async def _producers(session: AsyncSession, card: TaskCard) -> list[HandoffProdu
 
 
 async def get_version_by_seq(session: AsyncSession, card: TaskCard, seq: int) -> CardHandoffRead:
-    handoff = await session.scalar(select(CardHandoff).where(CardHandoff.card_id == card.id, CardHandoff.seq == seq))
+    handoff = await session.scalar(
+        select(CardHandoff).where(
+            CardHandoff.card_id == card.id,
+            CardHandoff.board_id == card.board_id,
+            CardHandoff.seq == seq,
+        )
+    )
     if handoff is None:
         raise HandoffNotFoundError(f"Versão {seq} do handoff não encontrada")
     return await _read(session, card, handoff)
@@ -738,11 +744,18 @@ async def get_version(session: AsyncSession, card: TaskCard, column_key: str, ve
 
 
 async def latest_for_agent(
-    session: AsyncSession, card_id: uuid.UUID, agent_id: uuid.UUID | None, column_key: str | None = None
+    session: AsyncSession,
+    card_id: uuid.UUID,
+    agent_id: uuid.UUID | None,
+    column_key: str | None = None,
+    *,
+    board_id: uuid.UUID | None = None,
 ) -> CardHandoff | None:
     """The newest version (highest `seq`) of an agent in the card; without an agent id (versions saved before
     the attribution), of the column (D3)."""
     query = select(CardHandoff).where(CardHandoff.card_id == card_id)
+    if board_id is not None:
+        query = query.where(CardHandoff.board_id == board_id)
     if agent_id is not None:
         query = query.where(CardHandoff.agent_id == agent_id)
     elif column_key is not None:
@@ -802,7 +815,7 @@ async def create_human(
         raise CardRunningError("O card está em execução; edite o handoff quando terminar.")
     # The edit is a new version of the same agent: it takes the author, and the references, of that agent's
     # latest version (D15, D7). Without an agent, of the column's latest unattributed version (D14).
-    previous = await latest_for_agent(session, card.id, data.agent_id, data.column_key)
+    previous = await latest_for_agent(session, card.id, data.agent_id, data.column_key, board_id=card.board_id)
     column_key = data.column_key
     if column_key is None and data.agent_id is not None:
         column_key = previous.column_key if previous is not None else await _column_of_agent(session, card, data.agent_id)

@@ -606,3 +606,53 @@ def test_editing_legacy_column_group_stays_unattributed_when_agent_version_exist
     assert set(by_key) == {"column:doing", first["agent_id"]}
     assert [v["version"] for v in by_key["column:doing"]["versions"]] == [3, 1]
     assert [v["version"] for v in by_key[first["agent_id"]]["versions"]] == [2]
+
+
+def test_handoff_versions_and_human_edits_are_isolated_by_board(client: TestClient) -> None:
+    project, card = _setup(client, FLAGS)
+    first, _ = _agents(client, card)
+    # Create a version with refs and an extra on the original board.
+    saved = _producer_version(card["id"], first, summary="Old board", extras={"legacy_extra": "secret"})
+    run_db(lambda session: _set_refs(session, saved))
+    assert client.get(f"/api/v1/cards/{card['id']}/handoff-versions/1").status_code == 200
+
+    # Create a second board in the same project and move the card to it.
+    other = client.post(f"/api/v1/projects/{project['id']}/boards", json={"name": "Second", "prefix": "SEC"})
+    assert other.status_code == 201, other.text
+    other_board_id = other.json()["id"]
+
+    async def enable_and_move(session: AsyncSession) -> None:
+        row = await session.get(TaskCard, uuid.UUID(card["id"]))
+        assert row is not None
+        doing = await board_service.find_column(session, uuid.UUID(other_board_id), "doing")
+        assert doing is not None
+        doing.handoff_produces = True
+        row.board_id = uuid.UUID(other_board_id)
+        await session.commit()
+
+    run_db(enable_and_move)
+
+    # Reading the old board's version by seq must return 404.
+    missing = client.get(f"/api/v1/cards/{card['id']}/handoff-versions/1")
+    assert (missing.status_code, missing.json()["code"]) == (404, "handoff_not_found")
+
+    # Editing on the new board must not inherit refs or extras from the old board.
+    created = client.post(
+        f"/api/v1/cards/{card['id']}/handoffs",
+        json={"agent_id": first["agent_id"], "column_key": "doing", "content": {**CONTENT, "summary": "New board"}},
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["refs"] is None
+    assert body["content"].get("extras") in (None, {})
+    assert body["seq"] == 2
+    # Trying to inject the old board's undeclared extra must fail with 422.
+    refused = client.post(
+        f"/api/v1/cards/{card['id']}/handoffs",
+        json={
+            "agent_id": first["agent_id"],
+            "column_key": "doing",
+            "content": {**CONTENT, "extras": {"legacy_extra": "copied"}},
+        },
+    )
+    assert (refused.status_code, refused.json()["code"]) == (422, "handoff_extra_not_editable")
