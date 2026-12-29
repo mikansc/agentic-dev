@@ -42,6 +42,11 @@
 - **Quando** a tentativa termina com dados de uso,
 - **Então** o tamanho em caracteres das seis partes do prompt é gravado (sem conteúdo) para a análise de remedição; não há tela nem API para isso.
 
+### CA06 - Atalho para editar o agente a partir do Consumo
+- **Dado** o painel **Propriedades → Consumo** com **Consumo por agente** e **Métricas por coluna e passo**,
+- **Quando** o usuário clica no nome de um agente existente,
+- **Então** navega para `?agent=<uuid>` em Propriedades → Agentes (link real do navegador); agentes excluídos, chamadas internas da plataforma e agentes `Desconhecido` permanecem como texto, e o link do nome não conflita com o botão de expandir versões.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Valores financeiros exibem claramente o rótulo de **custo estimado** (via CLI ou `calculate_cost` pelos preços do catálogo de modelos, sem cobrar tokens de cache).
 - **RN02:** Execuções interrompidas gravam `state = "partial"` (tokens observados, custo nulo); comandos customizados gravam `state = "none"` (sinalizadas como `"sem dados de uso"`).

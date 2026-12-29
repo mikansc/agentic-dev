@@ -67,6 +67,9 @@
   1. Num passo de card no Claude sem comando próprio, o runner nega por nome exato as ações do catálogo fora da seleção do agente e sempre as bloqueadas, e desliga as skills fora da lista. `skill_not_found` (detalhe: nome da skill) registra uma skill listada que não existe, sem falhar o passo; `tool_flags_missing` registra que o `AGENTIC_AGENT_COMMAND` do runner não tem `{tool_flags}`, então nem a seleção nem a regra de skills foram aplicadas (`runner/agentic_runner/executor.py`, `backend/app/schemas/agents.py`, `frontend/src/components/runs/AgentRunList.tsx`).
   2. No agy e no codex só os bloqueios fixos valem; em agente com comando próprio nada é aplicado. O texto do agente de card chega ao Claude em duas partes: a fixa (prompt do agente, regras de workspace, handoff e veredito) como system prompt, por `{system_prompt_flags}`, e a variável (card, épico, handoff recebido, saída anterior) em `{prompt}`; sem o placeholder, as duas vão concatenadas em `{prompt}`, a fixa primeiro.
 
+- **FA08 - Atalho para editar o agente na cadeia e na lista de execuções do card:**
+  1. Em `CardChain` e na lista de execuções (`AgentRunList`), o nome do agente é um link inline para `?agent=<uuid>` em `/projects/:projectId/settings/agents`, montado por `agentEditPath(projectId, agentId)` (`frontend/src/routes/paths.ts`) e renderizado por `AgentEditLink` (`frontend/src/components/agents/AgentEditLink.tsx`); sem UUID válido o nome fica como texto. O link não interfere nos botões **Play**, **Tentar novamente** e **Interromper** do passo.
+
 ## 7. Fluxos de Exceção e Erros
 | Código / Status | Condição | Comportamento Esperado |
 |---|---|---|

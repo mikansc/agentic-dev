@@ -32,6 +32,11 @@
 - **Quando** define múltiplos passos ordenados e habilita `chain_previous` em passos com `step_index > 0`, ou habilita `handoff_consumes` na coluna `review`,
 - **Então** passos subsequentes recebem a saída do anterior conforme configurado, e a coluna `review` sugere na UI (ou avisa no MCP via `warning`) o uso de `"PR writer"` como 1º passo.
 
+### CA04 - Atalho para editar o agente de um passo da coluna
+- **Dado** uma coluna com cadeia de agentes,
+- **Quando** o usuário usa o atalho do passo,
+- **Então** abre `?agent=<uuid>` em Propriedades → Agentes; sem UUID válido o atalho fica desabilitado.
+
 ## 5. Regras e Restrições de Negócio
 - **RN01:** Todo projeto mantém exatamente um quadro `is_default = true`; excluir o quadro padrão (`409 board_is_default`) ou quadro com cards ativos (`409 board_has_cards`) é bloqueado.
 - **RN02:** `backlog` (`role = initial`) é sempre a 1ª coluna e `production` (`role = final`) é sempre a última; colunas livres não podem ser removidas enquanto tiverem cards ativos (`409 column_has_cards`).
