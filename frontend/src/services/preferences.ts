@@ -102,6 +102,18 @@ export function writeAgentCatalogView(username: string, view: AgentCatalogView):
   writePanelSetting(username, 'agentCatalogView', view);
 }
 
+/** View mode of the notes list. */
+export type NotesView = 'list' | 'grid';
+
+export function readNotesView(username: string): NotesView | null {
+  const value = readPanelSettings(username).notesView;
+  return value === 'list' || value === 'grid' ? value : null;
+}
+
+export function writeNotesView(username: string, view: NotesView): void {
+  writePanelSetting(username, 'notesView', view);
+}
+
 /** Last board viewed in the Kanban of a project, per user, stored by board id (feature 446bafea, D10). */
 export function lastBoardKey(username: string, projectId: string): string {
   return key(username, `last-board:${projectId}`);

@@ -1,0 +1,30 @@
+name: PR evidence
+
+# Separate from tests.yml on purpose: editing the PR body re-runs only this check, without re-running the
+# suites or cancelling them (tests.yml uses cancel-in-progress). Issue #493.
+on:
+  pull_request:
+    branches: [main, 'epic/**']
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: pr-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pr-evidence:
+    name: PR evidence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      # The body goes through env, never interpolated into the script (script injection).
+      - name: Require the negative verification section when tests change
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: python3 scripts/pr_evidence.py "origin/${BASE_REF}"
