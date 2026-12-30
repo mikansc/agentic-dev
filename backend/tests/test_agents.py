@@ -1588,3 +1588,12 @@ def test_reordering_or_declining_does_not_bump_version_but_swapping_does(client:
     swapped = client.patch(base, json={"actions": ["get_card", "get_project"]}).json()
     assert swapped["version"] == first["version"] + 1
     assert swapped["declined_actions"] == []
+
+
+def test_execution_field_changed_compares_actions_as_a_set() -> None:
+    # The schema validator already sorts `actions`, so this exercises the service comparison directly.
+    from app.services.agents import _execution_field_changed
+
+    agent = Agent(actions=["get_card", "list_projects"])
+    assert not _execution_field_changed(agent, "actions", ["list_projects", "get_card"])
+    assert _execution_field_changed(agent, "actions", ["get_card", "get_project"])
