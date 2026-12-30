@@ -81,6 +81,7 @@ from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.connection_manager import IDEA_CONTEXT_PROTOCOL_VERSION, MULTI_REPO_PROTOCOL_VERSION, manager
 from app.services.discover_defaults import (
+    COMPLEMENT_EMPTY_TEXT,
     DISCOVER_CLOSE_INSTRUCTION,
     TECH_CLOSE_INSTRUCTION,
     TECH_COMPLEMENT_CLOSE_INSTRUCTION,
@@ -129,6 +130,7 @@ TECH_STATUS_TEXT = {
     "generating": "Gerando decisões técnicas…",
     "ready": "Decisões técnicas geradas",
     "failed": "Falha ao gerar as decisões técnicas",
+    "empty": COMPLEMENT_EMPTY_TEXT,
 }
 RUNNER_LOST = "Runner desconectado"
 NO_RUNNER = "Nenhum Local Runner online para este projeto"
@@ -573,15 +575,17 @@ async def finish_turn(
                     agent_model_id=model_id,
                 )
                 normalized = isinstance(envelope, DecisionsEnvelope)
-            error = (
+            close = (
                 await epic_technical.apply_decisions(session, idea, envelope)
                 if isinstance(envelope, DecisionsEnvelope)
-                else INVALID_CLOSE_REPLY
+                else epic_technical.CloseResult(INVALID_CLOSE_REPLY)
             )
+            error = close.error
             if error is None:
                 if normalized:
                     turn.envelope_normalized = True
-                await _set_prd_status(session, turn, "ready")
+                # An empty complement keeps its round open: the closing message says so instead of "ready".
+                await _set_prd_status(session, turn, "empty" if close.outcome == "empty" else "ready")
             else:
                 status = DiscoverTurnStatus.FAILED
         else:
