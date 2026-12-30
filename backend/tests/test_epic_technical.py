@@ -573,17 +573,41 @@ def test_complement_accepts_the_longest_objective(client: TestClient) -> None:
     assert response.status_code == 202, response.text
 
 
+def hold_the_turn(idea: dict[str, Any]) -> None:
+    """Marks the conversation as answering, with no round open."""
+    from app.models import DiscoverIdea, DiscoverTurn
+
+    async def work(session: AsyncSession) -> None:
+        row = await session.get(DiscoverIdea, uuid.UUID(idea["id"]))
+        assert row is not None
+        turn_id = await session.scalar(select(DiscoverTurn.id).where(DiscoverTurn.idea_id == row.id).limit(1))
+        assert turn_id is not None
+        row.active_turn_id = turn_id
+
+    run_db(work)
+
+
 @pytest.mark.parametrize(
-    "blocker",
-    ["archived", "completed", "product_review", "job", "round_open", "turn_running"],
+    ("blocker", "code"),
+    [
+        ("archived", "epic_archived"),
+        ("completed", "epic_state"),
+        ("product_review", "product_in_review"),
+        ("job", "epic_state"),
+        ("job_action", "epic_state"),
+        ("job_queued_at", "epic_state"),
+        ("waiting_clone_at", "epic_state"),
+        ("round_open", "round_open"),
+        ("turn_running", "turn_in_progress"),
+    ],
 )
-def test_complement_is_blocked(client: TestClient, blocker: str) -> None:
+def test_complement_is_blocked(client: TestClient, blocker: str, code: str) -> None:
+    from app.models.mixins import utcnow
+
     project = make_project(client)
     with runner_online(client, project) as runner:
         epic, idea = refined_epic(client, project, runner)
         if blocker == "archived":
-            from app.models.mixins import utcnow
-
             set_epic(epic, archived_at=utcnow(), archived_by="admin", archive_reason="teste")
         elif blocker == "completed":
             set_epic(epic, status=EpicStatus.COMPLETED)
@@ -591,12 +615,37 @@ def test_complement_is_blocked(client: TestClient, blocker: str) -> None:
             set_product_review(epic)
         elif blocker == "job":
             set_epic(epic, job_id=uuid.uuid4())
-        else:
+        elif blocker == "job_action":
+            set_epic(epic, job_action="comment_adrs")
+        elif blocker == "job_queued_at":
+            set_epic(epic, job_queued_at=utcnow())
+        elif blocker == "waiting_clone_at":
+            set_epic(epic, waiting_clone_at=utcnow())
+        elif blocker == "round_open":
             assert review(client, epic, [{"key": "D1"}]).status_code == 202
-            if blocker == "round_open":
-                finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+            finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        else:
+            hold_the_turn(idea)
         response = complement(client, epic)
+        rounds = client.get(epic_url(epic)).json()["open_round"]
     assert response.status_code == 409, response.text
+    assert response.json()["code"] == code
+    assert (rounds is not None) == (blocker == "round_open")
+
+
+def test_closing_a_complement_round_does_not_flag_changes_outside_scope(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        sync_runner(runner)
+        body = close_with(
+            client, epic, idea, runner, {"type": "decisions", "decisions": [changed("D1", "Decisão 1 ajustada")]}
+        )
+    assert body["open_round"] is None and body["last_round"]["kind"] == "complement"
+    assert body["last_round"]["changed_outside_scope"] == []
+    by_key = {d["key"]: d for d in body["decisions"]}
+    assert by_key["D1"]["current"]["version"] == 2 and by_key["D1"]["changed_in_round_seq"] is None
 
 
 def test_complement_needs_decisions(client: TestClient) -> None:
