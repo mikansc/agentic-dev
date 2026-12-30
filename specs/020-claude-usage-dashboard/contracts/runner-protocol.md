@@ -78,7 +78,7 @@ Delimitação `scheme: 1` (ADR D8). Cada trecho do prompt pertence a uma parte, 
 | Parte | O que conta |
 |---|---|
 | `agent` | O prompt do agente (ou `You are <nome>.` quando não tem) |
-| `card` | `## Task: <título>`, a descrição e a linha `Work on git branch ... (Kanban column: ...)` |
+| `card` | `## Task: <título>`, a linha `Card: <CHAVE>` (com ` · Issue: #<N>` quando há issue vinculada; ausente sem `card_key` no `JOB_DISPATCH`, protocolo 25), a descrição e a linha `Work on git branch ... (Kanban column: ...)` |
 | `epic` | A seção `## Épico: ...` (zero em card sem épico) |
 | `instructions` | `## Workspace rules` (agente de escrita), `Allowed skills: ...`, `## Handoff` (última etapa de coluna que produz handoff) e `## Agent verdict`; na tentativa de fallback de um agente de escrita, soma a seção `## Continuing after a failed attempt` |
 | `handoff` | A seção `## Handoff da coluna ...` consumida (só no primeiro agente), já truncada se passou do limite |
