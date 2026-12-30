@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import crypto
 from app.models import Project, UserGitHubPat
 from app.models.mixins import utcnow
-from app.services import github_auth, projects
+from app.services import github_auth, github_client, projects
 from app.services.github_client import GitHubTokens
 from tests.conftest import fail_project_creation, get_user, provisioning_leftovers, run_db
 
@@ -710,6 +710,33 @@ def test_create_repo_from_template_existing_project_org_app_permission_missing_c
     assert resp.json()["code"] == "github_app_permission_missing"
     assert deleted.calls.call_count == 1
     assert len(client.get(f"/api/v1/projects/{pid}/repositories").json()) == 1
+
+
+def test_create_repo_from_template_existing_project_org_branch_not_ready_keeps_the_repository(
+    client: TestClient, github: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #489: `auto_init` had not published `main` yet. That is a repository that is not ready, not a missing
+    # App permission: the repository and its link stay, and the template is reported as a warning.
+    no_waits = (0.0,) * len(github_client.REF_RETRY_DELAYS_SECONDS)
+    monkeypatch.setattr(github_client, "REF_RETRY_DELAYS_SECONDS", no_waits)
+    pid = _seed_existing_project()
+    authorize_app()
+    create_route(github, "/orgs/acme-org/repos", "acme-org/billing")
+    github.get(f"{API}/repos/acme-org/billing/git/ref/heads/main").mock(
+        return_value=httpx.Response(404, json={"message": "Not Found"})
+    )
+    access_route(github, "acme-org/billing")
+    deleted = github.delete(f"{API}/repos/acme-org/billing").mock(return_value=httpx.Response(204))
+
+    resp = client.post(
+        _repo_from_template_url(pid),
+        json={"owner": "acme-org", "repo_name": "billing"},
+    )
+    assert resp.status_code == 201, resp.text
+    assert [warning["code"] for warning in resp.json()["warnings"]] == ["template_files_commit_failed"]
+    assert deleted.calls.call_count == 0
+    linked = client.get(f"/api/v1/projects/{pid}/repositories").json()
+    assert "acme-org/billing" in [repository["repo_slug"] for repository in linked]
 
 
 def test_create_repo_from_template_existing_project_link_failure_compensates_and_reports_leftover(

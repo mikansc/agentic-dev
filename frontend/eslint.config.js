@@ -148,6 +148,7 @@ export default [
       tests,
     },
     rules: {
+      'tests/no-findby-location-probe': 'error',
       'tests/no-tautological-expect': 'error',
     },
   },

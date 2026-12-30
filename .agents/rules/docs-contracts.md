@@ -41,6 +41,14 @@ a fonte de verdade; a especificação em prosa não prevalece sobre eles.
   `mcp-server/tests/contract/test_docs_contracts*.py` validam essa existência e que códigos de
   erro explícitos em `specs/**/contracts/` existem em `backend/app/services/errors.py`.
 
+## Tools MCP citadas em docs vivos
+
+- `README.md`, `PRODUCT.md`, `mcp-server/README.md`, UC037 e US039 só podem citar, entre crases, tools
+  que existem no catálogo do `mcp-server`; o gate `test_living_docs_cite_only_existing_mcp_tools`
+  (`mcp-server/tests/contract/test_tools.py`) falha com `arquivo:linha: nome`.
+- Ao remover ou renomear uma tool, inclua o nome antigo em `REMOVED_MCP_TOOLS` e remova-o dos docs
+  vivos. Identificadores que não são tools entram em `NON_MCP_DOC_IDENTIFIERS`, com motivo.
+
 ## Correção de revisão
 
 - Ao corrigir um apontamento sobre contrato, reler a seção inteira (tabela de exceções + RNs) e

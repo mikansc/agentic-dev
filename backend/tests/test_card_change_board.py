@@ -355,3 +355,17 @@ def test_handoffs_of_the_old_board_are_not_consumed_on_the_destination(client: T
     assert _handoff_rows(card["id"]) == [(uuid.UUID(card["board_id"]), "doing")]
 
 
+def test_handoff_version_of_old_board_is_not_readable_on_destination(client: TestClient) -> None:
+    project = make_project(client)
+    target = _board(client, project["id"])
+    card = _card(client, project["id"])
+    _add_handoff(card)
+    before = client.get(f"{API}/cards/{card['id']}/handoffs/doing/1")
+    assert before.status_code == 200, f"Expected 200 before board change, got {before.status_code}: {before.text}"
+
+    _change_board(client, card["id"], target["id"])
+
+    response = client.get(f"{API}/cards/{card['id']}/handoffs/doing/1")
+    assert response.status_code == 404, (
+        f"Expected 404 after board change, got {response.status_code}: {response.text}"
+    )

@@ -746,7 +746,10 @@ async def _producing_columns(session: AsyncSession, board_id: uuid.UUID) -> set[
 async def get_version(session: AsyncSession, card: TaskCard, column_key: str, version: int) -> CardHandoffRead:
     handoff = await session.scalar(
         select(CardHandoff).where(
-            CardHandoff.card_id == card.id, CardHandoff.column_key == column_key, CardHandoff.version == version
+            CardHandoff.card_id == card.id,
+            CardHandoff.board_id == card.board_id,
+            CardHandoff.column_key == column_key,
+            CardHandoff.version == version,
         )
     )
     if handoff is None:
@@ -760,13 +763,11 @@ async def latest_for_agent(
     agent_id: uuid.UUID | None,
     column_key: str | None = None,
     *,
-    board_id: uuid.UUID | None = None,
+    board_id: uuid.UUID,
 ) -> CardHandoff | None:
     """The newest version (highest `seq`) of an agent in the card; without an agent id (versions saved before
     the attribution), of the column (D3)."""
-    query = select(CardHandoff).where(CardHandoff.card_id == card_id)
-    if board_id is not None:
-        query = query.where(CardHandoff.board_id == board_id)
+    query = select(CardHandoff).where(CardHandoff.card_id == card_id, CardHandoff.board_id == board_id)
     if agent_id is not None:
         query = query.where(CardHandoff.agent_id == agent_id)
     elif column_key is not None:

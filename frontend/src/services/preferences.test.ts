@@ -3,6 +3,7 @@ import {
   panelSettingsKey,
   readAgentCatalogView,
   readLastBoardId,
+  readNotesView,
   readPanelSettings,
   readRecent,
   readSidebarCollapsed,
@@ -10,6 +11,7 @@ import {
   touchRecent,
   writeAgentCatalogView,
   writeLastBoardId,
+  writeNotesView,
   writePanelSetting,
   writeSidebarCollapsed,
 } from './preferences';
@@ -58,6 +60,8 @@ describe('preferences', () => {
     expect(() => writeSidebarCollapsed('alice', true)).not.toThrow();
     expect(readAgentCatalogView('alice')).toBeNull();
     expect(() => writeAgentCatalogView('alice', 'grid')).not.toThrow();
+    expect(readNotesView('alice')).toBeNull();
+    expect(() => writeNotesView('alice', 'grid')).not.toThrow();
   });
 
   it('stores the sidebar state', () => {
@@ -102,6 +106,25 @@ describe('preferences', () => {
     localStorage.setItem(panelSettingsKey('alice'), JSON.stringify({ agentCatalogView: 'table' }));
     expect(readPanelSettings('alice')).toEqual({ agentCatalogView: 'table' });
     expect(readAgentCatalogView('alice')).toBeNull();
+  });
+
+  it('stores the notes view under panel-settings without dropping other settings', () => {
+    expect(readNotesView('alice')).toBeNull();
+    writeAgentCatalogView('alice', 'grid');
+    writeNotesView('alice', 'grid');
+    expect(readNotesView('alice')).toBe('grid');
+    expect(readNotesView('bob')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(panelSettingsKey('alice'))!)).toEqual({
+      agentCatalogView: 'grid',
+      notesView: 'grid',
+    });
+
+    writeNotesView('alice', 'list');
+    expect(readNotesView('alice')).toBe('list');
+    expect(readAgentCatalogView('alice')).toBe('grid');
+
+    localStorage.setItem(panelSettingsKey('alice'), JSON.stringify({ notesView: 'table' }));
+    expect(readNotesView('alice')).toBeNull();
   });
 
   it('stores the last board id per user and project and clears it with null', () => {

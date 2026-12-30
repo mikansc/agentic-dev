@@ -72,23 +72,42 @@ export const PlainList = styled.ul<PlainListProps>`
     `}
 `;
 
+/** Props puramente de estilo de `CardGrid`. */
+export interface CardGridProps extends PlainListProps {
+  /**
+   * Modo de exibição: `'grid'` (padrão) mantém a grade responsiva; `'list'`
+   * empilha em coluna preservando a identidade do `<ul>` e o estado dos itens.
+   */
+  $view?: 'grid' | 'list';
+}
+
 /**
  * Grade responsiva de cards, com a semântica e o reset de `PlainList`.
  *
  * Três colunas em telas largas, duas abaixo de `xl` (1100px) e uma abaixo
  * de `md` (720px). `$gap` usa os passos de `theme.space` e tem padrão `3`
- * (12px). Aceita `as="ol"` como `PlainList`.
+ * (12px). Com `$view="list"`, alterna para coluna via CSS sem desmontar os
+ * itens. Aceita `as="ol"` como `PlainList`.
  */
-export const CardGrid = styled(PlainList)`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: ${({ $gap = 3, theme }) => theme.space($gap)};
-  ${down('xl')} {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  ${down('md')} {
-    grid-template-columns: minmax(0, 1fr);
-  }
+export const CardGrid = styled(PlainList)<CardGridProps>`
+  ${({ $view = 'grid', $gap = 3, theme }) =>
+    $view === 'grid'
+      ? css`
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: ${theme.space($gap)};
+          ${down('xl')} {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+          ${down('md')} {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        `
+      : css`
+          display: flex;
+          flex-direction: column;
+          gap: ${theme.space($gap)};
+        `}
 `;
 
 /** Props puramente de estilo de `BulletList`. */

@@ -101,3 +101,12 @@ async def run_capture(command: list[str], cwd: Path) -> tuple[int, str]:
     )
     out, _ = await process.communicate()
     return process.returncode or 0, out.decode(errors="replace").strip()
+
+
+async def run_capture_streams(command: list[str], cwd: Path) -> tuple[int, str, str]:
+    """Runs a short command (no shell) and returns (exit code, stdout, stderr) separately."""
+    process = await asyncio.create_subprocess_exec(
+        *command, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    out, err = await process.communicate()
+    return process.returncode or 0, out.decode(errors="replace").strip(), err.decode(errors="replace").strip()
