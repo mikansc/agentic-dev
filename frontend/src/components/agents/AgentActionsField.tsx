@@ -56,7 +56,7 @@ export function AgentActionsField({ actions, onChange }: Props) {
   /** The toggled group completes when partial or off and clears when whole, so the payload keeps the group semantics (D9). */
   const onSelect = (next: string[]) => {
     const toggled = (catalog?.groups ?? []).find((group) => selectedGroups.includes(group.id) !== next.includes(group.id));
-    if (toggled) onChange(toggleGroup(toggled, actions, groupState(toggled, actions) !== 'all'));
+    if (toggled && catalog) onChange(toggleGroup(toggled, actions, groupState(toggled, actions) !== 'all', catalog));
   };
   return (
     <Fieldset>
