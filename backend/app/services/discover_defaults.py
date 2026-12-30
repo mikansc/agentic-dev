@@ -169,6 +169,21 @@ def tech_start_message(title: str, objective: str) -> str:
     return "\n".join(lines)
 
 
+def complement_start_message(objective: str) -> str:
+    """The system message that opens a complement round; it is what the first turn sends."""
+    return "\n".join(
+        [
+            "Rodada técnica complementar.",
+            "",
+            f"Objetivo: {objective.strip()}",
+            "",
+            "Esta rodada é aditiva: as decisões atuais estão no contexto e continuam valendo. Não reabra nem "
+            "altere decisões já aprovadas; proponha apenas decisões novas ou ajustes necessários ao objetivo, "
+            "e conduza a conversa com o usuário a partir dele.",
+        ]
+    )
+
+
 def is_discover_compatible(can_write: bool, command: str | None) -> bool:
     """A discover agent reads only and runs the default CLI, which `--resume` depends on."""
     return not can_write and command is None

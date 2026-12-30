@@ -5,6 +5,7 @@ Discover's. This module adds what is specific: starting it with its first round,
 `tech_close` turn and applying the agent's `decisions` envelope to the epic.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -35,15 +36,20 @@ from app.models import (
 )
 from app.models.discover import IDEA_TITLE_MAX
 from app.models.mixins import utcnow
-from app.schemas.tech_decision import DecisionRepositoryRead, ReviewItem, TechDecisionVersionRead
+from app.schemas.tech_decision import (
+    COMPLEMENT_OBJECTIVE_MAX,
+    DecisionRepositoryRead,
+    ReviewItem,
+    TechDecisionVersionRead,
+)
 from app.services import default_agents
 from app.services import discover as discover_service
 from app.services import project_repositories
 from app.services import projects as project_service
-from app.services.discover_defaults import tech_start_message
+from app.services.discover_defaults import complement_start_message, tech_start_message
 from app.services.discover_envelope import DecisionsEnvelope, EnvelopeDecision
 from app.services.epic_archive import ensure_active, ensure_product_not_in_review
-from app.services.epic_execution import COMMENT_ADRS
+from app.services.epic_execution import COMMENT_ADRS, ensure_no_job_in_flight
 from app.services.errors import (
     DiscoverAgentMissingError,
     EpicStateError,
@@ -56,6 +62,8 @@ from app.services.errors import (
     TurnInProgressError,
     ValidationFailed,
 )
+
+logger = logging.getLogger(__name__)
 
 MISSING_SUMMARY = "Resposta de fechamento sem o resumo arquitetural"
 NO_DECISIONS = "Resposta de fechamento sem decisões"
@@ -417,6 +425,86 @@ def review_scope_text(items: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+async def _next_seq(session: AsyncSession, epic_id: uuid.UUID) -> int:
+    """max(active seq) + 1: the seq of the next round."""
+    return (
+        await session.scalar(
+            select(func.max(TechRound.seq)).where(TechRound.epic_id == epic_id, TechRound.archived_at.is_(None))
+        )
+        or 0
+    ) + 1
+
+
+async def start_complement(
+    session: AsyncSession, epic: Epic, objective: str, user_id: uuid.UUID | None
+) -> TechRound:
+    """Opens a complement round with a mandatory objective and dispatches its first turn (AD-506).
+
+    Additive: approved decisions and the epic's approval and status are left untouched.
+    """
+    objective = objective.strip()
+    if not objective or len(objective) > COMPLEMENT_OBJECTIVE_MAX:
+        raise ValidationFailed(
+            "Informe o objetivo da rodada (até 2000 caracteres)",
+            errors=[{"loc": ["body", "objective"], "msg": "objective must have 1 to 2000 characters"}],
+        )
+    ensure_active(epic)
+    if epic.status not in REVIEWABLE:
+        raise EpicStateError("O épico não aceita rodada complementar neste estado")
+    ensure_product_not_in_review(epic)
+    ensure_no_job_in_flight(epic)
+    idea = await conversation(session, epic.id)
+    if idea is None:
+        raise RoundNotOpenError("O refinamento técnico ainda não começou")
+    if await open_round(session, epic.id) is not None:
+        raise RoundOpenError("Uma rodada do refinamento técnico já está aberta")
+    idea = await discover_service.lock_idea(session, idea.id)
+    if idea.active_turn_id is not None:
+        raise TurnInProgressError("O agente ainda está respondendo")
+    if not await _current_decisions(session, epic.id):
+        raise EpicStateError("O épico não tem decisões ativas para complementar")
+    step = await discover_service.check_discover_ready(
+        session, epic.project_id, IdeaKind.TECHNICAL, requested_by=user_id
+    )
+    seq = await _next_seq(session, epic.id)
+    round_ = TechRound(
+        epic_id=epic.id,
+        kind=TechRoundKind.COMPLEMENT,
+        seq=seq,
+        scope=[],
+        objective=objective,
+        started_by_id=user_id,
+    )
+    session.add(round_)
+    await session.flush()
+    message = await discover_service.add_message(
+        session,
+        idea,
+        author=DiscoverAuthor.SYSTEM,
+        kind=DiscoverMessageKind.TEXT,
+        body=complement_start_message(objective),
+        payload={"round_seq": seq, "round_kind": TechRoundKind.COMPLEMENT.value},
+    )
+    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
+    await session.commit()
+    logger.info(
+        "epic_complement_opened epic_id=%s project_id=%s round_seq=%d status=%s",
+        epic.id,
+        epic.project_id,
+        seq,
+        epic.status.value,
+        extra={
+            "event": "epic_complement_opened",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "round_seq": seq,
+            "status": epic.status.value,
+        },
+    )
+    await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
+    return round_
+
+
 async def submit_review(
     session: AsyncSession, epic: Epic, revision: int, items: list[ReviewItem], user_id: uuid.UUID | None
 ) -> None:
@@ -454,12 +542,7 @@ async def submit_review(
 
     comments = [(item.comment or "").strip() or None for item in items]
     scope: list[dict[str, Any]] = [{"key": key, "comment": c} for key, c in zip(keys, comments, strict=True)]
-    seq = (
-        await session.scalar(
-            select(func.max(TechRound.seq)).where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None))
-        )
-        or 0
-    ) + 1
+    seq = await _next_seq(session, epic.id)
     session.add(TechRound(epic_id=epic.id, kind=TechRoundKind.REVIEW, seq=seq, scope=scope, started_by_id=user_id))
     for key, comment in zip(keys, comments, strict=True):
         current[key].review_state = DecisionReviewState.REVIEW

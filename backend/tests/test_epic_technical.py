@@ -501,6 +501,114 @@ def test_review_after_approval_invalidates_it_and_keeps_cards(client: TestClient
     assert task_cards[0]["column"] == cards[0]["column"] and body["target_board_id"] is not None
 
 
+# ---------- complement round (AD-506) ----------
+
+
+def complement(client: TestClient, epic: dict[str, Any], objective: Any = "Cobrir o módulo de relatórios") -> Any:
+    return client.post(epic_url(epic, "/technical/complement"), json={"objective": objective})
+
+
+def set_epic(epic: dict[str, Any], **fields: Any) -> None:
+    async def work(session: AsyncSession) -> None:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        assert row is not None
+        for name, value in fields.items():
+            setattr(row, name, value)
+
+    run_db(work)
+
+
+@pytest.mark.parametrize("status", [EpicStatus.PLANNING, EpicStatus.PREPARE_FAILED, EpicStatus.EXECUTING])
+def test_complement_opens_an_additive_round(
+    client: TestClient, status: EpicStatus, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert approve(client, epic).status_code == 200
+        # Approving starts the preparation job; the epic reaches these statuses once it has ended.
+        set_epic(epic, status=status, job_id=None, job_queued_at=None, waiting_clone_at=None, job_action=None)
+        before = client.get(epic_url(epic)).json()
+        with caplog.at_level("INFO"):
+            response = complement(client, epic, "  Cobrir o módulo de relatórios  ")
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+        first = conversation(client, epic)["messages"][-1]
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["open_round"]["kind"] == "complement" and body["open_round"]["seq"] == 2
+    assert body["open_round"]["objective"] == "Cobrir o módulo de relatórios"
+    assert body["open_round"]["scope"] == [] and body["open_round"]["cancelled_at"] is None
+    assert body["status"] == status.value
+    assert (body["approved_at"], body["approved_revision"]) == (before["approved_at"], before["approved_revision"])
+    assert {d["key"]: d["review_state"] for d in body["decisions"]} == {"D1": "approved", "D2": "approved", "D3": "approved"}
+    assert (first["author"], first["kind"]) == ("system", "text")
+    assert "Cobrir o módulo de relatórios" in first["body"] and dispatch["message"] == first["body"]
+    events = [r for r in caplog.records if getattr(r, "event", None) == "epic_complement_opened"]
+    assert len(events) == 1
+    assert (events[0].epic_id, events[0].project_id, events[0].round_seq, events[0].status) == (
+        epic["id"],
+        epic["project_id"],
+        2,
+        status.value,
+    )
+
+
+@pytest.mark.parametrize("objective", ["", "   \n ", "x" * 2001, None])
+def test_complement_requires_a_valid_objective(client: TestClient, objective: Any) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        response = complement(client, epic, objective)
+        body = client.get(epic_url(epic)).json()
+    assert response.status_code == 422, response.text
+    assert body["open_round"] is None
+
+
+def test_complement_accepts_the_longest_objective(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        response = complement(client, epic, "x" * 2000)
+    assert response.status_code == 202, response.text
+
+
+@pytest.mark.parametrize(
+    "blocker",
+    ["archived", "completed", "product_review", "job", "round_open", "turn_running"],
+)
+def test_complement_is_blocked(client: TestClient, blocker: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        if blocker == "archived":
+            from app.models.mixins import utcnow
+
+            set_epic(epic, archived_at=utcnow(), archived_by="admin", archive_reason="teste")
+        elif blocker == "completed":
+            set_epic(epic, status=EpicStatus.COMPLETED)
+        elif blocker == "product_review":
+            set_product_review(epic)
+        elif blocker == "job":
+            set_epic(epic, job_id=uuid.uuid4())
+        else:
+            assert review(client, epic, [{"key": "D1"}]).status_code == 202
+            if blocker == "round_open":
+                finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        response = complement(client, epic)
+    assert response.status_code == 409, response.text
+
+
+def test_complement_needs_decisions(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        idea = conversation(client, start(client, epic))
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        response = complement(client, epic)
+    assert response.status_code == 409, response.text
+
+
 # ---------- archived technical epic (recomeçar conversas, D8) ----------
 
 
