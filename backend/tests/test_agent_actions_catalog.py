@@ -144,6 +144,17 @@ def test_get_agent_actions_returns_groups_actions_and_blocked_with_reason(client
     assert listed.isdisjoint(blocked)
 
 
+def test_get_agent_actions_exposes_the_sections_each_action_reads(client: TestClient) -> None:
+    resp = client.get("/api/v1/agent-actions")
+    assert resp.status_code == 200, resp.text
+    reads = resp.json()["reads"]
+    assert reads["get_card_chain"] == ["card", "handoff"]
+    assert reads["get_epic"] == ["epic"]
+    assert "list_agents" not in reads
+    assert "delete_card" not in reads
+    assert {section for sections in reads.values() for section in sections} <= {"card", "epic", "scope", "handoff"}
+
+
 def test_get_agent_actions_requires_sign_in(anonymous_client: TestClient) -> None:
     assert anonymous_client.get("/api/v1/agent-actions").status_code == 401
 
