@@ -43,6 +43,7 @@ from app.models import (
     DiscoverIdea,
     DiscoverMessage,
     DiscoverTurn,
+    DiscoverTurnKind,
     DiscoverTurnStatus,
     Epic,
     EpicStatus,
@@ -57,6 +58,7 @@ from app.models import (
     ProjectRepository,
     TaskCard,
     TechDecision,
+    TechRoundKind,
     UsageRecord,
     User,
 )
@@ -3809,6 +3811,9 @@ class Orchestrator:
             await self._broadcast_idea_state(session, idea)
             return False
         repository = active_repos[0] if active_repos else await repository_service.first_active(session, project.id)
+        round_kind = (
+            await self._technical_round_kind(session, idea) if turn.kind == DiscoverTurnKind.TECH_CLOSE else None
+        )
         message = DiscoverDispatch(
             project_id=project.id,
             repository_id=repository.id,
@@ -3823,7 +3828,7 @@ class Orchestrator:
             project_name=project.name,
             base_branch=repository.default_branch,
             session_id=turn.resumed_session_id,
-            message=discover_service.turn_content(turn, trigger),
+            message=discover_service.turn_content(turn, trigger, round_kind),
             transcript=render_transcript(earlier),
             step=step,
             repositories=await repository_service.dispatch_repositories(session, project.id),
@@ -3913,6 +3918,15 @@ class Orchestrator:
             repository_ids=repo_ids if multi else None,
             min_protocol=min_protocol,
         )
+
+    async def _technical_round_kind(self, session: AsyncSession, idea: DiscoverIdea) -> TechRoundKind | None:
+        """The kind of the technical conversation's open round, if any."""
+        if idea.kind != IdeaKind.TECHNICAL or idea.epic_id is None:
+            return None
+        from app.services import epic_technical  # deferred: it imports the discover service
+
+        round_ = await epic_technical.open_round(session, idea.epic_id)
+        return round_.kind if round_ is not None else None
 
     async def _technical_context(self, session: AsyncSession, idea: DiscoverIdea) -> dict[str, Any]:
         """The PRD and decisions a technical turn works on (feature 029); empty for product ideas."""

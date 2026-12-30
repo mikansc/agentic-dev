@@ -451,6 +451,9 @@ export const api = {
   /** Sends decisions back to the technical agent: a review round on them (stale `revision` → technical_changed). */
   reviewTechnical: (projectId: string, epicId: string, revision: number, items: ReviewItem[]) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/review`, { revision, items })),
+  /** Opens a complement round with a mandatory objective (1 to 2000 characters, AD-506). */
+  complementTechnical: (projectId: string, epicId: string, objective: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/complement`, { objective })),
   /** Approves the technical epic at `revision`; its cards will go to `boardId`. */
   approveEpic: (projectId: string, epicId: string, revision: number, boardId: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/approve`, { revision, board_id: boardId })),

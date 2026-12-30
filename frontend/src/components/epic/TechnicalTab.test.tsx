@@ -11,6 +11,7 @@ import {
   makeIdeaMessage,
   makeIdeaTurn,
   makeProject,
+  makeTechRound,
 } from '../../test/factories';
 import { renderWithProviders, setupUser, withProject } from '../../test/utils';
 import type { Epic, Idea, TechDecision, TechRound } from '../../types/api';
@@ -32,15 +33,7 @@ const project = makeProject();
 
 const render = (epic: Epic) => renderWithProviders(withProject(<TechnicalTab epic={epic} />, project));
 
-const round: TechRound = {
-  id: 'r1',
-  kind: 'initial',
-  seq: 1,
-  scope: [],
-  changed_outside_scope: [],
-  started_at: '2026-11-01T10:00:00Z',
-  closed_at: null,
-};
+const round: TechRound = makeTechRound();
 
 const decision: TechDecision = {
   key: 'D1',
@@ -330,6 +323,105 @@ describe('TechnicalTab restart (recomeçar conversas, D9)', () => {
     renderWithProviders(withProject(<TechnicalTab epic={epic} />, makeProject()), { route: '/' });
     expect(await screen.findByText('Use OAuth.')).toBeInTheDocument();
     expect(screen.queryByTestId('restart-from')).not.toBeInTheDocument();
+  });
+});
+
+describe('TechnicalTab complement round (AD-506)', () => {
+  const refined = makeEpic({
+    technical_conversation_id: 'tc1',
+    technical_summary: 'Resumo',
+    technical_revision: 1,
+    decisions: [decision],
+    repositories: [makeEpicRepository()],
+  });
+  const OPEN = 'Nova rodada complementar';
+
+  function failure(status: number, code: string) {
+    const config = { headers: new AxiosHeaders() };
+    return new AxiosError(String(status), 'ERR_BAD_REQUEST', config, null, {
+      status,
+      statusText: 'err',
+      headers: {},
+      config,
+      data: { detail: 'recusado', code },
+    });
+  }
+
+  it('invalidates queryKeys.idea when the complement round opens', async () => {
+    vi.spyOn(api, 'complementTechnical').mockResolvedValue(
+      makeEpic({ ...refined, open_round: { ...round, id: 'r2', kind: 'complement', seq: 2, objective: 'Cobrir' } }),
+    );
+    const { client } = render(refined);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await user.click(screen.getByRole('button', { name: OPEN }));
+    await user.type(screen.getByLabelText('Objetivo da rodada'), 'Cobrir');
+    await user.click(screen.getByRole('button', { name: 'Abrir rodada' }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.idea('tc1') }));
+  });
+
+  it('opens the round with the trimmed objective, which only enables when filled', async () => {
+    const opened = makeEpic({
+      ...refined,
+      open_round: { ...round, id: 'r2', kind: 'complement', seq: 2, objective: 'Cobrir relatórios' },
+    });
+    const complement = vi.spyOn(api, 'complementTechnical').mockResolvedValue(opened);
+    const { client } = render(refined);
+    await user.click(screen.getByRole('button', { name: OPEN }));
+    const confirm = screen.getByRole('button', { name: 'Abrir rodada' });
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByLabelText('Objetivo da rodada'), '   ');
+    expect(confirm).toBeDisabled();
+    expect(screen.getByText('Informe o objetivo da rodada (1 a 2000 caracteres).')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Objetivo da rodada'), ' Cobrir relatórios ');
+    await user.click(confirm);
+    expect(complement).toHaveBeenCalledWith('p1', 'e1', 'Cobrir relatórios');
+    await waitFor(() => expect(client.getQueryData<Epic>(queryKeys.epic('p1', 'e1'))?.open_round?.kind).toBe('complement'));
+  });
+
+  it('explains a refused objective and keeps the dialog open', async () => {
+    vi.spyOn(api, 'complementTechnical').mockRejectedValue(failure(422, 'validation_error'));
+    render(refined);
+    await user.click(screen.getByRole('button', { name: OPEN }));
+    await user.type(screen.getByLabelText('Objetivo da rodada'), 'Algo');
+    await user.click(screen.getByRole('button', { name: 'Abrir rodada' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Informe o objetivo da rodada, com até 2000 caracteres.');
+    expect(screen.getByLabelText('Objetivo da rodada')).toBeInTheDocument();
+  });
+
+  it('shows a conflict in the dialog', async () => {
+    vi.spyOn(api, 'complementTechnical').mockRejectedValue(failure(409, 'round_open'));
+    render(refined);
+    await user.click(screen.getByRole('button', { name: OPEN }));
+    await user.type(screen.getByLabelText('Objetivo da rodada'), 'Algo');
+    await user.click(screen.getByRole('button', { name: 'Abrir rodada' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Já existe uma rodada do refinamento técnico aberta.');
+  });
+
+  it.each([
+    ['archived', makeEpic({ ...refined, archived_at: '2026-11-01T10:00:00Z', archived_by: 'admin', archive_reason: 'x' })],
+    ['completed', makeEpic({ ...refined, status: 'completed' })],
+    ['without decisions', makeEpic({ ...refined, decisions: [] })],
+  ])('does not offer the button: %s', (_name, epic) => {
+    render(epic);
+    expect(screen.queryByRole('button', { name: OPEN })).not.toBeInTheDocument();
+  });
+
+  it('disables the button while the product is in review', () => {
+    render(makeEpic({ ...refined, product_in_review: true }));
+    expect(screen.getByRole('button', { name: OPEN })).toBeDisabled();
+  });
+
+  it('shows the open complement round with its title and objective', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    render(
+      makeEpic({
+        ...refined,
+        open_round: { ...round, id: 'r2', kind: 'complement', seq: 2, objective: 'Cobrir relatórios' },
+      }),
+    );
+    expect(await screen.findByRole('heading', { name: 'Rodada complementar' })).toBeInTheDocument();
+    expect(screen.getByText('Cobrir relatórios')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: OPEN })).not.toBeInTheDocument();
   });
 });
 

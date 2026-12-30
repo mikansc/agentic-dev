@@ -118,7 +118,7 @@ describe('ApprovalBar (feature 029, US3)', () => {
       canDecide(
         makeEpic({
           ...refined,
-          open_round: { id: 'r', kind: 'review', seq: 2, scope: [], changed_outside_scope: [], started_at: '', closed_at: null },
+          open_round: { id: 'r', kind: 'review', seq: 2, scope: [], changed_outside_scope: [], started_at: '', closed_at: null, objective: null, cancelled_at: null },
         }),
       ),
     ).toBe(false);

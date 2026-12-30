@@ -53,6 +53,19 @@ class TechRoundRead(BaseModel):
     changed_outside_scope: list[str]
     started_at: datetime
     closed_at: datetime | None
+    objective: str | None = None
+    cancelled_at: datetime | None = None
+
+
+COMPLEMENT_OBJECTIVE_MAX = 2000
+
+
+class ComplementRequest(BaseModel):
+    """Opens a complement round (POST technical/complement); the objective is mandatory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    objective: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=COMPLEMENT_OBJECTIVE_MAX)]
 
 
 class ReviewItem(BaseModel):

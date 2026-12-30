@@ -156,6 +156,15 @@ TECH_CLOSE_INSTRUCTION = (
     "conceitual. Responda apenas com o envelope:\n\n" + TECH_DECISIONS_FORMAT
 )
 
+TECH_COMPLEMENT_CLOSE_INSTRUCTION = (
+    "O usuário encerrou esta rodada técnica complementar. Ela é aditiva: devolva as decisões novas e as "
+    "existentes que o objetivo da rodada exigiu ajustar, sem reabrir as decisões aprovadas que ele não "
+    "tocou. Consolide o resumo arquitetural. Cada decisão cita em `requirement_refs` os requisitos do PRD "
+    "que atende (`RF-NN`, `RNF-NN`, `US-NN` ou um trecho curto do PRD) ou tem `cross_cutting: true` quando "
+    "é transversal; cite em `repositories` os repositórios que a decisão altera; deixe vazio só em decisão "
+    "conceitual. Responda apenas com o envelope:\n\n" + TECH_DECISIONS_FORMAT
+)
+
 
 def tech_start_message(title: str, objective: str) -> str:
     """The system message that opens the technical conversation; it is what the first turn sends."""
@@ -167,6 +176,21 @@ def tech_start_message(title: str, objective: str) -> str:
         "técnico com o usuário."
     )
     return "\n".join(lines)
+
+
+def complement_start_message(objective: str) -> str:
+    """The system message that opens a complement round; it is what the first turn sends."""
+    return "\n".join(
+        [
+            "Rodada técnica complementar.",
+            "",
+            f"Objetivo: {objective.strip()}",
+            "",
+            "Esta rodada é aditiva: as decisões atuais estão no contexto e continuam valendo. Não reabra nem "
+            "altere decisões já aprovadas; proponha apenas decisões novas ou ajustes necessários ao objetivo, "
+            "e conduza a conversa com o usuário a partir dele.",
+        ]
+    )
 
 
 def is_discover_compatible(can_write: bool, command: str | None) -> bool:
