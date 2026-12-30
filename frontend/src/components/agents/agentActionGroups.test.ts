@@ -8,6 +8,7 @@ const catalog: AgentActionsCatalog = {
   groups: [consulta, cards],
   blocked: [{ name: 'delete_card', reason: 'irreversivel' }],
   reasons: [{ id: 'irreversivel', label: 'Irreversível' }],
+  reads: {},
 };
 
 describe('groupState', () => {

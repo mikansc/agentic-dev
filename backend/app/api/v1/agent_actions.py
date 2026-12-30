@@ -14,4 +14,5 @@ async def get_agent_actions() -> AgentActionsRead:
         groups=[ActionGroupRead(id=g.id, label=g.label, actions=list(g.actions)) for g in catalog.groups],
         blocked=[BlockedActionRead(name=b.name, reason=b.reason) for b in catalog.blocked],
         reasons=[ActionReasonRead(id=r.id, label=r.label) for r in catalog.reasons],
+        reads={name: list(sections) for name, sections in catalog.reads.items()},
     )
