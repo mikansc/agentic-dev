@@ -28,6 +28,15 @@ def isolated_personal_codex_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     return path
 
 
+@pytest.fixture(autouse=True)
+def isolated_personal_claude_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The operator's own Claude Code configuration (`$CLAUDE_CONFIG_DIR/.claude.json`) is an empty folder of the
+    test, never the real `~/.claude.json`: its MCP token must not reach a test run."""
+    path = tmp_path / "personal-claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(path))
+    return path
+
+
 class _SilentSleepInhibitor:
     """A no-op inhibitor: tests must never spawn `caffeinate`/`systemd-inhibit` nor log unsupported-platform warnings."""
 

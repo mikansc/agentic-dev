@@ -11,6 +11,7 @@ from typing import Any
 
 from agentic_runner.harnesses.base import (
     CodexRunContext,
+    HarnessRunContext,
     OutputParser,
     StderrBuffer,
     binary_available,
@@ -388,7 +389,7 @@ class CodexAdapter:
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
         writable_dirs: Sequence[Path] = (),
-        harness_context: CodexRunContext | None = None,
+        harness_context: HarnessRunContext | None = None,
     ) -> str:
         """Build a shell-quoted `codex exec` invocation; the prompt is not part of it, it goes on stdin (`-`).
 
@@ -408,7 +409,7 @@ class CodexAdapter:
         if model:
             args.extend(["-m", model])
         args.extend(["-c", 'approval_policy="never"'])
-        if harness_context is not None and harness_context.disabled_tools is not None:
+        if isinstance(harness_context, CodexRunContext) and harness_context.disabled_tools is not None:
             # Fixed blocks of the platform connection (D6): by `-c`, so the shared config.toml never changes.
             tools = json.dumps(list(harness_context.disabled_tools))
             args.extend(["-c", f"mcp_servers.{MCP_SERVER}.disabled_tools={tools}"])

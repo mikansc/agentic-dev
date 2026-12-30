@@ -9,7 +9,8 @@ from typing import Any
 
 from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
-    CodexRunContext,
+    ClaudeRunContext,
+    HarnessRunContext,
     OutputParser,
     binary_available,
     prompt_via_stdin,
@@ -104,12 +105,20 @@ def skill_flags(step: dict[str, Any]) -> tuple[list[str], list[str]]:
     return ["--settings", json.dumps(settings, separators=(",", ":"))], [f"Skill({n})" for n in names]
 
 
+def mcp_config_flags(mcp_config: Path | None) -> list[str]:
+    """`--mcp-config <file>` with the operator's `agentic-dev` entry, empty without one. `--setting-sources
+    project,local` leaves the user-scope MCP servers out, so the server only reaches the agent this way. The option
+    is variadic: it goes before `--allowedTools`, never right before the prompt."""
+    return ["--mcp-config", str(mcp_config)] if mcp_config is not None else []
+
+
 def read_only_tool_flags(
     policy: CommandPolicy = DEFAULT_POLICY,
     extra_denied: Sequence[str] = (),
     mcp_denied: Sequence[str] = LEGACY_MCP_DENIED,
     skills: Sequence[str] = (),
     skill_denied: Sequence[str] = (),
+    mcp_config: Path | None = None,
 ) -> str:
     """Flags of agents without write access: the policy's read commands, edit tools and the commands with
     effects outside the worktree denied (the guard still reverts anything else in the repository). User
@@ -119,6 +128,7 @@ def read_only_tool_flags(
             "--setting-sources",
             "project,local",
             *skills,
+            *mcp_config_flags(mcp_config),
             "--allowedTools",
             AGENTIC_MCP_ALLOWED,
             *policy.read_only_allowed(),
@@ -140,6 +150,7 @@ def write_tool_flags(
     mcp_denied: Sequence[str] = LEGACY_MCP_DENIED,
     skills: Sequence[str] = (),
     skill_denied: Sequence[str] = (),
+    mcp_config: Path | None = None,
 ) -> str:
     """Flags of agents with write access: `claude -p` has nobody to approve prompts, so edits inside the
     repository are auto-accepted and every shell command is allowed, except the permissions file's
@@ -151,6 +162,7 @@ def write_tool_flags(
             "--permission-mode",
             "acceptEdits",
             *skills,
+            *mcp_config_flags(mcp_config),
             "--allowedTools",
             "Bash",
             AGENTIC_MCP_ALLOWED,
@@ -193,7 +205,13 @@ def system_prompt_flags(path: Path) -> str:
 
 
 def render_discover_command(
-    template: str, step: dict[str, Any], prompt: str, session_id: str | None, policy: CommandPolicy = DEFAULT_POLICY
+    template: str,
+    step: dict[str, Any],
+    prompt: str,
+    session_id: str | None,
+    policy: CommandPolicy = DEFAULT_POLICY,
+    *,
+    mcp_config: Path | None = None,
 ) -> str:
     """Format a Claude discover command template for a single turn."""
     if step.get("command"):
@@ -203,7 +221,7 @@ def render_discover_command(
         model=shlex.quote(step.get("model") or ""),
         model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),
-        tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED),
+        tool_flags=read_only_tool_flags(policy, DISCOVER_MCP_DENIED, mcp_config=mcp_config),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
         system_prompt_flags="",
     )
@@ -218,6 +236,7 @@ def render_command(
     session_id: str | None = None,
     force_read_only: bool = False,
     system_prompt_file: Path | None = None,
+    mcp_config: Path | None = None,
 ) -> str:
     """Format a Claude step command template for read-only or write execution. With `system_prompt_file` the
     template's `{system_prompt_flags}` loads it as the system prompt (the caller sends only the variable part
@@ -234,9 +253,11 @@ def render_command(
         model_flags=model_flags(step.get("model"), step.get("effort")),
         name=shlex.quote(step["name"]),
         tool_flags=(
-            write_tool_flags(policy, mcp_denied_for(step), skills, skill_denied)
+            write_tool_flags(policy, mcp_denied_for(step), skills, skill_denied, mcp_config=mcp_config)
             if can_write
-            else read_only_tool_flags(policy, mcp_denied=mcp_denied_for(step), skills=skills, skill_denied=skill_denied)
+            else read_only_tool_flags(
+                policy, mcp_denied=mcp_denied_for(step), skills=skills, skill_denied=skill_denied, mcp_config=mcp_config
+            )
         ),
         session_flags=shlex.join(["--resume", session_id]) if session_id else "",
         system_prompt_flags=system_prompt_flags(system_prompt_file) if system_prompt_file else "",
@@ -269,12 +290,13 @@ class ClaudeAdapter:
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
         writable_dirs: Sequence[Path] = (),
-        harness_context: CodexRunContext | None = None,
+        harness_context: HarnessRunContext | None = None,
     ) -> str:
         """Build the `claude` CLI command string for a step or discover turn."""
+        mcp_config = harness_context.mcp_config if isinstance(harness_context, ClaudeRunContext) else None
         if discover:
             template = command_override or DISCOVER_AGENT_COMMAND
-            return render_discover_command(template, step, prompt, session_id, policy)
+            return render_discover_command(template, step, prompt, session_id, policy, mcp_config=mcp_config)
         template = command_override or DEFAULT_AGENT_COMMAND
         return render_command(
             template,
@@ -284,6 +306,7 @@ class ClaudeAdapter:
             session_id=session_id,
             force_read_only=force_read_only,
             system_prompt_file=system_prompt_file,
+            mcp_config=mcp_config,
         )
 
     def supports_resume(

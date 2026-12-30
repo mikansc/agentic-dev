@@ -445,7 +445,9 @@ O runner registra no log o arquivo carregado ao iniciar. Um arquivo inválido (T
 que não é lista de textos, ou um `allow` que a lista de negação bloquearia) impede o runner de iniciar.
 
 Agentes com escrita rodam com `--setting-sources project,local`, ou seja, ignoram hooks, permissões e
-plugins das suas configurações de usuário do Claude Code (`~/.claude`). As do projeto continuam valendo.
+plugins das suas configurações de usuário do Claude Code (`~/.claude`). As do projeto continuam valendo. O servidor
+MCP `agentic-dev` do seu escopo de usuário é a exceção: o runner passa essa entrada ao agente por `--mcp-config` (ver
+[runner/README.md](runner/README.md#claude-code)).
 Toda ação negada aparece na execução como aviso; num agente **com** escrita ela também faz o passo
 falhar, para que o card não avance sem o trabalho feito. Se você depende das suas configurações
 pessoais, use um `AGENTIC_AGENT_COMMAND` sem `{tool_flags}` e cuide das permissões nele. A coluna

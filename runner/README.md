@@ -52,6 +52,23 @@ dele: cada CLI usa o login local da máquina.
 Comando personalizado na inicialização (`--agent-command` / `AGENTIC_AGENT_COMMAND`) vale **somente** para o
 `claude`: passos de outros harnesses usam o adaptador do próprio CLI, sem o template do Claude.
 
+### Claude Code
+
+Os agentes do `claude` rodam com `--setting-sources project,local`, ou seja, sem hooks, permissões e plugins das suas
+configurações de usuário. Com essa opção o Claude Code também deixa de fora os servidores MCP do **escopo de
+usuário**, que é onde o `agentic-dev` costuma estar (`claude mcp add ... -s user`; o passo a passo, com o token, está na
+seção do MCP do [README da raiz](../README.md)). Por isso, a cada execução o runner copia **somente** a entrada
+`mcpServers["agentic-dev"]` do escopo de usuário do seu `~/.claude.json` (ou de `$CLAUDE_CONFIG_DIR/.claude.json`) para
+`<pasta do runner>/claude-mcp.json`, com permissão `0600`, e a passa ao agente por `--mcp-config`. Os valores de
+cabeçalho e de `env` dessa entrada são mascarados nos logs.
+
+- Cadastre o `agentic-dev` no escopo de **usuário**. Uma entrada de escopo local vale só para a pasta onde foi criada,
+  e os agentes rodam nas worktrees do runner.
+- Sem a entrada, o agente roda sem as ferramentas da plataforma; se ele tiver ações selecionadas, o log da execução
+  avisa.
+- Com um token expirado ou revogado, o servidor não conecta e o agente também fica sem as ferramentas: troque o token
+  da entrada (`claude mcp remove agentic-dev -s user` e `claude mcp add ... -s user`).
+
 ### Codex
 
 Para usar modelos com `harness="codex"`, faça uma vez na máquina do Runner (o `setup` não pergunta nada sobre isso):
