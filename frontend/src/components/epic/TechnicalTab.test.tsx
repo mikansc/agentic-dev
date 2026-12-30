@@ -347,6 +347,18 @@ describe('TechnicalTab complement round (AD-506)', () => {
     });
   }
 
+  it('invalidates queryKeys.idea when the complement round opens', async () => {
+    vi.spyOn(api, 'complementTechnical').mockResolvedValue(
+      makeEpic({ ...refined, open_round: { ...round, id: 'r2', kind: 'complement', seq: 2, objective: 'Cobrir' } }),
+    );
+    const { client } = render(refined);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await user.click(screen.getByRole('button', { name: OPEN }));
+    await user.type(screen.getByLabelText('Objetivo da rodada'), 'Cobrir');
+    await user.click(screen.getByRole('button', { name: 'Abrir rodada' }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.idea('tc1') }));
+  });
+
   it('opens the round with the trimmed objective, which only enables when filled', async () => {
     const opened = makeEpic({
       ...refined,

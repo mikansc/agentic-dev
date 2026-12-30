@@ -1,5 +1,6 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api, errorCode, errorMessage } from '../../services/api';
 import type { Epic } from '../../types/api';
 import { ConfirmDialog, Label, Muted, TextArea } from '../ui';
@@ -31,6 +32,7 @@ export function ComplementDialog({
   onClose: () => void;
   onOpened: (next: Epic) => void;
 }) {
+  const queryClient = useQueryClient();
   const [objective, setObjective] = useState('');
   const length = objective.trim().length;
   const valid = length >= 1 && length <= COMPLEMENT_OBJECTIVE_MAX;
@@ -38,6 +40,9 @@ export function ComplementDialog({
     mutationFn: () => api.complementTechnical(epic.project_id, epic.id, objective.trim()),
     onSuccess: (next) => {
       onOpened(next);
+      if (epic.technical_conversation_id) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.idea(epic.technical_conversation_id) });
+      }
       onClose();
     },
   });
