@@ -601,6 +601,17 @@ describe('AgentForm', () => {
         expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
       });
 
+      it('shows nothing when duplicating a local agent that is in use', async () => {
+        withDetail(inUse);
+        renderForm(makeAgent({ actions: ['get_card', 'list_epics'] }), true);
+        const menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.keyboard('{Escape}');
+
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+      });
+
       it('shows nothing when a global agent is duplicated and loses actions', async () => {
         renderForm(makeAgent({ is_global: true, actions: ['get_card', 'list_epics'] }), true);
         const menu = await openMenu();
