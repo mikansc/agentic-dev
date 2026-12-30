@@ -716,12 +716,15 @@ export interface TechDecision {
 
 export interface TechRound {
   id: string;
-  kind: 'initial' | 'review';
+  kind: 'initial' | 'review' | 'complement';
   seq: number;
   scope: { key: string; comment?: string | null }[];
   changed_outside_scope: string[];
   started_at: string;
   closed_at: string | null;
+  /** The goal of a complement round; null on the others. */
+  objective: string | null;
+  cancelled_at: string | null;
 }
 
 export interface Epic extends EpicSummary {

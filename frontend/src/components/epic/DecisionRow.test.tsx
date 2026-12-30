@@ -128,6 +128,8 @@ const lastRound: TechRound = {
   changed_outside_scope: ['D1'],
   started_at: '2026-11-02T10:00:00Z',
   closed_at: '2026-11-02T11:00:00Z',
+  objective: null,
+  cancelled_at: null,
 };
 
 describe('DecisionRow approval choice (feature 029, US3)', () => {

@@ -39,6 +39,7 @@ import {
   type RunnerMachine,
   type RunnerProject,
   type TaskCard,
+  TechRound,
 } from '../types/api';
 
 /**
@@ -299,6 +300,21 @@ export function makeEpicRepository(overrides: Partial<EpicRepository> = {}): Epi
     adr_comment_status: null,
     adr_comment_error: null,
     adr_comment_url: null,
+    ...overrides,
+  };
+}
+
+export function makeTechRound(overrides: Partial<TechRound> = {}): TechRound {
+  return {
+    id: 'r1',
+    kind: 'initial',
+    seq: 1,
+    scope: [],
+    changed_outside_scope: [],
+    started_at: '2026-11-01T10:00:00Z',
+    closed_at: null,
+    objective: null,
+    cancelled_at: null,
     ...overrides,
   };
 }

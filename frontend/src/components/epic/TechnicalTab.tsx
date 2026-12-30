@@ -3,9 +3,10 @@ import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { Button, ErrorText, Markdown, Muted, Panel, Row, SectionHeader, Stack } from '../ui';
-import type { Epic } from '../../types/api';
+import type { Epic, TechRound } from '../../types/api';
 import { useApprovalDraft } from '../../hooks/useApprovalDraft';
 import { ApprovalBar, canDecide } from './ApprovalBar';
+import { ComplementDialog } from './ComplementDialog';
 import { DecisionList } from './DecisionList';
 import { PRODUCT_REVIEW_TEXT, ProductReviewNotice } from './ProductReviewNotice';
 import { TechnicalChat, technicalError, useConversationBusy } from './TechnicalChat';
@@ -53,6 +54,12 @@ function StartRefinement({ epic }: { epic: Epic }) {
   );
 }
 
+function roundTitle(kind: TechRound['kind'] | undefined): string {
+  if (kind === 'review') return 'Rodada de revisão';
+  if (kind === 'complement') return 'Rodada complementar';
+  return 'Refinamento técnico';
+}
+
 /** A round is open: the chat, "Fechar refinamento" and the current decisions read-only. */
 function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: string }) {
   const queryClient = useQueryClient();
@@ -72,7 +79,7 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
     <>
       <Stack as="section" $gap={3} aria-label="Conversa técnica">
         <SectionHeader
-          title={epic.open_round?.kind === 'review' ? 'Rodada de revisão' : 'Refinamento técnico'}
+          title={roundTitle(epic.open_round?.kind)}
           level={3}
           actions={
             <Button type="button" onClick={() => close.mutate()} disabled={blocked || busy || close.isPending}>
@@ -80,6 +87,11 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
             </Button>
           }
         />
+        {epic.open_round?.kind === 'complement' && epic.open_round.objective && (
+          <Muted>
+            <strong>Objetivo:</strong> {epic.open_round.objective}
+          </Muted>
+        )}
         <TechnicalChat
           conversationId={conversationId}
           open
@@ -108,6 +120,9 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
   const [showChat, setShowChat] = useState(false);
   const draft = useApprovalDraft(epic.id, epic.technical_revision);
   const deciding = canDecide(epic);
+  const applyEpic = useApplyEpic(epic);
+  const [complementing, setComplementing] = useState(false);
+  const canComplement = deciding && epic.decisions.length > 0;
   return (
     <>
       {epic.technical_summary && (
@@ -133,6 +148,11 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
       </Stack>
       <Stack as="section" $gap={3}>
         <Row>
+          {canComplement && (
+            <Button type="button" onClick={() => setComplementing(true)} disabled={epic.product_in_review}>
+              Nova rodada complementar
+            </Button>
+          )}
           <Button type="button" $variant="ghost" onClick={() => setShowChat((v) => !v)} aria-expanded={showChat}>
             {showChat ? 'Ocultar conversa' : 'Ver conversa'}
           </Button>
@@ -145,6 +165,9 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
           />
         )}
       </Stack>
+      {complementing && (
+        <ComplementDialog epic={epic} onClose={() => setComplementing(false)} onOpened={applyEpic} />
+      )}
     </>
   );
 }
