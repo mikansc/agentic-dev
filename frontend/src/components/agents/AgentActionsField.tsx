@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { useAgentActions } from '../../hooks/useModels';
-import type { AgentActionGroup, AgentActionsCatalog, ContextManifest } from '../../types/api';
+import type { AgentActionGroup, AgentActionsCatalog, AgentUsage, ContextManifest } from '../../types/api';
 import { Badge, ConfirmDialog, Disclosure, Fieldset, InlineCode, Muted, MultiSelectMenu, Notice, PlainList, Stack, type MultiSelectOption, type MultiSelectToggleControls } from '../ui';
 import { AgentGroupActionsModal } from './AgentGroupActionsModal';
 import {
@@ -9,6 +9,7 @@ import {
   groupActiveConflicts,
   groupState,
   newActions,
+  removedActions,
   toggleGroup,
   unknownActions,
 } from './agentActionGroups';
@@ -25,7 +26,18 @@ interface Props {
   /** Called with the new declined list when the group's editor window changes it (epic 94ba4cc2, D8). */
   onDeclinedChange: (declined: string[]) => void;
   onChange: (actions: string[]) => void;
+  /** Operations the agent had saved; present only when editing, so a new agent or a copy never warns (D10). */
+  savedActions?: string[];
+  /** The saved agent is global: a removal reaches every project. */
+  isGlobal?: boolean;
+  /** Pipeline usages of the agent; undefined while the detail loads or when it fails, then only `isGlobal` counts. */
+  usages?: AgentUsage[];
 }
+
+export const REMOVAL_IN_USE_NOTICE =
+  'Remover ações afeta a próxima execução dos cards que usam este agente. Nada é bloqueado e você pode salvar normalmente.';
+export const REMOVAL_GLOBAL_NOTICE =
+  'Este agente é global: remover ações afeta a próxima execução em todos os projetos. Nada é bloqueado e você pode salvar normalmente.';
 
 function BlockedActions({ catalog }: { catalog: AgentActionsCatalog }) {
   const reasonLabel = (id: string) => catalog.reasons.find((reason) => reason.id === id)?.label ?? id;
@@ -46,12 +58,14 @@ function BlockedActions({ catalog }: { catalog: AgentActionsCatalog }) {
 }
 
 /** Marks the MCP operations the agent can use, by group, and lists the always-blocked ones with their reason. */
-export function AgentActionsField({ actions, declinedActions, manifest, onDeclinedChange, onChange }: Props) {
+export function AgentActionsField({ actions, declinedActions, manifest, onDeclinedChange, onChange, savedActions, isGlobal = false, usages }: Props) {
   const { data: catalog, isError } = useAgentActions();
   const [completing, setCompleting] = useState<AgentActionGroup | null>(null);
   const [editing, setEditing] = useState<AgentActionGroup | null>(null);
   const unknown = catalog ? unknownActions(catalog, actions) : [];
   const excluded = excludedSections(manifest);
+  const removed = savedActions ? removedActions(savedActions, actions) : [];
+  const reach = removed.length > 0 ? (isGlobal ? REMOVAL_GLOBAL_NOTICE : usages && usages.length > 0 ? REMOVAL_IN_USE_NOTICE : null) : null;
   const options: MultiSelectOption[] = (catalog?.groups ?? []).map((group) => {
     const added = newActions(group, actions, declinedActions);
     const state = groupState(group, actions);
@@ -163,6 +177,11 @@ export function AgentActionsField({ actions, declinedActions, manifest, onDeclin
             />
           )}
         </>
+      )}
+      {reach && (
+        <Notice $tone="info" role="status">
+          {reach}
+        </Notice>
       )}
     </Fieldset>
   );

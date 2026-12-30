@@ -416,6 +416,9 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             manifest={manifest}
             onDeclinedChange={(declined) => set('declined_actions', declined)}
             onChange={(actions) => set('actions', actions)}
+            savedActions={editing ? agent?.actions : undefined}
+            isGlobal={isAlreadyGlobal}
+            usages={detail.data?.usages}
           />
           <ChoiceCard
             as="label"

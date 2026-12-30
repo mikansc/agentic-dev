@@ -11,6 +11,7 @@ import {
   groupActiveConflicts,
   groupState,
   newActions,
+  removedActions,
   toggleGroup,
   unknownActions,
 } from './agentActionGroups';
@@ -232,5 +233,17 @@ describe('filterGroupActions', () => {
     expect(filterGroupActions(consulta.actions, { ...base, filter: 'off' })).toEqual(['list_epics']);
     expect(filterGroupActions(consulta.actions, { ...base, filter: 'conflict' })).toEqual(['get_card']);
     expect(filterGroupActions(consulta.actions, { ...base, filter: 'new' })).toEqual(['list_epics']);
+  });
+});
+
+describe('removedActions', () => {
+  it('lists what was saved and is gone, ignoring order and repeats', () => {
+    expect(removedActions(['get_card', 'move_card', 'get_card'], ['move_card'])).toEqual(['get_card']);
+  });
+
+  it('is empty when nothing left, when only adding and when a removed action is switched back on', () => {
+    expect(removedActions(['get_card'], ['move_card', 'get_card'])).toEqual([]);
+    expect(removedActions([], ['get_card'])).toEqual([]);
+    expect(removedActions(['get_card', 'move_card'], ['move_card', 'get_card'])).toEqual([]);
   });
 });

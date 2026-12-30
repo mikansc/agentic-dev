@@ -114,6 +114,12 @@ export function sameActionSets(a: readonly string[], b: readonly string[]): bool
   return left.size === right.size && [...left].every((name) => right.has(name));
 }
 
+/** Operations the agent held when loaded that the form no longer holds; order and repeats do not matter (D10). */
+export function removedActions(saved: readonly string[], current: readonly string[]): string[] {
+  const kept = new Set(current);
+  return [...new Set(saved)].filter((name) => !kept.has(name));
+}
+
 export interface GroupDraftInput {
   group: AgentActionGroup;
   /** The agent's operations before the edit. */
