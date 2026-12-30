@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { Link, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeModel } from '../../test/factories';
@@ -1301,6 +1302,33 @@ describe('AgentForm', () => {
       expect(screen.queryByText(/ghost/)).not.toBeInTheDocument();
       });
     });
+
+  describe('catálogo de ações com erro e cache (epic 94ba4cc2, D11)', () => {
+    it('keeps the harness and command notices visible while the catalog fails', async () => {
+      vi.spyOn(api, 'getAgentActions').mockRejectedValue(new Error('offline'));
+      const agy = makeModel({ id: 'ag', title: 'Antigravity', harness: 'agy' });
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy, command: 'run.sh' })} onClose={vi.fn()} />, { route: '/' });
+
+      await screen.findByText(/Não foi possível carregar as ações disponíveis/);
+      await user.click(await screen.findByText(/^Avisos/));
+      expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
+    });
+
+    it('invalidates the agent detail and the pipeline after saving', async () => {
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const agent = makeAgent({ id: 'a1', actions: ['get_card'] });
+      const { client } = renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />, { route: '/' });
+      await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+      await waitFor(() => expect(client.getQueryState(queryKeys.agent('p1', 'a1'))?.status).toBe('success'));
+      client.setQueryData(queryKeys.pipeline('p1'), { stale: true });
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      // The detail is observed by the open form, so invalidating it refetches; the unobserved pipeline stays marked stale.
+      await waitFor(() => expect(api.getAgent).toHaveBeenCalledTimes(2));
+      expect(client.getQueryState(queryKeys.pipeline('p1'))?.isInvalidated).toBe(true);
+    });
+  });
 
   describe('nota da virada', () => {
     it('shows the summary while the agent is still on the rollout version', () => {
