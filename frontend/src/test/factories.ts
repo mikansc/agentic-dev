@@ -174,6 +174,7 @@ export function makeAgentActionsCatalog(overrides: Partial<AgentActionsCatalog> 
       { id: 'configuracao', label: 'Configuração' },
       { id: 'aprovacao', label: 'Aprovação ou fechamento que depende de pessoa' },
     ],
+    reads: { get_card: ['card', 'handoff'], list_epics: ['epic'] },
     ...overrides,
   };
 }

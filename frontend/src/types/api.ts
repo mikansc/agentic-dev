@@ -273,11 +273,16 @@ export interface AgentActionReason {
   label: string;
 }
 
+/** Context sections an action can read (contract `reads`). */
+export type ReadSection = 'card' | 'epic' | 'scope' | 'handoff';
+
 /** Catalog of MCP operations: selectable ones by group and the always-blocked ones. */
 export interface AgentActionsCatalog {
   groups: AgentActionGroup[];
   blocked: BlockedAgentAction[];
   reasons: AgentActionReason[];
+  /** Sections each selectable action reads; actions that read none are absent. */
+  reads: Record<string, ReadSection[]>;
 }
 
 /** Outcome of the rollout that filled the agent's actions and skills (migration 0063, epic 1cc2aba3, D4/D9). */
