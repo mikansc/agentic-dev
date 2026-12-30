@@ -669,15 +669,24 @@ async def restartable_epic(session: AsyncSession, idea: DiscoverIdea) -> Epic:
 
 
 async def round_of(session: AsyncSession, epic: Epic, created_at: datetime) -> TechRound:
-    """The active round a message of the technical conversation belongs to: the last one started before it."""
+    """The round a message of the technical conversation belongs to: the last one started before it.
+
+    Cancelled rounds are archived but still own their messages, so a restart from one of them is refused
+    (AD-508); rounds archived by a restart or a reconfirmed PRD are not considered."""
     round_ = await session.scalar(
         select(TechRound)
-        .where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None), TechRound.started_at <= created_at)
-        .order_by(TechRound.seq.desc())
+        .where(
+            TechRound.epic_id == epic.id,
+            TechRound.archived_at.is_(None) | TechRound.cancelled_at.is_not(None),
+            TechRound.started_at <= created_at,
+        )
+        .order_by(TechRound.started_at.desc(), TechRound.seq.desc())
         .limit(1)
     )
     if round_ is None:
         raise MessageNotRestartableError("A mensagem não pertence a uma rodada do refinamento técnico")
+    if round_.cancelled_at is not None:
+        raise MessageNotRestartableError("A mensagem pertence a uma rodada cancelada e não pode ser recomeçada")
     return round_
 
 

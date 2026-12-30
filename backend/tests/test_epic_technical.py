@@ -1313,6 +1313,41 @@ def test_restart_from_a_closed_review_round_reverts_and_reopens_it(client: TestC
     assert technical_rows(epic)["versions"] == [False, False, False, True, True, True]
 
 
+@pytest.mark.parametrize("suffix", ["restart", "restart-preview"])
+def test_restart_from_a_cancelled_complement_round_is_refused(client: TestClient, suffix: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        in_cancelled = agent_replies(client, epic)[-1]
+        assert cancel_complement(client, epic).status_code == 200
+        before = round_rows(epic)
+        response = (
+            client.post(restart_url(idea, in_cancelled))
+            if suffix == "restart"
+            else client.get(restart_url(idea, in_cancelled, suffix))
+        )
+        after = conversation(client, epic)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "message_not_restartable"
+    assert round_rows(epic) == before and after["active_turn"] is None
+
+
+def test_restart_still_works_in_the_round_after_a_cancelled_one(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        assert cancel_complement(client, epic).status_code == 200
+        assert complement(client, epic, "Outro objetivo").status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        in_next = agent_replies(client, epic)[-1]
+        response = client.get(restart_url(idea, in_next, "restart-preview"))
+    assert response.status_code == 200, response.text
+
+
 def test_restart_from_the_initial_round_reverts_every_decision(client: TestClient) -> None:
     project = make_project(client)
     with runner_online(client, project) as runner:
