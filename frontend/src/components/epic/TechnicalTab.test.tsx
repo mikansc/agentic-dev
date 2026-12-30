@@ -425,6 +425,78 @@ describe('TechnicalTab complement round (AD-506)', () => {
   });
 });
 
+describe('TechnicalTab cancel complement round (AD-508)', () => {
+  const complementRound: TechRound = { ...round, id: 'r2', kind: 'complement', seq: 2, objective: 'Cobrir relatórios' };
+  const refined = makeEpic({
+    technical_conversation_id: 'tc1',
+    technical_summary: 'Resumo',
+    technical_revision: 1,
+    decisions: [decision],
+    repositories: [makeEpicRepository()],
+  });
+  const CANCEL = 'Cancelar rodada';
+
+  it('asks for confirmation before cancelling and only calls the API on confirm', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    const cancel = vi.spyOn(api, 'cancelComplement').mockResolvedValue(refined);
+    const { client } = render(makeEpic({ ...refined, open_round: complementRound }));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await user.click(await screen.findByRole('button', { name: CANCEL }));
+    expect(cancel).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: CANCEL }));
+    expect(cancel).toHaveBeenCalledWith('p1', 'e1');
+    await waitFor(() => expect(client.getQueryData<Epic>(queryKeys.epic('p1', 'e1'))?.open_round).toBeNull());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.idea('tc1') });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('dismissing the dialog does not cancel the round', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    const cancel = vi.spyOn(api, 'cancelComplement').mockResolvedValue(refined);
+    render(makeEpic({ ...refined, open_round: complementRound }));
+    await user.click(await screen.findByRole('button', { name: CANCEL }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows a refusal in the dialog and keeps it open', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    const config = { headers: new AxiosHeaders() };
+    vi.spyOn(api, 'cancelComplement').mockRejectedValue(
+      new AxiosError('409', 'ERR_BAD_REQUEST', config, null, {
+        status: 409,
+        statusText: 'Conflict',
+        headers: {},
+        config,
+        data: { detail: 'recusado', code: 'round_not_open' },
+      }),
+    );
+    render(makeEpic({ ...refined, open_round: complementRound }));
+    await user.click(await screen.findByRole('button', { name: CANCEL }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: CANCEL }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nenhuma rodada do refinamento técnico está aberta.');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['review', { ...round, id: 'r3', kind: 'review' as const, seq: 2 }],
+    ['initial', round],
+  ])('does not offer the button on a %s round', async (_name, open) => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    render(makeEpic({ ...refined, open_round: open }));
+    await screen.findByRole('button', { name: 'Fechar refinamento' });
+    expect(screen.queryByRole('button', { name: CANCEL })).not.toBeInTheDocument();
+  });
+
+  it('disables the button while the product is in review', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    render(makeEpic({ ...refined, product_in_review: true, open_round: complementRound }));
+    expect(await screen.findByRole('button', { name: CANCEL })).toBeDisabled();
+  });
+});
+
 describe('TechnicalTab error coordination and TECH_CLOSE retry (D4, D5)', () => {
   const deferred = <T,>() => {
     let resolve!: (value: T) => void;

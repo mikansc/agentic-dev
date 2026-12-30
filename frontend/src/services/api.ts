@@ -454,6 +454,9 @@ export const api = {
   /** Opens a complement round with a mandatory objective (1 to 2000 characters, AD-506). */
   complementTechnical: (projectId: string, epicId: string, objective: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/complement`, { objective })),
+  /** Cancels the open complement round and its active turn; decisions and approval stay (AD-508). */
+  cancelComplement: (projectId: string, epicId: string) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/complement/cancel`)),
   /** Approves the technical epic at `revision`; its cards will go to `boardId`. */
   approveEpic: (projectId: string, epicId: string, revision: number, boardId: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/approve`, { revision, board_id: boardId })),
