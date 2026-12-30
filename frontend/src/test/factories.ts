@@ -192,6 +192,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
     prompt: 'Review the diff',
     skills: ['review'],
     actions: [],
+    declined_actions: [],
     command: null,
     can_write: false,
     effort: null,

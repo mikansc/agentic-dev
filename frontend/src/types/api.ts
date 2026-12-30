@@ -233,6 +233,8 @@ export interface AgentInput {
   skills: string[];
   /** MCP operations the agent selected (catalog names); empty by default (epic 1cc2aba3, D4). */
   actions: string[];
+  /** Actions of a partially selected group switched off on purpose (epic 94ba4cc2, D1). */
+  declined_actions: string[];
   command: string | null;
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
