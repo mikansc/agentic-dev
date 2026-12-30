@@ -304,25 +304,52 @@ describe('summarizeSelection', () => {
 
 describe('MultiSelectMenu', () => {
   const groups = [
-    { value: 'q', label: 'Consulta', description: 'get_card' },
+    { value: 'q', label: 'Consulta', description: 'get_card', trailing: '2/2' },
     { value: 'c', label: 'Cards' },
-    { value: 'm', label: 'Movimentação', partial: true },
+    {
+      value: 'm',
+      label: 'Movimentação',
+      partial: true,
+      summaryLabel: 'Movimentação · 1/3',
+      trailing: <span>1/3</span>,
+      secondaryAction: { label: 'Editar ações', onSelect: () => undefined },
+    },
     { value: 'e', label: 'Execução' },
   ];
 
-  function Harness({ initial = [] as string[], budget }: { initial?: string[]; budget?: number }) {
+  function Harness({
+    initial = [] as string[],
+    budget,
+    items = groups,
+    onSecondary,
+    closeOnToggle,
+  }: {
+    initial?: string[];
+    budget?: number;
+    items?: typeof groups;
+    onSecondary?: () => void;
+    closeOnToggle?: boolean;
+  }) {
     const [values, setValues] = useState(initial);
+    const options = onSecondary
+      ? items.map((item) => (item.secondaryAction ? { ...item, secondaryAction: { label: 'Editar ações', onSelect: onSecondary } } : item))
+      : items;
     return (
       <MultiSelectMenu
         ariaLabel="Ações"
         placeholder="Nenhuma ação"
         values={values}
-        options={groups}
-        onChange={setValues}
+        options={options}
+        onToggle={(value, { close }) => {
+          setValues((current) => (current.includes(value) ? current.filter((v) => v !== value) : [...current, value]));
+          if (closeOnToggle) close();
+        }}
         labelBudget={budget}
       />
     );
   }
+
+  const menu = () => screen.getByRole('group', { name: 'Ações' });
 
   it('shows the placeholder with no selection', () => {
     renderWithProviders(<Harness />);
@@ -334,36 +361,67 @@ describe('MultiSelectMenu', () => {
     renderWithProviders(<Harness />);
     await user.click(screen.getByRole('button', { name: 'Ações' }));
 
-    const list = screen.getByRole('listbox', { name: 'Ações' });
-    expect(list).toHaveAttribute('aria-multiselectable', 'true');
-    await user.click(within(list).getByRole('option', { name: /Consulta/ }));
-    await user.click(within(list).getByRole('option', { name: /Cards/ }));
+    await user.click(within(menu()).getByRole('checkbox', { name: 'Consulta' }));
+    await user.click(within(menu()).getByRole('checkbox', { name: 'Cards' }));
 
-    expect(screen.getByRole('listbox', { name: 'Ações' })).toBeInTheDocument();
-    expect(within(list).getByRole('option', { name: /Consulta/ })).toHaveAttribute('aria-selected', 'true');
+    expect(menu()).toBeInTheDocument();
+    expect(within(menu()).getByRole('checkbox', { name: 'Consulta' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('button', { name: 'Ações' })).toHaveTextContent('Consulta, Cards');
 
-    await user.click(within(list).getByRole('option', { name: /Consulta/ }));
-    expect(within(list).getByRole('option', { name: /Consulta/ })).toHaveAttribute('aria-selected', 'false');
+    await user.click(within(menu()).getByRole('checkbox', { name: 'Consulta' }));
+    expect(within(menu()).getByRole('checkbox', { name: 'Consulta' })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByRole('button', { name: 'Ações' })).toHaveTextContent('Cards');
   });
 
-  it('summarizes with +N past the budget and exposes the full list as title', () => {
+  it('is a group popover controlled by the trigger, not a listbox', async () => {
+    renderWithProviders(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Ações' });
+    expect(trigger).not.toHaveAttribute('aria-haspopup');
+    await user.click(trigger);
+
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(trigger).toHaveAttribute('aria-controls', menu().id);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('summarizes with +N past the budget and uses summaryLabel on the trigger and its title', () => {
     renderWithProviders(<Harness initial={['q', 'c', 'm', 'e']} budget={20} />);
 
     const trigger = screen.getByRole('button', { name: 'Ações' });
     expect(trigger).toHaveTextContent('Consulta, Cards +2');
-    expect(trigger).toHaveAttribute('title', 'Consulta, Cards, Movimentação (parcial), Execução');
+    expect(trigger).toHaveAttribute('title', 'Consulta, Cards, Movimentação · 1/3, Execução');
   });
 
-  it('shows a partial option as mixed, not selected, and a click completes it', async () => {
-    renderWithProviders(<Harness initial={['m']} />);
+  it('falls back to "(parcial)" for a partial option without summaryLabel', () => {
+    renderWithProviders(<Harness initial={['m']} items={[{ value: 'm', label: 'Movimentação', partial: true } as (typeof groups)[number]]} />);
 
     expect(screen.getByRole('button', { name: 'Ações' })).toHaveTextContent('Movimentação (parcial)');
+  });
+
+  it('shows a partial option as mixed and reports the click without deciding the selection', async () => {
+    renderWithProviders(<Harness initial={['m']} />);
+
     await user.click(screen.getByRole('button', { name: 'Ações' }));
-    const option = screen.getByRole('option', { name: /Movimentação/ });
-    expect(option).toHaveAttribute('aria-selected', 'false');
-    expect(option).toHaveAttribute('aria-checked', 'mixed');
+    const box = within(menu()).getByRole('checkbox', { name: 'Movimentação' });
+    expect(box).toHaveAttribute('aria-checked', 'mixed');
+  });
+
+  it('describes the checkbox with the description and trailing content, keeping the name to the label', async () => {
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Ações' }));
+
+    const box = within(menu()).getByRole('checkbox', { name: 'Consulta' });
+    expect(box).toHaveAccessibleDescription('get_card 2/2');
+  });
+
+  it('close() from onToggle closes the menu and returns focus to the trigger', async () => {
+    renderWithProviders(<Harness closeOnToggle />);
+    const trigger = screen.getByRole('button', { name: 'Ações' });
+    await user.click(trigger);
+    await user.click(within(menu()).getByRole('checkbox', { name: 'Cards' }));
+
+    expect(screen.queryByRole('group', { name: 'Ações' })).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 
   it('toggles with the keyboard and closes with Escape returning focus to the trigger', async () => {
@@ -372,20 +430,80 @@ describe('MultiSelectMenu', () => {
     trigger.focus();
     await user.keyboard('{ArrowDown}');
 
-    const list = screen.getByRole('listbox', { name: 'Ações' });
-    expect(within(list).getByRole('option', { name: /Consulta/ })).toHaveFocus();
+    expect(within(menu()).getByRole('checkbox', { name: 'Consulta' })).toHaveFocus();
     await user.keyboard('{ArrowDown}{Enter}');
-    expect(within(list).getByRole('option', { name: /Cards/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(menu()).getByRole('checkbox', { name: 'Cards' })).toHaveAttribute('aria-checked', 'true');
+    await user.keyboard(' ');
+    expect(within(menu()).getByRole('checkbox', { name: 'Cards' })).toHaveAttribute('aria-checked', 'false');
 
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Ações' })).toBeNull();
     expect(trigger).toHaveFocus();
+  });
+
+  it('wraps ArrowUp/ArrowDown across the rows', async () => {
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Ações' }));
+
+    await user.keyboard('{ArrowUp}');
+    expect(within(menu()).getByRole('checkbox', { name: 'Execução' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(within(menu()).getByRole('checkbox', { name: 'Consulta' })).toHaveFocus();
+  });
+
+  it('moves between the checkbox and the secondary action with Arrow keys and Tab without closing', async () => {
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Ações' }));
+    const box = within(menu()).getByRole('checkbox', { name: 'Movimentação' });
+    box.focus();
+
+    await user.keyboard('{ArrowRight}');
+    const secondary = within(menu()).getByRole('button', { name: 'Editar ações' });
+    expect(secondary).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(box).toHaveFocus();
+    await user.keyboard('{Tab}');
+    expect(secondary).toHaveFocus();
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+    expect(box).toHaveFocus();
+    expect(menu()).toBeInTheDocument();
+  });
+
+  it('closes on Tab from the last control of the row', async () => {
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole('button', { name: 'Ações' }));
+    within(menu()).getByRole('button', { name: 'Editar ações' }).focus();
+
+    await user.keyboard('{Tab}');
+    expect(screen.queryByRole('group', { name: 'Ações' })).toBeNull();
+  });
+
+  it('runs the secondary action with Enter, closing the menu and returning focus to the trigger', async () => {
+    const onSecondary = vi.fn();
+    renderWithProviders(<Harness onSecondary={onSecondary} />);
+    const trigger = screen.getByRole('button', { name: 'Ações' });
+    await user.click(trigger);
+    within(menu()).getByRole('button', { name: 'Editar ações' }).focus();
+
+    await user.keyboard('{Enter}');
+    expect(onSecondary).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('group', { name: 'Ações' })).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('does not toggle the row when its secondary action is used', async () => {
+    renderWithProviders(<Harness onSecondary={() => undefined} />);
+    const trigger = screen.getByRole('button', { name: 'Ações' });
+    await user.click(trigger);
+    await user.click(within(menu()).getByRole('button', { name: 'Editar ações' }));
+
+    expect(trigger).toHaveTextContent('Nenhuma ação');
   });
 
   it('renders the option description under the label', async () => {
     renderWithProviders(<Harness />);
     await user.click(screen.getByRole('button', { name: 'Ações' }));
 
-    expect(screen.getByRole('option', { name: /Consulta/ })).toHaveTextContent('get_card');
+    expect(within(menu()).getByRole('checkbox', { name: 'Consulta' })).toHaveTextContent('get_card');
   });
 });

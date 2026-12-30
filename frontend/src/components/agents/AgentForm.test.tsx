@@ -204,9 +204,9 @@ describe('AgentForm', () => {
     const trigger = () => screen.findByRole('button', { name: 'Ações do agente' });
     async function openMenu() {
       await user.click(await trigger());
-      return screen.getByRole('listbox', { name: 'Ações do agente' });
+      return screen.getAllByRole('group', { name: 'Ações do agente' }).find((el) => el.getAttribute('role') === 'group' && !(el instanceof HTMLFieldSetElement))!;
     }
-    const option = (menu: HTMLElement, label: string) => within(menu).getByRole('option', { name: new RegExp(`^${label}`) });
+    const option = (menu: HTMLElement, label: string) => within(menu).getByRole('checkbox', { name: new RegExp(`^${label}`) });
 
     it('starts a new agent with no group selected and no skills', async () => {
       const { create } = renderForm();
@@ -214,7 +214,7 @@ describe('AgentForm', () => {
 
       const menu = await openMenu();
       for (const [label] of GROUPS) {
-        expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+        expect(option(menu, label)).toHaveAttribute('aria-checked', 'false');
       }
       await fillAndSave();
 
@@ -226,10 +226,10 @@ describe('AgentForm', () => {
       const menu = await openMenu();
 
       await user.click(option(menu, label));
-      expect(option(menu, label)).toHaveAttribute('aria-selected', 'true');
+      expect(option(menu, label)).toHaveAttribute('aria-checked', 'true');
       expect(await trigger()).toHaveTextContent(label);
       await user.click(option(menu, label));
-      expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, label)).toHaveAttribute('aria-checked', 'false');
       await user.click(option(menu, label));
       await fillAndSave();
 
@@ -257,12 +257,11 @@ describe('AgentForm', () => {
       const { update } = renderForm(agent);
       const menu = await openMenu();
 
-      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'false');
       expect(option(menu, 'Cards')).toHaveAttribute('aria-checked', 'mixed');
-      expect(option(menu, 'Consulta')).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, 'Consulta')).toHaveAttribute('aria-checked', 'false');
 
       await user.click(option(menu, 'Cards'));
-      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'true');
+      expect(option(menu, 'Cards')).toHaveAttribute('aria-checked', 'true');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card', 'update_card'] }));
@@ -289,7 +288,7 @@ describe('AgentForm', () => {
         'delete_idea_file — Irreversível',
         'approve_epic — Aprovação ou fechamento que depende de pessoa',
       ]);
-      expect(screen.queryByRole('option', { name: /delete_idea_file/ })).toBeNull();
+      expect(screen.queryByRole('checkbox', { name: /delete_idea_file/ })).toBeNull();
     });
 
     it('warns about saved operations outside the catalog and keeps them in the payload', async () => {
