@@ -686,6 +686,14 @@ PROMPT_PART_NAMES = ("agent", "card", "epic", "instructions", "context", "platfo
 PromptSegments = list[tuple[str, str]]
 
 
+def render_card_key_line(job: dict[str, Any]) -> str:
+    """`Card: <KEY>`, plus ` · Issue: #<N>` when the card links an issue; empty without a key (older backends)."""
+    if not (key := job.get("card_key")):
+        return ""
+    issue = job.get("github_issue_number")
+    return f"Card: {key} · Issue: #{issue}" if issue else f"Card: {key}"
+
+
 def split_card_prompt_parts(
     job: dict[str, Any],
     step: dict[str, Any],
@@ -705,6 +713,8 @@ def split_card_prompt_parts(
     fixed.append(("instructions", VERDICT_INSTRUCTION))
     variable: PromptSegments = [
         ("card", f"## Task: {job['title']}"),
+        # Issue #664: the card's key (and linked issue) go in every agent's prompt, whatever `read.card` says.
+        ("card", render_card_key_line(job)),
         ("card", job.get("description") or ""),
         ("card", f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board})."),
     ]

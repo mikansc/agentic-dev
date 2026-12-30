@@ -51,8 +51,14 @@ def frozen_build_card_prompt(
     if step.get("produces"):
         fixed.append(HANDOFF_INSTRUCTION)
     fixed.append(VERDICT_INSTRUCTION)
+    card_line = ""
+    if job.get("card_key"):
+        card_line = f"Card: {job['card_key']}"
+        if job.get("github_issue_number"):
+            card_line += f" · Issue: #{job['github_issue_number']}"
     variable = [
         f"## Task: {job['title']}",
+        card_line,
         job.get("description") or "",
         f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board}).",
     ]
@@ -109,6 +115,17 @@ def test_parts_without_epic_nor_context_are_zero() -> None:
         "Work on git branch `feature/abc-setup` (Kanban column: doing)."
     )
     assert sizes["instructions"] == len(VERDICT_INSTRUCTION)
+
+
+def test_the_card_key_line_counts_in_the_card_part_and_is_sent_even_without_the_card_read() -> None:
+    manifest = {"read": {"card": False}}
+    job = card_job([{"name": "Dev", "prompt": "abc", "context_manifest": manifest}], card_key="AD-500", github_issue_number=7)
+    step = job["steps"][0]
+    sizes = sizes_of(job, step)
+    assert sizes["card"] == len("## Task: Setup") + len("Card: AD-500 · Issue: #7") + len("Do it") + len(
+        "Work on git branch `feature/abc-setup` (Kanban column: doing)."
+    )
+    assert build_card_prompt(job, step).joined() == frozen_build_card_prompt(job, step, None, [])
 
 
 def test_each_part_counts_its_own_text_without_separators() -> None:

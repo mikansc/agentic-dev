@@ -195,7 +195,7 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 24; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
+O runner fala o protocolo 25; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
 recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
 Atualize com `uv sync` e rode `agentic-runner setup`.
 
@@ -226,6 +226,8 @@ da coluna anterior ou o do agente anterior) e o envia pronto: em `JOB_DISPATCH.c
 `handoff_chars`, `previous_output`, `chain_previous` e `handoff_system_refs` em `JOB_FINISHED` saíram do protocolo. Um
 `JOB_CANCEL` com `reason = "HANDOFF_INVALID"` encerra o job quando o servidor rejeita o handoff. O servidor só envia jobs
 de card a runners no protocolo 23 ou superior; atualize o runner antes de implantar o backend desta versão.
+
+O protocolo 25 acrescenta `card_key` ao `JOB_DISPATCH` de card: o runner mostra `Card: <CHAVE>` (e ` · Issue: #<N>` quando há issue vinculada) no prompt de todos os agentes. O campo é opcional; runners do protocolo 19 ao 24 continuam aceitos.
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,

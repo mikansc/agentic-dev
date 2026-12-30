@@ -40,7 +40,7 @@ def test_protocol_is_22_and_the_minimum_is_19() -> None:
     # v19 (handoff references, epic 3d19367b, D6) raised the minimum from 14: older runners are refused with 4426.
     # v20 (card actions, epic 1cc2aba3), v21 (ADR comment, epic 3d2480e6) and v22 (discover fallback, epic 3d2a411e)
     # are additive: the minimum stays 19.
-    assert RUNNER_PROTOCOL_VERSION == 24
+    assert RUNNER_PROTOCOL_VERSION == 25
     assert MIN_RUNNER_PROTOCOL_VERSION == 19
 
 

@@ -97,7 +97,10 @@ CARD_CONTEXT_PROTOCOL_VERSION = 23
 
 # v24 adds no message field (epic 0a700664, D7/D12): it only marks the runners able to detect and run the Codex CLI
 # (`HarnessSpec.min_protocol`). Additive: a runner at 19 to 23 stays connected and keeps running Claude and agy.
-RUNNER_PROTOCOL_VERSION = 24
+#
+# v25 (issue #664): JOB_DISPATCH of a card carries `card_key` (the readable key, e.g. AD-500) so every agent's prompt
+# names the card without `get_card`. Optional and additive: a runner at 19 to 24 stays connected and ignores the field.
+RUNNER_PROTOCOL_VERSION = 25
 
 HANDOFF_INVALID = "HANDOFF_INVALID"
 
@@ -673,6 +676,8 @@ class JobDispatch(_Msg):
     epic: DispatchEpic | None = None
     # Epic ebeccf26 (D3): optional GitHub issue number for `Closes #XXX` in the card PR body.
     github_issue_number: int | None = None
+    # v25 (issue #664): the card's readable key (e.g. AD-500), shown in the prompt of every agent.
+    card_key: str | None = None
 
 
 class JobCancel(_Msg):
