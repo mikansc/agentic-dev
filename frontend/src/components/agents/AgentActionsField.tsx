@@ -1,12 +1,27 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { useAgentActions } from '../../hooks/useModels';
-import type { AgentActionsCatalog } from '../../types/api';
-import { Badge, Disclosure, Fieldset, InlineCode, Muted, MultiSelectMenu, Notice, PlainList, Stack, type MultiSelectOption } from '../ui';
-import { groupState, newActions, toggleGroup, unknownActions } from './agentActionGroups';
+import type { AgentActionGroup, AgentActionsCatalog, ContextManifest } from '../../types/api';
+import { Badge, ConfirmDialog, Disclosure, Fieldset, InlineCode, Muted, MultiSelectMenu, Notice, PlainList, Stack, type MultiSelectOption, type MultiSelectToggleControls } from '../ui';
+import {
+  excludedSections,
+  groupActiveConflicts,
+  groupState,
+  newActions,
+  toggleGroup,
+  unknownActions,
+} from './agentActionGroups';
+
+const SECTION_LABEL = { card: 'o card', epic: 'o épico', scope: 'o escopo', handoff: 'o handoff' } as const;
 
 interface Props {
   /** Operations the agent has selected; the field edits them a whole group at a time (epic 1cc2aba3, D3, D4). */
   actions: string[];
+  /** Operations of a partial group switched off on purpose; they are not "new" (epic 94ba4cc2, D1). */
+  declinedActions: string[];
+  /** The manifest being edited: operations that read a section it excludes show a conflict (D4). */
+  manifest: ContextManifest;
+  /** Opens the group's actions editor (the next card's modal); without it the "Editar ações" buttons do nothing. */
+  onEditGroup?: (group: AgentActionGroup) => void;
   onChange: (actions: string[]) => void;
 }
 
@@ -29,15 +44,37 @@ function BlockedActions({ catalog }: { catalog: AgentActionsCatalog }) {
 }
 
 /** Marks the MCP operations the agent can use, by group, and lists the always-blocked ones with their reason. */
-export function AgentActionsField({ actions, onChange }: Props) {
+export function AgentActionsField({ actions, declinedActions, manifest, onEditGroup, onChange }: Props) {
   const { data: catalog, isError } = useAgentActions();
+  const [completing, setCompleting] = useState<AgentActionGroup | null>(null);
   const unknown = catalog ? unknownActions(catalog, actions) : [];
+  const excluded = excludedSections(manifest);
   const options: MultiSelectOption[] = (catalog?.groups ?? []).map((group) => {
-    const added = newActions(group, actions);
+    const added = newActions(group, actions, declinedActions);
+    const state = groupState(group, actions);
+    const held = group.actions.filter((name) => actions.includes(name)).length;
+    const conflicts = catalog ? groupActiveConflicts(group, actions, catalog.reads, excluded) : [];
+    const conflictText = conflicts
+      .map((conflict) => `${conflict.action} lê ${conflict.sections.map((section) => SECTION_LABEL[section]).join(' e ')}`)
+      .join('; ');
     return {
       value: group.id,
       label: group.label,
-      partial: groupState(group, actions) === 'partial',
+      partial: state === 'partial',
+      summaryLabel: state === 'partial' ? `${group.label} · ${held}/${group.actions.length}` : undefined,
+      trailing: (
+        <>
+          {conflicts.length > 0 && (
+            <Badge $tone="warning" title={conflictText}>
+              Conflito: {conflictText}
+            </Badge>
+          )}
+          <span>
+            {held}/{group.actions.length}
+          </span>
+        </>
+      ),
+      secondaryAction: { label: 'Editar ações', onSelect: () => onEditGroup?.(group) },
       description: group.actions.map((name, index) => (
         <Fragment key={name}>
           {index > 0 && ', '}
@@ -53,11 +90,19 @@ export function AgentActionsField({ actions, onChange }: Props) {
     };
   });
   const selectedGroups = (catalog?.groups ?? []).filter((group) => groupState(group, actions) !== 'none').map((group) => group.id);
-  /** The toggled group completes when partial or off and clears when whole, so the payload keeps the group semantics (D9). */
-  const onSelect = (next: string[]) => {
-    const toggled = (catalog?.groups ?? []).find((group) => selectedGroups.includes(group.id) !== next.includes(group.id));
-    if (toggled) onChange(toggleGroup(toggled, actions, groupState(toggled, actions) !== 'all'));
+  /** Off turns the whole group on, whole turns it off; a partial group asks first, since it re-enables operations (D6). */
+  const onToggle = (groupId: string, { close }: MultiSelectToggleControls) => {
+    const toggled = (catalog?.groups ?? []).find((group) => group.id === groupId);
+    if (!toggled || !catalog) return;
+    const state = groupState(toggled, actions);
+    if (state === 'partial') {
+      close();
+      setCompleting(toggled);
+      return;
+    }
+    onChange(toggleGroup(toggled, actions, state === 'none', catalog));
   };
+  const missing = completing ? completing.actions.filter((name) => !actions.includes(name)).length : 0;
   return (
     <Fieldset>
       <legend>Ações do agente</legend>
@@ -74,7 +119,7 @@ export function AgentActionsField({ actions, onChange }: Props) {
             placeholder="Nenhuma ação liberada"
             values={selectedGroups}
             options={options}
-            onChange={onSelect}
+            onToggle={onToggle}
           />
           {unknown.length > 0 && (
             <Notice $tone="warning">
@@ -83,6 +128,23 @@ export function AgentActionsField({ actions, onChange }: Props) {
             </Notice>
           )}
           <BlockedActions catalog={catalog} />
+          {completing && (
+            <ConfirmDialog
+              title={`Completar o grupo ${completing.label}?`}
+              message={`${missing} ${missing === 1 ? 'ação desligada será religada' : 'ações desligadas serão religadas'}.`}
+              confirmLabel="Completar grupo"
+              secondaryLabel="Editar ações"
+              onSecondary={() => {
+                onEditGroup?.(completing);
+                setCompleting(null);
+              }}
+              onConfirm={() => {
+                onChange(toggleGroup(completing, actions, true, catalog));
+                setCompleting(null);
+              }}
+              onCancel={() => setCompleting(null)}
+            />
+          )}
         </>
       )}
     </Fieldset>

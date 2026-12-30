@@ -558,6 +558,38 @@ describe('ConfirmDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Falhou');
   });
 
+  it('renders the secondary option between Cancelar and the confirmation, and only it calls onSecondary', async () => {
+    const user = setupUser();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const onSecondary = vi.fn();
+    render(
+      themed(
+        <ConfirmDialog
+          title="Completar o grupo Cards?"
+          message="2 ações desligadas serão religadas."
+          confirmLabel="Completar grupo"
+          secondaryLabel="Editar ações"
+          onSecondary={onSecondary}
+          onConfirm={onConfirm}
+          onCancel={onCancel}
+        />,
+      ),
+    );
+
+    const labels = screen.getAllByRole('button').map((button) => button.textContent);
+    expect(labels.slice(-3)).toEqual(['Cancelar', 'Editar ações', 'Completar grupo']);
+    await user.click(screen.getByRole('button', { name: 'Editar ações' }));
+    expect(onSecondary).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('shows no secondary option without secondaryLabel and onSecondary', () => {
+    render(themed(<ConfirmDialog title="T" message="M" confirmLabel="Ok" secondaryLabel="Outra" onConfirm={noop} onCancel={noop} />));
+    expect(screen.queryByRole('button', { name: 'Outra' })).not.toBeInTheDocument();
+  });
+
   it('confirms, cancels and disables the confirmation while pending', async () => {
     const user = setupUser();
     const onConfirm = vi.fn();

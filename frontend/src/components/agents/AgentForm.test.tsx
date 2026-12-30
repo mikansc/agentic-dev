@@ -204,9 +204,9 @@ describe('AgentForm', () => {
     const trigger = () => screen.findByRole('button', { name: 'Ações do agente' });
     async function openMenu() {
       await user.click(await trigger());
-      return screen.getByRole('listbox', { name: 'Ações do agente' });
+      return screen.getAllByRole('group', { name: 'Ações do agente' }).find((el) => el.getAttribute('role') === 'group' && !(el instanceof HTMLFieldSetElement))!;
     }
-    const option = (menu: HTMLElement, label: string) => within(menu).getByRole('option', { name: new RegExp(`^${label}`) });
+    const option = (menu: HTMLElement, label: string) => within(menu).getByRole('checkbox', { name: new RegExp(`^${label}`) });
 
     it('starts a new agent with no group selected and no skills', async () => {
       const { create } = renderForm();
@@ -214,7 +214,7 @@ describe('AgentForm', () => {
 
       const menu = await openMenu();
       for (const [label] of GROUPS) {
-        expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+        expect(option(menu, label)).toHaveAttribute('aria-checked', 'false');
       }
       await fillAndSave();
 
@@ -226,10 +226,10 @@ describe('AgentForm', () => {
       const menu = await openMenu();
 
       await user.click(option(menu, label));
-      expect(option(menu, label)).toHaveAttribute('aria-selected', 'true');
+      expect(option(menu, label)).toHaveAttribute('aria-checked', 'true');
       expect(await trigger()).toHaveTextContent(label);
       await user.click(option(menu, label));
-      expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, label)).toHaveAttribute('aria-checked', 'false');
       await user.click(option(menu, label));
       await fillAndSave();
 
@@ -252,20 +252,109 @@ describe('AgentForm', () => {
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card', 'list_epics'] }));
     });
 
-    it('shows a group as partial when the list holds only part of it, and a click completes it', async () => {
+    it('shows a partial group as mixed with X/Y and a click changes nothing until the member confirms', async () => {
       const agent = makeAgent({ actions: ['create_card'] });
       const { update } = renderForm(agent);
       const menu = await openMenu();
 
-      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'false');
       expect(option(menu, 'Cards')).toHaveAttribute('aria-checked', 'mixed');
-      expect(option(menu, 'Consulta')).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, 'Cards')).toHaveTextContent('1/2');
+      expect(option(menu, 'Consulta')).toHaveAttribute('aria-checked', 'false');
+      expect(await trigger()).toHaveTextContent('Cards · 1/2');
 
       await user.click(option(menu, 'Cards'));
-      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'true');
+      const dialog = await screen.findByRole('dialog', { name: 'Completar o grupo Cards?' });
+      expect(within(dialog).getByText('1 ação desligada será religada.')).toBeInTheDocument();
+      expect(
+        within(dialog)
+          .getAllByRole('button')
+          .map((button) => button.textContent)
+          .filter((text) => ['Cancelar', 'Editar ações', 'Completar grupo'].includes(text ?? '')),
+      ).toEqual(['Cancelar', 'Editar ações', 'Completar grupo']);
+      expect(await trigger()).toHaveTextContent('Cards · 1/2');
+
+      await user.click(within(dialog).getByRole('button', { name: 'Completar grupo' }));
+      expect(screen.queryByRole('dialog', { name: /Completar o grupo/ })).toBeNull();
+      expect(await trigger()).toHaveTextContent('Cards');
+      expect(await trigger()).not.toHaveTextContent('1/2');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card', 'update_card'] }));
+    });
+
+    it('keeps the selection when the partial-group confirmation is cancelled', async () => {
+      const agent = makeAgent({ actions: ['create_card'] });
+      const { update } = renderForm(agent);
+      await user.click(option(await openMenu(), 'Cards'));
+
+      await user.click(within(await screen.findByRole('dialog', { name: /Completar o grupo/ })).getByRole('button', { name: 'Cancelar' }));
+      expect(screen.queryByRole('dialog', { name: /Completar o grupo/ })).toBeNull();
+      expect(await trigger()).toHaveFocus();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card'] }));
+    });
+
+    it('closes the confirmation with Editar ações without changing the selection', async () => {
+      renderForm(makeAgent({ actions: ['create_card'] }));
+      await user.click(option(await openMenu(), 'Cards'));
+
+      await user.click(within(await screen.findByRole('dialog', { name: /Completar o grupo/ })).getByRole('button', { name: 'Editar ações' }));
+
+      expect(screen.queryByRole('dialog', { name: /Completar o grupo/ })).toBeNull();
+      expect(await trigger()).toHaveTextContent('Cards · 1/2');
+    });
+
+    it('shows 0/Y, X/Y and Y/Y per group in the open menu, in the catalog order when completing', async () => {
+      renderForm(makeAgent({ actions: ['get_card', 'list_epics', 'create_card'] }));
+      const menu = await openMenu();
+
+      expect(option(menu, 'Consulta')).toHaveTextContent('2/2');
+      expect(option(menu, 'Cards')).toHaveTextContent('1/2');
+      expect(option(menu, 'Notas')).toHaveTextContent('0/1');
+      expect(within(menu).getAllByRole('button', { name: 'Editar ações' })).toHaveLength(GROUPS.length);
+    });
+
+    it('turns a whole group off and an off group on in canonical order', async () => {
+      const agent = makeAgent({ actions: ['create_note', 'get_card', 'list_epics'] });
+      const { update } = renderForm(agent);
+      const menu = await openMenu();
+
+      await user.click(option(menu, 'Consulta'));
+      await user.click(option(menu, 'Cards'));
+      expect(screen.queryByRole('dialog', { name: /Completar o grupo/ })).toBeNull();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith(
+        'p1',
+        agent.id,
+        expect.objectContaining({ actions: ['create_card', 'update_card', 'create_note'] }),
+      );
+    });
+
+    it('flags an active conflict with the live manifest only in the open menu, never on the closed trigger', async () => {
+      const manifest = defaultManifest();
+      renderForm(makeAgent({ actions: ['get_card', 'list_epics'], context_manifest: { ...manifest, read: { ...manifest.read, card: false } } }));
+
+      expect(await trigger()).not.toHaveTextContent(/conflito/i);
+      const menu = await openMenu();
+      expect(option(menu, 'Consulta')).toHaveTextContent(/Conflito: get_card lê o card/);
+      expect(option(menu, 'Cards')).not.toHaveTextContent(/conflito/i);
+      expect(await trigger()).not.toHaveTextContent(/conflito/i);
+    });
+
+    it('does not flag a conflict for an operation that is off', async () => {
+      const manifest = defaultManifest();
+      renderForm(makeAgent({ actions: ['list_epics'], context_manifest: { ...manifest, read: { ...manifest.read, card: false } } }));
+
+      expect(option(await openMenu(), 'Consulta')).not.toHaveTextContent(/conflito/i);
+    });
+
+    it('does not treat a declined operation as new', async () => {
+      renderForm(makeAgent({ actions: ['create_card'], declined_actions: ['update_card'] }));
+      const menu = await openMenu();
+
+      expect(within(option(menu, 'Cards')).queryByText('Nova · desligada')).toBeNull();
     });
 
     it('marks a new operation of a partial group as new and off, and nowhere else', async () => {
@@ -289,7 +378,7 @@ describe('AgentForm', () => {
         'delete_idea_file — Irreversível',
         'approve_epic — Aprovação ou fechamento que depende de pessoa',
       ]);
-      expect(screen.queryByRole('option', { name: /delete_idea_file/ })).toBeNull();
+      expect(screen.queryByRole('checkbox', { name: /delete_idea_file/ })).toBeNull();
     });
 
     it('warns about saved operations outside the catalog and keeps them in the payload', async () => {

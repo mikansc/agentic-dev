@@ -410,7 +410,12 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               setManifestEdited(true);
             }}
           />
-          <AgentActionsField actions={form.actions} onChange={(actions) => set('actions', actions)} />
+          <AgentActionsField
+            actions={form.actions}
+            declinedActions={form.declined_actions}
+            manifest={manifest}
+            onChange={(actions) => set('actions', actions)}
+          />
           <ChoiceCard
             as="label"
             $selected={form.can_write}
