@@ -35,6 +35,18 @@ class CodexRunContext:
     disabled_tools: tuple[str, ...] | None = None
 
 
+@dataclass(frozen=True)
+class ClaudeRunContext:
+    """What the executor prepared for one Claude Code run: the private file holding the operator's `agentic-dev`
+    MCP entry, passed by `--mcp-config`, since `--setting-sources project,local` leaves the user scope out. None
+    when the personal configuration has no such entry."""
+
+    mcp_config: Path | None = None
+
+
+HarnessRunContext = CodexRunContext | ClaudeRunContext
+
+
 @runtime_checkable
 class OutputParser(Protocol):
     """Minimal stdout parser interface consumed by `Executor`."""
@@ -93,7 +105,7 @@ class HarnessAdapter(Protocol):
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
         writable_dirs: Sequence[Path] = (),
-        harness_context: CodexRunContext | None = None,
+        harness_context: HarnessRunContext | None = None,
     ) -> str: ...
 
     def supports_resume(
@@ -160,8 +172,10 @@ def binary_available(binary: str) -> bool:
 
 __all__ = [
     "CLI_EFFORT_LEVELS",
+    "ClaudeRunContext",
     "CodexRunContext",
     "HarnessAdapter",
+    "HarnessRunContext",
     "MAX_ERROR_DETAILS",
     "MAX_ERROR_DETAIL_CHARS",
     "MAX_STDERR_CHARS",

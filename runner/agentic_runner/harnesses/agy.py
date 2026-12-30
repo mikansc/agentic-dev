@@ -10,7 +10,7 @@ from typing import Any
 
 from agentic_runner.harnesses.base import (
     CLI_EFFORT_LEVELS,
-    CodexRunContext,
+    HarnessRunContext,
     PROMPT_ARG_MAX_BYTES,
     OutputParser,
     StderrBuffer,
@@ -397,7 +397,7 @@ class AgyAdapter:
         command_override: str | None = None,
         system_prompt_file: Path | None = None,
         writable_dirs: Sequence[Path] = (),
-        harness_context: CodexRunContext | None = None,
+        harness_context: HarnessRunContext | None = None,
     ) -> str:
         """Build a shell-quoted `agy` invocation with best-effort `--settings` permissions."""
         if step.get("command"):
