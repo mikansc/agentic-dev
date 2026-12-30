@@ -1829,6 +1829,7 @@ class Orchestrator:
             title=card.title,
             description=card.description,
             github_issue_number=card.github_issue_number,
+            card_key=card.key,
             steps=specs,
             actions=actions,
             epic=await self._dispatch_epic(session, card, epic, feature_branch),

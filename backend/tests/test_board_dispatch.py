@@ -191,6 +191,8 @@ def test_job_dispatch_carries_github_issue_number_or_null(client: TestClient) ->
 
     assert dispatch_with["type"] == "JOB_DISPATCH"
     assert dispatch_with["github_issue_number"] == 123
+    assert dispatch_with["card_key"] == with_issue["key"]
+    assert dispatch_without["card_key"] == without_issue["key"]
     assert dispatch_with["description"] == "Original body"
     assert dispatch_without["type"] == "JOB_DISPATCH"
     assert dispatch_without["github_issue_number"] is None

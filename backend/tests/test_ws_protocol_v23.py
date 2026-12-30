@@ -35,7 +35,7 @@ from tests.test_handoff_dispatch import CONTENT, _contexts, _finish, _job_runs, 
 
 
 def test_versions() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 24
+    assert RUNNER_PROTOCOL_VERSION == 25
     assert CARD_CONTEXT_PROTOCOL_VERSION == 23
     assert MIN_RUNNER_PROTOCOL_VERSION == 19  # only card jobs need 23
 
