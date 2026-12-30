@@ -1,5 +1,5 @@
 import uuid
-from typing import Literal
+from typing import Any, Literal
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, func, or_, select
@@ -315,6 +315,24 @@ def _validate_actions(actions: list[str]) -> None:
         raise ValidationFailed("Invalid actions", errors=errors)
 
 
+def _normalize_declined(declined: list[str], actions: list[str]) -> list[str]:
+    """Declined actions as stored: selectable names only, none already selected, no repeats, sorted (D1).
+
+    Never an error: a stale or hand-edited list is cleaned silently."""
+    selectable = get_catalog().selectable
+    return sorted({n for n in declined if n in selectable} - set(actions))
+
+
+def _execution_field_changed(agent: Agent, key: str, value: Any) -> bool:
+    """Whether setting `key` to `value` alters what the runner executes; `actions` is compared as a set (D3)."""
+    if key not in EXECUTION_FIELDS:
+        return False
+    current = getattr(agent, key)
+    if key == "actions":
+        return set(current) != set(value)
+    return bool(current != value)
+
+
 async def _find_tags(session: AsyncSession, tag_ids: list[uuid.UUID]) -> list[AgentTag]:
     """The catalog tags of `tag_ids`; each unknown id is an error located at its index (epic b88e5fc2, D4)."""
     if not tag_ids:
@@ -359,6 +377,7 @@ async def create_agent(session: AsyncSession, project_id: uuid.UUID, data: Agent
     tags = await _find_tags(session, data.tag_ids)
     payload = data.model_dump(exclude={"is_global", "tag_ids", "context_manifest"})
     payload["command"] = command
+    payload["declined_actions"] = _normalize_declined(data.declined_actions, data.actions)
     payload["context_manifest"] = (data.context_manifest or ContextManifest()).model_dump(mode="json")
     agent = Agent(
         project_id=target_project_id, version=1, model=entry, fallback_model=fallback_entry, tags=tags, **payload
@@ -386,6 +405,11 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
         changes["command"] = _normalize_command(changes["command"])
     if "actions" in changes:
         _validate_actions(changes["actions"])
+    if "actions" in changes or "declined_actions" in changes:
+        # Renormalized against the effective selection, so a new selection never keeps a declined action (D1).
+        changes["declined_actions"] = _normalize_declined(
+            changes.get("declined_actions", agent.declined_actions or []), changes.get("actions", agent.actions)
+        )
     if "context_manifest" in changes:
         # Compared as stored JSON (defaults filled in), so an equivalent manifest does not bump the version (D16).
         manifest = ContextManifest.model_validate(changes["context_manifest"])
@@ -455,7 +479,7 @@ async def update_agent(session: AsyncSession, agent: Agent, data: AgentUpdate) -
     )
     _validate_fallback_against_primary(effective_model_id, effective_fallback_model_id)
 
-    if any(k in EXECUTION_FIELDS and getattr(agent, k) != v for k, v in changes.items()):
+    if any(_execution_field_changed(agent, k, v) for k, v in changes.items()):
         agent.version += 1
     # Assigning the relations too: the session does not expire on commit, so they would otherwise stay stale.
     if "model_id" in changes:
