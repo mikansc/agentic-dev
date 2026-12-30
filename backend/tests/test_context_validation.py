@@ -176,6 +176,31 @@ def test_agent_detail_warns_outside_kanban_and_command_without_prompt(client: Te
     assert client.get(f"/api/v1/projects/{project['id']}/agents/{plain['id']}").json()["warnings"] == []
 
 
+def test_removing_conflicting_actions_clears_the_warning_on_detail_and_pipeline(client: TestClient) -> None:
+    """RF-12: the alert is derived on read, so saving without the conflict drops it everywhere."""
+    project = make_project(client)
+    agent = make_agent(
+        client,
+        project["id"],
+        name="Reader",
+        actions=["get_card", "get_epic"],
+        context_manifest={"read": {"card": False}},
+    )
+    assert _pipeline(client, project, [{"agent_id": agent["id"]}]).status_code == 200
+    board = default_board(client, project["id"])
+    url = f"/api/v1/projects/{project['id']}/agents/{agent['id']}"
+
+    def codes() -> tuple[set[str], set[str]]:
+        detail = {w["code"] for w in client.get(url).json()["warnings"]}
+        step = client.get(f"/api/v1/boards/{board['id']}/pipeline").json()["columns"]["doing"][0]["warnings"]
+        return detail, {w["code"] for w in step}
+
+    assert codes() == ({"action_reads_excluded_section"}, {"action_reads_excluded_section"})
+    saved = client.patch(url, json={"actions": ["get_epic"]})
+    assert saved.status_code == 200, saved.text
+    assert codes() == (set(), set())
+
+
 def test_a_project_agent_cannot_be_edited_from_another_project(client: TestClient) -> None:
     owner = make_project(client)
     other = make_project(client, name="Other", repo_url="https://github.com/acme/other")

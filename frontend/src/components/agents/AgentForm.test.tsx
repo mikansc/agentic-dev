@@ -2,12 +2,14 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { Link, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { makeAgent, makeAgentActionsCatalog, makeModel } from '../../test/factories';
+import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeModel } from '../../test/factories';
 import { modelLabel, type AgentTag, type RolloutSummary } from '../../types/api';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
+import { REMOVAL_GLOBAL_NOTICE, REMOVAL_IN_USE_NOTICE } from './AgentActionsField';
 import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
 import { defaultManifest } from './contextManifest';
 
@@ -512,6 +514,112 @@ describe('AgentForm', () => {
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card'] }));
+    });
+
+    it('keeps actions and declined_actions in the payload when the catalog fails', async () => {
+      vi.spyOn(api, 'getAgentActions').mockRejectedValue(new Error('offline'));
+      const agent = makeAgent({ actions: ['get_card', 'create_card'], declined_actions: ['update_card'] });
+      const { update } = renderForm(agent);
+
+      await screen.findByText(/Não foi possível carregar as ações disponíveis/);
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith(
+        'p1',
+        agent.id,
+        expect.objectContaining({ actions: ['get_card', 'create_card'], declined_actions: ['update_card'] }),
+      );
+    });
+
+    describe('aviso de alcance ao remover (epic 94ba4cc2, D10)', () => {
+      const inUse = [makeAgentUsage()];
+      const withDetail = (usages: ReturnType<typeof makeAgentUsage>[]) =>
+        vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages }));
+      const removeConsulta = async () => {
+        const menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.keyboard('{Escape}');
+      };
+      const saveButton = () => screen.getByRole('button', { name: /salvar agente/i });
+
+      it('informs the reach for an agent in use, without blocking save', async () => {
+        withDetail(inUse);
+        const { update } = renderForm(makeAgent({ actions: ['get_card', 'list_epics', 'move_card'] }));
+        await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+        await removeConsulta();
+
+        expect(await screen.findByText(REMOVAL_IN_USE_NOTICE)).toBeInTheDocument();
+        expect(screen.getByText(REMOVAL_IN_USE_NOTICE).closest('[role="status"]')).not.toBeNull();
+        expect(saveButton()).toBeEnabled();
+        await user.click(saveButton());
+        expect(update).toHaveBeenCalledWith('p1', expect.anything(), expect.objectContaining({ actions: ['move_card'] }));
+      });
+
+      it('informs the global reach even when the detail fails', async () => {
+        vi.spyOn(api, 'getAgent').mockRejectedValue(new Error('offline'));
+        renderForm(makeAgent({ is_global: true, actions: ['get_card', 'list_epics'] }));
+        await removeConsulta();
+
+        expect(await screen.findByText(REMOVAL_GLOBAL_NOTICE)).toBeInTheDocument();
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(saveButton()).toBeEnabled();
+      });
+
+      it('shows nothing for a local agent that is not in use', async () => {
+        withDetail([]);
+        renderForm(makeAgent({ actions: ['get_card', 'list_epics'] }));
+        await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+        await removeConsulta();
+
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+      });
+
+      it('shows nothing when only adding, or when the removed group is switched back on', async () => {
+        withDetail(inUse);
+        renderForm(makeAgent({ actions: ['get_card', 'list_epics'] }));
+        await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+        let menu = await openMenu();
+        await user.click(option(menu, 'Movimentação'));
+        await user.keyboard('{Escape}');
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+
+        menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.click(option(menu, 'Consulta'));
+        await user.keyboard('{Escape}');
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+      });
+
+      it('shows nothing when creating or duplicating', async () => {
+        withDetail(inUse);
+        renderForm(null);
+        let menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.click(option(menu, 'Consulta'));
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+      });
+
+      it('shows nothing when duplicating a local agent that is in use', async () => {
+        withDetail(inUse);
+        renderForm(makeAgent({ actions: ['get_card', 'list_epics'] }), true);
+        const menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.keyboard('{Escape}');
+
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+      });
+
+      it('shows nothing when a global agent is duplicated and loses actions', async () => {
+        renderForm(makeAgent({ is_global: true, actions: ['get_card', 'list_epics'] }), true);
+        const menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+      });
     });
   });
 
@@ -1205,6 +1313,33 @@ describe('AgentForm', () => {
       expect(screen.queryByText(/ghost/)).not.toBeInTheDocument();
       });
     });
+
+  describe('catálogo de ações com erro e cache (epic 94ba4cc2, D11)', () => {
+    it('keeps the harness and command notices visible while the catalog fails', async () => {
+      vi.spyOn(api, 'getAgentActions').mockRejectedValue(new Error('offline'));
+      const agy = makeModel({ id: 'ag', title: 'Antigravity', harness: 'agy' });
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy, command: 'run.sh' })} onClose={vi.fn()} />, { route: '/' });
+
+      await screen.findByText(/Não foi possível carregar as ações disponíveis/);
+      await user.click(await screen.findByText(/^Avisos/));
+      expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
+    });
+
+    it('invalidates the agent detail and the pipeline after saving', async () => {
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const agent = makeAgent({ id: 'a1', actions: ['get_card'] });
+      const { client } = renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />, { route: '/' });
+      await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+      await waitFor(() => expect(client.getQueryState(queryKeys.agent('p1', 'a1'))?.status).toBe('success'));
+      client.setQueryData(queryKeys.pipeline('p1'), { stale: true });
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      // The detail is observed by the open form, so invalidating it refetches; the unobserved pipeline stays marked stale.
+      await waitFor(() => expect(api.getAgent).toHaveBeenCalledTimes(2));
+      expect(client.getQueryState(queryKeys.pipeline('p1'))?.isInvalidated).toBe(true);
+    });
+  });
 
   describe('nota da virada', () => {
     it('shows the summary while the agent is still on the rollout version', () => {
