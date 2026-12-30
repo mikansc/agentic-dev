@@ -323,9 +323,13 @@ class RunWarning(BaseModel):
     # `skill_not_found`: a skill listed in the agent's registration exists nowhere the runner looked; `detail`
     # is its name. The step does not fail (epic 1cc2aba3, D7). `tool_flags_missing`: the runner's command has no
     # `{tool_flags}`, so the actions and skills were not applied (D11).
+    # The Literal lists exactly contracts/run-warning-codes.json (tests/test_run_warning_contract.py); `| str`
+    # keeps the warnings stored before a code existed readable.
     code: Literal[
-        "write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated", "effort_ignored",
-        "skill_not_found", "tool_flags_missing",
+        "write_attempt", "chain_input_truncated", "permission_denied", "handoff_truncated", "handoff_retried",
+        "handoff_unparsed", "handoff_normalized", "handoff_system_refs_failed", "handoff_refs_discarded",
+        "handoff_note_truncated", "handoff_extra_truncated", "handoff_extra_ignored", "envelope_normalized",
+        "skill_not_found", "tool_flags_missing", "effort_ignored", "agent_status_invalid",
     ] | str
     detail: str = ""
     # v19: why the warning was raised, when the runner says so. Omitted from the dump when absent, so the

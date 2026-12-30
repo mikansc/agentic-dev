@@ -30,7 +30,7 @@ import {
 import { columnLabel, type EpicReport as Report, type RunResult } from '../../types/api';
 import { HarnessBadge } from '../agents/AgentCatalog';
 import { StatusBadge } from '../kanban/StatusBadge';
-import { RUN_STATUS_LABELS, WARNING_TEXT } from '../runs/AgentRunList';
+import { RUN_STATUS_LABELS, warningText } from '../runs/AgentRunList';
 import { EpicActions } from './EpicActions';
 import { EPIC_STATUS_LABELS } from './EpicStatusBadge';
 import { authorLabel } from '../../services/authorship';
@@ -128,7 +128,7 @@ function RunResults({ runs }: { runs: RunResult[] }) {
           {run.error && <ErrorText>{run.error}</ErrorText>}
           {run.warnings.map((w, i) => (
             <Muted key={i}>
-              {WARNING_TEXT[w.code] ?? w.code} {w.detail && `(${w.detail})`}
+              {warningText(w.code)} {w.detail && `(${w.detail})`}
             </Muted>
           ))}
           {run.skills_called.length > 0 && <Muted>Skills chamadas: {run.skills_called.join(', ')}</Muted>}
