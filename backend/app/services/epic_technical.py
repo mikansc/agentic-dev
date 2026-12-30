@@ -883,7 +883,8 @@ async def _apply_review(
             continue
         decision.current_version += 1
         session.add(_version(decision.id, decision.current_version, round_.id, data, repo_ids))
-        if decision.key not in scope:
+        # A complement round has no scope: nothing in it is "outside" (the closing's own classification is separate).
+        if round_.kind != TechRoundKind.COMPLEMENT and decision.key not in scope:
             decision.changed_in_round_seq = round_.seq
             outside.append(decision.key)
     now = utcnow()
