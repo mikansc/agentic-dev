@@ -41,6 +41,7 @@ const decision: TechDecision = {
   review_state: 'approved',
   review_comment: null,
   changed_in_round_seq: null,
+  pending: false,
   current: {
     version: 1,
     round_id: 'r1',
@@ -114,6 +115,29 @@ describe('TechnicalTab (feature 029)', () => {
     await screen.findByText('Refinamento técnico do épico «Auth».');
     await user.click(screen.getByRole('button', { name: 'Fechar refinamento' }));
     expect(close).toHaveBeenCalledWith('p1', 'e1');
+  });
+
+  it('warns that a complement round closed with nothing new and keeps the round open', async () => {
+    const emptied = makeIdea({
+      id: 'tc1',
+      title: 'Auth',
+      messages: [
+        makeIdeaMessage({ id: 'm1', author: 'system', body: 'Rodada complementar.' }),
+        makeIdeaMessage({
+          id: 'm2',
+          author: 'system',
+          kind: 'prd_status',
+          body: 'Nenhuma decisão nova foi adicionada; continue a conversa ou cancele a rodada',
+          payload: { status: 'empty' },
+        }),
+      ],
+    });
+    vi.spyOn(api, 'getIdea').mockResolvedValue(emptied);
+    render(makeEpic({ technical_conversation_id: 'tc1', open_round: makeTechRound({ kind: 'complement' }) }));
+    const line = await screen.findByTestId('message-prd-status');
+    expect(line).toHaveAttribute('data-prd-status', 'empty');
+    expect(line).toHaveTextContent('Nenhuma decisão nova foi adicionada; continue a conversa ou cancele a rodada');
+    expect(screen.getByRole('button', { name: 'Fechar refinamento' })).toBeEnabled();
   });
 
   it('retries the failed turn of the system message that opened the round', async () => {

@@ -40,6 +40,7 @@ function decision(overrides: Partial<TechDecision> = {}): TechDecision {
     current: version(),
     previous: null,
     versions_count: 1,
+    pending: false,
     ...overrides,
   };
 }
