@@ -2,8 +2,10 @@ import { Fragment, useState } from 'react';
 import { useAgentActions } from '../../hooks/useModels';
 import type { AgentActionGroup, AgentActionsCatalog, ContextManifest } from '../../types/api';
 import { Badge, ConfirmDialog, Disclosure, Fieldset, InlineCode, Muted, MultiSelectMenu, Notice, PlainList, Stack, type MultiSelectOption, type MultiSelectToggleControls } from '../ui';
+import { AgentGroupActionsModal } from './AgentGroupActionsModal';
 import {
   excludedSections,
+  sameActionSets,
   groupActiveConflicts,
   groupState,
   newActions,
@@ -20,8 +22,8 @@ interface Props {
   declinedActions: string[];
   /** The manifest being edited: operations that read a section it excludes show a conflict (D4). */
   manifest: ContextManifest;
-  /** Opens the group's actions editor (the next card's modal); without it the "Editar ações" buttons do nothing. */
-  onEditGroup?: (group: AgentActionGroup) => void;
+  /** Called with the new declined list when the group's editor window changes it (epic 94ba4cc2, D8). */
+  onDeclinedChange: (declined: string[]) => void;
   onChange: (actions: string[]) => void;
 }
 
@@ -44,9 +46,10 @@ function BlockedActions({ catalog }: { catalog: AgentActionsCatalog }) {
 }
 
 /** Marks the MCP operations the agent can use, by group, and lists the always-blocked ones with their reason. */
-export function AgentActionsField({ actions, declinedActions, manifest, onEditGroup, onChange }: Props) {
+export function AgentActionsField({ actions, declinedActions, manifest, onDeclinedChange, onChange }: Props) {
   const { data: catalog, isError } = useAgentActions();
   const [completing, setCompleting] = useState<AgentActionGroup | null>(null);
+  const [editing, setEditing] = useState<AgentActionGroup | null>(null);
   const unknown = catalog ? unknownActions(catalog, actions) : [];
   const excluded = excludedSections(manifest);
   const options: MultiSelectOption[] = (catalog?.groups ?? []).map((group) => {
@@ -74,7 +77,7 @@ export function AgentActionsField({ actions, declinedActions, manifest, onEditGr
           </span>
         </>
       ),
-      secondaryAction: { label: 'Editar ações', onSelect: () => onEditGroup?.(group) },
+      secondaryAction: { label: 'Editar ações', onSelect: () => setEditing(group) },
       description: group.actions.map((name, index) => (
         <Fragment key={name}>
           {index > 0 && ', '}
@@ -135,7 +138,7 @@ export function AgentActionsField({ actions, declinedActions, manifest, onEditGr
               confirmLabel="Completar grupo"
               secondaryLabel="Editar ações"
               onSecondary={() => {
-                onEditGroup?.(completing);
+                setEditing(completing);
                 setCompleting(null);
               }}
               onConfirm={() => {
@@ -143,6 +146,20 @@ export function AgentActionsField({ actions, declinedActions, manifest, onEditGr
                 setCompleting(null);
               }}
               onCancel={() => setCompleting(null)}
+            />
+          )}
+          {editing && (
+            <AgentGroupActionsModal
+              group={editing}
+              catalog={catalog}
+              actions={actions}
+              declinedActions={declinedActions}
+              manifest={manifest}
+              onConfirm={(next) => {
+                if (!sameActionSets(next.actions, actions)) onChange(next.actions);
+                if (!sameActionSets(next.declined, declinedActions)) onDeclinedChange(next.declined);
+              }}
+              onClose={() => setEditing(null)}
             />
           )}
         </>
