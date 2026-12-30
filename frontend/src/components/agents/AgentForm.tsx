@@ -414,6 +414,7 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
             actions={form.actions}
             declinedActions={form.declined_actions}
             manifest={manifest}
+            onDeclinedChange={(declined) => set('declined_actions', declined)}
             onChange={(actions) => set('actions', actions)}
           />
           <ChoiceCard

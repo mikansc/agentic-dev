@@ -1,3 +1,4 @@
+import { normalize } from '../../utils/text';
 import type { AgentActionGroup, AgentActionsCatalog, ContextManifest, ReadSection } from '../../types/api';
 
 /** How much of a group the agent's action list holds. */
@@ -96,4 +97,101 @@ export function groupActiveConflicts(
 export function unknownActions(catalog: AgentActionsCatalog, actions: readonly string[]): string[] {
   const known = new Set(catalog.groups.flatMap((group) => group.actions));
   return actions.filter((name) => !known.has(name));
+}
+
+/** Section names in pt-BR, as the editor window shows and searches them. */
+export const READ_SECTION_LABEL: Record<ReadSection, string> = {
+  card: 'Card',
+  epic: 'Épico',
+  scope: 'Escopo',
+  handoff: 'Handoff',
+};
+
+/** Whether two lists hold the same names, ignoring order and repeats. */
+export function sameActionSets(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((name) => right.has(name));
+}
+
+export interface GroupDraftInput {
+  group: AgentActionGroup;
+  /** The agent's operations before the edit. */
+  actions: readonly string[];
+  /** The agent's declined operations before the edit. */
+  declined: readonly string[];
+  /** Operations of the group the member left on in the window. */
+  draft: ReadonlySet<string>;
+  /** Operations of the group the member switched at least once: an explicit review (D8). */
+  touched: ReadonlySet<string>;
+  /** State of the group when the window opened; a group opened at `none` records every off operation as declined. */
+  openedState: GroupState;
+  catalog: AgentActionsCatalog;
+}
+
+/**
+ * Lists after confirming the group's editor window (epic 94ba4cc2, D8). On operations leave `declined`; off ones
+ * the member reviewed (or held before) enter it; new operations nobody touched stay in neither list and keep the
+ * "Nova · desligada" mark; a group opened at 0/Y records all its off operations as declined. Other groups, and
+ * operations outside the catalog, are kept; `actions` comes back in canonical order.
+ */
+export function applyGroupDraft({
+  group,
+  actions,
+  declined,
+  draft,
+  touched,
+  openedState,
+  catalog,
+}: GroupDraftInput): { actions: string[]; declined: string[] } {
+  const own = new Set(group.actions);
+  const nextActions = [...actions.filter((name) => !own.has(name)), ...group.actions.filter((name) => draft.has(name))];
+  const nextDeclined = declined.filter((name) => !own.has(name));
+  for (const name of group.actions) {
+    if (draft.has(name)) continue;
+    const reviewed = touched.has(name) || declined.includes(name) || actions.includes(name) || openedState === 'none';
+    if (reviewed) nextDeclined.push(name);
+  }
+  return { actions: canonicalActions(catalog, nextActions), declined: nextDeclined };
+}
+
+/** What the editor window's quick filters keep. */
+export type GroupActionFilter = 'all' | 'on' | 'off' | 'conflict' | 'new';
+
+export interface GroupActionFilterInput {
+  query: string;
+  filter: GroupActionFilter;
+  /** Operations currently on in the draft. */
+  draft: ReadonlySet<string>;
+  /** Operations marked "Nova · desligada" when the window opened. */
+  added: readonly string[];
+  reads: AgentActionsCatalog['reads'];
+  excluded: readonly ReadSection[];
+}
+
+/**
+ * The group's operations the window shows: the search matches the name and the labels of the sections it reads,
+ * ignoring case and accents; the filter keeps all, on, off, on-with-conflict or new operations.
+ */
+export function filterGroupActions(names: readonly string[], input: GroupActionFilterInput): string[] {
+  const query = normalize(input.query.trim());
+  return names.filter((name) => {
+    const sections = input.reads[name] ?? [];
+    if (query && ![name, ...sections.map((section) => READ_SECTION_LABEL[section])].some((text) => normalize(text).includes(query))) {
+      return false;
+    }
+    const on = input.draft.has(name);
+    switch (input.filter) {
+      case 'on':
+        return on;
+      case 'off':
+        return !on;
+      case 'conflict':
+        return on && actionConflicts(name, input.reads, input.excluded).length > 0;
+      case 'new':
+        return input.added.includes(name);
+      default:
+        return true;
+    }
+  });
 }

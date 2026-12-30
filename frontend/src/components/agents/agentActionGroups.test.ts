@@ -3,6 +3,9 @@ import type { AgentActionGroup, AgentActionsCatalog } from '../../types/api';
 import { defaultManifest } from './contextManifest';
 import {
   actionConflicts,
+  applyGroupDraft,
+  filterGroupActions,
+  sameActionSets,
   canonicalActions,
   excludedSections,
   groupActiveConflicts,
@@ -146,5 +149,88 @@ describe('groupActiveConflicts', () => {
 describe('unknownActions', () => {
   it('lists saved operations outside every group, including blocked ones', () => {
     expect(unknownActions(catalog, ['get_card', 'removed_tool', 'delete_card'])).toEqual(['removed_tool', 'delete_card']);
+  });
+});
+
+describe('applyGroupDraft', () => {
+  const run = (over: Partial<Parameters<typeof applyGroupDraft>[0]>) =>
+    applyGroupDraft({
+      group: cards,
+      actions: [],
+      declined: [],
+      draft: new Set(),
+      touched: new Set(),
+      openedState: 'partial',
+      catalog,
+      ...over,
+    });
+
+  it('takes an operation that is on out of declined', () => {
+    const result = run({ actions: ['create_card'], declined: ['update_card'], draft: new Set(['create_card', 'update_card']), touched: new Set(['update_card']) });
+    expect(result).toEqual({ actions: ['create_card', 'update_card'], declined: [] });
+  });
+
+  it('declines an off operation the member reviewed', () => {
+    const result = run({ actions: ['create_card', 'update_card'], draft: new Set(['create_card']), touched: new Set(['update_card']) });
+    expect(result).toEqual({ actions: ['create_card'], declined: ['update_card'] });
+  });
+
+  it('keeps an untouched new operation in neither list', () => {
+    const result = run({ actions: ['create_card'], draft: new Set(['create_card']) });
+    expect(result).toEqual({ actions: ['create_card'], declined: [] });
+  });
+
+  it('keeps a declined operation declined while it stays off', () => {
+    const result = run({ actions: ['create_card'], declined: ['update_card'], draft: new Set(['create_card']) });
+    expect(result.declined).toEqual(['update_card']);
+  });
+
+  it('records every off operation as declined when the group was opened at none', () => {
+    const result = run({ openedState: 'none', draft: new Set(['create_card']), touched: new Set(['create_card']) });
+    expect(result).toEqual({ actions: ['create_card'], declined: ['update_card', 'archive_card'] });
+  });
+
+  it('leaves other groups, unknown operations and their declined ones alone, in canonical order', () => {
+    const result = run({
+      actions: ['removed_tool', 'get_card'],
+      declined: ['list_epics'],
+      draft: new Set(['update_card']),
+      touched: new Set(['update_card']),
+      openedState: 'none',
+    });
+    expect(result.actions).toEqual(['get_card', 'update_card', 'removed_tool']);
+    expect(result.declined).toEqual(['list_epics', 'create_card', 'archive_card']);
+  });
+});
+
+describe('sameActionSets', () => {
+  it('ignores order and repeats but not content', () => {
+    expect(sameActionSets(['a', 'b'], ['b', 'a', 'a'])).toBe(true);
+    expect(sameActionSets(['a'], ['a', 'b'])).toBe(false);
+    expect(sameActionSets(['a', 'b'], ['a', 'c'])).toBe(false);
+  });
+});
+
+describe('filterGroupActions', () => {
+  const base = {
+    query: '',
+    filter: 'all' as const,
+    draft: new Set(['get_card']),
+    added: ['list_epics'],
+    reads: catalog.reads,
+    excluded: ['card' as const],
+  };
+
+  it('searches the name and the section labels without case or accents', () => {
+    expect(filterGroupActions(consulta.actions, { ...base, query: 'LIST' })).toEqual(['list_epics']);
+    expect(filterGroupActions(consulta.actions, { ...base, query: 'epico' })).toEqual(['list_epics']);
+    expect(filterGroupActions(consulta.actions, { ...base, query: 'xyz' })).toEqual([]);
+  });
+
+  it('filters by on, off, active conflict and new', () => {
+    expect(filterGroupActions(consulta.actions, { ...base, filter: 'on' })).toEqual(['get_card']);
+    expect(filterGroupActions(consulta.actions, { ...base, filter: 'off' })).toEqual(['list_epics']);
+    expect(filterGroupActions(consulta.actions, { ...base, filter: 'conflict' })).toEqual(['get_card']);
+    expect(filterGroupActions(consulta.actions, { ...base, filter: 'new' })).toEqual(['list_epics']);
   });
 });
