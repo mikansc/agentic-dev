@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Minus } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import styled from 'styled-components';
+import { Button } from './button';
 import { usePopoverDismiss } from './dropdown';
 
 export interface SelectMenuOption {
@@ -382,8 +383,20 @@ export interface MultiSelectOption {
   label: string;
   /** Texto secundário sob o rótulo (ex.: as ações do grupo); aceita selos. */
   description?: ReactNode;
-  /** Seleção parcial: não conta como completa (`aria-checked="mixed"`, `aria-selected` falso), mostra um traço e o clique a completa. */
+  /** Seleção parcial: não conta como completa (`aria-checked="mixed"`) e mostra um traço; quem decide o clique é `onToggle`. */
   partial?: boolean;
+  /** Nome da opção no gatilho fechado; sem ele, o rótulo (e "(parcial)" nas parciais). */
+  summaryLabel?: string;
+  /** Conteúdo à direita da linha (contagem, selos); descreve a caixa via `aria-describedby`. */
+  trailing?: ReactNode;
+  /** Botão ao lado da caixa, alcançável por → / Tab; fecha o menu e chama `onSelect`. */
+  secondaryAction?: { label: string; onSelect: () => void };
+}
+
+/** Controles que `onToggle` recebe para o menu. */
+export interface MultiSelectToggleControls {
+  /** Fecha o menu devolvendo o foco ao gatilho (ex.: antes de abrir um diálogo). */
+  close: () => void;
 }
 
 /** Orçamento padrão de caracteres do rótulo do gatilho do `MultiSelectMenu`. */
@@ -407,26 +420,48 @@ export function summarizeSelection(labels: readonly string[], budget: number = M
 }
 
 interface MultiProps {
-  /** Valores selecionados. */
+  /** Valores selecionados (caixa marcada); uma opção `partial` aparece como `mixed`. */
   values: readonly string[];
   options: readonly MultiSelectOption[];
-  /** Recebe a nova lista de valores (ordem das opções) a cada alternância. */
-  onChange: (values: string[]) => void;
+  /** Chamado ao acionar a caixa de uma opção; quem usa decide a nova seleção e se o menu fecha. */
+  onToggle: (value: string, controls: MultiSelectToggleControls) => void;
   ariaLabel: string;
   placeholder?: string;
   /** Orçamento de caracteres do rótulo antes do `+N`. */
   labelBudget?: number;
 }
 
+const Row = styled.div`
+  display: flex;
+  align-items: center;
+  gap: ${({ theme }) => theme.space(1)};
+`;
+
+const RowCheckbox = styled(ListboxOption)`
+  flex: 1;
+  min-width: 0;
+`;
+
+const Trailing = styled.span`
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: ${({ theme }) => theme.space(1.5)};
+  color: ${({ theme }) => theme.colors.textMuted};
+  font-size: ${({ theme }) => theme.fontSize.sm};
+`;
+
 /**
  * Select de seleção múltipla: gatilho com os nomes escolhidos (`+N` quando passam do orçamento) e um
- * listbox `aria-multiselectable` que permanece aberto ao alternar opções. Setas movem o foco,
- * Enter/Espaço alternam e Esc fecha devolvendo o foco ao gatilho.
+ * popover `role="group"` de linhas. Cada linha tem uma caixa `role="checkbox"` (`aria-checked` verdadeiro,
+ * falso ou `mixed`), um conteúdo à direita e, opcionalmente, uma ação secundária. O menu permanece aberto
+ * ao alternar, salvo se `onToggle` chamar `close`. ↑/↓ movem entre linhas, ←/→ ou Tab alternam entre a
+ * caixa e a ação secundária, Enter/Espaço acionam e Esc fecha devolvendo o foco ao gatilho.
  */
 export function MultiSelectMenu({
   values,
   options,
-  onChange,
+  onToggle,
   ariaLabel,
   placeholder = 'Selecionar',
   labelBudget = MULTI_SELECT_LABEL_BUDGET,
@@ -434,30 +469,46 @@ export function MultiSelectMenu({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const close = () => setOpen(false);
   const dismiss = usePopoverDismiss({ open, onDismiss: close, popoverRef: menuRef, triggerRef });
 
   const selected = options.filter((option) => values.includes(option.value));
-  const names = selected.map((option) => (option.partial ? `${option.label} (parcial)` : option.label));
+  const names = selected.map((option) => option.summaryLabel ?? (option.partial ? `${option.label} (parcial)` : option.label));
   const summary = selected.length > 0 ? summarizeSelection(names, labelBudget) : placeholder;
 
   useEffect(() => {
     if (open) menuRef.current?.querySelector<HTMLElement>('[data-option]')?.focus();
   }, [open]);
 
-  const toggle = (value: string) => {
-    const next = new Set(values);
-    if (next.has(value)) next.delete(value);
-    else next.add(value);
-    onChange(options.filter((option) => next.has(option.value)).map((option) => option.value));
+  const closeAndFocus = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
   };
 
   const move = (delta: 1 | -1) => {
     const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[data-option]') ?? []);
     if (items.length === 0) return;
-    const current = items.indexOf(document.activeElement as HTMLElement);
-    const index = current === -1 ? (delta > 0 ? 0 : items.length - 1) : (current + delta + items.length) % items.length;
+    const rows = items.map((item) => item.closest('[data-row]'));
+    const currentRow = rows.indexOf((document.activeElement as HTMLElement | null)?.closest('[data-row]') ?? null);
+    const index = currentRow === -1 ? (delta > 0 ? 0 : items.length - 1) : (currentRow + delta + items.length) % items.length;
     items[index]?.focus();
+  };
+
+  /** Moves between a row's checkbox and its secondary action; returns whether the key was consumed (D16). */
+  const moveWithinRow = (event: KeyboardEvent): boolean => {
+    const target = event.target as HTMLElement;
+    const row = target.closest<HTMLElement>('[data-row]');
+    if (!row) return false;
+    const checkbox = row.querySelector<HTMLElement>('[data-option]');
+    const secondary = row.querySelector<HTMLElement>('[data-secondary]');
+    if (!checkbox || !secondary) return false;
+    const toSecondary = target === checkbox && (event.key === 'ArrowRight' || (event.key === 'Tab' && !event.shiftKey));
+    const toCheckbox = target === secondary && (event.key === 'ArrowLeft' || (event.key === 'Tab' && event.shiftKey));
+    if (!toSecondary && !toCheckbox) return false;
+    event.preventDefault();
+    (toSecondary ? secondary : checkbox).focus();
+    return true;
   };
 
   return (
@@ -467,7 +518,7 @@ export function MultiSelectMenu({
         type="button"
         $fullWidth
         aria-label={ariaLabel}
-        aria-haspopup="listbox"
+        aria-controls={open ? menuId : undefined}
         aria-expanded={open}
         title={names.length > 0 ? names.join(', ') : placeholder}
         onClick={() => setOpen((current) => !current)}
@@ -484,11 +535,12 @@ export function MultiSelectMenu({
       {open && (
         <Menu
           ref={menuRef}
-          role="listbox"
+          id={menuId}
+          role="group"
           aria-label={ariaLabel}
-          aria-multiselectable
           tabIndex={-1}
           onKeyDown={(event) => {
+            if (moveWithinRow(event)) return;
             dismiss.onKeyDown(event);
             if (event.key === 'ArrowDown') {
               event.preventDefault();
@@ -501,26 +553,48 @@ export function MultiSelectMenu({
         >
           {options.map((option) => {
             const isSelected = values.includes(option.value);
+            const checked = option.partial ? 'mixed' : isSelected;
+            const base = `${menuId}-${option.value}`;
+            const describedBy = [option.description ? `${base}-detail` : null, option.trailing ? `${base}-trailing` : null]
+              .filter(Boolean)
+              .join(' ');
             return (
-              <ListboxOption
-                key={option.value}
-                type="button"
-                role="option"
-                data-option
-                aria-selected={isSelected && !option.partial}
-                aria-checked={option.partial ? 'mixed' : undefined}
-                onClick={() => toggle(option.value)}
-              >
-                {option.partial ? (
-                  <Minus size={14} aria-hidden />
-                ) : (
-                  <Check size={14} aria-hidden style={{ visibility: isSelected ? 'visible' : 'hidden' }} />
+              <Row key={option.value} data-row>
+                <RowCheckbox
+                  type="button"
+                  role="checkbox"
+                  data-option
+                  aria-checked={checked}
+                  aria-labelledby={`${base}-label`}
+                  aria-describedby={describedBy || undefined}
+                  onClick={() => onToggle(option.value, { close: closeAndFocus })}
+                >
+                  {option.partial ? (
+                    <Minus size={14} aria-hidden />
+                  ) : (
+                    <Check size={14} aria-hidden style={{ visibility: isSelected ? 'visible' : 'hidden' }} />
+                  )}
+                  <OptionText>
+                    <span id={`${base}-label`}>{option.label}</span>
+                    {option.description && <Detail id={`${base}-detail`}>{option.description}</Detail>}
+                  </OptionText>
+                  {option.trailing && <Trailing id={`${base}-trailing`}>{option.trailing}</Trailing>}
+                </RowCheckbox>
+                {option.secondaryAction && (
+                  <Button
+                    type="button"
+                    $size="sm"
+                    data-secondary
+                    aria-describedby={`${base}-label`}
+                    onClick={() => {
+                      closeAndFocus();
+                      option.secondaryAction?.onSelect();
+                    }}
+                  >
+                    {option.secondaryAction.label}
+                  </Button>
                 )}
-                <OptionText>
-                  <span>{option.label}</span>
-                  {option.description && <Detail>{option.description}</Detail>}
-                </OptionText>
-              </ListboxOption>
+              </Row>
             );
           })}
         </Menu>

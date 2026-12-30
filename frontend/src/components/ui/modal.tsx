@@ -256,6 +256,10 @@ export interface ConfirmDialogProps {
   children?: ReactNode;
   /** Ícone opcional exibido antes do texto de confirmação. */
   confirmIcon?: ReactNode;
+  /** Rótulo de uma terceira opção, entre Cancelar e o botão principal; só aparece junto de `onSecondary`. */
+  secondaryLabel?: string;
+  /** Chamado ao acionar a opção secundária; o diálogo não se fecha sozinho. */
+  onSecondary?: () => void;
 }
 
 /**
@@ -263,7 +267,8 @@ export interface ConfirmDialogProps {
  *
  * Mantém a compatibilidade das props do componente e usa `$size="sm"` (440px)
  * para uma proporção mais ergonômica. `children` permite detalhar a mensagem e
- * `confirmIcon` acompanha o rótulo do botão principal.
+ * `confirmIcon` acompanha o rótulo do botão principal e `secondaryLabel`/`onSecondary`
+ * acrescentam uma opção entre Cancelar e o botão principal.
  */
 export function ConfirmDialog({
   title,
@@ -276,6 +281,8 @@ export function ConfirmDialog({
   error,
   children,
   confirmIcon,
+  secondaryLabel,
+  onSecondary,
 }: ConfirmDialogProps) {
   return (
     <Modal title={title} onClose={onCancel} $size="sm">
@@ -286,6 +293,11 @@ export function ConfirmDialog({
         <Button type="button" onClick={onCancel}>
           Cancelar
         </Button>
+        {secondaryLabel && onSecondary && (
+          <Button type="button" onClick={onSecondary}>
+            {secondaryLabel}
+          </Button>
+        )}
         <Button type="button" $variant={danger ? 'danger' : 'primary'} onClick={onConfirm} disabled={pending}>
           {confirmIcon}
           {confirmLabel}

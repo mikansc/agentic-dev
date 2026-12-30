@@ -1,4 +1,8 @@
+from typing import Literal
+
 from pydantic import BaseModel
+
+ReadSection = Literal["card", "epic", "scope", "handoff"]
 
 
 class ActionGroupRead(BaseModel):
@@ -23,3 +27,5 @@ class AgentActionsRead(BaseModel):
     groups: list[ActionGroupRead]
     blocked: list[BlockedActionRead]
     reasons: list[ActionReasonRead]
+    # Context sections each selectable action reads; actions that read none are absent.
+    reads: dict[str, list[ReadSection]]

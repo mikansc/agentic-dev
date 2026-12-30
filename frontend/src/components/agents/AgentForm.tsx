@@ -49,6 +49,7 @@ const empty: AgentInput = {
   prompt: '',
   skills: [],
   actions: [],
+  declined_actions: [],
   command: null,
   can_write: false,
   effort: null,
@@ -409,7 +410,16 @@ export function AgentForm({ projectId, agent, duplicate = false, onClose }: Prop
               setManifestEdited(true);
             }}
           />
-          <AgentActionsField actions={form.actions} onChange={(actions) => set('actions', actions)} />
+          <AgentActionsField
+            actions={form.actions}
+            declinedActions={form.declined_actions}
+            manifest={manifest}
+            onDeclinedChange={(declined) => set('declined_actions', declined)}
+            onChange={(actions) => set('actions', actions)}
+            savedActions={editing ? agent?.actions : undefined}
+            isGlobal={isAlreadyGlobal}
+            usages={detail.data?.usages}
+          />
           <ChoiceCard
             as="label"
             $selected={form.can_write}

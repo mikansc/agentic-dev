@@ -2,12 +2,14 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { Link, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { makeAgent, makeAgentActionsCatalog, makeModel } from '../../test/factories';
+import { makeAgent, makeAgentActionsCatalog, makeAgentUsage, makeModel } from '../../test/factories';
 import { modelLabel, type AgentTag, type RolloutSummary } from '../../types/api';
 import { DEFAULT_HARNESSES } from '../settings/modelRules';
 import { AgentForm } from './AgentForm';
+import { REMOVAL_GLOBAL_NOTICE, REMOVAL_IN_USE_NOTICE } from './AgentActionsField';
 import { COMMAND_NOTICE, HARNESS_NOTICE } from './AgentNotices';
 import { defaultManifest } from './contextManifest';
 
@@ -83,6 +85,7 @@ describe('AgentForm', () => {
         prompt: 'Implemente a tarefa do card',
         skills: ['code', 'git'],
         actions: ['get_card', 'list_epics'],
+        declined_actions: [],
         command: null,
         can_write: true,
         effort: null,
@@ -190,8 +193,9 @@ describe('AgentForm', () => {
     function renderForm(agent = null as ReturnType<typeof makeAgent> | null, duplicate = false) {
       const create = vi.spyOn(api, 'createAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
       const update = vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
-      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate={duplicate} onClose={vi.fn()} />, { route: '/' });
-      return { create, update };
+      const onClose = vi.fn();
+      renderWithProviders(<AgentForm projectId="p1" agent={agent} duplicate={duplicate} onClose={onClose} />, { route: '/' });
+      return { create, update, onClose };
     }
 
     async function fillAndSave() {
@@ -203,9 +207,9 @@ describe('AgentForm', () => {
     const trigger = () => screen.findByRole('button', { name: 'Ações do agente' });
     async function openMenu() {
       await user.click(await trigger());
-      return screen.getByRole('listbox', { name: 'Ações do agente' });
+      return screen.getAllByRole('group', { name: 'Ações do agente' }).find((el) => el.getAttribute('role') === 'group' && !(el instanceof HTMLFieldSetElement))!;
     }
-    const option = (menu: HTMLElement, label: string) => within(menu).getByRole('option', { name: new RegExp(`^${label}`) });
+    const option = (menu: HTMLElement, label: string) => within(menu).getByRole('checkbox', { name: new RegExp(`^${label}`) });
 
     it('starts a new agent with no group selected and no skills', async () => {
       const { create } = renderForm();
@@ -213,7 +217,7 @@ describe('AgentForm', () => {
 
       const menu = await openMenu();
       for (const [label] of GROUPS) {
-        expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+        expect(option(menu, label)).toHaveAttribute('aria-checked', 'false');
       }
       await fillAndSave();
 
@@ -225,10 +229,10 @@ describe('AgentForm', () => {
       const menu = await openMenu();
 
       await user.click(option(menu, label));
-      expect(option(menu, label)).toHaveAttribute('aria-selected', 'true');
+      expect(option(menu, label)).toHaveAttribute('aria-checked', 'true');
       expect(await trigger()).toHaveTextContent(label);
       await user.click(option(menu, label));
-      expect(option(menu, label)).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, label)).toHaveAttribute('aria-checked', 'false');
       await user.click(option(menu, label));
       await fillAndSave();
 
@@ -251,20 +255,219 @@ describe('AgentForm', () => {
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card', 'list_epics'] }));
     });
 
-    it('shows a group as partial when the list holds only part of it, and a click completes it', async () => {
+    it('shows a partial group as mixed with X/Y and a click changes nothing until the member confirms', async () => {
       const agent = makeAgent({ actions: ['create_card'] });
       const { update } = renderForm(agent);
       const menu = await openMenu();
 
-      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'false');
       expect(option(menu, 'Cards')).toHaveAttribute('aria-checked', 'mixed');
-      expect(option(menu, 'Consulta')).toHaveAttribute('aria-selected', 'false');
+      expect(option(menu, 'Cards')).toHaveTextContent('1/2');
+      expect(option(menu, 'Consulta')).toHaveAttribute('aria-checked', 'false');
+      expect(await trigger()).toHaveTextContent('Cards · 1/2');
 
       await user.click(option(menu, 'Cards'));
-      expect(option(menu, 'Cards')).toHaveAttribute('aria-selected', 'true');
+      const dialog = await screen.findByRole('dialog', { name: 'Completar o grupo Cards?' });
+      expect(within(dialog).getByText('1 ação desligada será religada.')).toBeInTheDocument();
+      expect(
+        within(dialog)
+          .getAllByRole('button')
+          .map((button) => button.textContent)
+          .filter((text) => ['Cancelar', 'Editar ações', 'Completar grupo'].includes(text ?? '')),
+      ).toEqual(['Cancelar', 'Editar ações', 'Completar grupo']);
+      expect(await trigger()).toHaveTextContent('Cards · 1/2');
+
+      await user.click(within(dialog).getByRole('button', { name: 'Completar grupo' }));
+      expect(screen.queryByRole('dialog', { name: /Completar o grupo/ })).toBeNull();
+      expect(await trigger()).toHaveTextContent('Cards');
+      expect(await trigger()).not.toHaveTextContent('1/2');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card', 'update_card'] }));
+    });
+
+    it('keeps the selection when the partial-group confirmation is cancelled', async () => {
+      const agent = makeAgent({ actions: ['create_card'] });
+      const { update } = renderForm(agent);
+      await user.click(option(await openMenu(), 'Cards'));
+
+      await user.click(within(await screen.findByRole('dialog', { name: /Completar o grupo/ })).getByRole('button', { name: 'Cancelar' }));
+      expect(screen.queryByRole('dialog', { name: /Completar o grupo/ })).toBeNull();
+      expect(await trigger()).toHaveFocus();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card'] }));
+    });
+
+    const editor = () => screen.findByRole('dialog', { name: 'Editar ações · Cards' });
+    const inEditor = async () => within(await editor());
+
+    it('opens the editor from the confirmation with Editar ações, without changing the selection', async () => {
+      renderForm(makeAgent({ actions: ['create_card'] }));
+      await user.click(option(await openMenu(), 'Cards'));
+
+      await user.click(within(await screen.findByRole('dialog', { name: /Completar o grupo/ })).getByRole('button', { name: 'Editar ações' }));
+
+      expect(screen.queryByRole('dialog', { name: /Completar o grupo/ })).toBeNull();
+      expect(await editor()).toBeInTheDocument();
+      expect((await inEditor()).getByText('1/2 ligadas')).toBeInTheDocument();
+      expect(await trigger()).toHaveTextContent('Cards · 1/2');
+    });
+
+    it('edits one action from the menu, confirms and saves the exact selection', async () => {
+      const agent = makeAgent({ actions: ['get_card', 'create_card'] });
+      const { update } = renderForm(agent);
+
+      await user.click(within(await openMenu()).getAllByRole('button', { name: 'Editar ações' })[1]!);
+      const dialog = await inEditor();
+      await user.click(dialog.getByRole('checkbox', { name: /update_card/ }));
+      await user.click(dialog.getByRole('checkbox', { name: /create_card/ }));
+      await user.click(dialog.getByRole('button', { name: 'Confirmar' }));
+      expect(screen.queryByRole('dialog', { name: 'Editar ações · Cards' })).toBeNull();
+      expect(await trigger()).toHaveTextContent('Cards · 1/2');
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith(
+        'p1',
+        agent.id,
+        expect.objectContaining({ actions: ['get_card', 'update_card'], declined_actions: ['create_card'] }),
+      );
+    });
+
+    it('opens and saves a partial group without changes, keeping the selection and not dirtying the form', async () => {
+      const agent = makeAgent({ actions: ['create_card'] });
+      const { onClose } = renderForm(agent);
+      await user.click(within(await openMenu()).getAllByRole('button', { name: 'Editar ações' })[1]!);
+
+      await user.click((await inEditor()).getByRole('button', { name: 'Confirmar' }));
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+      expect(screen.queryByRole('dialog', { name: 'Descartar alterações?' })).toBeNull();
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('discards only the draft on Escape and keeps the agent form open and clean', async () => {
+      const { onClose } = renderForm(makeAgent({ actions: ['create_card'] }));
+      await user.click(within(await openMenu()).getAllByRole('button', { name: 'Editar ações' })[1]!);
+      await user.click((await inEditor()).getByRole('checkbox', { name: /update_card/ }));
+
+      await user.keyboard('{Escape}');
+
+      expect(screen.queryByRole('dialog', { name: 'Editar ações · Cards' })).toBeNull();
+      expect(screen.getByLabelText('Nome')).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(await trigger()).toHaveTextContent('Cards · 1/2');
+      expect(await trigger()).toHaveFocus();
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+      expect(onClose).toHaveBeenCalled();
+    });
+
+    it('returns focus to the menu trigger after editing from the partial-group confirmation', async () => {
+      renderForm(makeAgent({ actions: ['create_card'] }));
+      await user.click(option(await openMenu(), 'Cards'));
+      await user.click(within(await screen.findByRole('dialog', { name: /Completar o grupo/ })).getByRole('button', { name: 'Editar ações' }));
+
+      await user.click((await inEditor()).getByRole('button', { name: 'Cancelar' }));
+
+      expect(await trigger()).toHaveFocus();
+    });
+
+    it('keeps a new operation out of declined_actions and with the mark until it is reviewed', async () => {
+      const agent = makeAgent({ actions: ['create_card'] });
+      const { update } = renderForm(agent);
+      expect(within(option(await openMenu(), 'Cards')).getByText('Nova · desligada')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+      expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['create_card'], declined_actions: [] }));
+    });
+
+    it('drops the mark and records the action as declined once the member reviews it', async () => {
+      const agent = makeAgent({ actions: ['create_card'] });
+      const { update } = renderForm(agent);
+      await user.click(within(await openMenu()).getAllByRole('button', { name: 'Editar ações' })[1]!);
+      const dialog = await inEditor();
+      await user.click(dialog.getByRole('checkbox', { name: /update_card/ }));
+      await user.click(dialog.getByRole('checkbox', { name: /update_card/ }));
+      await user.click(dialog.getByRole('button', { name: 'Confirmar' }));
+
+      expect(within(option(await openMenu(), 'Cards')).queryByText('Nova · desligada')).toBeNull();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith(
+        'p1',
+        agent.id,
+        expect.objectContaining({ actions: ['create_card'], declined_actions: ['update_card'] }),
+      );
+    });
+
+    it('shows no mark for a legacy agent that holds none of a group, even after opening its editor', async () => {
+      renderForm(makeAgent({ actions: ['get_card', 'list_epics'] }));
+      const menu = await openMenu();
+
+      expect(within(menu).queryByText('Nova · desligada')).toBeNull();
+      await user.click(within(menu).getAllByRole('button', { name: 'Editar ações' })[1]!);
+      expect(within(await editor()).queryByText('Nova · desligada')).toBeNull();
+    });
+
+    it('duplicates an agent keeping both its actions and its declined actions', async () => {
+      const { create } = renderForm(makeAgent({ actions: ['create_card', 'get_card'], declined_actions: ['update_card'] }), true);
+      await trigger();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(create).toHaveBeenCalledWith(
+        'p1',
+        expect.objectContaining({ actions: ['create_card', 'get_card'], declined_actions: ['update_card'] }),
+      );
+    });
+
+    it('shows 0/Y, X/Y and Y/Y per group in the open menu, in the catalog order when completing', async () => {
+      renderForm(makeAgent({ actions: ['get_card', 'list_epics', 'create_card'] }));
+      const menu = await openMenu();
+
+      expect(option(menu, 'Consulta')).toHaveTextContent('2/2');
+      expect(option(menu, 'Cards')).toHaveTextContent('1/2');
+      expect(option(menu, 'Notas')).toHaveTextContent('0/1');
+      expect(within(menu).getAllByRole('button', { name: 'Editar ações' })).toHaveLength(GROUPS.length);
+    });
+
+    it('turns a whole group off and an off group on in canonical order', async () => {
+      const agent = makeAgent({ actions: ['create_note', 'get_card', 'list_epics'] });
+      const { update } = renderForm(agent);
+      const menu = await openMenu();
+
+      await user.click(option(menu, 'Consulta'));
+      await user.click(option(menu, 'Cards'));
+      expect(screen.queryByRole('dialog', { name: /Completar o grupo/ })).toBeNull();
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith(
+        'p1',
+        agent.id,
+        expect.objectContaining({ actions: ['create_card', 'update_card', 'create_note'] }),
+      );
+    });
+
+    it('flags an active conflict with the live manifest only in the open menu, never on the closed trigger', async () => {
+      const manifest = defaultManifest();
+      renderForm(makeAgent({ actions: ['get_card', 'list_epics'], context_manifest: { ...manifest, read: { ...manifest.read, card: false } } }));
+
+      expect(await trigger()).not.toHaveTextContent(/conflito/i);
+      const menu = await openMenu();
+      expect(option(menu, 'Consulta')).toHaveTextContent(/Conflito: get_card lê o card/);
+      expect(option(menu, 'Cards')).not.toHaveTextContent(/conflito/i);
+      expect(await trigger()).not.toHaveTextContent(/conflito/i);
+    });
+
+    it('does not flag a conflict for an operation that is off', async () => {
+      const manifest = defaultManifest();
+      renderForm(makeAgent({ actions: ['list_epics'], context_manifest: { ...manifest, read: { ...manifest.read, card: false } } }));
+
+      expect(option(await openMenu(), 'Consulta')).not.toHaveTextContent(/conflito/i);
+    });
+
+    it('does not treat a declined operation as new', async () => {
+      renderForm(makeAgent({ actions: ['create_card'], declined_actions: ['update_card'] }));
+      const menu = await openMenu();
+
+      expect(within(option(menu, 'Cards')).queryByText('Nova · desligada')).toBeNull();
     });
 
     it('marks a new operation of a partial group as new and off, and nowhere else', async () => {
@@ -288,7 +491,7 @@ describe('AgentForm', () => {
         'delete_idea_file — Irreversível',
         'approve_epic — Aprovação ou fechamento que depende de pessoa',
       ]);
-      expect(screen.queryByRole('option', { name: /delete_idea_file/ })).toBeNull();
+      expect(screen.queryByRole('checkbox', { name: /delete_idea_file/ })).toBeNull();
     });
 
     it('warns about saved operations outside the catalog and keeps them in the payload', async () => {
@@ -311,6 +514,112 @@ describe('AgentForm', () => {
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
       expect(update).toHaveBeenCalledWith('p1', agent.id, expect.objectContaining({ actions: ['get_card'] }));
+    });
+
+    it('keeps actions and declined_actions in the payload when the catalog fails', async () => {
+      vi.spyOn(api, 'getAgentActions').mockRejectedValue(new Error('offline'));
+      const agent = makeAgent({ actions: ['get_card', 'create_card'], declined_actions: ['update_card'] });
+      const { update } = renderForm(agent);
+
+      await screen.findByText(/Não foi possível carregar as ações disponíveis/);
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      expect(update).toHaveBeenCalledWith(
+        'p1',
+        agent.id,
+        expect.objectContaining({ actions: ['get_card', 'create_card'], declined_actions: ['update_card'] }),
+      );
+    });
+
+    describe('aviso de alcance ao remover (epic 94ba4cc2, D10)', () => {
+      const inUse = [makeAgentUsage()];
+      const withDetail = (usages: ReturnType<typeof makeAgentUsage>[]) =>
+        vi.spyOn(api, 'getAgent').mockImplementation(async (_projectId, id) => ({ ...makeAgent({ id }), usages }));
+      const removeConsulta = async () => {
+        const menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.keyboard('{Escape}');
+      };
+      const saveButton = () => screen.getByRole('button', { name: /salvar agente/i });
+
+      it('informs the reach for an agent in use, without blocking save', async () => {
+        withDetail(inUse);
+        const { update } = renderForm(makeAgent({ actions: ['get_card', 'list_epics', 'move_card'] }));
+        await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+        await removeConsulta();
+
+        expect(await screen.findByText(REMOVAL_IN_USE_NOTICE)).toBeInTheDocument();
+        expect(screen.getByText(REMOVAL_IN_USE_NOTICE).closest('[role="status"]')).not.toBeNull();
+        expect(saveButton()).toBeEnabled();
+        await user.click(saveButton());
+        expect(update).toHaveBeenCalledWith('p1', expect.anything(), expect.objectContaining({ actions: ['move_card'] }));
+      });
+
+      it('informs the global reach even when the detail fails', async () => {
+        vi.spyOn(api, 'getAgent').mockRejectedValue(new Error('offline'));
+        renderForm(makeAgent({ is_global: true, actions: ['get_card', 'list_epics'] }));
+        await removeConsulta();
+
+        expect(await screen.findByText(REMOVAL_GLOBAL_NOTICE)).toBeInTheDocument();
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(saveButton()).toBeEnabled();
+      });
+
+      it('shows nothing for a local agent that is not in use', async () => {
+        withDetail([]);
+        renderForm(makeAgent({ actions: ['get_card', 'list_epics'] }));
+        await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+        await removeConsulta();
+
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+      });
+
+      it('shows nothing when only adding, or when the removed group is switched back on', async () => {
+        withDetail(inUse);
+        renderForm(makeAgent({ actions: ['get_card', 'list_epics'] }));
+        await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+        let menu = await openMenu();
+        await user.click(option(menu, 'Movimentação'));
+        await user.keyboard('{Escape}');
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+
+        menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.click(option(menu, 'Consulta'));
+        await user.keyboard('{Escape}');
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+      });
+
+      it('shows nothing when creating or duplicating', async () => {
+        withDetail(inUse);
+        renderForm(null);
+        let menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.click(option(menu, 'Consulta'));
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+      });
+
+      it('shows nothing when duplicating a local agent that is in use', async () => {
+        withDetail(inUse);
+        renderForm(makeAgent({ actions: ['get_card', 'list_epics'] }), true);
+        const menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+        await user.keyboard('{Escape}');
+
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+      });
+
+      it('shows nothing when a global agent is duplicated and loses actions', async () => {
+        renderForm(makeAgent({ is_global: true, actions: ['get_card', 'list_epics'] }), true);
+        const menu = await openMenu();
+        await user.click(option(menu, 'Consulta'));
+
+        expect(screen.queryByText(REMOVAL_GLOBAL_NOTICE)).toBeNull();
+        expect(screen.queryByText(REMOVAL_IN_USE_NOTICE)).toBeNull();
+      });
     });
   });
 
@@ -1004,6 +1313,33 @@ describe('AgentForm', () => {
       expect(screen.queryByText(/ghost/)).not.toBeInTheDocument();
       });
     });
+
+  describe('catálogo de ações com erro e cache (epic 94ba4cc2, D11)', () => {
+    it('keeps the harness and command notices visible while the catalog fails', async () => {
+      vi.spyOn(api, 'getAgentActions').mockRejectedValue(new Error('offline'));
+      const agy = makeModel({ id: 'ag', title: 'Antigravity', harness: 'agy' });
+      renderWithProviders(<AgentForm projectId="p1" agent={makeAgent({ model: agy, command: 'run.sh' })} onClose={vi.fn()} />, { route: '/' });
+
+      await screen.findByText(/Não foi possível carregar as ações disponíveis/);
+      await user.click(await screen.findByText(/^Avisos/));
+      expect(screen.getByText(COMMAND_NOTICE)).toBeInTheDocument();
+    });
+
+    it('invalidates the agent detail and the pipeline after saving', async () => {
+      vi.spyOn(api, 'updateAgent').mockResolvedValue({ ...makeAgent(), usages: [] });
+      const agent = makeAgent({ id: 'a1', actions: ['get_card'] });
+      const { client } = renderWithProviders(<AgentForm projectId="p1" agent={agent} onClose={vi.fn()} />, { route: '/' });
+      await waitFor(() => expect(api.getAgent).toHaveBeenCalled());
+      await waitFor(() => expect(client.getQueryState(queryKeys.agent('p1', 'a1'))?.status).toBe('success'));
+      client.setQueryData(queryKeys.pipeline('p1'), { stale: true });
+
+      await user.click(screen.getByRole('button', { name: /salvar agente/i }));
+
+      // The detail is observed by the open form, so invalidating it refetches; the unobserved pipeline stays marked stale.
+      await waitFor(() => expect(api.getAgent).toHaveBeenCalledTimes(2));
+      expect(client.getQueryState(queryKeys.pipeline('p1'))?.isInvalidated).toBe(true);
+    });
+  });
 
   describe('nota da virada', () => {
     it('shows the summary while the agent is still on the rollout version', () => {

@@ -109,6 +109,7 @@ def chain_errors(column: str, steps: Sequence[ChainAgent]) -> list[ChainError]:
 
 
 def _excluded_sections(manifest: ContextManifest) -> dict[str, str]:
+    # Mirrored by `excludedSections` in frontend/src/components/agents/agentActionGroups.ts: keep both in sync.
     read = manifest.read
     excluded = {}
     if not read.card:

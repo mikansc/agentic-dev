@@ -233,6 +233,8 @@ export interface AgentInput {
   skills: string[];
   /** MCP operations the agent selected (catalog names); empty by default (epic 1cc2aba3, D4). */
   actions: string[];
+  /** Actions of a partially selected group switched off on purpose (epic 94ba4cc2, D1). */
+  declined_actions: string[];
   command: string | null;
   can_write: boolean;
   /** One of the model's `available_efforts`; `null` runs with the CLI default (D2). */
@@ -273,11 +275,16 @@ export interface AgentActionReason {
   label: string;
 }
 
+/** Context sections an action can read (contract `reads`). */
+export type ReadSection = 'card' | 'epic' | 'scope' | 'handoff';
+
 /** Catalog of MCP operations: selectable ones by group and the always-blocked ones. */
 export interface AgentActionsCatalog {
   groups: AgentActionGroup[];
   blocked: BlockedAgentAction[];
   reasons: AgentActionReason[];
+  /** Sections each selectable action reads; actions that read none are absent. */
+  reads: Record<string, ReadSection[]>;
 }
 
 /** Outcome of the rollout that filled the agent's actions and skills (migration 0063, epic 1cc2aba3, D4/D9). */

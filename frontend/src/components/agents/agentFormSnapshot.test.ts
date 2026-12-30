@@ -12,6 +12,7 @@ const base = () => {
     prompt,
     skills: [],
     actions,
+    declined_actions: [] as string[],
     command,
     can_write,
     effort,
@@ -37,6 +38,23 @@ describe('agentFormSnapshot', () => {
     const original = agentFormSnapshot(base(), 'a', m);
     expect(agentFormSnapshot({ ...base(), name: 'outro' }, 'a', m)).not.toBe(original);
     expect(agentFormSnapshot(base(), 'a, b', m)).not.toBe(original);
+  });
+
+  it('ignores the order of actions and declined actions', () => {
+    const m = defaultManifest();
+    const a = { ...base(), actions: ['get_card', 'list_epics'], declined_actions: ['create_card', 'update_card'] };
+    const b = { ...base(), actions: ['list_epics', 'get_card'], declined_actions: ['update_card', 'create_card'] };
+    expect(agentFormSnapshot(b, '', m)).toBe(agentFormSnapshot(a, '', m));
+    expect(a.actions).toEqual(['get_card', 'list_epics']);
+  });
+
+  it('differs when only the declined actions change, or an action is swapped', () => {
+    const m = defaultManifest();
+    const a = { ...base(), actions: ['get_card'], declined_actions: ['create_card'] };
+    const original = agentFormSnapshot(a, '', m);
+    expect(agentFormSnapshot({ ...a, declined_actions: ['update_card'] }, '', m)).not.toBe(original);
+    expect(agentFormSnapshot({ ...a, declined_actions: [] }, '', m)).not.toBe(original);
+    expect(agentFormSnapshot({ ...a, actions: ['list_epics'] }, '', m)).not.toBe(original);
   });
 
   it('treats a missing is_global as false', () => {
