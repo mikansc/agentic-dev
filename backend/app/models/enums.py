@@ -80,6 +80,7 @@ class AdrCommentStatus(StrEnum):
 class TechRoundKind(StrEnum):
     INITIAL = "initial"
     REVIEW = "review"
+    COMPLEMENT = "complement"
 
 
 class DecisionReviewState(StrEnum):

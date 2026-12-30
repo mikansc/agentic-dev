@@ -63,6 +63,9 @@ class TechRound(UUIDPrimaryKey, Archivable, Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # The epic's technical summary when the round closed, restored when a restart discards later rounds.
     summary_snapshot: Mapped[str | None] = mapped_column(Text, default=None)
+    # The user's goal of a complement round (mandatory there, empty on the others).
+    objective: Mapped[str | None] = mapped_column(Text, default=None)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
 class TechDecision(UUIDPrimaryKey, Timestamps, Archivable, Base):
