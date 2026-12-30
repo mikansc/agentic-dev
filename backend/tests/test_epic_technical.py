@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DiscoverAuthor, DiscoverMessage, DiscoverMessageKind, Epic, EpicStatus
-from app.services.discover_defaults import TECH_CLOSE_INSTRUCTION
+from app.services.discover_defaults import TECH_CLOSE_INSTRUCTION, TECH_COMPLEMENT_CLOSE_INSTRUCTION
 from tests.conftest import (
     ADMIN_LOGIN,
     default_board,
@@ -607,6 +607,58 @@ def test_complement_needs_decisions(client: TestClient) -> None:
         finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
         response = complement(client, epic)
     assert response.status_code == 409, response.text
+
+
+def mark_for_review(epic: dict[str, Any], key: str) -> None:
+    from app.models import DecisionReviewState, TechDecision
+
+    async def work(session: AsyncSession) -> None:
+        row = await session.scalar(
+            select(TechDecision).where(TechDecision.epic_id == uuid.UUID(epic["id"]), TechDecision.key == key)
+        )
+        assert row is not None
+        row.review_state = DecisionReviewState.REVIEW
+
+    run_db(work)
+
+
+def test_complement_turn_context_tells_the_round_and_what_was_approved(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert approve(client, epic).status_code == 200
+        set_epic(
+            epic, status=EpicStatus.EXECUTING, job_id=None, job_queued_at=None, waiting_clone_at=None, job_action=None
+        )
+        mark_for_review(epic, "D3")
+        assert complement(client, epic).status_code == 202
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")
+
+    context = dispatch["context"]
+    assert context["round_kind"] == "complement" and context["objective"] == "Cobrir o módulo de relatórios"
+    assert {d["key"]: d["approved"] for d in context["decisions"]} == {"D1": True, "D2": True, "D3": False}
+    assert "review_scope" not in context
+
+
+def test_initial_turn_context_has_no_approved_decision(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    with runner_online(client, project) as runner:
+        start(client, epic)
+        context = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH")["context"]
+    assert context["round_kind"] == "initial" and context["objective"] is None
+    assert all(d["approved"] is False for d in context["decisions"])
+
+
+def test_closing_a_complement_round_sends_its_own_instruction(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        assert client.post(epic_url(epic, "/technical/close")).status_code == 202
+        dispatch = next(m for m in sync_runner(runner) if m["type"] == "DISCOVER_DISPATCH" and m["kind"] == "tech_close")
+    assert dispatch["message"] == TECH_COMPLEMENT_CLOSE_INSTRUCTION != TECH_CLOSE_INSTRUCTION
 
 
 # ---------- archived technical epic (recomeçar conversas, D8) ----------

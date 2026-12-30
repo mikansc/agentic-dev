@@ -47,6 +47,7 @@ from app.models import (
     IdeaStatus,
     PipelineScope,
     PipelineStep,
+    TechRoundKind,
     UsageRecord,
     User,
 )
@@ -79,7 +80,11 @@ from app.services import discover_context, discover_envelope, fallback_errors
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.connection_manager import IDEA_CONTEXT_PROTOCOL_VERSION, MULTI_REPO_PROTOCOL_VERSION, manager
-from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
+from app.services.discover_defaults import (
+    DISCOVER_CLOSE_INSTRUCTION,
+    TECH_CLOSE_INSTRUCTION,
+    TECH_COMPLEMENT_CLOSE_INSTRUCTION,
+)
 from app.services.discover_envelope import (
     DecisionsEnvelope,
     PrdEnvelope,
@@ -464,12 +469,15 @@ async def active_turn_status(session: AsyncSession, idea: DiscoverIdea) -> Disco
     return turn.status if turn is not None else None
 
 
-def turn_content(turn: DiscoverTurn, trigger: DiscoverMessage | None) -> str:
-    """The message a turn sends to the agent (DISCOVER_DISPATCH.message)."""
+def turn_content(
+    turn: DiscoverTurn, trigger: DiscoverMessage | None, round_kind: TechRoundKind | None = None
+) -> str:
+    """The message a turn sends to the agent (DISCOVER_DISPATCH.message); `round_kind` is the technical round
+    the turn runs in, which picks the closing instruction."""
     if turn.kind == DiscoverTurnKind.CLOSE:
         return DISCOVER_CLOSE_INSTRUCTION
     if turn.kind == DiscoverTurnKind.TECH_CLOSE:
-        return TECH_CLOSE_INSTRUCTION
+        return TECH_COMPLEMENT_CLOSE_INSTRUCTION if round_kind == TechRoundKind.COMPLEMENT else TECH_CLOSE_INSTRUCTION
     return (trigger.body or "") if trigger is not None else ""
 
 

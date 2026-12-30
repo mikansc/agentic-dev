@@ -156,6 +156,15 @@ TECH_CLOSE_INSTRUCTION = (
     "conceitual. Responda apenas com o envelope:\n\n" + TECH_DECISIONS_FORMAT
 )
 
+TECH_COMPLEMENT_CLOSE_INSTRUCTION = (
+    "O usuário encerrou esta rodada técnica complementar. Ela é aditiva: devolva as decisões novas e as "
+    "existentes que o objetivo da rodada exigiu ajustar, sem reabrir as decisões aprovadas que ele não "
+    "tocou. Consolide o resumo arquitetural. Cada decisão cita em `requirement_refs` os requisitos do PRD "
+    "que atende (`RF-NN`, `RNF-NN`, `US-NN` ou um trecho curto do PRD) ou tem `cross_cutting: true` quando "
+    "é transversal; cite em `repositories` os repositórios que a decisão altera; deixe vazio só em decisão "
+    "conceitual. Responda apenas com o envelope:\n\n" + TECH_DECISIONS_FORMAT
+)
+
 
 def tech_start_message(title: str, objective: str) -> str:
     """The system message that opens the technical conversation; it is what the first turn sends."""

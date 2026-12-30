@@ -219,9 +219,20 @@ async def turn_context(session: AsyncSession, idea: DiscoverIdea) -> dict[str, o
     active = await project_repositories.active_repositories(session, epic.project_id)
     folders = project_repositories.workspace_folders(active)
     repo_map = await repositories_by_id(session, epic.project_id)
+    round_ = await open_round(session, epic.id)
+    seq_of = {
+        rid: seq
+        for rid, seq in (
+            await session.execute(
+                select(TechRound.id, TechRound.seq).where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None))
+            )
+        ).all()
+    }
     decisions = [
         {
             "key": d.key,
+            # Approved: the epic was approved at a revision that already held this version of the decision.
+            "approved": _is_approved(epic, d, seq_of),
             **version_read(_current_version(d), repo_map).model_dump(
                 mode="json", exclude={"round_id", "created_at"}
             ),
@@ -243,10 +254,18 @@ async def turn_context(session: AsyncSession, idea: DiscoverIdea) -> dict[str, o
         "repositories": repositories,
         "decisions": decisions,
     }
-    round_ = await open_round(session, epic.id)
     if round_ is not None and round_.scope:
         context["review_scope"] = list(round_.scope)
+    if round_ is not None:
+        context["round_kind"] = round_.kind.value
+        context["objective"] = round_.objective
     return context
+
+
+def _is_approved(epic: Epic, decision: TechDecision, seq_of: dict[uuid.UUID, int]) -> bool:
+    if epic.approved_revision is None or decision.review_state != DecisionReviewState.APPROVED:
+        return False
+    return seq_of.get(_current_version(decision).round_id, epic.approved_revision + 1) <= epic.approved_revision
 
 
 async def _current_decisions(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecision]:
