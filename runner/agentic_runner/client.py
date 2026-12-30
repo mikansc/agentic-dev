@@ -65,7 +65,8 @@ AUTH_FAILURE_CLOSE_CODE = 1008
 #      the producing step. `chain_previous`, `previous_output`, `produce_handoff`, `handoff`, `chained_input` and
 #      `handoff_chars` are gone. The cloud only sends card jobs to runners at 23 or more.
 # v24: the Codex CLI as an agent tool (epic 0a700664): no new field, it only marks the runners able to run it.
-PROTOCOL_VERSION = 24
+# v25: JOB_DISPATCH carries `card_key`, shown in the card prompt (issue #664).
+PROTOCOL_VERSION = 25
 # The largest message the runner accepts from the cloud (the library's default is 1 MiB): a DISCOVER_DISPATCH
 # carries the idea's context, up to 200,000 characters of files, plus the conversation transcript.
 MAX_MESSAGE_BYTES = 8 * 1024 * 1024
