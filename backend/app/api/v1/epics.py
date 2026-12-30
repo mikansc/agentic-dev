@@ -174,6 +174,19 @@ async def complement_technical(
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 
+@router.post("/projects/{project_id}/epics/{epic_id}/technical/complement/cancel", response_model=EpicRead)
+async def cancel_complement_technical(
+    project_id: uuid.UUID, epic_id: uuid.UUID, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Cancels the open complement round (and its active turn); the round is archived without versions."""
+    epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id, action="epics.cancel_complement")
+    await technical_service.cancel_complement(session, epic)
+    epic = await _get(session, project_id, epic_id)
+    await archive_service.broadcast_epic(epic)
+    return await service.to_read(session, epic)
+
+
 @router.post("/projects/{project_id}/epics/{epic_id}/approve", response_model=EpicRead)
 async def approve_epic(
     project_id: uuid.UUID, epic_id: uuid.UUID, data: ApproveRequest, session: SessionDep, user: CurrentUserDep

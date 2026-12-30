@@ -21,6 +21,7 @@ from app.models import (
     DiscoverAuthor,
     DiscoverIdea,
     DiscoverMessageKind,
+    DiscoverTurn,
     DiscoverTurnKind,
     Epic,
     EpicStatus,
@@ -522,6 +523,68 @@ async def start_complement(
     )
     await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
     return round_
+
+
+async def cancel_complement(session: AsyncSession, epic: Epic) -> None:
+    """Cancels the open complement round: stops its active turn and archives the round (AD-508).
+
+    No version is created and the approval, status and revision are left as they were. Keys the round had put
+    in review go back to approved, and the next round reuses this seq (it is the active max + 1).
+    """
+    ensure_active(epic)
+    ensure_product_not_in_review(epic)
+    idea = await conversation(session, epic.id)
+    if idea is None:
+        raise RoundNotOpenError("O refinamento técnico ainda não começou")
+    idea = await discover_service.lock_idea(session, idea.id)
+    round_ = await open_round(session, epic.id)
+    if round_ is None or round_.kind != TechRoundKind.COMPLEMENT:
+        raise RoundNotOpenError("Nenhuma rodada complementar está aberta")
+    job_id: uuid.UUID | None = None
+    had_active_turn = idea.active_turn_id is not None
+    if idea.active_turn_id is not None:
+        turn = await session.get(DiscoverTurn, idea.active_turn_id)
+        if turn is not None:
+            job_id = await discover_service.interrupt_turn(session, idea, turn)
+    now = utcnow()
+    round_.closed_at = now
+    round_.cancelled_at = now
+    round_.archived_at = now
+    keys = [item["key"] for item in round_.scope]
+    if keys:
+        for decision in await _current_decisions(session, epic.id):
+            if decision.key in keys and decision.review_state == DecisionReviewState.REVIEW:
+                decision.review_state = DecisionReviewState.APPROVED
+                decision.review_comment = None
+    await discover_service.add_message(
+        session,
+        idea,
+        author=DiscoverAuthor.SYSTEM,
+        kind=DiscoverMessageKind.TEXT,
+        body="Rodada complementar cancelada",
+        payload={"round_seq": round_.seq, "cancelled": True},
+    )
+    await session.commit()
+    logger.info(
+        "epic_complement_cancelled epic_id=%s project_id=%s round_seq=%d had_active_turn=%s",
+        epic.id,
+        epic.project_id,
+        round_.seq,
+        had_active_turn,
+        extra={
+            "event": "epic_complement_cancelled",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "round_seq": round_.seq,
+            "had_active_turn": had_active_turn,
+        },
+    )
+    orchestrator = discover_service.orchestrator()
+    if job_id is not None:
+        await orchestrator.cancel_discover_job(idea.project_id, job_id)
+    await orchestrator.broadcast_idea(
+        idea.project_id, idea.id, await discover_service.active_turn_status(session, idea)
+    )
 
 
 async def submit_review(
