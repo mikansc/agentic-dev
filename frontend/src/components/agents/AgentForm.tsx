@@ -49,6 +49,7 @@ const empty: AgentInput = {
   prompt: '',
   skills: [],
   actions: [],
+  declined_actions: [],
   command: null,
   can_write: false,
   effort: null,

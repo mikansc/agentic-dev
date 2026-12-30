@@ -74,6 +74,8 @@ class AgentCreate(BaseModel):
     skills: list[str] = Field(default_factory=list)
     # Operations of the MCP catalog the agent may call; checked against the catalog by the service (D4).
     actions: list[str] = Field(default_factory=list)
+    # Actions of a partial group switched off on purpose; the service drops unknown names and those in `actions` (D1).
+    declined_actions: list[str] = Field(default_factory=list)
     command: str | None = None
     can_write: bool = False
     # One of the model's `available_efforts`; `None` means the agent runs without an explicit effort (D2).
@@ -90,6 +92,7 @@ class AgentCreate(BaseModel):
     strip_text = field_validator("name", "prompt")(_strip_required)
     clean_skills = field_validator("skills")(_unique_skills)
     clean_actions = field_validator("actions")(_unique_actions)
+    clean_declined_actions = field_validator("declined_actions")(_unique_actions)
     check_tag_ids = field_validator("tag_ids")(_unique_tag_ids)
     normalize_command = field_validator("command")(_blank_to_none)
 
@@ -105,6 +108,7 @@ class AgentUpdate(BaseModel):
     prompt: str | None = None
     skills: list[str] | None = None
     actions: list[str] | None = None
+    declined_actions: list[str] | None = None
     command: str | None = None
     can_write: bool | None = None
     # Accepted as null to clear the effort (D2).
@@ -147,6 +151,11 @@ class AgentUpdate(BaseModel):
     def _actions(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else _unique_actions(value)
 
+    @field_validator("declined_actions")
+    @classmethod
+    def _declined_actions(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else _unique_actions(value)
+
     normalize_command = field_validator("command")(_blank_to_none)
 
 
@@ -185,6 +194,7 @@ class AgentRead(BaseModel):
     prompt: str
     skills: list[str]
     actions: list[str]
+    declined_actions: list[str]
     command: str | None
     can_write: bool
     effort: str | None

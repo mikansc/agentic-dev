@@ -83,6 +83,7 @@ describe('AgentForm', () => {
         prompt: 'Implemente a tarefa do card',
         skills: ['code', 'git'],
         actions: ['get_card', 'list_epics'],
+        declined_actions: [],
         command: null,
         can_write: true,
         effort: null,

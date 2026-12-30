@@ -1541,3 +1541,59 @@ def test_list_agents_rejects_untagged_with_tag_ids_and_invalid_params(client: Te
     assert client.get(url, params={"scope": "invalid"}).status_code == 422
     assert client.get(url, params={"tag_mode": "xor"}).status_code == 422
     assert client.get(url, params={"tag_ids": ["not-a-uuid"]}).status_code == 422
+
+
+# ---------- ações desligadas (epic 94ba4cc2, D1/D3) ----------
+
+
+def test_declined_actions_are_normalized_silently(client: TestClient) -> None:
+    project = make_project(client)
+    url = _actions_url(project)
+    created = client.post(
+        url,
+        json={
+            "name": "Decl",
+            "prompt": "Go",
+            "actions": ["get_card"],
+            "declined_actions": ["list_projects", "list_projects", "get_card", "nope", "delete_card"],
+        },
+    )
+    assert created.status_code == 201
+    assert created.json()["declined_actions"] == ["list_projects"]
+    base = f"{url}/{created.json()['id']}"
+    # A new selection that now holds a declined action drops it from the declined list.
+    patched = client.patch(base, json={"actions": ["get_card", "list_projects"]}).json()
+    assert patched["declined_actions"] == []
+    # A declined list sent alone is cleaned against the stored actions.
+    only = client.patch(base, json={"declined_actions": ["get_card", "get_project", "bogus"]}).json()
+    assert only["declined_actions"] == ["get_project"]
+
+
+def test_new_agent_has_no_declined_actions(client: TestClient) -> None:
+    project = make_project(client)
+    created = client.post(_actions_url(project), json={"name": "Blank2", "prompt": "Go"}).json()
+    assert created["declined_actions"] == []
+
+
+def test_reordering_or_declining_does_not_bump_version_but_swapping_does(client: TestClient) -> None:
+    project = make_project(client)
+    base = f"{_actions_url(project)}/"
+    agent = make_agent(client, project["id"], name="SetCmp")
+    base += agent["id"]
+    first = client.patch(base, json={"actions": ["get_card", "list_projects"]}).json()
+    reordered = client.patch(base, json={"actions": ["list_projects", "get_card"]}).json()
+    assert reordered["version"] == first["version"]
+    declined = client.patch(base, json={"declined_actions": ["get_project"]}).json()
+    assert (declined["declined_actions"], declined["version"]) == (["get_project"], first["version"])
+    swapped = client.patch(base, json={"actions": ["get_card", "get_project"]}).json()
+    assert swapped["version"] == first["version"] + 1
+    assert swapped["declined_actions"] == []
+
+
+def test_execution_field_changed_compares_actions_as_a_set() -> None:
+    # The schema validator already sorts `actions`, so this exercises the service comparison directly.
+    from app.services.agents import _execution_field_changed
+
+    agent = Agent(actions=["get_card", "list_projects"])
+    assert not _execution_field_changed(agent, "actions", ["list_projects", "get_card"])
+    assert _execution_field_changed(agent, "actions", ["get_card", "get_project"])
