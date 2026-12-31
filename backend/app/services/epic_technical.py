@@ -221,14 +221,7 @@ async def turn_context(session: AsyncSession, idea: DiscoverIdea) -> dict[str, o
     folders = project_repositories.workspace_folders(active)
     repo_map = await repositories_by_id(session, epic.project_id)
     round_ = await open_round(session, epic.id)
-    seq_of = {
-        rid: seq
-        for rid, seq in (
-            await session.execute(
-                select(TechRound.id, TechRound.seq).where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None))
-            )
-        ).all()
-    }
+    seq_of = await _round_seqs(session, epic.id)
     decisions = [
         {
             "key": d.key,
@@ -261,6 +254,31 @@ async def turn_context(session: AsyncSession, idea: DiscoverIdea) -> dict[str, o
         context["round_kind"] = round_.kind.value
         context["objective"] = round_.objective
     return context
+
+
+async def _round_seqs(session: AsyncSession, epic_id: uuid.UUID) -> dict[uuid.UUID, int]:
+    """round id -> seq of the epic's active rounds."""
+    return {
+        rid: seq
+        for rid, seq in (
+            await session.execute(
+                select(TechRound.id, TechRound.seq).where(TechRound.epic_id == epic_id, TechRound.archived_at.is_(None))
+            )
+        ).all()
+    }
+
+
+async def pending_decision_keys(session: AsyncSession, epic: Epic) -> list[str]:
+    """Keys of the active decisions whose current version came after the approval (AD-509): approved in the
+    list but not by the epic's approval, in order. Empty while the epic has no approval."""
+    if epic.approved_revision is None:
+        return []
+    seq_of = await _round_seqs(session, epic.id)
+    return [
+        d.key
+        for d in await _current_decisions(session, epic.id)
+        if d.review_state == DecisionReviewState.APPROVED and not _is_approved(epic, d, seq_of)
+    ]
 
 
 def _is_approved(epic: Epic, decision: TechDecision, seq_of: dict[uuid.UUID, int]) -> bool:
@@ -431,12 +449,22 @@ async def archive_technical(session: AsyncSession, epic: Epic) -> None:
 REVIEWABLE = (EpicStatus.PLANNING, EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED)
 
 
-def review_scope_text(items: list[dict[str, Any]]) -> str:
-    """The REVIEW_SCOPE message: what the agent receives as the review round's first message."""
-    lines = [f"Rodada de revisão: {', '.join(item['key'] for item in items)}", ""]
+def review_scope_text(items: list[dict[str, Any]], *, focused: bool = False) -> str:
+    """The REVIEW_SCOPE message: what the agent receives as the review round's first message. A focused one
+    (AD-509) adjusts decisions proposed after the approval, which stays in place."""
+    title = "Ajuste focado" if focused else "Rodada de revisão"
+    lines = [f"{title}: {', '.join(item['key'] for item in items)}", ""]
     for item in items:
         comment = (item.get("comment") or "").strip()
         lines.append(f"- {item['key']}: {comment}" if comment else f"- {item['key']}")
+    if focused:
+        lines += [
+            "",
+            "Essas decisões foram propostas depois da aprovação e ainda aguardam confirmação. Ajuste só elas com "
+            "o usuário; as decisões já aprovadas não são revisadas nesta rodada. Ao fechar, devolva apenas as "
+            "decisões que mudarem.",
+        ]
+        return "\n".join(lines)
     lines += [
         "",
         "Revise só essas decisões com o usuário. Ao fechar a rodada, devolva apenas as decisões que mudarem; "
@@ -593,6 +621,9 @@ async def submit_review(
     """Opens a review round on the decisions in `items` and dispatches its first turn (FR-016).
 
     An approved epic loses its approval and goes back to planning; its cards are left as they are (FR-020).
+    The exception is a focused adjustment (AD-509): an executing (or prepare-failed) epic with an approval, and
+    only decisions proposed after it (pending), opens a COMPLEMENT round with a scope and keeps the approval
+    and status. Any approved decision in `items` keeps the traditional flow.
     """
     ensure_active(epic)
     if epic.status not in REVIEWABLE:
@@ -618,6 +649,14 @@ async def submit_review(
             "Decisões desconhecidas ou repetidas",
             errors=[{"loc": ["body", "items"], "msg": f"unknown or repeated keys: {unknown or keys}"}],
         )
+    after_approval = epic.approved_revision is not None
+    focused = (
+        epic.status in (EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED)
+        and after_approval
+        and set(keys) <= set(await pending_decision_keys(session, epic))
+    )
+    if focused:
+        ensure_no_job_in_flight(epic)
     step = await discover_service.check_discover_ready(
         session, epic.project_id, IdeaKind.TECHNICAL, requested_by=user_id
     )
@@ -625,14 +664,16 @@ async def submit_review(
     comments = [(item.comment or "").strip() or None for item in items]
     scope: list[dict[str, Any]] = [{"key": key, "comment": c} for key, c in zip(keys, comments, strict=True)]
     seq = await _next_seq(session, epic.id)
-    session.add(TechRound(epic_id=epic.id, kind=TechRoundKind.REVIEW, seq=seq, scope=scope, started_by_id=user_id))
+    kind = TechRoundKind.COMPLEMENT if focused else TechRoundKind.REVIEW
+    session.add(TechRound(epic_id=epic.id, kind=kind, seq=seq, scope=scope, started_by_id=user_id))
     for key, comment in zip(keys, comments, strict=True):
         current[key].review_state = DecisionReviewState.REVIEW
         current[key].review_comment = comment
-    epic.approved_at = None
-    epic.approved_by_id = None
-    epic.approved_revision = None
-    epic.status = EpicStatus.PLANNING
+    if not focused:
+        epic.approved_at = None
+        epic.approved_by_id = None
+        epic.approved_revision = None
+        epic.status = EpicStatus.PLANNING
     epic.updated_at = utcnow()
     await session.flush()
     message = await discover_service.add_message(
@@ -640,11 +681,27 @@ async def submit_review(
         idea,
         author=DiscoverAuthor.SYSTEM,
         kind=DiscoverMessageKind.REVIEW_SCOPE,
-        body=review_scope_text(scope),
+        body=review_scope_text(scope, focused=focused),
         payload={"items": scope, "round_seq": seq},
     )
     turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     await session.commit()
+    logger.info(
+        "epic_review_opened epic_id=%s project_id=%s round_seq=%d after_approval=%s focused=%s",
+        epic.id,
+        epic.project_id,
+        seq,
+        after_approval,
+        focused,
+        extra={
+            "event": "epic_review_opened",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "round_seq": seq,
+            "after_approval": after_approval,
+            "focused": focused,
+        },
+    )
     await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
 
 
