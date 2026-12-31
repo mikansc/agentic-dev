@@ -13,19 +13,32 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
-from app.models import INITIAL_KEY, AgentRun, CardStatus, CardType, Epic, EpicStatus, ProjectRepository, TaskCard
+from app.models import (
+    INITIAL_KEY,
+    AgentRun,
+    CardStatus,
+    CardType,
+    Epic,
+    EpicStatus,
+    ProjectRepository,
+    TaskCard,
+    TechDecision,
+)
 from app.schemas.task_card import TaskCardCreate, TaskCardUpdate
 from app.schemas.ws_messages import CardDeletedEvent
 from app.services import boards as board_service
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.epic_archive import ACTIVE_CARD_STATUSES, ensure_active
+from app.services.epic_requirements import detect_requirement_ids
 from app.services.errors import (
     CardNotEditableError,
     EpicCardAlreadyExistsError,
     EpicStateError,
     IssueRepositoryMismatchError,
     NotFoundError,
+    UnknownDecisionError,
+    UnknownRequirementError,
     ValidationFailed,
 )
 from app.services.orchestrator import orchestrator
@@ -154,6 +167,138 @@ def _ensure_issue_follows_repository(card: TaskCard, data: TaskCardUpdate) -> No
     )
 
 
+# ---------- manual links to decisions and PRD requirements (AD-510) ----------
+
+_REF_FIELDS = frozenset({"decision_keys", "requirement_refs"})
+
+
+def _ensure_epic_accepts_links(epic: Epic) -> None:
+    ensure_active(epic)
+    if epic.status == EpicStatus.COMPLETED:
+        raise EpicStateError("Completed epic does not accept decision or requirement links")
+
+
+def _ensure_refs_possible(epic: Epic | None, card_type: CardType) -> Epic:
+    """The epic that holds the links; a card without an epic or the epic's controller has none to link."""
+    if epic is None:
+        raise ValidationFailed(
+            "Vincular decisões ou requisitos exige um épico",
+            errors=[{"loc": ["body", "epic_id"], "msg": "epic_id is required to link decisions or requirements"}],
+        )
+    if card_type == CardType.EPIC:
+        raise ValidationFailed(
+            "O card controlador do épico não recebe vínculos",
+            errors=[{"loc": ["body", "type"], "msg": "epic cards do not link decisions or requirements"}],
+        )
+    _ensure_epic_accepts_links(epic)
+    return epic
+
+
+def _merge_refs(requested: list[str], current: list[str]) -> tuple[list[str], list[str]]:
+    """(the list to store, the keys added): a key already on the card keeps the form it was stored in, so a
+    free citation that an agent wrote is not rewritten, and only the added ones are validated."""
+    stored = {item.upper(): item for item in current}
+    return [stored.get(item, item) for item in requested], [item for item in requested if item not in stored]
+
+
+async def _ensure_decisions_exist(session: AsyncSession, epic: Epic, added: list[str]) -> None:
+    """Added decision keys must belong to the epic's active decisions, not removed ones (D9, D11)."""
+    if not added:
+        return
+    active = set(
+        await session.scalars(
+            select(TechDecision.key).where(
+                TechDecision.epic_id == epic.id,
+                TechDecision.removed_at.is_(None),
+                TechDecision.archived_at.is_(None),
+            )
+        )
+    )
+    unknown = [key for key in added if key not in active]
+    if unknown:
+        raise UnknownDecisionError(
+            f"Decisão técnica desconhecida neste épico: {', '.join(unknown)}",
+            errors=[{"loc": ["body", "decision_keys"], "msg": f"unknown_decision: {', '.join(unknown)}"}],
+        )
+
+
+def _ensure_requirements_exist(epic: Epic, added: list[str]) -> None:
+    """Added requirements must be IDs the epic's PRD cites."""
+    detected = set(detect_requirement_ids(epic.prd))
+    unknown = [ref for ref in added if ref not in detected]
+    if unknown:
+        raise UnknownRequirementError(
+            f"Requisito não encontrado no PRD do épico: {', '.join(unknown)}",
+            errors=[{"loc": ["body", "requirement_refs"], "msg": f"unknown_requirement: {', '.join(unknown)}"}],
+        )
+
+
+async def _resolve_refs(
+    session: AsyncSession,
+    epic: Epic,
+    decision_keys: list[str] | None,
+    requirement_refs: list[str] | None,
+    current_decisions: list[str],
+    current_requirements: list[str],
+) -> tuple[list[str], list[str]]:
+    """The links the card ends with; `None` keeps that list. Validates before anything is assigned."""
+    decisions, requirements = list(current_decisions), list(current_requirements)
+    if decision_keys is not None:
+        decisions, added = _merge_refs(decision_keys, current_decisions)
+        await _ensure_decisions_exist(session, epic, added)
+    if requirement_refs is not None:
+        requirements, added = _merge_refs(requirement_refs, current_requirements)
+        _ensure_requirements_exist(epic, added)
+    return decisions, requirements
+
+
+def _log_refs_updated(card: TaskCard, *, isolated: bool) -> None:
+    decision_count, requirement_count = len(card.decision_keys or []), len(card.requirement_refs or [])
+    logger.info(
+        "card_refs_updated card_id=%s isolated=%s decision_count=%s requirement_count=%s",
+        card.id,
+        isolated,
+        decision_count,
+        requirement_count,
+        extra={
+            "event": "card_refs_updated",
+            "card_id": str(card.id),
+            "isolated": isolated,
+            "decision_count": decision_count,
+            "requirement_count": requirement_count,
+        },
+    )
+
+
+async def _update_refs_only(session: AsyncSession, card: TaskCard, data: TaskCardUpdate) -> TaskCard:
+    """A payload with only `decision_keys`/`requirement_refs` edits those two columns in any column and
+    status, even with an agent job running: queue, column, status and job stay untouched (D8)."""
+    if card.is_archived:
+        raise CardNotEditableError("Archived cards cannot be edited")
+    if card.epic_id is None:
+        raise CardNotEditableError("Only cards linked to an epic have decision and requirement links")
+    if card.type == CardType.EPIC:
+        raise CardNotEditableError("The epic's controller card has no decision or requirement links")
+    epic = await session.get(Epic, card.epic_id)
+    assert epic is not None
+    _ensure_epic_accepts_links(epic)
+    decisions, requirements = await _resolve_refs(
+        session,
+        epic,
+        data.decision_keys,
+        data.requirement_refs,
+        list(card.decision_keys or []),
+        list(card.requirement_refs or []),
+    )
+    card.decision_keys = decisions
+    card.requirement_refs = requirements
+    await session.commit()
+    await session.refresh(card, ["epic"])
+    _log_refs_updated(card, isolated=True)
+    await orchestrator.broadcast_card(card)
+    return card
+
+
 async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCardCreate) -> TaskCard:
     """New card at the end of the board's Backlog (the default board when none is given), standalone
     or linked to `data.epic_id`."""
@@ -173,6 +318,13 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
     _ensure_issue_in_repository(data.github_issue_repository, repository)
     issue_number = data.github_issue_number
     assert issue_number is None or isinstance(issue_number, int)
+    decision_keys: list[str] = []
+    requirement_refs: list[str] = []
+    if data.decision_keys or data.requirement_refs:
+        link_epic = _ensure_refs_possible(epic, data.type)
+        decision_keys, requirement_refs = await _resolve_refs(
+            session, link_epic, data.decision_keys, data.requirement_refs, [], []
+        )
     card = TaskCard(
         project_id=project_id,
         board=board,
@@ -187,9 +339,13 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         github_issue_number=issue_number,
         repository_id=repository.id if repository is not None else None,
         repository_link=repository,
+        decision_keys=decision_keys,
+        requirement_refs=requirement_refs,
     )
     session.add(card)
     await _commit_card_change(session)
+    if decision_keys or requirement_refs:
+        _log_refs_updated(card, isolated=False)
     await orchestrator.trigger_column(session, card)
     return card
 
@@ -203,8 +359,15 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
     read-only while its epic is archived. Any other payload stays restricted to an idle Backlog card
     of an active epic; a payload mixing `type` with another field follows that rule and applies
     nothing when refused.
+
+    A payload with only `decision_keys` and/or `requirement_refs` edits just those links, in any column and
+    status, even while an agent job runs (D8). Mixed with other fields it follows the Backlog rule, and the
+    links are validated before anything is assigned. Changing or removing `epic_id` clears the previous
+    links before the new ones are validated (D15).
     """
     fields = data.model_fields_set
+    if fields <= _REF_FIELDS:
+        return await _update_refs_only(session, card, data)
     type_only = fields == {"type"}
     # An archived card may change its type (except to `epic`); a card that is not archived remains
     # read-only while its epic is archived.
@@ -241,6 +404,17 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
         )
         _ensure_issue_in_repository(data.github_issue_repository, repository if repository_changes else current)
 
+    # Another epic (or none) drops the previous links; the ones sent in the same request are all new to it.
+    epic_changes = "epic_id" in fields and data.epic_id != card.epic_id
+    decisions: list[str] = [] if epic_changes else list(card.decision_keys or [])
+    requirements: list[str] = [] if epic_changes else list(card.requirement_refs or [])
+    refs_sent = bool(fields & _REF_FIELDS)
+    if refs_sent:
+        link_epic = _ensure_refs_possible(target_epic if target_epic_id is not None else None, target_type)
+        decisions, requirements = await _resolve_refs(
+            session, link_epic, data.decision_keys, data.requirement_refs, decisions, requirements
+        )
+
     if repository_changes:
         # Both the key and the relationship: the card read shows the new label before any reload.
         card.repository_id = repository.id if repository is not None else None
@@ -261,8 +435,13 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
     if "github_issue_number" in fields:
         assert data.github_issue_number is None or isinstance(data.github_issue_number, int)
         card.github_issue_number = data.github_issue_number
+    if refs_sent or epic_changes:
+        card.decision_keys = decisions
+        card.requirement_refs = requirements
     await _commit_card_change(session)
     await session.refresh(card, ["epic"])
+    if refs_sent or epic_changes:
+        _log_refs_updated(card, isolated=False)
     await orchestrator.broadcast_card(card)
     return card
 

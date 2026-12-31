@@ -57,6 +57,43 @@ def _github_issue_repository(value: Any) -> str | None:
     return match.group(1).lower() if match is not None else None
 
 
+DECISION_KEY_MAX = 10
+REQUIREMENT_REF_MAX = 200
+CARD_REFS_MAX = 100
+
+
+def _normalize_refs(values: list[str] | None, *, max_length: int, field: str) -> list[str] | None:
+    """Trimmed, upper-cased and without repetition (first occurrence wins); a blank or long item is a 422."""
+    if values is None:
+        return None
+    if len(values) > CARD_REFS_MAX:
+        raise ValueError(f"{field} has at most {CARD_REFS_MAX} items")
+    out: list[str] = []
+    for value in values:
+        item = value.strip().upper()
+        if not item:
+            raise ValueError(f"{field} must not have blank items")
+        if len(item) > max_length:
+            raise ValueError(f"{field} items have at most {max_length} characters")
+        if item not in out:
+            out.append(item)
+    return out
+
+
+class _CardRefs(BaseModel):
+    """Manual links of a card to the epic's technical decisions and PRD requirements (AD-510, D10)."""
+
+    @field_validator("decision_keys", check_fields=False)
+    @classmethod
+    def _decision_keys(cls, values: list[str] | None) -> list[str] | None:
+        return _normalize_refs(values, max_length=DECISION_KEY_MAX, field="decision_keys")
+
+    @field_validator("requirement_refs", check_fields=False)
+    @classmethod
+    def _requirement_refs(cls, values: list[str] | None) -> list[str] | None:
+        return _normalize_refs(values, max_length=REQUIREMENT_REF_MAX, field="requirement_refs")
+
+
 class _IssueRepository(BaseModel):
     """Keeps the repository of an issue given by URL, checked against the card's repository (D7)."""
 
@@ -75,7 +112,7 @@ class _IssueRepository(BaseModel):
         return self._github_issue_repository
 
 
-class TaskCardCreate(_IssueRepository):
+class TaskCardCreate(_CardRefs, _IssueRepository):
     model_config = ConfigDict(extra="forbid")
 
     title: str = Field(min_length=1, max_length=300)
@@ -93,6 +130,9 @@ class TaskCardCreate(_IssueRepository):
     repository_id: uuid.UUID | None = None
     # Optional GitHub issue number (accepts positive int, '#N', or issue URL; blank/null -> None).
     github_issue_number: int | str | None = None
+    # Optional links to the epic's active decisions and to requirements its PRD cites; they need `epic_id`.
+    decision_keys: list[str] = Field(default_factory=list)
+    requirement_refs: list[str] = Field(default_factory=list)
 
     @field_validator("title")
     @classmethod
@@ -105,12 +145,14 @@ class TaskCardCreate(_IssueRepository):
         return _parse_github_issue_number(value)
 
 
-class TaskCardUpdate(_IssueRepository):
+class TaskCardUpdate(_CardRefs, _IssueRepository):
     """Partial edit: absent fields stay as they are; `epic_id: null` unlinks the card unless the
     resulting `type` is `epic` (which requires a linked epic), and `github_issue_number: null`
     clears the linked GitHub issue.
 
-    `type` alone edits any card (D2); `null`, blank or unknown values are a 422.
+    `type` alone edits any card (D2); `null`, blank or unknown values are a 422. `decision_keys` and
+    `requirement_refs` replace the card's links (an empty list clears them); alone, in either or both, they
+    edit any card in any column (AD-510, D8).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -123,6 +165,8 @@ class TaskCardUpdate(_IssueRepository):
     # card with an issue requires `github_issue_number` in the same request.
     repository_id: uuid.UUID | None = None
     github_issue_number: int | str | None = None
+    decision_keys: list[str] | None = None
+    requirement_refs: list[str] | None = None
 
     @field_validator("title")
     @classmethod
@@ -138,7 +182,7 @@ class TaskCardUpdate(_IssueRepository):
     def _not_empty(self) -> "TaskCardUpdate":
         if not self.model_fields_set:
             raise ValueError("at least one field is required")
-        for field in ("title", "description", "type", "repository_id"):
+        for field in ("title", "description", "type", "repository_id", "decision_keys", "requirement_refs"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
