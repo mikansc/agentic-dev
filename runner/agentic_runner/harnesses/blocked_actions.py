@@ -21,6 +21,7 @@ BLOCKED_ACTIONS: tuple[str, ...] = (
     "set_pipeline",
     "set_column_auto_advance",
     "set_board_default_repository",
+    "set_board_column_roles",
     "create_project_from_template",
     "approve_epic",
     "submit_technical_review",

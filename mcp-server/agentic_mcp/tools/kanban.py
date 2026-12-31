@@ -405,8 +405,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
-            "Confirma a implantação de um card na coluna final do quadro (production) e o arquiva (sai do quadro). "
-            "Só vale para cards na coluna final; nas demais, a resposta é conflito."
+            "Confirma a implantação de um card na coluna final do quadro (a de role final, em list_boards) e o arquiva (sai "
+            "do quadro), mesmo com o arquivamento automático da coluna desligado. Só vale para cards na coluna final; "
+            "nas demais, a resposta é conflito."
         ),
     )
     async def archive_card(card_id: CardId, project_id: CardProjectId = None) -> dict[str, Any]:

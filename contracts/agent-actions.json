@@ -400,6 +400,11 @@
       "reason": "configuracao"
     },
     {
+      "name": "set_board_column_roles",
+      "blocked": true,
+      "reason": "configuracao"
+    },
+    {
       "name": "create_project_from_template",
       "blocked": true,
       "reason": "configuracao"

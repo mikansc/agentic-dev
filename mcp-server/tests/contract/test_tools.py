@@ -88,6 +88,7 @@ CONFIG_TOOLS = {
     "set_pipeline",
     "set_column_auto_advance",
     "set_board_default_repository",
+    "set_board_column_roles",
 }
 DISCOVER_READ_TOOLS = {"list_ideas", "get_idea", "get_idea_file"}
 DISCOVER_TOOLS = DISCOVER_READ_TOOLS | {
@@ -1485,9 +1486,9 @@ async def test_get_pipeline_omits_legacy_handoff_flags(mcp: Client, mock_api: Mo
     assert "handoff_produces" not in description and "handoff_consumes" not in description
 
 
-async def test_catalog_has_84_operations(mcp: Client) -> None:
+async def test_catalog_has_85_operations(mcp: Client) -> None:
     catalog = await tools(mcp)
-    assert len(catalog) == 84
+    assert len(catalog) == 85
     assert "set_column_handoff" not in catalog
 
 
@@ -2171,6 +2172,51 @@ async def test_card_repository_and_board_default_accept_id_or_label(mcp: Client,
     is_error, _ = await call(mcp, "set_board_default_repository", {"project_id": P, "clear": True})
     assert not is_error
     assert mock_api.last.body == {"default_repository_id": None}
+
+
+async def test_set_board_column_roles_sends_the_whole_column_list(mcp: Client, mock_api: MockApi) -> None:
+    columns = [
+        {"key": "backlog", "name": "Backlog", "description": None, "auto_advance": False, "role": "initial",
+         "auto_merge": False, "auto_archive": False},
+        {"key": "todo", "name": "To Do", "description": "x", "auto_advance": True, "role": "free",
+         "auto_merge": False, "auto_archive": False},
+        {"key": "production", "name": "Production", "description": None, "auto_advance": False, "role": "final",
+         "auto_merge": True, "auto_archive": True},
+    ]
+    mock_api.respond(f"GET /projects/{P}/boards", [{"id": "b1", "is_default": True}])
+    mock_api.respond("GET /boards/b1/columns", {"columns_version": 4, "columns": columns})
+    mock_api.respond("PUT /boards/b1/columns", {"columns_version": 5, "columns": columns})
+
+    is_error, _ = await call(
+        mcp, "set_board_column_roles", {"project_id": P, "initial": "todo", "final": "backlog", "auto_archive": False}
+    )
+
+    assert not is_error
+    assert mock_api.last.body == {
+        "expected_version": 4,
+        "columns": [
+            {"key": "backlog", "name": "Backlog", "description": None, "auto_advance": False, "role": "final",
+             "auto_merge": False, "auto_archive": False},
+            {"key": "todo", "name": "To Do", "description": "x", "auto_advance": True, "role": "initial"},
+            {"key": "production", "name": "Production", "description": None, "auto_advance": False, "role": "free"},
+        ],
+    }
+
+
+async def test_set_board_column_roles_refuses_the_same_or_an_unknown_column_locally(
+    mcp: Client, mock_api: MockApi
+) -> None:
+    mock_api.respond(f"GET /projects/{P}/boards", [{"id": "b1", "is_default": True}])
+    mock_api.respond("GET /boards/b1/columns", {"columns_version": 0, "columns": [{"key": "backlog"}]})
+
+    same, text = await call(mcp, "set_board_column_roles", {"project_id": P, "initial": "doing", "final": "doing"})
+    unknown, unknown_text = await call(
+        mcp, "set_board_column_roles", {"project_id": P, "initial": "backlog", "final": "nope"}
+    )
+
+    assert same and text.startswith("validacao: ")
+    assert unknown and unknown_text.startswith("validacao: ") and "nope" in unknown_text
+    assert [r.method for r in mock_api.requests if r.path == "/boards/b1/columns"] == ["GET"]
 
 
 @pytest.mark.parametrize("value", ["spike", ""])

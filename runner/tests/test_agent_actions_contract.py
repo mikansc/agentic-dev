@@ -25,8 +25,8 @@ def _agy_denied() -> set[str]:
     return {entry.removeprefix(AGY_PREFIX).removesuffix(AGY_SUFFIX) for entry in AGY_MCP_DENIED}
 
 
-def test_the_catalog_blocks_23_operations() -> None:
-    assert len(_blocked_in_catalog()) == 23
+def test_the_catalog_blocks_24_operations() -> None:
+    assert len(_blocked_in_catalog()) == 24
 
 
 def test_claude_and_agy_deny_the_same_operations() -> None:
