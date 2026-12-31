@@ -23,7 +23,7 @@ def test_the_catalog_lives_in_the_contracts_folder() -> None:
     assert CATALOG_PATH == REPO_ROOT / "contracts" / "agent-actions.json"
 
 
-def test_the_catalog_classifies_the_84_operations_of_d3() -> None:
+def test_the_catalog_classifies_the_87_operations_of_d3() -> None:
     catalog = get_catalog()
     sizes = {group.id: len(group.actions) for group in catalog.groups}
     assert sizes == {
@@ -41,12 +41,12 @@ def test_the_catalog_classifies_the_84_operations_of_d3() -> None:
     assert {reason: len(names) for reason, names in by_reason.items()} == {
         "irreversivel": 4,
         "configuracao": 13,
-        "aprovacao": 6,
+        "aprovacao": 9,
     }
     assert by_reason["irreversivel"] == {"delete_card", "delete_agent", "delete_agent_tag", "archive_epic"}
     assert {"create_agent_tag", "update_agent_tag"} <= by_reason["configuracao"]
     assert catalog.selectable.isdisjoint(catalog.blocked_names)
-    assert len(catalog.selectable) + len(catalog.blocked_names) == 84
+    assert len(catalog.selectable) + len(catalog.blocked_names) == 87
 
 
 def test_agent_tag_actions_classification() -> None:
@@ -132,7 +132,7 @@ def test_get_agent_actions_returns_groups_actions_and_blocked_with_reason(client
     assert groups["cards"] == {"id": "cards", "label": "Cards", "actions": ["create_card", "update_card", "update_card_handoff"]}
     assert "list_agent_actions" in groups["consulta"]["actions"]
     blocked = {item["name"]: item["reason"] for item in body["blocked"]}
-    assert len(blocked) == 23
+    assert len(blocked) == 26
     assert blocked["delete_card"] == "irreversivel"
     assert blocked["delete_agent_tag"] == "irreversivel"
     assert blocked["update_agent"] == "configuracao"

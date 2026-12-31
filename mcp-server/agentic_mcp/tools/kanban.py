@@ -31,6 +31,25 @@ HandoffItems = Annotated[
     Field(description="Itens da lista (texto não vazio cada); pode ser vazia ou omitida conforme o manifesto do agente."),
 ]
 
+DecisionKeys = Annotated[
+    list[str] | None,
+    Field(
+        description=(
+            "Chaves das decisões do épico técnico vinculadas ao card (ex.: D2). Lista vazia limpa o vínculo; "
+            "omitida, não muda (no update) ou fica sem vínculo manual (no create)."
+        )
+    ),
+]
+RequirementRefs = Annotated[
+    list[str] | None,
+    Field(
+        description=(
+            "Referências de requisitos do PRD vinculadas ao card (ex.: RF-18). Lista vazia limpa o vínculo; "
+            "omitida, não muda (no update) ou fica sem vínculo manual (no create)."
+        )
+    ),
+]
+
 CONFIRM_DELETE = "excluir é definitivo; confirme com confirm=true após verificar com o usuário"
 NOT_EDITABLE = "só cards no Backlog, sem execução em andamento ou em fila; caso contrário a resposta é conflito/card_not_editable"
 TYPE_VALUES = "task (Tarefa), epic (Épico), bug (Bug) e study (Estudo)"
@@ -50,7 +69,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "agentic_execution=false cria o card com a Execução Agêntica desligada: os disparos automáticos não "
             "rodam os agentes da coluna até uma execução manual; omitida, a flag fica ligada. "
             "Opcionalmente, informe github_issue_number (inteiro positivo, '#123' ou URL da issue do GitHub) para "
-            "vincular uma issue ao card."
+            "vincular uma issue ao card. "
+            "decision_keys (chaves de decisões do épico técnico, ex.: D2) e requirement_refs (referências de "
+            "requisitos do PRD, ex.: RF-18) vinculam o card manualmente a decisões e requisitos do épico; valem "
+            "no modo isolado, em qualquer coluna, e a API valida as chaves e referências com as mesmas regras da web."
         ),
     )
     async def create_card(
@@ -97,6 +119,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 )
             ),
         ] = None,
+        decision_keys: DecisionKeys = None,
+        requirement_refs: RequirementRefs = None,
         board_id: BoardRef = None,
     ) -> dict[str, Any]:
         # Omitted, the API uses the default board.
@@ -111,6 +135,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "github_issue_number": github_issue_number,
             "repository_id": repo,
             "board_id": board,
+            "decision_keys": decision_keys,
+            "requirement_refs": requirement_refs,
         }
         result: dict[str, Any] = await client.post(f"/projects/{project_id}/cards", json=body)
         return result
@@ -128,7 +154,11 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "cards type=epic exigem epic_id válido (unlink=true é recusado enquanto o tipo permanecer epic; "
             "reclassificar um card avulso para epic exige informar epic_id) e a conversão para epic desliga "
             "agentic_execution; "
-            f"com type e outro campo, vale {NOT_EDITABLE}. Envie só o que muda."
+            f"com type e outro campo, vale {NOT_EDITABLE}. "
+            "decision_keys e requirement_refs substituem os vínculos manuais do card com decisões do épico técnico "
+            "e requisitos do PRD: lista vazia ([]) limpa o vínculo e omitir mantém; valem no modo isolado, em "
+            "qualquer coluna, e são limpos automaticamente ao trocar de épico. A API aplica as mesmas validações "
+            "da web. Envie só o que muda."
         ),
     )
     async def update_card(
@@ -168,6 +198,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 )
             ),
         ] = None,
+        decision_keys: DecisionKeys = None,
+        requirement_refs: RequirementRefs = None,
         project_id: CardProjectId = None,
     ) -> dict[str, Any]:
         if unlink and epic_id is not None:
@@ -189,6 +221,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "epic_id": epic_id,
             "github_issue_number": github_issue_number,
             "repository_id": repository_id,
+            "decision_keys": decision_keys,
+            "requirement_refs": requirement_refs,
         }
         if unlink:
             body["epic_id"] = None
@@ -197,7 +231,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         if not unlink and not clear_github_issue and all(value is None for value in body.values()):
             raise ToolError(
                 "validacao",
-                "informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id",
+                "informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true, repository_id, decision_keys ou requirement_refs",
                 detalhes={"campos": [{"campo": "title", "regra": "ao menos um campo"}]},
             )
         card_id = await resolve_card(client, card_id, project_id)
