@@ -5,6 +5,7 @@ Discover's. This module adds what is specific: starting it with its first round,
 `tech_close` turn and applying the agent's `decisions` envelope to the epic.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,6 +21,7 @@ from app.models import (
     DiscoverAuthor,
     DiscoverIdea,
     DiscoverMessageKind,
+    DiscoverTurn,
     DiscoverTurnKind,
     Epic,
     EpicStatus,
@@ -35,15 +37,20 @@ from app.models import (
 )
 from app.models.discover import IDEA_TITLE_MAX
 from app.models.mixins import utcnow
-from app.schemas.tech_decision import DecisionRepositoryRead, ReviewItem, TechDecisionVersionRead
+from app.schemas.tech_decision import (
+    COMPLEMENT_OBJECTIVE_MAX,
+    DecisionRepositoryRead,
+    ReviewItem,
+    TechDecisionVersionRead,
+)
 from app.services import default_agents
 from app.services import discover as discover_service
 from app.services import project_repositories
 from app.services import projects as project_service
-from app.services.discover_defaults import tech_start_message
+from app.services.discover_defaults import complement_start_message, tech_start_message
 from app.services.discover_envelope import DecisionsEnvelope, EnvelopeDecision
 from app.services.epic_archive import ensure_active, ensure_product_not_in_review
-from app.services.epic_execution import COMMENT_ADRS
+from app.services.epic_execution import COMMENT_ADRS, ensure_no_job_in_flight
 from app.services.errors import (
     DiscoverAgentMissingError,
     EpicStateError,
@@ -56,6 +63,8 @@ from app.services.errors import (
     TurnInProgressError,
     ValidationFailed,
 )
+
+logger = logging.getLogger(__name__)
 
 MISSING_SUMMARY = "Resposta de fechamento sem o resumo arquitetural"
 NO_DECISIONS = "Resposta de fechamento sem decisões"
@@ -211,9 +220,13 @@ async def turn_context(session: AsyncSession, idea: DiscoverIdea) -> dict[str, o
     active = await project_repositories.active_repositories(session, epic.project_id)
     folders = project_repositories.workspace_folders(active)
     repo_map = await repositories_by_id(session, epic.project_id)
+    round_ = await open_round(session, epic.id)
+    seq_of = await _round_seqs(session, epic.id)
     decisions = [
         {
             "key": d.key,
+            # Approved: the epic was approved at a revision that already held this version of the decision.
+            "approved": _is_approved(epic, d, seq_of),
             **version_read(_current_version(d), repo_map).model_dump(
                 mode="json", exclude={"round_id", "created_at"}
             ),
@@ -235,10 +248,43 @@ async def turn_context(session: AsyncSession, idea: DiscoverIdea) -> dict[str, o
         "repositories": repositories,
         "decisions": decisions,
     }
-    round_ = await open_round(session, epic.id)
     if round_ is not None and round_.scope:
         context["review_scope"] = list(round_.scope)
+    if round_ is not None:
+        context["round_kind"] = round_.kind.value
+        context["objective"] = round_.objective
     return context
+
+
+async def _round_seqs(session: AsyncSession, epic_id: uuid.UUID) -> dict[uuid.UUID, int]:
+    """round id -> seq of the epic's active rounds."""
+    return {
+        rid: seq
+        for rid, seq in (
+            await session.execute(
+                select(TechRound.id, TechRound.seq).where(TechRound.epic_id == epic_id, TechRound.archived_at.is_(None))
+            )
+        ).all()
+    }
+
+
+async def pending_decision_keys(session: AsyncSession, epic: Epic) -> list[str]:
+    """Keys of the active decisions whose current version came after the approval (AD-509): approved in the
+    list but not by the epic's approval, in order. Empty while the epic has no approval."""
+    if epic.approved_revision is None:
+        return []
+    seq_of = await _round_seqs(session, epic.id)
+    return [
+        d.key
+        for d in await _current_decisions(session, epic.id)
+        if d.review_state == DecisionReviewState.APPROVED and not _is_approved(epic, d, seq_of)
+    ]
+
+
+def _is_approved(epic: Epic, decision: TechDecision, seq_of: dict[uuid.UUID, int]) -> bool:
+    if epic.approved_revision is None or decision.review_state != DecisionReviewState.APPROVED:
+        return False
+    return seq_of.get(_current_version(decision).round_id, epic.approved_revision + 1) <= epic.approved_revision
 
 
 async def _current_decisions(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecision]:
@@ -403,12 +449,22 @@ async def archive_technical(session: AsyncSession, epic: Epic) -> None:
 REVIEWABLE = (EpicStatus.PLANNING, EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED)
 
 
-def review_scope_text(items: list[dict[str, Any]]) -> str:
-    """The REVIEW_SCOPE message: what the agent receives as the review round's first message."""
-    lines = [f"Rodada de revisão: {', '.join(item['key'] for item in items)}", ""]
+def review_scope_text(items: list[dict[str, Any]], *, focused: bool = False) -> str:
+    """The REVIEW_SCOPE message: what the agent receives as the review round's first message. A focused one
+    (AD-509) adjusts decisions proposed after the approval, which stays in place."""
+    title = "Ajuste focado" if focused else "Rodada de revisão"
+    lines = [f"{title}: {', '.join(item['key'] for item in items)}", ""]
     for item in items:
         comment = (item.get("comment") or "").strip()
         lines.append(f"- {item['key']}: {comment}" if comment else f"- {item['key']}")
+    if focused:
+        lines += [
+            "",
+            "Essas decisões foram propostas depois da aprovação e ainda aguardam confirmação. Ajuste só elas com "
+            "o usuário; as decisões já aprovadas não são revisadas nesta rodada. Ao fechar, devolva apenas as "
+            "decisões que mudarem.",
+        ]
+        return "\n".join(lines)
     lines += [
         "",
         "Revise só essas decisões com o usuário. Ao fechar a rodada, devolva apenas as decisões que mudarem; "
@@ -417,12 +473,157 @@ def review_scope_text(items: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+async def _next_seq(session: AsyncSession, epic_id: uuid.UUID) -> int:
+    """max(active seq) + 1: the seq of the next round."""
+    return (
+        await session.scalar(
+            select(func.max(TechRound.seq)).where(TechRound.epic_id == epic_id, TechRound.archived_at.is_(None))
+        )
+        or 0
+    ) + 1
+
+
+async def start_complement(
+    session: AsyncSession, epic: Epic, objective: str, user_id: uuid.UUID | None
+) -> TechRound:
+    """Opens a complement round with a mandatory objective and dispatches its first turn (AD-506).
+
+    Additive: approved decisions and the epic's approval and status are left untouched.
+    """
+    objective = objective.strip()
+    if not objective or len(objective) > COMPLEMENT_OBJECTIVE_MAX:
+        raise ValidationFailed(
+            "Informe o objetivo da rodada (até 2000 caracteres)",
+            errors=[{"loc": ["body", "objective"], "msg": "objective must have 1 to 2000 characters"}],
+        )
+    ensure_active(epic)
+    if epic.status not in REVIEWABLE:
+        raise EpicStateError("O épico não aceita rodada complementar neste estado")
+    ensure_product_not_in_review(epic)
+    ensure_no_job_in_flight(epic)
+    idea = await conversation(session, epic.id)
+    if idea is None:
+        raise RoundNotOpenError("O refinamento técnico ainda não começou")
+    if await open_round(session, epic.id) is not None:
+        raise RoundOpenError("Uma rodada do refinamento técnico já está aberta")
+    idea = await discover_service.lock_idea(session, idea.id)
+    if idea.active_turn_id is not None:
+        raise TurnInProgressError("O agente ainda está respondendo")
+    if not await _current_decisions(session, epic.id):
+        raise EpicStateError("O épico não tem decisões ativas para complementar")
+    step = await discover_service.check_discover_ready(
+        session, epic.project_id, IdeaKind.TECHNICAL, requested_by=user_id
+    )
+    seq = await _next_seq(session, epic.id)
+    round_ = TechRound(
+        epic_id=epic.id,
+        kind=TechRoundKind.COMPLEMENT,
+        seq=seq,
+        scope=[],
+        objective=objective,
+        started_by_id=user_id,
+    )
+    session.add(round_)
+    await session.flush()
+    message = await discover_service.add_message(
+        session,
+        idea,
+        author=DiscoverAuthor.SYSTEM,
+        kind=DiscoverMessageKind.TEXT,
+        body=complement_start_message(objective),
+        payload={"round_seq": seq, "round_kind": TechRoundKind.COMPLEMENT.value},
+    )
+    turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
+    await session.commit()
+    logger.info(
+        "epic_complement_opened epic_id=%s project_id=%s round_seq=%d status=%s",
+        epic.id,
+        epic.project_id,
+        seq,
+        epic.status.value,
+        extra={
+            "event": "epic_complement_opened",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "round_seq": seq,
+            "status": epic.status.value,
+        },
+    )
+    await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
+    return round_
+
+
+async def cancel_complement(session: AsyncSession, epic: Epic) -> None:
+    """Cancels the open complement round: stops its active turn and archives the round (AD-508).
+
+    No version is created and the approval, status and revision are left as they were. Keys the round had put
+    in review go back to approved, and the next round reuses this seq (it is the active max + 1).
+    """
+    ensure_active(epic)
+    ensure_product_not_in_review(epic)
+    idea = await conversation(session, epic.id)
+    if idea is None:
+        raise RoundNotOpenError("O refinamento técnico ainda não começou")
+    idea = await discover_service.lock_idea(session, idea.id)
+    round_ = await open_round(session, epic.id)
+    if round_ is None or round_.kind != TechRoundKind.COMPLEMENT:
+        raise RoundNotOpenError("Nenhuma rodada complementar está aberta")
+    job_id: uuid.UUID | None = None
+    had_active_turn = idea.active_turn_id is not None
+    if idea.active_turn_id is not None:
+        turn = await session.get(DiscoverTurn, idea.active_turn_id)
+        if turn is not None:
+            job_id = await discover_service.interrupt_turn(session, idea, turn)
+    now = utcnow()
+    round_.closed_at = now
+    round_.cancelled_at = now
+    round_.archived_at = now
+    keys = [item["key"] for item in round_.scope]
+    if keys:
+        for decision in await _current_decisions(session, epic.id):
+            if decision.key in keys and decision.review_state == DecisionReviewState.REVIEW:
+                decision.review_state = DecisionReviewState.APPROVED
+                decision.review_comment = None
+    await discover_service.add_message(
+        session,
+        idea,
+        author=DiscoverAuthor.SYSTEM,
+        kind=DiscoverMessageKind.TEXT,
+        body="Rodada complementar cancelada",
+        payload={"round_seq": round_.seq, "cancelled": True},
+    )
+    await session.commit()
+    logger.info(
+        "epic_complement_cancelled epic_id=%s project_id=%s round_seq=%d had_active_turn=%s",
+        epic.id,
+        epic.project_id,
+        round_.seq,
+        had_active_turn,
+        extra={
+            "event": "epic_complement_cancelled",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "round_seq": round_.seq,
+            "had_active_turn": had_active_turn,
+        },
+    )
+    orchestrator = discover_service.orchestrator()
+    if job_id is not None:
+        await orchestrator.cancel_discover_job(idea.project_id, job_id)
+    await orchestrator.broadcast_idea(
+        idea.project_id, idea.id, await discover_service.active_turn_status(session, idea)
+    )
+
+
 async def submit_review(
     session: AsyncSession, epic: Epic, revision: int, items: list[ReviewItem], user_id: uuid.UUID | None
 ) -> None:
     """Opens a review round on the decisions in `items` and dispatches its first turn (FR-016).
 
     An approved epic loses its approval and goes back to planning; its cards are left as they are (FR-020).
+    The exception is a focused adjustment (AD-509): an executing (or prepare-failed) epic with an approval, and
+    only decisions proposed after it (pending), opens a COMPLEMENT round with a scope and keeps the approval
+    and status. Any approved decision in `items` keeps the traditional flow.
     """
     ensure_active(epic)
     if epic.status not in REVIEWABLE:
@@ -448,26 +649,31 @@ async def submit_review(
             "Decisões desconhecidas ou repetidas",
             errors=[{"loc": ["body", "items"], "msg": f"unknown or repeated keys: {unknown or keys}"}],
         )
+    after_approval = epic.approved_revision is not None
+    focused = (
+        epic.status in (EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED)
+        and after_approval
+        and set(keys) <= set(await pending_decision_keys(session, epic))
+    )
+    if focused:
+        ensure_no_job_in_flight(epic)
     step = await discover_service.check_discover_ready(
         session, epic.project_id, IdeaKind.TECHNICAL, requested_by=user_id
     )
 
     comments = [(item.comment or "").strip() or None for item in items]
     scope: list[dict[str, Any]] = [{"key": key, "comment": c} for key, c in zip(keys, comments, strict=True)]
-    seq = (
-        await session.scalar(
-            select(func.max(TechRound.seq)).where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None))
-        )
-        or 0
-    ) + 1
-    session.add(TechRound(epic_id=epic.id, kind=TechRoundKind.REVIEW, seq=seq, scope=scope, started_by_id=user_id))
+    seq = await _next_seq(session, epic.id)
+    kind = TechRoundKind.COMPLEMENT if focused else TechRoundKind.REVIEW
+    session.add(TechRound(epic_id=epic.id, kind=kind, seq=seq, scope=scope, started_by_id=user_id))
     for key, comment in zip(keys, comments, strict=True):
         current[key].review_state = DecisionReviewState.REVIEW
         current[key].review_comment = comment
-    epic.approved_at = None
-    epic.approved_by_id = None
-    epic.approved_revision = None
-    epic.status = EpicStatus.PLANNING
+    if not focused:
+        epic.approved_at = None
+        epic.approved_by_id = None
+        epic.approved_revision = None
+        epic.status = EpicStatus.PLANNING
     epic.updated_at = utcnow()
     await session.flush()
     message = await discover_service.add_message(
@@ -475,11 +681,27 @@ async def submit_review(
         idea,
         author=DiscoverAuthor.SYSTEM,
         kind=DiscoverMessageKind.REVIEW_SCOPE,
-        body=review_scope_text(scope),
+        body=review_scope_text(scope, focused=focused),
         payload={"items": scope, "round_seq": seq},
     )
     turn = await discover_service.start_turn(session, idea, DiscoverTurnKind.CHAT, message, step, user_id)
     await session.commit()
+    logger.info(
+        "epic_review_opened epic_id=%s project_id=%s round_seq=%d after_approval=%s focused=%s",
+        epic.id,
+        epic.project_id,
+        seq,
+        after_approval,
+        focused,
+        extra={
+            "event": "epic_review_opened",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "round_seq": seq,
+            "after_approval": after_approval,
+            "focused": focused,
+        },
+    )
     await discover_service.orchestrator().dispatch_discover_turn(session, idea, turn)
 
 
@@ -504,15 +726,24 @@ async def restartable_epic(session: AsyncSession, idea: DiscoverIdea) -> Epic:
 
 
 async def round_of(session: AsyncSession, epic: Epic, created_at: datetime) -> TechRound:
-    """The active round a message of the technical conversation belongs to: the last one started before it."""
+    """The round a message of the technical conversation belongs to: the last one started before it.
+
+    Cancelled rounds are archived but still own their messages, so a restart from one of them is refused
+    (AD-508); rounds archived by a restart or a reconfirmed PRD are not considered."""
     round_ = await session.scalar(
         select(TechRound)
-        .where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None), TechRound.started_at <= created_at)
-        .order_by(TechRound.seq.desc())
+        .where(
+            TechRound.epic_id == epic.id,
+            TechRound.archived_at.is_(None) | TechRound.cancelled_at.is_not(None),
+            TechRound.started_at <= created_at,
+        )
+        .order_by(TechRound.started_at.desc(), TechRound.seq.desc())
         .limit(1)
     )
     if round_ is None:
         raise MessageNotRestartableError("A mensagem não pertence a uma rodada do refinamento técnico")
+    if round_.cancelled_at is not None:
+        raise MessageNotRestartableError("A mensagem pertence a uma rodada cancelada e não pode ser recomeçada")
     return round_
 
 
@@ -676,23 +907,46 @@ def _assign_keys(proposed: list[str | None], taken: set[str]) -> list[str]:
     return out
 
 
-async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: DecisionsEnvelope) -> str | None:
+@dataclass(frozen=True)
+class CloseResult:
+    """How a technical close turn ended: an error (the turn fails and the round stays open) or an outcome.
+
+    `outcome` is "additive", "altered" or "empty" for a complement round (AD-507) and None otherwise.
+    """
+
+    error: str | None = None
+    outcome: str | None = None
+
+
+COMPLEMENT_ADDITIVE = "additive"
+COMPLEMENT_ALTERED = "altered"
+COMPLEMENT_EMPTY = "empty"
+
+
+async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: DecisionsEnvelope) -> CloseResult:
     """Applies a valid `decisions` envelope to the conversation's epic and closes the open round.
 
     Returns an error when the envelope does not fit the round (the close turn then fails and the round
-    stays open); the caller commits. The round keeps the summary it closed with: a restart that reopens the
-    next round restores it (recomeçar conversas, D9).
+    stays open); an empty complement envelope is no error: the round stays open (outcome "empty"). The caller
+    commits. The round keeps the summary it closed with: a restart that reopens the next round restores it
+    (recomeçar conversas, D9).
     """
     epic = await _epic_of(session, idea)
     round_ = await open_round(session, epic.id)
     if round_ is None:
-        return "Nenhuma rodada do refinamento técnico está aberta"
+        return CloseResult("Nenhuma rodada do refinamento técnico está aberta")
+    outcome: str | None = None
     if round_.kind == TechRoundKind.INITIAL:
         error = await _apply_initial(session, epic, round_, envelope)
+    elif round_.kind == TechRoundKind.COMPLEMENT:
+        result = await _apply_complement(session, epic, round_, envelope)
+        if result.outcome == COMPLEMENT_EMPTY:
+            return result
+        error, outcome = result.error, result.outcome
     else:
         error = await _apply_review(session, epic, round_, envelope)
     if error is not None:
-        return error
+        return CloseResult(error)
     now = utcnow()
     round_.closed_at = now
     round_.summary_snapshot = epic.technical_summary
@@ -703,7 +957,102 @@ async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: D
         decision.review_state = DecisionReviewState.APPROVED
         decision.review_comment = None
     await session.flush()
-    return None
+    return CloseResult(None, outcome)
+
+
+async def _approved_keys(session: AsyncSession, epic: Epic) -> set[str]:
+    """Keys of the active decisions whose current version belongs to a round the approval already covered."""
+    if epic.approved_revision is None:
+        return set()
+    seq_of = {
+        rid: seq
+        for rid, seq in (
+            await session.execute(
+                select(TechRound.id, TechRound.seq).where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None))
+            )
+        ).all()
+    }
+    return {
+        d.key
+        for d in await _current_decisions(session, epic.id)
+        if seq_of.get(_current_version(d).round_id, epic.approved_revision + 1) <= epic.approved_revision
+    }
+
+
+async def _apply_complement(
+    session: AsyncSession, epic: Epic, round_: TechRound, envelope: DecisionsEnvelope
+) -> CloseResult:
+    """Closes a complement round and classifies it against the approved decisions (AD-507, D2):
+
+    - empty envelope: nothing changes and the round stays open;
+    - it touched or removed an approved decision: the keys are flagged, the approval is dropped and the epic
+      goes back to planning;
+    - otherwise it is additive and the approval is kept.
+    """
+    removed = [key.strip().upper() for key in envelope.removed]
+    if not envelope.decisions and not removed:
+        _log_complement_closed(epic, round_, COMPLEMENT_EMPTY, 0, 0, 0)
+        return CloseResult(None, COMPLEMENT_EMPTY)
+    approved = await _approved_keys(session, epic)
+    existing = {d.key for d in await _current_decisions(session, epic.id)}
+    new_count = sum(1 for d in envelope.decisions if d.key not in existing)
+    changed = [d.key for d in envelope.decisions if d.key in approved and d.key is not None]
+    removed_approved = [key for key in removed if key in approved]
+    error = await _apply_review(session, epic, round_, envelope)
+    if error is not None:
+        return CloseResult(error)
+    touched = [*changed, *removed_approved]
+    if not touched:
+        _log_complement_closed(epic, round_, COMPLEMENT_ADDITIVE, new_count, len(envelope.decisions) - new_count, len(removed))
+        return CloseResult(None, COMPLEMENT_ADDITIVE)
+    keys = {d.key: d for d in await _all_decisions(session, epic.id)}
+    for key in touched:
+        keys[key].changed_in_round_seq = round_.seq
+    round_.changed_outside_scope = touched
+    epic.approved_at = None
+    epic.approved_by_id = None
+    epic.approved_revision = None
+    epic.status = EpicStatus.PLANNING
+    _log_complement_closed(
+        epic, round_, COMPLEMENT_ALTERED, new_count, len(envelope.decisions) - new_count, len(removed)
+    )
+    return CloseResult(None, COMPLEMENT_ALTERED)
+
+
+async def _all_decisions(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecision]:
+    return list(
+        (
+            await session.scalars(
+                select(TechDecision).where(TechDecision.epic_id == epic_id, TechDecision.archived_at.is_(None))
+            )
+        ).all()
+    )
+
+
+def _log_complement_closed(
+    epic: Epic, round_: TechRound, outcome: str, new_count: int, altered_count: int, removed_count: int
+) -> None:
+    logger.info(
+        "epic_complement_closed epic_id=%s project_id=%s round_seq=%d outcome=%s new_count=%d altered_count=%d "
+        "removed_count=%d",
+        epic.id,
+        epic.project_id,
+        round_.seq,
+        outcome,
+        new_count,
+        altered_count,
+        removed_count,
+        extra={
+            "event": "epic_complement_closed",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "round_seq": round_.seq,
+            "outcome": outcome,
+            "new_count": new_count,
+            "altered_count": altered_count,
+            "removed_count": removed_count,
+        },
+    )
 
 
 async def _apply_initial(
@@ -781,7 +1130,9 @@ async def _apply_review(
             continue
         decision.current_version += 1
         session.add(_version(decision.id, decision.current_version, round_.id, data, repo_ids))
-        if decision.key not in scope:
+        # A plain complement round has no scope: nothing in it is "outside" (the closing's own classification is
+        # separate). A focused adjustment (AD-509) is a complement round with a scope, so it is checked like a review.
+        if (round_.kind != TechRoundKind.COMPLEMENT or scope) and decision.key not in scope:
             decision.changed_in_round_seq = round_.seq
             outside.append(decision.key)
     now = utcnow()

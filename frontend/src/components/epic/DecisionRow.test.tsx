@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { renderWithProviders, setupUser } from '../../test/utils';
@@ -40,6 +40,7 @@ function decision(overrides: Partial<TechDecision> = {}): TechDecision {
     current: version(),
     previous: null,
     versions_count: 1,
+    pending: false,
     ...overrides,
   };
 }
@@ -128,6 +129,8 @@ const lastRound: TechRound = {
   changed_outside_scope: ['D1'],
   started_at: '2026-11-02T10:00:00Z',
   closed_at: '2026-11-02T11:00:00Z',
+  objective: null,
+  cancelled_at: null,
 };
 
 describe('DecisionRow approval choice (feature 029, US3)', () => {
@@ -187,5 +190,57 @@ describe('DecisionRow approval choice (feature 029, US3)', () => {
     renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={decision()} lastRound={lastRound} />);
     expect(screen.queryByText(/nesta rodada/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ver diferenças' })).not.toBeInTheDocument();
+  });
+  describe('complement round badges (AD-507)', () => {
+    const complementRound: TechRound = { ...lastRound, kind: 'complement', scope: [], changed_outside_scope: ['D1'] };
+
+    it('tells approved, new and altered decisions apart', async () => {
+      const altered = decision({
+        key: 'D1',
+        changed_in_round_seq: 2,
+        previous: version({ description: 'Antes.' }),
+        current: version({ version: 2, round_id: 'r2', description: 'Depois.' }),
+        versions_count: 2,
+      });
+      const added = decision({ key: 'D4', pending: true, current: version({ round_id: 'r2' }) });
+      const kept = decision({ key: 'D2' });
+      renderWithProviders(
+        <>
+          <DecisionRow projectId="p1" epicId="e1" decision={altered} lastRound={complementRound} approved />
+          <DecisionRow projectId="p1" epicId="e1" decision={added} lastRound={complementRound} approved />
+          <DecisionRow projectId="p1" epicId="e1" decision={kept} lastRound={complementRound} approved />
+        </>,
+      );
+      const row = (key: string) => within(screen.getByLabelText(`Decisão ${key}`));
+      expect(row('D1').getByText('alterada fora do escopo')).toBeInTheDocument();
+      expect(row('D1').queryByText('aprovada')).not.toBeInTheDocument();
+      expect(row('D1').getByRole('button', { name: 'Ver diferenças' })).toBeInTheDocument();
+      expect(row('D4').getByText('nova, aguardando confirmação')).toBeInTheDocument();
+      expect(row('D4').queryByText('aprovada')).not.toBeInTheDocument();
+      expect(row('D2').getByText('aprovada')).toBeInTheDocument();
+      expect(row('D2').queryByText('nova, aguardando confirmação')).not.toBeInTheDocument();
+      await user.click(row('D1').getByRole('button', { name: 'Ver diferenças' }));
+      expect(screen.getByLabelText('Diferenças entre v1 e v2')).toBeInTheDocument();
+    });
+
+    it('shows no approved badge while the epic holds no approval', () => {
+      renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={decision()} />);
+      expect(screen.queryByText('aprovada')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Criar card shortcut (AD-511)', () => {
+    it('calls onCreateCard with the decision', async () => {
+      const onCreateCard = vi.fn();
+      const d = decision();
+      renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={d} onCreateCard={onCreateCard} />);
+      await user.click(screen.getByRole('button', { name: 'Criar card' }));
+      expect(onCreateCard).toHaveBeenCalledWith(d);
+    });
+
+    it('has no shortcut without onCreateCard', () => {
+      renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={decision()} />);
+      expect(screen.queryByRole('button', { name: 'Criar card' })).not.toBeInTheDocument();
+    });
   });
 });

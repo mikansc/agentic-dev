@@ -21,3 +21,18 @@ describe('CardRefs (feature 029)', () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe('CardRefs removed decisions (AD-510)', () => {
+  it('keeps a removed decision as history with the removida seal and no link', () => {
+    renderWithProviders(
+      <CardRefs card={makeCard({ decision_keys: ['D1', 'D7'] })} removedDecisionKeys={['D7']} />,
+      { route: '/' },
+    );
+
+    expect(screen.getByRole('link', { name: 'D1' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'D7' })).not.toBeInTheDocument();
+    const group = screen.getByRole('group', { name: 'Rastreabilidade' });
+    expect(group).toHaveTextContent('D7 removida');
+    expect(group).not.toHaveTextContent('D1 removida');
+  });
+});

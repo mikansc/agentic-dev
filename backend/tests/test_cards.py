@@ -930,3 +930,364 @@ def test_github_issue_number_edit_rejected_for_archived_epic(client: TestClient)
     clear = _patch(client, card["id"], github_issue_number=None)
     assert clear.status_code == 409 and clear.json()["code"] == "epic_archived"
     assert client.get(f"{API}/cards/{card['id']}").json()["github_issue_number"] == 42
+
+
+# ---------- manual links to decisions and PRD requirements (AD-510) ----------
+
+REFS_PRD = "# PRD\n- RF-01 Login\n- RNF-02 Rápido\n- US-05 Como usuário"
+
+
+def _refs_epic(client: TestClient, project_id: str, *, removed: tuple[str, ...] = ("D3",)) -> dict[str, Any]:
+    """An epic whose PRD cites RF-01, RNF-02 and US-05, with decisions D1, D2 and D3 (`removed` ones removed)."""
+    from tests.conftest import seed_decisions
+
+    response = client.post(
+        f"{API}/projects/{project_id}/epics", json={"title": "Auth", "objective": "Login", "prd": REFS_PRD}
+    )
+    assert response.status_code == 201, response.text
+    epic = response.json()
+    seed_decisions(epic["id"], ["D1", "D2", "D3"], removed=removed)
+    return epic
+
+
+def _refs_card(client: TestClient, project_id: str, epic_id: str, **body: Any) -> dict[str, Any]:
+    return _create(client, project_id, epic_id=epic_id, **body)
+
+
+def _links(client: TestClient, card_id: str) -> tuple[list[str], list[str]]:
+    stored = client.get(f"{API}/cards/{card_id}").json()
+    return stored["decision_keys"], stored["requirement_refs"]
+
+
+def test_create_card_links_decisions_and_requirements_normalized(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+
+    card = _refs_card(
+        client, project_id, epic["id"], decision_keys=[" d1", "D2", "D1"], requirement_refs=["rf-01", "RF-01", "US-05"]
+    )
+
+    assert (card["decision_keys"], card["requirement_refs"]) == (["D1", "D2"], ["RF-01", "US-05"])
+    assert _links(client, card["id"]) == (["D1", "D2"], ["RF-01", "US-05"])
+
+
+def test_create_card_without_links_has_none(client: TestClient) -> None:
+    card = _create(client, _project(client))
+
+    assert (card["decision_keys"], card["requirement_refs"]) == ([], [])
+
+
+@pytest.mark.parametrize("body", [{"decision_keys": ["D1"]}, {"requirement_refs": ["RF-01"]}])
+def test_create_card_links_without_an_epic_are_refused(client: TestClient, body: dict[str, Any]) -> None:
+    project_id = _project(client)
+
+    response = client.post(f"{API}/projects/{project_id}/cards", json={"title": "Solo", **body})
+
+    assert response.status_code == 422, response.text
+    assert client.get(f"{API}/projects/{project_id}/board").json() == []
+
+
+@pytest.mark.parametrize("keys", [["D9"], ["D3"], ["D1", "D3"]])
+def test_create_card_refuses_unknown_or_removed_decisions(client: TestClient, keys: list[str]) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+
+    response = client.post(
+        f"{API}/projects/{project_id}/cards", json={"title": "x", "epic_id": epic["id"], "decision_keys": keys}
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "unknown_decision"
+    assert _board_ids(client, project_id) == {c["id"] for c in epic["cards"]}
+
+
+def test_create_card_refuses_decisions_of_another_epic(client: TestClient) -> None:
+    project_id = _project(client)
+    _refs_epic(client, project_id)
+    other = _epic(client, project_id, title="Other")
+
+    response = client.post(
+        f"{API}/projects/{project_id}/cards", json={"title": "x", "epic_id": other["id"], "decision_keys": ["D1"]}
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "unknown_decision"
+
+
+def test_create_card_refuses_requirements_outside_the_prd(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+
+    response = client.post(
+        f"{API}/projects/{project_id}/cards",
+        json={"title": "x", "epic_id": epic["id"], "requirement_refs": ["RF-01", "RF-99"]},
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "unknown_requirement"
+
+
+def test_create_card_links_are_refused_for_completed_and_archived_epics(client: TestClient) -> None:
+    project_id = _project(client)
+    completed = _refs_epic(client, project_id)
+    _set_epic_status(completed["id"], EpicStatus.COMPLETED)
+    archived = _refs_epic(client, project_id)
+    _archive_epic(client, project_id, archived["id"])
+
+    on_completed = client.post(
+        f"{API}/projects/{project_id}/cards", json={"title": "x", "epic_id": completed["id"], "decision_keys": ["D1"]}
+    )
+    on_archived = client.post(
+        f"{API}/projects/{project_id}/cards", json={"title": "x", "epic_id": archived["id"], "decision_keys": ["D1"]}
+    )
+
+    assert (on_completed.status_code, on_completed.json()["code"]) == (409, "epic_state")
+    assert (on_archived.status_code, on_archived.json()["code"]) == (409, "epic_archived")
+
+
+@pytest.mark.parametrize("body", [{"decision_keys": None}, {"requirement_refs": None}, {"decision_keys": [" "]}])
+def test_patch_refuses_null_or_blank_links(client: TestClient, body: dict[str, Any]) -> None:
+    project_id = _project(client)
+    card = _refs_card(client, project_id, _refs_epic(client, project_id)["id"], decision_keys=["D1"])
+
+    response = _patch(client, card["id"], **body)
+
+    assert response.status_code == 422, response.text
+    assert _links(client, card["id"]) == (["D1"], [])
+
+
+@pytest.mark.parametrize(
+    ("column", "status"),
+    [
+        ("backlog", "idle"),
+        ("doing", "running"),
+        ("doing", "queued"),
+        ("doing", "waiting_slot"),
+        ("doing", "waiting_clone"),
+        ("review", "ready_for_review"),
+    ],
+)
+def test_isolated_links_edit_works_in_any_column_and_status(
+    client: TestClient, caplog: pytest.LogCaptureFixture, column: str, status: str
+) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+    card = _refs_card(client, project_id, epic["id"], decision_keys=["D1"])
+    job_id = uuid.uuid4()
+    _set_card(card["id"], column=column, status=CardStatus(status), current_job_id=job_id, position=3)
+    caplog.set_level("INFO", logger="app.services.cards")
+
+    response = _patch(client, card["id"], decision_keys=["D2"], requirement_refs=["RNF-02"])
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["decision_keys"], body["requirement_refs"]) == (["D2"], ["RNF-02"])
+    # Nothing but the links changed: placement, status and the in-flight job stay as they were.
+    assert (body["column"], body["position"], body["status"]) == (column, 3, status)
+    assert body["current_job_id"] == str(job_id)
+    assert _links(client, card["id"]) == (["D2"], ["RNF-02"])
+    record = [r for r in caplog.records if getattr(r, "event", None) == "card_refs_updated"][-1]
+    assert (record.card_id, record.isolated, record.decision_count, record.requirement_count) == (
+        card["id"],
+        True,
+        1,
+        1,
+    )
+
+
+def test_isolated_links_edit_alone_clears_with_an_empty_list(client: TestClient) -> None:
+    project_id = _project(client)
+    card = _refs_card(
+        client, project_id, _refs_epic(client, project_id)["id"], decision_keys=["D1"], requirement_refs=["RF-01"]
+    )
+
+    response = _patch(client, card["id"], decision_keys=[])
+
+    assert response.status_code == 200, response.text
+    assert _links(client, card["id"]) == ([], ["RF-01"])
+
+
+def test_isolated_links_edit_does_not_touch_the_running_job_or_queue(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+    card = _refs_card(client, project_id, epic["id"])
+    other = _refs_card(client, project_id, epic["id"], title="Next")
+    _set_card(card["id"], column="doing", status=CardStatus.RUNNING, current_job_id=uuid.uuid4(), position=1)
+    _set_card(other["id"], column="doing", status=CardStatus.QUEUED, position=2)
+
+    assert _patch(client, card["id"], decision_keys=["D1"]).status_code == 200
+
+    async def work(session: AsyncSession) -> tuple[Any, ...]:
+        rows = await session.execute(
+            select(TaskCard.id, TaskCard.column, TaskCard.status, TaskCard.position, func.count(AgentRun.id))
+            .outerjoin(AgentRun, AgentRun.card_id == TaskCard.id)
+            .where(TaskCard.id.in_([uuid.UUID(card["id"]), uuid.UUID(other["id"])]))
+            .group_by(TaskCard.id)
+            .order_by(TaskCard.position)
+        )
+        return tuple(tuple(row)[1:4] for row in rows)
+
+    assert run_db(work) == (("doing", CardStatus.RUNNING, 1), ("doing", CardStatus.QUEUED, 2))
+
+
+def test_isolated_links_edit_is_refused_on_archived_cards_and_epics(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+    archived_card = _refs_card(client, project_id, epic["id"], decision_keys=["D1"])
+    _set_card(archived_card["id"], column="production", status=CardStatus.SUCCESS, is_archived=True)
+    completed = _refs_epic(client, project_id)
+    on_completed = _refs_card(client, project_id, completed["id"], decision_keys=["D1"])
+    _set_epic_status(completed["id"], EpicStatus.COMPLETED)
+    archived = _refs_epic(client, project_id)
+    on_archived = _refs_card(client, project_id, archived["id"], decision_keys=["D1"])
+    _archive_epic(client, project_id, archived["id"])
+    standalone = _create(client, project_id)
+
+    results = [
+        (_patch(client, card["id"], decision_keys=["D2"]), code)
+        for card, code in [
+            (archived_card, "card_not_editable"),
+            (on_completed, "epic_state"),
+            (on_archived, "epic_archived"),
+            (standalone, "card_not_editable"),
+        ]
+    ]
+
+    for response, code in results:
+        assert (response.status_code, response.json()["code"]) == (409, code), response.text
+    assert _links(client, on_completed["id"]) == (["D1"], [])
+    assert _links(client, on_archived["id"]) == (["D1"], [])
+
+
+def test_isolated_links_edit_is_refused_on_the_epic_controller_card(client: TestClient) -> None:
+    epic = _refs_epic(client, _project(client))
+
+    response = _patch(client, epic["cards"][0]["id"], decision_keys=["D1"])
+
+    assert (response.status_code, response.json()["code"]) == (409, "card_not_editable")
+
+
+def test_isolated_links_edit_validates_only_the_added_keys(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+    card = _refs_card(client, project_id, epic["id"])
+    # D3 was removed after the link, and a free citation sits among the requirements (agent-generated card).
+    _set_card(
+        card["id"], decision_keys=["D1", "D3"], requirement_refs=["O usuário entra com GitHub", "RF-01"], column="doing"
+    )
+
+    kept = _patch(client, card["id"], decision_keys=["D1", "D2", "D3"], requirement_refs=["o usuário entra com github"])
+    assert kept.status_code == 200, kept.text
+    # The removed D3 stays as history and the citation keeps the form it was written in.
+    assert _links(client, card["id"]) == (["D1", "D2", "D3"], ["O usuário entra com GitHub"])
+
+    refused = _patch(client, card["id"], decision_keys=["D1", "D2", "D3", "D9"])
+    assert (refused.status_code, refused.json()["code"]) == (422, "unknown_decision")
+    assert _links(client, card["id"]) == (["D1", "D2", "D3"], ["O usuário entra com GitHub"])
+
+    dropped = _patch(client, card["id"], decision_keys=["D1"])
+    assert dropped.status_code == 200, dropped.text
+    assert _links(client, card["id"])[0] == ["D1"]
+
+    readded = _patch(client, card["id"], decision_keys=["D1", "D3"])
+    assert (readded.status_code, readded.json()["code"]) == (422, "unknown_decision")
+
+
+def test_isolated_links_edit_refuses_requirements_outside_the_prd(client: TestClient) -> None:
+    project_id = _project(client)
+    card = _refs_card(client, project_id, _refs_epic(client, project_id)["id"], requirement_refs=["RF-01"])
+
+    response = _patch(client, card["id"], requirement_refs=["RF-01", "RF-77"])
+
+    assert (response.status_code, response.json()["code"]) == (422, "unknown_requirement")
+    assert _links(client, card["id"]) == ([], ["RF-01"])
+
+
+@pytest.mark.parametrize("state", [{"column": "doing"}, {"status": CardStatus.RUNNING}, {"is_archived": True}])
+def test_mixed_payload_with_links_outside_the_backlog_applies_nothing(
+    client: TestClient, state: dict[str, Any]
+) -> None:
+    project_id = _project(client)
+    card = _refs_card(client, project_id, _refs_epic(client, project_id)["id"], decision_keys=["D1"])
+    _set_card(card["id"], **state)
+
+    response = _patch(client, card["id"], title="Renamed", decision_keys=["D2"], requirement_refs=["RF-01"])
+
+    assert (response.status_code, response.json()["code"]) == (409, "card_not_editable")
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["title"], stored["decision_keys"], stored["requirement_refs"]) == (card["title"], ["D1"], [])
+
+
+def test_mixed_payload_with_invalid_links_in_the_backlog_applies_nothing(client: TestClient) -> None:
+    project_id = _project(client)
+    card = _refs_card(client, project_id, _refs_epic(client, project_id)["id"], decision_keys=["D1"])
+
+    response = _patch(client, card["id"], title="Renamed", decision_keys=["D2", "D9"])
+
+    assert (response.status_code, response.json()["code"]) == (422, "unknown_decision")
+    stored = client.get(f"{API}/cards/{card['id']}").json()
+    assert (stored["title"], stored["decision_keys"]) == (card["title"], ["D1"])
+
+
+def test_mixed_payload_with_links_in_the_backlog_saves_everything(client: TestClient) -> None:
+    project_id = _project(client)
+    card = _refs_card(client, project_id, _refs_epic(client, project_id)["id"])
+
+    response = _patch(client, card["id"], title="Renamed", decision_keys=["D2"], requirement_refs=["US-05"])
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["title"], body["decision_keys"], body["requirement_refs"]) == ("Renamed", ["D2"], ["US-05"])
+
+
+def test_switching_the_epic_clears_the_previous_links(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+    card = _refs_card(client, project_id, epic["id"], decision_keys=["D1"], requirement_refs=["RF-01"])
+    other = _epic(client, project_id, title="Other")
+
+    response = _patch(client, card["id"], epic_id=other["id"])
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["decision_keys"], response.json()["requirement_refs"]) == ([], [])
+    assert _links(client, card["id"]) == ([], [])
+
+
+def test_removing_the_epic_clears_the_links(client: TestClient) -> None:
+    project_id = _project(client)
+    card = _refs_card(
+        client, project_id, _refs_epic(client, project_id)["id"], decision_keys=["D1"], requirement_refs=["RF-01"]
+    )
+
+    response = _patch(client, card["id"], epic_id=None)
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["epic_id"], response.json()["decision_keys"]) == (None, [])
+    assert _links(client, card["id"]) == ([], [])
+
+
+def test_switching_the_epic_with_new_links_validates_them_against_the_new_epic(client: TestClient) -> None:
+    project_id = _project(client)
+    epic = _refs_epic(client, project_id)
+    card = _refs_card(client, project_id, epic["id"], decision_keys=["D1"])
+    other = _refs_epic(client, project_id)
+
+    # D1 was linked to the former epic: against the new one it is a new link, valid here too.
+    ok = _patch(client, card["id"], epic_id=other["id"], decision_keys=["D2"])
+    assert ok.status_code == 200, ok.text
+    assert _links(client, card["id"]) == (["D2"], [])
+
+    refused = _patch(client, card["id"], epic_id=epic["id"], decision_keys=["D3"])
+    assert (refused.status_code, refused.json()["code"]) == (422, "unknown_decision")
+    assert _links(client, card["id"]) == (["D2"], [])
+
+
+def test_links_with_the_epic_removed_in_the_same_request_are_refused(client: TestClient) -> None:
+    project_id = _project(client)
+    card = _refs_card(client, project_id, _refs_epic(client, project_id)["id"], decision_keys=["D1"])
+
+    response = _patch(client, card["id"], epic_id=None, decision_keys=["D2"])
+
+    assert response.status_code == 422, response.text
+    assert client.get(f"{API}/cards/{card['id']}").json()["epic_id"] == card["epic_id"]
+    assert _links(client, card["id"]) == (["D1"], [])

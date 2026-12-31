@@ -47,6 +47,7 @@ from app.models import (
     IdeaStatus,
     PipelineScope,
     PipelineStep,
+    TechRoundKind,
     UsageRecord,
     User,
 )
@@ -79,7 +80,12 @@ from app.services import discover_context, discover_envelope, fallback_errors
 from app.services import project_repositories as repository_service
 from app.services import projects as project_service
 from app.services.connection_manager import IDEA_CONTEXT_PROTOCOL_VERSION, MULTI_REPO_PROTOCOL_VERSION, manager
-from app.services.discover_defaults import DISCOVER_CLOSE_INSTRUCTION, TECH_CLOSE_INSTRUCTION
+from app.services.discover_defaults import (
+    COMPLEMENT_EMPTY_TEXT,
+    DISCOVER_CLOSE_INSTRUCTION,
+    TECH_CLOSE_INSTRUCTION,
+    TECH_COMPLEMENT_CLOSE_INSTRUCTION,
+)
 from app.services.discover_envelope import (
     DecisionsEnvelope,
     PrdEnvelope,
@@ -124,6 +130,7 @@ TECH_STATUS_TEXT = {
     "generating": "Gerando decisões técnicas…",
     "ready": "Decisões técnicas geradas",
     "failed": "Falha ao gerar as decisões técnicas",
+    "empty": COMPLEMENT_EMPTY_TEXT,
 }
 RUNNER_LOST = "Runner desconectado"
 NO_RUNNER = "Nenhum Local Runner online para este projeto"
@@ -464,12 +471,15 @@ async def active_turn_status(session: AsyncSession, idea: DiscoverIdea) -> Disco
     return turn.status if turn is not None else None
 
 
-def turn_content(turn: DiscoverTurn, trigger: DiscoverMessage | None) -> str:
-    """The message a turn sends to the agent (DISCOVER_DISPATCH.message)."""
+def turn_content(
+    turn: DiscoverTurn, trigger: DiscoverMessage | None, round_kind: TechRoundKind | None = None
+) -> str:
+    """The message a turn sends to the agent (DISCOVER_DISPATCH.message); `round_kind` is the technical round
+    the turn runs in, which picks the closing instruction."""
     if turn.kind == DiscoverTurnKind.CLOSE:
         return DISCOVER_CLOSE_INSTRUCTION
     if turn.kind == DiscoverTurnKind.TECH_CLOSE:
-        return TECH_CLOSE_INSTRUCTION
+        return TECH_COMPLEMENT_CLOSE_INSTRUCTION if round_kind == TechRoundKind.COMPLEMENT else TECH_CLOSE_INSTRUCTION
     return (trigger.body or "") if trigger is not None else ""
 
 
@@ -565,15 +575,17 @@ async def finish_turn(
                     agent_model_id=model_id,
                 )
                 normalized = isinstance(envelope, DecisionsEnvelope)
-            error = (
+            close = (
                 await epic_technical.apply_decisions(session, idea, envelope)
                 if isinstance(envelope, DecisionsEnvelope)
-                else INVALID_CLOSE_REPLY
+                else epic_technical.CloseResult(INVALID_CLOSE_REPLY)
             )
+            error = close.error
             if error is None:
                 if normalized:
                     turn.envelope_normalized = True
-                await _set_prd_status(session, turn, "ready")
+                # An empty complement keeps its round open: the closing message says so instead of "ready".
+                await _set_prd_status(session, turn, "empty" if close.outcome == "empty" else "ready")
             else:
                 status = DiscoverTurnStatus.FAILED
         else:
@@ -1700,6 +1712,19 @@ async def restart_from(
     return read
 
 
+async def interrupt_turn(session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn) -> uuid.UUID | None:
+    """Interrupts a turn of the locked `idea` that is still running or waiting for the clone. Does not commit.
+
+    Returns the job id the caller must send to `cancel_discover_job` after committing, or None when the turn
+    was waiting for the clone: no runner has it yet (D10). Raises TurnNotRunningError for any other state."""
+    await session.refresh(turn)
+    if turn.status not in (DiscoverTurnStatus.RUNNING, DiscoverTurnStatus.WAITING_CLONE):
+        raise TurnNotRunningError("O turno não está em andamento")
+    running = turn.status == DiscoverTurnStatus.RUNNING
+    await finish_turn(session, idea, turn, DiscoverTurnStatus.CANCELLED)
+    return turn.job_id if running else None
+
+
 async def cancel_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UUID) -> IdeaRead:
     """Interrupts the running turn at once and asks the runner to stop it; a late finish is ignored (R14).
 
@@ -1708,14 +1733,10 @@ async def cancel_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.U
     turn = await session.get(DiscoverTurn, turn_id)
     if turn is None or turn.idea_id != idea.id:
         raise NotFoundError("Turno não encontrado")
-    await session.refresh(turn)
-    if turn.status not in (DiscoverTurnStatus.RUNNING, DiscoverTurnStatus.WAITING_CLONE):
-        raise TurnNotRunningError("O turno não está em andamento")
-    running = turn.status == DiscoverTurnStatus.RUNNING
-    await finish_turn(session, idea, turn, DiscoverTurnStatus.CANCELLED)
+    job_id = await interrupt_turn(session, idea, turn)
     await session.commit()
-    if running:
-        await orchestrator().cancel_discover_job(idea.project_id, turn.job_id)
+    if job_id is not None:
+        await orchestrator().cancel_discover_job(idea.project_id, job_id)
     return await _broadcast(session, idea)
 
 

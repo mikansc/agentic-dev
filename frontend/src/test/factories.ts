@@ -14,6 +14,7 @@ import {
   type CatalogModelUsage,
   type ProviderProfile,
   type EpicSummary,
+  type TechDecision,
   type Epic,
   type EpicRepository,
   type GitHubOwnerList,
@@ -39,6 +40,7 @@ import {
   type RunnerMachine,
   type RunnerProject,
   type TaskCard,
+  TechRound,
 } from '../types/api';
 
 /**
@@ -303,6 +305,21 @@ export function makeEpicRepository(overrides: Partial<EpicRepository> = {}): Epi
   };
 }
 
+export function makeTechRound(overrides: Partial<TechRound> = {}): TechRound {
+  return {
+    id: 'r1',
+    kind: 'initial',
+    seq: 1,
+    scope: [],
+    changed_outside_scope: [],
+    started_at: '2026-11-01T10:00:00Z',
+    closed_at: null,
+    objective: null,
+    cancelled_at: null,
+    ...overrides,
+  };
+}
+
 export function makeEpic(overrides: Partial<Epic> = {}): Epic {
   return {
     ...makeEpicSummary(),
@@ -329,8 +346,13 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     source_idea_id: null,
     technical_conversation_id: null,
     open_round: null,
+    complement_open: false,
+    pending_confirmation: false,
     last_round: null,
     decisions: [],
+    requirement_ids: ['RF-01'],
+    removed_decision_keys: [],
+    pending_decision_keys: [],
     cards: [],
     ...overrides,
   };
@@ -648,4 +670,31 @@ export function makeHandoffRefs(overrides: Partial<HandoffRefs> & { fileCount?: 
           note: null,
         }));
   return { files, commits: [], pr_url: null, checks: [], ...rest };
+}
+
+export function makeTechDecision(key: string, title: string, overrides: Partial<TechDecision> = {}): TechDecision {
+  return {
+    key,
+    position: Number(key.replace(/\D/g, '')),
+    review_state: 'approved',
+    review_comment: null,
+    changed_in_round_seq: null,
+    current: {
+      version: 1,
+      round_id: 'r1',
+      title,
+      description: 'd',
+      requirement_refs: [],
+      repositories: [],
+      cross_cutting: true,
+      tradeoffs: 't',
+      impacts: 'i',
+      adr: null,
+      created_at: '2026-11-01T10:00:00Z',
+    },
+    previous: null,
+    versions_count: 1,
+    pending: false,
+    ...overrides,
+  };
 }

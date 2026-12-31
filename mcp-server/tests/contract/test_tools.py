@@ -56,6 +56,9 @@ EPIC_TOOLS = {
     "approve_epic",
     "retry_epic_preparation",
     "generate_epic_cards_for_changes",
+    "start_complementary_round",
+    "cancel_complementary_round",
+    "confirm_technical_changes",
 }
 KANBAN_TOOLS = {
     "create_card",
@@ -342,6 +345,26 @@ EPIC_CALLS = [
         "POST",
         f"/projects/{P}/epics/{E}/technical/review",
         body={"revision": 2, "items": [{"key": "D2", "comment": "E o refresh?"}, {"key": "D5"}]},
+    ),
+    Call(
+        "start_complementary_round",
+        {"project_id": P, "epic_id": E, "objective": "Cobrir exportação"},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/complement",
+        body={"objective": "Cobrir exportação"},
+    ),
+    Call(
+        "cancel_complementary_round",
+        {"project_id": P, "epic_id": E},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/complement/cancel",
+    ),
+    Call(
+        "confirm_technical_changes",
+        {"project_id": P, "epic_id": E, "revision": 3},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/confirm",
+        body={"revision": 3},
     ),
     Call(
         "approve_epic",
@@ -1487,7 +1510,7 @@ async def test_get_pipeline_omits_legacy_handoff_flags(mcp: Client, mock_api: Mo
 
 async def test_catalog_has_84_operations(mcp: Client) -> None:
     catalog = await tools(mcp)
-    assert len(catalog) == 84
+    assert len(catalog) == 87
     assert "set_column_handoff" not in catalog
 
 
@@ -2085,7 +2108,7 @@ async def test_update_card_type_null_alone_is_refused_as_omitted(mcp: Client, mo
     is_error, text = await call(mcp, "update_card", {"card_id": C, "type": None})
     assert is_error
     assert text.startswith(
-        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id"
+        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true, repository_id, decision_keys ou requirement_refs"
     )
     assert mock_api.requests == []
 
@@ -2094,7 +2117,7 @@ async def test_update_card_empty_with_key_fails_before_lookup(mcp: Client, mock_
     is_error, text = await call(mcp, "update_card", {"card_id": "SPEC-7"})
     assert is_error
     assert text.startswith(
-        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id"
+        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true, repository_id, decision_keys ou requirement_refs"
     )
     assert mock_api.requests == []
 
@@ -2853,3 +2876,17 @@ async def test_agent_tag_descriptions_and_instructions(mcp: Client) -> None:
     assert "tag_ids" in (catalog["update_agent"].description or "")
     for name in ("list_agent_tags", "create_agent_tag", "update_agent_tag", "delete_agent_tag"):
         assert name in INSTRUCTIONS, name
+
+
+async def test_submit_technical_review_documents_the_focused_adjustment(mcp: Client) -> None:
+    description = (await tools(mcp))["submit_technical_review"].description or ""
+    assert "Ajuste focado" in description
+    assert "pendentes" in description
+    assert "start_complementary_round" in description
+
+
+async def test_server_instructions_mention_the_complementary_round_flow(mcp: Client) -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    for name in ("start_complementary_round", "cancel_complementary_round", "confirm_technical_changes"):
+        assert name in INSTRUCTIONS

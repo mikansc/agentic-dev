@@ -709,6 +709,8 @@ def test_technical_turn_carries_the_epic_context(client: TestClient) -> None:
             }
         ],
         "decisions": [],
+        "round_kind": "initial",
+        "objective": None,
     }
     assert first["step"]["name"] == "Arquiteto técnico"
     # No slot is taken: the turn is not in the project's slot queue.
@@ -726,6 +728,7 @@ def test_technical_turn_carries_the_epic_context(client: TestClient) -> None:
     assert after["decisions"] == [
         {
             "key": "D1",
+            "approved": False,
             "version": 1,
             "title": "OAuth",
             "description": "d",

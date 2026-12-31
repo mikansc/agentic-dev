@@ -247,6 +247,9 @@ def test_waiting_slot_move_broadcasts_the_slot_queue(client: TestClient) -> None
     set_card(card["id"], status="waiting_slot", queued_at=utcnow())
 
     with client.websocket_connect(f"/ws/clients?project_id={project['id']}") as browser:
+        # The server subscribes the browser after accepting it and only then sends RUNNER_STATUS: moving the card
+        # before reading it could broadcast the queue to no one.
+        assert browser.receive_json()["type"] == "RUNNER_STATUS"
         _change_board(client, card["id"], target["id"])
         event = receive_until(browser, lambda message: message["type"] == "SLOT_QUEUE")
     assert event["items"] == []

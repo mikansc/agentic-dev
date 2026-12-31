@@ -826,7 +826,7 @@ operação de `/api/v1` documenta `401` e `403`; as que têm parâmetro no camin
 ## Servidor MCP
 
 O `agentic-mcp` deixa assistentes de IA compatíveis com MCP (Claude Code, Claude Desktop, Cursor…) consultarem e
-conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 84 operações:
+conduzirem o Agentic Dev em nome de um usuário. Há duas formas de conectar, com as mesmas 87 operações:
 
 - **Remota** (passo 2): a própria instância serve o MCP em `https://<instância>/mcp`. O cliente só precisa da URL
   e do token; serve também para agentes rodando em servidores.
@@ -926,8 +926,8 @@ Claude Desktop (`claude_desktop_config.json`) e Cursor (`.cursor/mcp.json`) usam
 Sem `AGENTIC_MCP_URL` ou `AGENTIC_MCP_TOKEN`, o servidor inicia mesmo assim e toda operação responde
 `nao_autenticado` dizendo o que configurar.
 
-**Operações (84).** Distribuição por módulo: `read.py` (20), `boards.py` (2), `discover.py` (17),
-`epics.py` (10), `kanban.py` (14), `config.py` (13), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
+**Operações (87).** Distribuição por módulo: `read.py` (20), `boards.py` (2), `discover.py` (17),
+`epics.py` (13), `kanban.py` (14), `config.py` (13), `notes.py` (6) e `templates.py` (2). Leitura: `get_current_user`, `list_projects`, `get_project`, `list_project_repositories` (vínculos ativos, paginados), `list_epics` (ativos ou
 arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, decisões e PR de cada card),
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents` (com filtros opcionais `scope`, `q`, `tag_ids`, `tag_mode` e `untagged`; combinações `untagged=true` + `tag_ids` são recusadas localmente), `list_agent_tags` (catálogo global de tags com `agent_count`, `global_agent_count` e `project_count`), `get_agent` (inclui `tags`), `list_models` (ID, título, identificador, `harness`, `instructor_mode` e os níveis de esforço aceitos em
