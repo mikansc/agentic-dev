@@ -1788,6 +1788,121 @@ def test_tech_close_fallback_invalid_envelope_fails_with_composed_error(
 
 
 
+# ---------- closing a complement round (AD-507) ----------
+
+
+def approved_complement(
+    client: TestClient, project: dict[str, Any], runner: Any, status: EpicStatus = EpicStatus.EXECUTING
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An approved epic (revision 1, D1-D3) in `status` with a complement round (seq 2) open."""
+    epic, idea = refined_epic(client, project, runner)
+    assert approve(client, epic).status_code == 200
+    set_epic(epic, status=status, job_id=None, job_queued_at=None, waiting_clone_at=None, job_action=None)
+    assert complement(client, epic).status_code == 202
+    sync_runner(runner)
+    return epic, idea
+
+
+def new_decision(title: str) -> dict[str, Any]:
+    return {"title": title, "description": "nova", "requirement_refs": ["RF-01"], "tradeoffs": "t", "impacts": "i"}
+
+
+@pytest.mark.parametrize("status", [EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED])
+def test_closing_an_additive_complement_keeps_the_approval(
+    client: TestClient, status: EpicStatus, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = approved_complement(client, project, runner, status)
+        before = client.get(epic_url(epic)).json()
+        with caplog.at_level("INFO"):
+            body = close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [new_decision("Nova")]})
+    assert body["open_round"] is None and body["technical_revision"] == 2
+    assert body["status"] == status.value
+    assert (body["approved_at"], body["approved_revision"]) == (before["approved_at"], 1)
+    by_key = {d["key"]: d for d in body["decisions"]}
+    assert sorted(by_key) == ["D1", "D2", "D3", "D4"]
+    assert by_key["D4"]["current"]["version"] == 1 and by_key["D4"]["changed_in_round_seq"] is None
+    assert body["last_round"]["changed_outside_scope"] == []
+    events = [r for r in caplog.records if getattr(r, "event", None) == "epic_complement_closed"]
+    assert len(events) == 1
+    assert (events[0].outcome, events[0].new_count, events[0].altered_count, events[0].removed_count) == (
+        "additive",
+        1,
+        0,
+        0,
+    )
+
+
+def test_closing_an_empty_complement_keeps_the_round_open(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+    from app.services.discover_defaults import COMPLEMENT_EMPTY_TEXT
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = approved_complement(client, project, runner)
+        with caplog.at_level("INFO"):
+            body = close_with(client, epic, idea, runner, {"type": "decisions", "decisions": []})
+        messages = conversation(client, epic)["messages"]
+    assert body["open_round"] is not None and body["open_round"]["kind"] == "complement"
+    assert body["technical_revision"] == 1 and body["approved_revision"] == 1 and body["status"] == "executing"
+    status_message = next(m for m in reversed(messages) if m["kind"] == "prd_status")
+    assert status_message["payload"] == {"status": "empty"} and status_message["body"] == COMPLEMENT_EMPTY_TEXT
+    assert not [m for m in messages if m["kind"] == "error"]
+    events = [r for r in caplog.records if getattr(r, "event", None) == "epic_complement_closed"]
+    assert [(e.outcome, e.new_count, e.altered_count, e.removed_count) for e in events] == [("empty", 0, 0, 0)]
+
+
+@pytest.mark.parametrize(
+    ("envelope", "changed_keys", "counts"),
+    [
+        ({"decisions": [changed("D1", "Decisão 1 ajustada"), new_decision("Nova")]}, ["D1"], (1, 1, 0)),
+        ({"decisions": [], "removed": ["D2"]}, ["D2"], (0, 0, 1)),
+    ],
+)
+def test_closing_a_complement_that_touches_an_approved_decision_drops_the_approval(
+    client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+    envelope: dict[str, Any],
+    changed_keys: list[str],
+    counts: tuple[int, int, int],
+) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = approved_complement(client, project, runner)
+        with caplog.at_level("INFO"):
+            body = close_with(client, epic, idea, runner, {"type": "decisions", **envelope})
+    assert body["open_round"] is None and body["technical_revision"] == 2
+    assert body["status"] == "planning"
+    assert (body["approved_at"], body["approved_by"], body["approved_revision"]) == (None, None, None)
+    assert body["last_round"]["changed_outside_scope"] == changed_keys
+    by_key = {d["key"]: d for d in body["decisions"]}
+    for key in changed_keys:
+        if key in by_key:
+            assert by_key[key]["changed_in_round_seq"] == 2
+    untouched = [k for k in ("D1", "D2", "D3") if k not in changed_keys]
+    assert all(by_key[k]["changed_in_round_seq"] is None for k in untouched)
+    events = [r for r in caplog.records if getattr(r, "event", None) == "epic_complement_closed"]
+    assert [(e.outcome, e.new_count, e.altered_count, e.removed_count) for e in events] == [("altered", *counts)]
+
+
+def test_closing_a_complement_in_planning_without_approval_joins_the_normal_flow(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        sync_runner(runner)
+        body = close_with(
+            client,
+            epic,
+            idea,
+            runner,
+            {"type": "decisions", "decisions": [changed("D1", "Ajustada"), new_decision("Nova")]},
+        )
+    assert body["status"] == "planning" and body["approved_revision"] is None and body["technical_revision"] == 2
+    assert body["last_round"]["changed_outside_scope"] == []
+    assert {d["key"]: d["review_state"] for d in body["decisions"]}["D4"] == "approved"
+
+
 # ---------- confirming novelties and focused adjustment (AD-509) ----------
 
 IDLE = {"job_id": None, "job_queued_at": None, "waiting_clone_at": None, "job_action": None}

@@ -23,6 +23,7 @@ export const TECH_STATUS_TEXT: Record<PrdStatus, string> = {
   generating: 'Gerando decisões técnicas…',
   ready: 'Decisões técnicas geradas',
   failed: 'Falha ao gerar as decisões técnicas',
+  empty: 'Nenhuma decisão nova foi adicionada; continue a conversa ou cancele a rodada',
 };
 
 const CONFLICT_TEXT: Record<string, string> = {

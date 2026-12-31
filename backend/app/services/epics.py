@@ -27,6 +27,7 @@ from app.models import (
     TaskCard,
     TechDecision,
     TechRound,
+    TechRoundKind,
     User,
 )
 from app.models.mixins import utcnow
@@ -255,7 +256,8 @@ async def confirm_changes(session: AsyncSession, epic: Epic, revision: int, user
         raise EpicStateError("Há decisões marcadas para revisão")
     if revision != epic.technical_revision:
         raise TechnicalChangedError("O épico técnico mudou; recarregue")
-    if not await epic_technical.pending_decision_keys(session, epic):
+    # The same signal that blocks the epic jobs (AD-507): confirming is the way out of it.
+    if not epic_execution.pending_confirmation(epic):
         raise EpicStateError("Não há novidades para confirmar")
     affected = await epic_repositories.affected_links(session, epic)
     if not affected:
@@ -324,6 +326,15 @@ async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[Tech
     """The epic's active decisions that were not removed, in order, with their current and previous versions."""
     project_id = await session.scalar(select(Epic.project_id).where(Epic.id == epic_id))
     repo_map = await epic_technical.repositories_by_id(session, project_id) if project_id is not None else {}
+    approved_revision = await session.scalar(select(Epic.approved_revision).where(Epic.id == epic_id))
+    seq_of = {
+        rid: seq
+        for rid, seq in (
+            await session.execute(
+                select(TechRound.id, TechRound.seq).where(TechRound.epic_id == epic_id, TechRound.archived_at.is_(None))
+            )
+        ).all()
+    }
     decisions = (
         await session.scalars(
             select(TechDecision)
@@ -348,6 +359,9 @@ async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[Tech
                 current=epic_technical.version_read(by_version[decision.current_version], repo_map),
                 previous=epic_technical.version_read(previous, repo_map) if previous is not None else None,
                 versions_count=len(decision.versions),
+                # Pending: only an approved epic has something to confirm; its version came after the approval.
+                pending=approved_revision is not None
+                and seq_of.get(by_version[decision.current_version].round_id, 0) > approved_revision,
             )
         )
     return out
@@ -357,6 +371,8 @@ async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[Tech
 _COMPUTED = {
     "decisions",
     "pending_decision_keys",
+    "complement_open",
+    "pending_confirmation",
     "open_round",
     "last_round",
     "source_idea_id",
@@ -417,6 +433,8 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "technical_conversation_id": ideas.get(IdeaKind.TECHNICAL),
             "open_round": TechRoundRead.model_validate(open_round) if open_round is not None else None,
             "last_round": TechRoundRead.model_validate(last_round) if last_round is not None else None,
+            "complement_open": open_round is not None and open_round.kind == TechRoundKind.COMPLEMENT,
+            "pending_confirmation": epic_execution.pending_confirmation(epic),
             "decisions": await decisions_read(session, epic.id),
             "pending_decision_keys": await epic_technical.pending_decision_keys(session, epic),
             "cards": [TaskCardRead.model_validate(card) for card in epic.cards],

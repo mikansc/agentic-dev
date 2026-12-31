@@ -80,6 +80,8 @@ interface Props {
   /** Aprovado / Revisar choice; the row is read-only without `onChange`. */
   choice?: DecisionDraft;
   onChange?: (change: Partial<DecisionDraft>) => void;
+  /** The epic holds an approval: a decision covered by it gets the "aprovada" badge (AD-507). */
+  approved?: boolean;
 }
 
 /**
@@ -87,13 +89,14 @@ interface Props {
  * history behind disclosures. `#D<n>` anchors to it (links from the Kanban cards). With `onChange`, it also
  * takes the user's Aprovado / Revisar choice and the comment of a review (FR-013, FR-014).
  */
-export function DecisionRow({ projectId, epicId, decision, lastRound, choice, onChange }: Props) {
+export function DecisionRow({ projectId, epicId, decision, lastRound, choice, onChange, approved = false }: Props) {
   const { current, previous } = decision;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
   const changedOutside = lastRound != null && decision.changed_in_round_seq === lastRound.seq;
   const changedInLast = lastRound != null && previous != null && current.round_id === lastRound.id;
   const reviewing = choice?.state === 'review';
+  const outsideLabel = lastRound?.kind === 'complement' ? 'alterada fora do escopo' : 'alterada nesta rodada';
   return (
     <DecisionCard
       as="li"
@@ -109,7 +112,17 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
         <strong>{current.title}</strong>
         <RequirementChips version={current} />
         <RepositoryChips repositories={current.repositories} />
-        {changedOutside && <Badge $tone="warning" $variant="outline">alterada nesta rodada</Badge>}
+        {decision.pending && (
+          <Badge $tone="info" $variant="outline">
+            nova, aguardando confirmação
+          </Badge>
+        )}
+        {approved && !decision.pending && !changedOutside && decision.review_state === 'approved' && (
+          <Badge $tone="success" $variant="outline">
+            aprovada
+          </Badge>
+        )}
+        {changedOutside && <Badge $tone="warning" $variant="outline">{outsideLabel}</Badge>}
         {!changedOutside && changedInLast && <Badge $tone="primary" $variant="outline">revisada nesta rodada</Badge>}
         {decision.review_state === 'review' && <Badge $tone="warning" $variant="outline">em revisão</Badge>}
         {onChange && (
