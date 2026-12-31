@@ -162,6 +162,8 @@ class EpicRead(EpicSummary):
     # The most recently closed round: decisions changed in it get the "alterada nesta rodada" badge and a diff.
     last_round: TechRoundRead | None = None
     decisions: list[TechDecisionRead] = Field(default_factory=list)
+    # Keys of the decisions proposed after the approval and not confirmed yet (AD-509).
+    pending_decision_keys: list[str] = Field(default_factory=list)
     cards: list[TaskCardRead] = Field(default_factory=list)
 
 

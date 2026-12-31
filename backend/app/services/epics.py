@@ -356,6 +356,7 @@ async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[Tech
 # Filled by to_read from other tables, not read from the Epic row.
 _COMPUTED = {
     "decisions",
+    "pending_decision_keys",
     "open_round",
     "last_round",
     "source_idea_id",
@@ -417,6 +418,7 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "open_round": TechRoundRead.model_validate(open_round) if open_round is not None else None,
             "last_round": TechRoundRead.model_validate(last_round) if last_round is not None else None,
             "decisions": await decisions_read(session, epic.id),
+            "pending_decision_keys": await epic_technical.pending_decision_keys(session, epic),
             "cards": [TaskCardRead.model_validate(card) for card in epic.cards],
             # A failed job keeps its action (for "Tentar de novo") but is neither queued nor running.
             "job_state": epic_execution.job_state(epic),
