@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
@@ -840,6 +841,26 @@ describe('TechnicalTab Criar card shortcut (AD-511)', () => {
     render(refined(overrides));
     expect(screen.getByRole('listitem', { name: 'Decisão D1' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Criar card' })).not.toBeInTheDocument();
+  });
+
+  it('closes the open card form when the epic is completed meanwhile', async () => {
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
+    function Harness() {
+      const [epic, setEpic] = useState(refined());
+      return (
+        <>
+          <button type="button" onClick={() => setEpic(refined({ status: 'completed' }))}>
+            Concluir épico
+          </button>
+          <TechnicalTab epic={epic} />
+        </>
+      );
+    }
+    renderWithProviders(withProject(<Harness />, project));
+    await user.click(screen.getByRole('button', { name: 'Criar card' }));
+    expect(screen.getByRole('heading', { name: 'Novo card' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Concluir épico' }));
+    expect(screen.queryByRole('heading', { name: 'Novo card' })).not.toBeInTheDocument();
   });
 
   it('hides the shortcut on a pending decision', () => {
