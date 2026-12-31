@@ -23,6 +23,7 @@ import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
 import { CardIssueRef } from '../kanban/CardIssueRef';
 import { CardRefs } from '../kanban/CardRefs';
+import { canEditRefs, CardRefsEditor } from '../kanban/CardRefsEditor';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { InterruptMoveDialog } from '../kanban/InterruptMoveDialog';
 import { moveResultMessage } from '../kanban/moveResultMessage';
@@ -302,6 +303,16 @@ export function LogViewer({
         {card.is_archived && <Muted>Arquivado</Muted>}
       </Row>
       <CardRefs card={card} removedDecisionKeys={epicQuery.data?.removed_decision_keys} />
+      {canEditRefs(card, epicQuery.data) && (
+        <CardRefsEditor
+          card={card}
+          epic={epicQuery.data}
+          onSaved={(updated) => {
+            setCard(updated);
+            upsertBoardCard(queryClient, updated);
+          }}
+        />
+      )}
       {!card.is_archived && (
         <Row>
           <Label>

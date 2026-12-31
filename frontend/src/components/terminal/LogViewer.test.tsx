@@ -7,7 +7,7 @@ import { logStore, taskLogKey } from '../../hooks/logStore';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { ProjectContext } from '../layout/ProjectContext';
-import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeProject, makeProjectRepository, makeRun } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeProject, makeProjectRepository, makeRun, makeTechDecision } from '../../test/factories';
 import { apiError } from '../../test/errors';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
@@ -1076,5 +1076,98 @@ describe('LogViewer', () => {
 
       expect(select).toHaveValue('doing');
     });
+  });
+});
+
+describe('LogViewer links to decisions and requirements (AD-510)', () => {
+  const epic = (overrides: Parameters<typeof makeEpic>[0] = {}) =>
+    makeEpic({
+      id: 'e1',
+      decisions: [makeTechDecision('D1', 'Usar OAuth'), makeTechDecision('D2', 'Sessão em cookie')],
+      requirement_ids: ['RF-01', 'US-05'],
+      removed_decision_keys: ['D7'],
+      ...overrides,
+    });
+
+  beforeEach(() => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
+    vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
+    vi.spyOn(api, 'getCardChain').mockResolvedValue({
+      card_id: 'card-1',
+      column: 'doing',
+      column_name: 'Doing',
+      card_status: 'running',
+      current_job_id: null,
+      resume_step_index: null,
+      isolated_step_index: null,
+      steps: [],
+    });
+  });
+
+  it('shows a removed decision as history with the removida seal', async () => {
+    vi.spyOn(api, 'getEpic').mockResolvedValue(epic());
+    renderWithProviders(<LogViewer card={makeCard({ decision_keys: ['D1', 'D7'] })} onClose={() => {}} />);
+
+    const group = await screen.findByRole('group', { name: 'Rastreabilidade' });
+    await waitFor(() => expect(group).toHaveTextContent('D7 removida'));
+    expect(within(group).queryByRole('link', { name: 'D7' })).not.toBeInTheDocument();
+    expect(within(group).getByRole('link', { name: 'D1' })).toBeInTheDocument();
+  });
+
+  it('edits only the links of a card whose agent is running, in any column', async () => {
+    vi.spyOn(api, 'getEpic').mockResolvedValue(epic());
+    const update = vi
+      .spyOn(api, 'updateCard')
+      .mockResolvedValue(makeCard({ column: 'doing', status: 'running', decision_keys: ['D1', 'D2'] }));
+    renderWithProviders(
+      <LogViewer card={makeCard({ column: 'doing', status: 'running', decision_keys: ['D1'] })} onClose={() => {}} />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Editar vínculos' }));
+    expect(screen.getByRole('button', { name: 'Salvar vínculos' })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: 'D2 · Sessão em cookie' }));
+    await user.click(screen.getByRole('button', { name: 'Salvar vínculos' }));
+
+    // Nothing but the links travels, so the server edits them without touching the job.
+    expect(update).toHaveBeenCalledExactlyOnceWith('card-1', { decision_keys: ['D1', 'D2'] });
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Editar vínculos do card' })).not.toBeInTheDocument());
+    expect(screen.getByRole('group', { name: 'Rastreabilidade' })).toHaveTextContent('D2');
+  });
+
+  it('shows the server refusal and keeps the editor open', async () => {
+    vi.spyOn(api, 'getEpic').mockResolvedValue(epic());
+    vi.spyOn(api, 'updateCard').mockRejectedValue(apiError(422, 'Decisão técnica desconhecida neste épico: D2'));
+    renderWithProviders(<LogViewer card={makeCard({ column: 'doing' })} onClose={() => {}} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Editar vínculos' }));
+    await user.click(screen.getByRole('checkbox', { name: 'US-05' }));
+    await user.click(screen.getByRole('button', { name: 'Salvar vínculos' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/desconhecida/);
+    expect(screen.getByRole('group', { name: 'Editar vínculos do card' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['an archived card', makeCard({ is_archived: true, column: 'production' }), epic()],
+    ['the epic controller card', makeCard({ type: 'epic' }), epic()],
+    ['a completed epic', makeCard(), epic({ status: 'completed' })],
+    ['an archived epic', makeCard(), epic({ archived_at: '2026-11-01T10:00:00Z' })],
+    ['a standalone card', makeCard({ epic_id: null }), epic()],
+  ])('offers no editor for %s', async (_name, card, epicRead) => {
+    const getEpic = vi.spyOn(api, 'getEpic').mockResolvedValue(epicRead);
+    renderWithProviders(<LogViewer card={card} onClose={() => {}} />);
+
+    await screen.findByRole('heading', { name: new RegExp(card.title) });
+    if (card.epic_id) {
+      await waitFor(() => expect(getEpic).toHaveBeenCalled());
+      // The epic arrived: only the rules of the editor keep it away.
+      await act(async () => {
+        await getEpic.mock.results[0]!.value;
+      });
+    }
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Editar vínculos' })).not.toBeInTheDocument());
   });
 });
