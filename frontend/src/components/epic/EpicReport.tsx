@@ -140,6 +140,7 @@ function RunResults({ runs }: { runs: RunResult[] }) {
 
 export function ReportView({ report }: { report: Report }) {
   const { epic } = report;
+  const removedKeys = new Set(report.decisions.filter((d) => d.removed).map((d) => d.key));
   return (
     <Panel data-print-root $gap={5}>
       <PrintStyles />
@@ -193,6 +194,12 @@ export function ReportView({ report }: { report: Report }) {
           <Muted key={decision.key}>
             <strong>{decision.key}</strong> {decision.title} ·{' '}
             {decision.cross_cutting ? 'Transversal' : decision.requirement_refs.join(', ')}
+            {decision.removed && (
+              <>
+                {' '}
+                <Badge $tone="warning">removida</Badge>
+              </>
+            )}
           </Muted>
         ))}
         {!report.technical_summary && report.decisions.length === 0 && <Muted>Sem épico técnico.</Muted>}
@@ -312,7 +319,13 @@ export function ReportView({ report }: { report: Report }) {
               <StatusBadge status={card.status} />
             </Row>
             {(card.requirement_refs?.length || card.decision_keys?.length) ? (
-              <Muted>Atende: {[...(card.requirement_refs ?? []), ...(card.decision_keys ?? [])].join(', ')}</Muted>
+              <Muted>
+                Atende:{' '}
+                {[
+                  ...(card.requirement_refs ?? []),
+                  ...(card.decision_keys ?? []).map((key) => (removedKeys.has(key) ? `${key} (removida)` : key)),
+                ].join(', ')}
+              </Muted>
             ) : null}
             {(card.branch_name || card.commit_hash) && (
               <Muted>

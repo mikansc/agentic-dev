@@ -463,3 +463,20 @@ def test_v2_snapshot_reads_without_the_repository_section() -> None:
     }
     report = SNAPSHOT_SCHEMAS[2](payload)
     assert (report.repositories, report.project_level_usage, report.cards[0].repository) == ([], None, None)
+
+
+def test_report_marks_removed_decisions_after_the_active_ones(client: TestClient) -> None:
+    from tests.conftest import make_epic_cards, seed_decisions
+
+    project_id, epic = _create(client)
+    seed_decisions(epic["id"], ["D1", "D2", "D3"], removed=("D1",))
+    card = make_epic_cards(client, project_id, epic["id"], ["Implementar"])[0]
+    from tests.conftest import set_card
+
+    set_card(card["id"], decision_keys=["D1", "D2"], requirement_refs=["RF-01"])
+
+    report = _report(client, project_id, epic["id"])
+
+    # The removed decision stays as history, flagged, after the active ones.
+    assert [(d["key"], d["removed"]) for d in report["decisions"]] == [("D2", False), ("D3", False), ("D1", True)]
+    assert [(c["decision_keys"], c["requirement_refs"]) for c in report["cards"]] == [(["D1", "D2"], ["RF-01"])]

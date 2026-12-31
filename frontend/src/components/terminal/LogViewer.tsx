@@ -23,6 +23,7 @@ import { MERGE_CONFLICT_TEXT } from '../kanban/Card';
 import { CardFormDialog, upsertBoardCard } from '../kanban/CardFormDialog';
 import { CardIssueRef } from '../kanban/CardIssueRef';
 import { CardRefs } from '../kanban/CardRefs';
+import { canEditRefs, CardRefsEditor } from '../kanban/CardRefsEditor';
 import { DeleteCardDialog } from '../kanban/DeleteCardDialog';
 import { InterruptMoveDialog } from '../kanban/InterruptMoveDialog';
 import { moveResultMessage } from '../kanban/moveResultMessage';
@@ -165,6 +166,12 @@ export function LogViewer({
   // Only a loaded list that holds the card's column can show it as selected; otherwise the plain text stands in.
   const canPickColumn = !card.is_archived && columns.data?.columns.some((c) => c.key === card.column);
   const columnSteps = pipeline.data?.columns[card.column] ?? [];
+  // The epic's decisions and requirements: the seal of removed decisions and the isolated links editor.
+  const epicQuery = useQuery({
+    queryKey: queryKeys.epic(card.project_id, card.epic_id ?? ''),
+    queryFn: () => api.getEpic(card.project_id, card.epic_id!),
+    enabled: Boolean(card.epic_id),
+  });
   const history = useQuery({ queryKey: queryKeys.cardLogs(card.id), queryFn: () => api.getCardLogs(card.id), staleTime: Infinity });
   const live = useLiveLogs(key);
   const lines = useMemo<LogLine[]>(
@@ -295,7 +302,17 @@ export function LogViewer({
         )}
         {card.is_archived && <Muted>Arquivado</Muted>}
       </Row>
-      <CardRefs card={card} />
+      <CardRefs card={card} removedDecisionKeys={epicQuery.data?.removed_decision_keys} />
+      {canEditRefs(card, epicQuery.data) && (
+        <CardRefsEditor
+          card={card}
+          epic={epicQuery.data}
+          onSaved={(updated) => {
+            setCard(updated);
+            upsertBoardCard(queryClient, updated);
+          }}
+        />
+      )}
       {!card.is_archived && (
         <Row>
           <Label>
