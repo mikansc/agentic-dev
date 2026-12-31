@@ -1889,3 +1889,82 @@ def test_review_of_a_pending_decision_waits_for_a_running_job(client: TestClient
 
     assert response.status_code == 409
     assert client.get(epic_url(epic)).json()["open_round"] is None
+
+
+@pytest.mark.parametrize("status", [EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED])
+def test_confirm_reapproves_at_the_current_revision(
+    client: TestClient, status: EpicStatus, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app.services import epic_execution
+
+    prepared: list[uuid.UUID | None] = []
+
+    async def fake_start(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
+        prepared.append(requested_by)
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner, status)
+        monkeypatch.setattr(epic_execution, "start_preparation", fake_start)
+        with caplog.at_level("INFO"):
+            response = confirm_changes(client, epic)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["status"], body["approved_revision"], body["technical_revision"]) == ("preparing", 2, 2)
+    assert (body["target_board_id"], body["write_adrs"]) == (epic["target_board_id"], epic["write_adrs"])
+    assert len(prepared) == 1
+    [event] = [r for r in caplog.records if getattr(r, "event", None) == "epic_changes_confirmed"]
+    assert (event.revision, event.new_repository) == (2, True)
+    approvals = [r for r in caplog.records if getattr(r, "event", None) == "epic_approved"]
+    assert [r.first_approval for r in approvals][-1] is False
+
+
+def test_confirm_with_a_stale_revision_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner)
+        response = confirm_changes(client, epic, revision=1)
+        after = client.get(epic_url(epic)).json()
+
+    assert response.status_code == 409 and response.json()["code"] == "technical_changed"
+    assert (after["status"], after["approved_revision"]) == ("executing", 1)
+
+
+def test_confirm_needs_pending_novelties(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert approve(client, epic).status_code == 200
+        set_epic(epic, status=EpicStatus.EXECUTING, **IDLE)
+        response = confirm_changes(client, epic, revision=1)
+
+    assert response.status_code == 409
+    assert client.get(epic_url(epic)).json()["status"] == "executing"
+
+
+@pytest.mark.parametrize("blocker", ["planning", "round", "review", "job", "product"])
+def test_confirm_is_blocked(client: TestClient, blocker: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner)
+        if blocker == "planning":
+            set_epic(epic, status=EpicStatus.PLANNING)
+        elif blocker == "round":
+            assert complement(client, epic).status_code == 202
+        elif blocker == "review":
+            mark_for_review(epic, "D4")
+        elif blocker == "job":
+            set_epic(epic, waiting_clone_at=datetime.now(UTC))
+        else:
+            set_epic(epic, product_review_at=datetime.now(UTC))
+        response = confirm_changes(client, epic)
+
+    assert response.status_code == 409, response.text
+    assert client.get(epic_url(epic)).json()["approved_revision"] == 1
+
+
+def test_confirm_rejects_unknown_fields(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    assert client.post(epic_url(epic, "/technical/confirm"), json={"revision": 1, "x": 1}).status_code == 422
