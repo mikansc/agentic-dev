@@ -197,7 +197,8 @@ Todo o trabalho de uma ideia vive num **épico** (aba **Épicos**, `/projects/<i
    das decisões alteradas saem em **Gerar cards para as mudanças**. Se algo falhar, a aba Tarefas mostra o
    motivo e **Tentar de novo** repete o passo.
 5. **Execução**: os cards do épico partem da feature branch e os PRs deles apontam para ela. Ao chegar na
-   coluna final, o PR do card é mergeado na feature branch (mesmo sem agentes na coluna). Um conflito devolve o
+   coluna final com o **merge automático** ligado, o PR do card é mergeado na feature branch (mesmo sem agentes na
+   coluna); com ele desligado, nenhum merge é pedido e quem mescla é um agente ou você. Um conflito devolve o
    card à última coluna com agentes, com o aviso "resolver conflito com a feature branch" gravado no card
    (`platform_notices`) e enviado como instrução de plataforma, independente do manifesto, aos passos com escrita da
    coluna (ou ao primeiro passo, se nenhum escreve); o aviso é limpo quando o merge acontece.
@@ -305,8 +306,17 @@ um quadro de movimentação manual e outro para um fluxo executado por speckit. 
 - **Edição do quadro** (`/projects/<id>/settings/boards/<PREFIXO>`): título e descrição salvos ao sair do campo,
   **Tornar padrão** e **Excluir quadro** (só um quadro não padrão e sem cards ativos; os arquivados vão junto).
   As colunas podem ser renomeadas, descritas, reordenadas e adicionadas (até 12), com os
-  agentes e ligar o avanço automático, tudo salvo na hora. **Backlog** e a coluna final (**Production**) são
-  fixas; a coluna final arquiva o card ao concluir. Uma coluna com cards ativos não pode ser removida.
+  agentes e ligar o avanço automático, tudo salvo na hora. Todo quadro tem **exatamente uma coluna inicial** (onde
+  os cards novos entram e onde só eles podem ser editados ou excluídos) **e uma final**, escolhidas pelo
+  **papel** da coluna (`board_columns.role`), nunca pela chave: o quadro novo começa com **Backlog** inicial e
+  **Production** final. Para trocar, edite uma coluna livre e torne-a inicial ou final (a anterior vira livre no mesmo
+  save); no editor, a inicial e a final ficam sempre nas pontas da lista (a API aceita qualquer posição). A API (`PUT /boards/{id}/columns`, com `role`) recusa
+  um quadro sem uma das duas ou com duas de um papel: `422` com `code: column_roles_invalid` e, em cada erro de `errors`, um
+  `reason` (`no_initial`, `multiple_initial`, `no_final`, `multiple_final`). A coluna final tem duas opções
+  independentes: **Mesclar o PR automaticamente** (`auto_merge`) e **Arquivar automaticamente** (`auto_archive`);
+  ambas valem só nela (nas demais ficam desligadas) e começam ligadas nos quadros existentes e no padrão. Com o
+  arquivamento desligado, o card fica na coluna final e é arquivado à mão (**Confirmar deploy e arquivar**, ou o MCP
+  `archive_card`). Uma coluna com cards ativos não pode ser removida.
 - **Kanban**: o seletor no topo troca o quadro exibido, guardado na URL (`?board=SPEC`; sem a query, o quadro
   padrão). Um prefixo desconhecido cai no padrão com um aviso.
 - **Épicos** podem ter cards em qualquer quadro: os cards gerados vão para o quadro escolhido ao aprovar o épico.
@@ -318,11 +328,11 @@ Decisão registrada em
 
 Além dos cards gerados pelos épicos, dá para criar cards direto no Kanban com **+ Novo card**:
 título, descrição e, opcionalmente, um épico ativo (padrão **Nenhum**, o card avulso), em qualquer quadro. O card
-nasce no fim do Backlog do quadro exibido e percorre as colunas com os mesmos agentes, branch e avanço automático
+nasce no fim da coluna inicial do quadro exibido (o Backlog, no quadro padrão) e percorre as colunas com os mesmos agentes, branch e avanço automático
 dos cards de épico.
 
 - No Kanban, cards vinculados mostram um ícone com o nome do épico no tooltip; avulsos não têm ícone.
-- Enquanto está no Backlog, sem agente executando ou em fila, qualquer card pode ser **editado** (título,
+- Enquanto está na coluna inicial, sem agente executando ou em fila, qualquer card pode ser **editado** (título,
   descrição, vincular, trocar ou remover o épico) e **excluído**. A exclusão é definitiva e apaga também as
   execuções e os logs.
 - Arquivar ou excluir um épico afeta só os cards vinculados a ele naquele momento.
@@ -458,7 +468,7 @@ Toda ação negada aparece na execução como aviso; num agente **com** escrita 
 falhar, para que o card não avance sem o trabalho feito. Se você depende das suas configurações
 pessoais, use um `AGENTIC_AGENT_COMMAND` sem `{tool_flags}` e cuide das permissões nele. A coluna
 **Review** garante um Pull Request via `gh` antes dos agentes (para cards de épico, apontando para a feature
-branch), e a coluna final mergeia o PR dos cards de épico na feature branch.
+branch), e a coluna final mergeia o PR dos cards de épico na feature branch, se o merge automático dela estiver ligado.
 
 ### Executar, reiniciar ou parar um agente do card
 
@@ -932,7 +942,7 @@ arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, d
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents` (com filtros opcionais `scope`, `q`, `tag_ids`, `tag_mode` e `untagged`; combinações `untagged=true` + `tag_ids` são recusadas localmente), `list_agent_tags` (catálogo global de tags com `agent_count`, `global_agent_count` e `project_count`), `get_agent` (inclui `tags`), `list_models` (ID, título, identificador, `harness`, `instructor_mode` e os níveis de esforço aceitos em
 `available_efforts` do catálogo de modelos),
-`get_pipeline`, `get_global_settings`, `list_boards`, `list_agent_actions` (catálogo de ações do MCP, com grupos, ações e bloqueadas), `list_repo_templates` (templates de repositório com
+`get_pipeline`, `get_global_settings`, `list_boards` (colunas com `role`, `auto_merge` e `auto_archive`), `set_board_column_roles` (define a coluna inicial, a final e as opções da final), `list_agent_actions` (catálogo de ações do MCP, com grupos, ações e bloqueadas), `list_repo_templates` (templates de repositório com
 `parameters`, `project_defaults` e os caminhos dos arquivos, sem o conteúdo). As execuções devolvidas por `list_card_runs` e
 `get_card_chain` (cada passo em `latest_run`) expõem `outcome` (`success`, `error` ou `null`) e
 `outcome_reason` (o motivo do veredito de erro; `null` quando não há); execuções puladas e as anteriores à
