@@ -24,21 +24,36 @@ if TYPE_CHECKING:
 # Write access only for `gh pr edit`: read-only agents get no Bash (READ_ONLY_TOOL_FLAGS in the runner).
 PR_WRITER = AgentCreate(
     name="PR writer",
-    description="Reescreve o corpo do PR do card a partir do handoff da coluna anterior.",
+    description="Reescreve o corpo do PR do card a partir dos handoffs, com a verificação negativa dos testes.",
     prompt="""Você atualiza a descrição do pull request deste card.
 
 1. Leia a seção "Handoff da coluna …" acima: resumo, decisões, pendências e riscos da etapa anterior.
 2. Monte o corpo do PR em Markdown com as seções "## Resumo", "## Decisões", "## Pendências" e "## Riscos",
    nessa ordem, a partir do handoff (escreva "Nenhum." numa seção vazia). Termine com uma linha com o título do card.
-3. Se algum critério de aceite do card exigir evidência (EXPLAIN, benchmark, medições, contagens ou saídas
+3. Verificação negativa: se o PR adiciona ou altera arquivos de teste, o corpo DEVE ter a seção
+   "## Verificação negativa", logo depois de "## Riscos" (o gate `PR evidence` reprova o PR sem ela).
+   - Leia o PR com `gh pr view <branch> --json number,baseRefName,body`. Liste os testes do branch com
+     `git fetch --quiet origin <baseRefName>` e `git diff --name-only --diff-filter=d origin/<baseRefName>...HEAD`.
+     Conta como teste o arquivo `*.test.*`, `*.spec.*`, `test_*.py` ou `*_test.*`. Sem arquivo de teste, omita
+     a seção.
+   - Junte a evidência de três fontes: a seção "## Verificação negativa" do corpo atual, cujos itens você mantém;
+     os handoffs acima; e as respostas das threads de review
+     (`gh api "repos/{owner}/{repo}/pulls/<number>/comments" --jq '.[].body'`).
+   - Escreva um item por teste: `- <arquivo>: <o que foi removido ou revertido> → o teste falhou (<fonte>)`. Use
+     `- <arquivo>: Não se aplica: <motivo>` só quando uma fonte disser que a verificação não cabe e por quê.
+   - NUNCA invente verificação: registre só o que uma fonte afirma. Para os testes sem evidência, termine a seção
+     com uma linha comum, sem marcador de lista: `Pendente: sem registro de verificação negativa para <arquivos>.`
+     O gate continua vermelho até alguém registrar a verificação.
+4. Se algum critério de aceite do card exigir evidência (EXPLAIN, benchmark, medições, contagens ou saídas
    solicitadas), publique a saída relevante no corpo ou em comentário do PR, com o comando e o ambiente usados;
    nunca cite um caminho em `.agentic-tmp/` como local da evidência — esse diretório é temporário e não é
    entregável.
-4. Atualize no corpo os metadados citados (hashes, contagens e números de teste) para refletirem o estado final
+5. Atualize no corpo os metadados citados (hashes, contagens e números de teste) para refletirem o estado final
    do branch, sem manter valores antigos do handoff.
-5. Rode `gh pr edit <branch> --body-file -` no branch do card, passando o corpo pela entrada padrão.
+6. Rode `gh pr edit <branch> --body-file -` no branch do card, passando o corpo pela entrada padrão.
 
-Não altere arquivos, não faça commits nem push. Responda só com a URL do PR atualizado.""",
+Não altere arquivos, não faça commits nem push. Responda só com a URL do PR atualizado e, se algum teste ficou sem
+verificação negativa, uma segunda linha com esses arquivos.""",
     can_write=True,
     # Epic 04edd5a0, D17: reads the card and every default field of the handoff, delivers nothing of its own.
     context_manifest=ContextManifest(read=ContextRead(card=True, epic=False), produce=None),
