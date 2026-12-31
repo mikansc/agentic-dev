@@ -74,6 +74,29 @@ describe('TasksTab preparation (feature 029, US4)', () => {
     expect(generate).toHaveBeenCalledWith('p1', 'e1');
   });
 
+  it.each([
+    ['complement_open', 'rodada técnica complementar aberta'],
+    ['pending_confirmation', 'aguardando confirmação'],
+  ] as const)('disables the epic actions with the reason when %s', async (flag, reason) => {
+    const retry = vi.spyOn(api, 'retryEpicPreparation');
+    const generate = vi.spyOn(api, 'generateEpicCards');
+    const failed = render(makeEpic({ status: 'prepare_failed', prepare_error: 'x', [flag]: true }));
+    const retryButton = screen.getByRole('button', { name: /Tentar de novo/ });
+    expect(retryButton).toBeDisabled();
+    expect(retryButton).toHaveAttribute('title', expect.stringContaining(reason));
+    expect(screen.getByTestId('complement-block-reason')).toHaveTextContent(reason);
+    await user.click(retryButton);
+    failed.unmount();
+
+    render(makeEpic({ status: 'executing', approved_revision: 3, cards_generated_revision: 2, [flag]: true }));
+    const generateButton = screen.getByRole('button', { name: /Gerar cards para as mudanças/ });
+    expect(generateButton).toBeDisabled();
+    expect(generateButton).toHaveAttribute('title', expect.stringContaining(reason));
+    await user.click(generateButton);
+    expect(retry).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it('shows nothing extra once the cards are up to date', () => {
     render(makeEpic({ status: 'executing', approved_revision: 2, cards_generated_revision: 2 }));
     expect(screen.queryByRole('button', { name: /Gerar cards/ })).not.toBeInTheDocument();
@@ -371,6 +394,21 @@ describe('TasksTab ADR PR comment mode (epic 3d2480e6, D6, D19, D20)', () => {
     expect(within(panel).getByText(/Ver ADR/)).toBeInTheDocument();
     await user.click(within(panel).getByRole('button', { name: /Publicar de novo/ }));
     expect(publish).toHaveBeenCalledWith('p1', 'e1', 'r1');
+  });
+
+  it('disables Publicar de novo with the reason while a complement is pending', () => {
+    const repo = {
+      ...api_,
+      status: 'done' as const,
+      has_branch: true,
+      feature_pr_url: 'https://github.com/acme/api/pull/1',
+      adr_comment_status: 'failed' as const,
+      adr_comment_error: 'erro',
+    };
+    render(makeEpic({ status: 'executing', write_adrs: false, repositories: [repo], complement_open: true }));
+    const button = screen.getByRole('button', { name: /Publicar de novo/ });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', expect.stringContaining('rodada técnica complementar aberta'));
   });
 
   it('disables Publicar de novo when epic is archived, not in executing/prepare_failed, has a job in flight, or repo lacks prerequisites', () => {
