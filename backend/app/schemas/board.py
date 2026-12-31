@@ -67,6 +67,8 @@ class BoardColumnRead(BaseModel):
     description: str | None
     role: ColumnRole
     auto_advance: bool
+    auto_merge: bool
+    auto_archive: bool
     active_cards: int = 0
 
 
@@ -83,6 +85,11 @@ class BoardColumnWrite(BaseModel):
     name: str
     description: str | None = None
     auto_advance: bool = False
+    # None = keep the current value of the column (a new column starts `free` with both options off). The
+    # server accepts exactly one `initial` and one `final` column; the options only apply to the final one.
+    role: ColumnRole | None = None
+    auto_merge: bool | None = None
+    auto_archive: bool | None = None
 
 
 class BoardColumnsUpdate(BaseModel):

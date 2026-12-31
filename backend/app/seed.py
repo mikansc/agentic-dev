@@ -1851,6 +1851,8 @@ def _columns() -> list[BoardColumn]:
                 position=position,
                 role=role,
                 auto_advance=role != ColumnRole.FINAL and _AUTO_ADVANCE.get(key, False),
+                auto_merge=role == ColumnRole.FINAL,
+                auto_archive=role == ColumnRole.FINAL,
             )
         )
     return columns

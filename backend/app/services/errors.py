@@ -578,6 +578,13 @@ class ColumnsInvalidError(ValidationFailed):
     code = "columns_invalid"
 
 
+class ColumnRolesInvalidError(ValidationFailed):
+    """The columns would leave the board without exactly one initial and one final column (issue #681). Each entry of
+    `errors` carries a `reason`: no_initial, multiple_initial, no_final or multiple_final."""
+
+    code = "column_roles_invalid"
+
+
 class ColumnNotInBoardError(ValidationFailed):
     code = "column_not_in_board"
 
