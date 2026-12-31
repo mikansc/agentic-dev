@@ -347,6 +347,7 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     open_round: null,
     last_round: null,
     decisions: [],
+    pending_decision_keys: [],
     cards: [],
     ...overrides,
   };
