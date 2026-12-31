@@ -23,6 +23,7 @@ from app.models import (
     KanbanBoard,
     PipelineScope,
     Project,
+    ProjectRepository,
     TaskCard,
     TechDecision,
     TechRound,
@@ -181,6 +182,20 @@ async def approve_epic(
     affected = await epic_repositories.affected_links(session, epic)
     if not affected:
         raise NoAffectedRepositoriesError(epic_repositories.NO_AFFECTED)
+    await _reapprove(session, epic, revision, board.id, user, affected)
+
+
+async def _reapprove(
+    session: AsyncSession,
+    epic: Epic,
+    revision: int,
+    board_id: uuid.UUID | None,
+    user: CurrentUser,
+    affected: list[ProjectRepository],
+) -> None:
+    """What an approval does once its checks passed: marks the repositories pending, records the gate (the
+    frozen `write_adrs` and, with `board_id` None, the frozen `target_board_id` stay), moves the epic to
+    PREPARING and starts the preparation."""
     await epic_repositories.apply_approval(session, epic, affected)
     first_approval = epic.write_adrs is None
     if first_approval:
@@ -190,7 +205,8 @@ async def approve_epic(
     epic.approved_at = utcnow()
     epic.approved_by_id = user.id
     epic.approved_revision = revision
-    epic.target_board_id = board.id
+    if board_id is not None:
+        epic.target_board_id = board_id
     epic.status = EpicStatus.PREPARING
     epic.prepare_error = None
     await session.commit()
@@ -210,6 +226,60 @@ async def approve_epic(
     )
     await on_approved(session, epic, user.id)
     await broadcast_epic(epic)
+
+
+async def confirm_changes(session: AsyncSession, epic: Epic, revision: int, user: CurrentUser) -> None:
+    """Confirms the additive novelties as a re-approval (AD-509, D5): the decisions proposed after the approval
+    are accepted at `revision`, the ADRs are updated in the frozen mode and the cards for the changes are left
+    on demand ("Gerar cards para as mudanças"); a repository new to the epic is prepared and its cards generated.
+    """
+    ensure_active(epic)
+    if epic.status not in (EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED):
+        raise EpicStateError("Só um épico em execução ou com preparação falha pode confirmar novidades")
+    ensure_product_not_in_review(epic)
+    epic_execution.ensure_no_job_in_flight(epic)
+    if await session.scalar(
+        select(TechRound.id).where(
+            TechRound.epic_id == epic.id, TechRound.closed_at.is_(None), TechRound.archived_at.is_(None)
+        )
+    ):
+        raise RoundOpenError("Feche a rodada do refinamento técnico antes de confirmar")
+    states = list(
+        await session.scalars(
+            select(TechDecision.review_state).where(
+                TechDecision.epic_id == epic.id,
+                TechDecision.removed_at.is_(None),
+                TechDecision.archived_at.is_(None),
+            )
+        )
+    )
+    if DecisionReviewState.REVIEW in states:
+        raise EpicStateError("Há decisões marcadas para revisão")
+    if revision != epic.technical_revision:
+        raise TechnicalChangedError("O épico técnico mudou; recarregue")
+    # The same signal that blocks the epic jobs (AD-507): confirming is the way out of it.
+    if not epic_execution.pending_confirmation(epic):
+        raise EpicStateError("Não há novidades para confirmar")
+    affected = await epic_repositories.affected_links(session, epic)
+    if not affected:
+        raise NoAffectedRepositoriesError(epic_repositories.NO_AFFECTED)
+    rows = {row.repository_id: row for row in await epic_repositories.rows_of(session, epic.id)}
+    new_repository = any(link.id not in rows or not rows[link.id].has_branch for link in affected)
+    await _reapprove(session, epic, revision, None, user, affected)
+    logger.info(
+        "epic_changes_confirmed epic_id=%s project_id=%s revision=%d new_repository=%s",
+        epic.id,
+        epic.project_id,
+        revision,
+        new_repository,
+        extra={
+            "event": "epic_changes_confirmed",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "revision": revision,
+            "new_repository": new_repository,
+        },
+    )
 
 
 async def on_approved(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
@@ -318,6 +388,7 @@ _COMPUTED = {
     "decisions",
     "requirement_ids",
     "removed_decision_keys",
+    "pending_decision_keys",
     "complement_open",
     "pending_confirmation",
     "open_round",
@@ -385,6 +456,7 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "decisions": await decisions_read(session, epic.id),
             "requirement_ids": detect_requirement_ids(epic.prd),
             "removed_decision_keys": await removed_decision_keys(session, epic.id),
+            "pending_decision_keys": await epic_technical.pending_decision_keys(session, epic),
             "cards": [TaskCardRead.model_validate(card) for card in epic.cards],
             # A failed job keeps its action (for "Tentar de novo") but is neither queued nor running.
             "job_state": epic_execution.job_state(epic),

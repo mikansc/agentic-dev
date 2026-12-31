@@ -352,6 +352,7 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     decisions: [],
     requirement_ids: ['RF-01'],
     removed_decision_keys: [],
+    pending_decision_keys: [],
     cards: [],
     ...overrides,
   };

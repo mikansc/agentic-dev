@@ -170,6 +170,8 @@ class EpicRead(EpicSummary):
     requirement_ids: list[str] = Field(default_factory=list)
     # Keys of decisions removed from the epic: cards that still cite them show them as history only.
     removed_decision_keys: list[str] = Field(default_factory=list)
+    # Keys of the decisions proposed after the approval and not confirmed yet (AD-509).
+    pending_decision_keys: list[str] = Field(default_factory=list)
     cards: list[TaskCardRead] = Field(default_factory=list)
 
 

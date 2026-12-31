@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -1900,3 +1901,204 @@ def test_closing_a_complement_in_planning_without_approval_joins_the_normal_flow
     assert body["status"] == "planning" and body["approved_revision"] is None and body["technical_revision"] == 2
     assert body["last_round"]["changed_outside_scope"] == []
     assert {d["key"]: d["review_state"] for d in body["decisions"]}["D4"] == "approved"
+
+
+# ---------- confirming novelties and focused adjustment (AD-509) ----------
+
+IDLE = {"job_id": None, "job_queued_at": None, "waiting_clone_at": None, "job_action": None}
+
+
+def with_pending_decision(
+    client: TestClient, project: dict[str, Any], runner: Any, status: EpicStatus = EpicStatus.EXECUTING
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An epic approved at revision 1 whose complement round (revision 2) added D4, not approved yet."""
+    epic, idea = refined_epic(client, project, runner)
+    assert approve(client, epic).status_code == 200
+    set_epic(epic, status=status, **IDLE)
+    assert complement(client, epic).status_code == 202
+    sync_runner(runner)
+    body = close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [changed("D9", "Nova")]})
+    assert body["technical_revision"] == 2 and [d["key"] for d in body["decisions"]] == ["D1", "D2", "D3", "D4"]
+    assert (body["status"], body["approved_revision"], body["open_round"]) == (status.value, 1, None)
+    return body, idea
+
+
+def confirm_changes(client: TestClient, epic: dict[str, Any], revision: int = 2) -> Any:
+    return client.post(epic_url(epic, "/technical/confirm"), json={"revision": revision})
+
+
+def opened_events(caplog: pytest.LogCaptureFixture) -> list[Any]:
+    return [r for r in caplog.records if getattr(r, "event", None) == "epic_review_opened"]
+
+
+@pytest.mark.parametrize("status", [EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED])
+def test_review_of_only_pending_decisions_opens_a_focused_round_and_keeps_the_approval(
+    client: TestClient, status: EpicStatus, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner, status)
+        with caplog.at_level("INFO"):
+            response = review(client, epic, [{"key": "d4", "comment": "Detalhar"}], revision=2)
+        scope_message = conversation(client, epic)["messages"][-1]
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert (body["status"], body["approved_revision"]) == (status.value, 1)
+    assert body["approved_at"] == epic["approved_at"] and body["approved_by"] == epic["approved_by"]
+    assert (body["open_round"]["kind"], body["open_round"]["seq"], body["open_round"]["scope"]) == (
+        "complement",
+        3,
+        [{"key": "D4", "comment": "Detalhar"}],
+    )
+    assert body["open_round"]["objective"] is None
+    assert {d["key"]: d["review_state"] for d in body["decisions"]} == {
+        "D1": "approved",
+        "D2": "approved",
+        "D3": "approved",
+        "D4": "review",
+    }
+    assert (scope_message["kind"], scope_message["body"].startswith("Ajuste focado: D4")) == ("review_scope", True)
+    assert "já aprovadas não são revisadas" in scope_message["body"]
+    [event] = opened_events(caplog)
+    assert (event.round_seq, event.after_approval, event.focused) == (3, True, True)
+
+
+def test_closing_a_focused_round_flags_an_approved_decision_outside_the_scope(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = with_pending_decision(client, project, runner)
+        assert review(client, epic, [{"key": "D4", "comment": "Detalhar"}], revision=2).status_code == 202
+        sync_runner(runner)
+        body = close_with(
+            client,
+            epic,
+            idea,
+            runner,
+            {"type": "decisions", "decisions": [changed("D4", "Detalhada"), changed("D1", "Mexeu fora")]},
+        )
+
+    assert body["last_round"]["kind"] == "complement" and body["last_round"]["changed_outside_scope"] == ["D1"]
+    by_key = {d["key"]: d for d in body["decisions"]}
+    assert by_key["D1"]["changed_in_round_seq"] == 3 and by_key["D4"]["changed_in_round_seq"] is None
+
+
+@pytest.mark.parametrize("keys", [["D1"], ["D4", "D1"]])
+def test_review_with_an_approved_decision_invalidates_the_approval(
+    client: TestClient, keys: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner)
+        with caplog.at_level("INFO"):
+            response = review(client, epic, [{"key": key} for key in keys], revision=2)
+        scope_message = conversation(client, epic)["messages"][-1]
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert (body["status"], body["approved_at"], body["approved_revision"]) == ("planning", None, None)
+    assert (body["open_round"]["kind"], body["open_round"]["seq"]) == ("review", 3)
+    assert scope_message["body"].startswith("Rodada de revisão")
+    [event] = opened_events(caplog)
+    assert (event.after_approval, event.focused) == (True, False)
+
+
+def test_review_of_a_planning_epic_is_not_after_approval(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        with caplog.at_level("INFO"):
+            assert review(client, epic, [{"key": "D1"}]).status_code == 202
+
+    [event] = opened_events(caplog)
+    assert (event.after_approval, event.focused) == (False, False)
+
+
+def test_review_of_a_pending_decision_waits_for_a_running_job(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner)
+        set_epic(epic, waiting_clone_at=datetime.now(UTC))
+        response = review(client, epic, [{"key": "D4"}], revision=2)
+
+    assert response.status_code == 409
+    assert client.get(epic_url(epic)).json()["open_round"] is None
+
+
+@pytest.mark.parametrize("status", [EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED])
+def test_confirm_reapproves_at_the_current_revision(
+    client: TestClient, status: EpicStatus, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app.services import epic_execution
+
+    prepared: list[uuid.UUID | None] = []
+
+    async def fake_start(session: AsyncSession, epic: Epic, requested_by: uuid.UUID | None = None) -> None:
+        prepared.append(requested_by)
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner, status)
+        monkeypatch.setattr(epic_execution, "start_preparation", fake_start)
+        with caplog.at_level("INFO"):
+            response = confirm_changes(client, epic)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["status"], body["approved_revision"], body["technical_revision"]) == ("preparing", 2, 2)
+    assert (body["target_board_id"], body["write_adrs"]) == (epic["target_board_id"], epic["write_adrs"])
+    assert len(prepared) == 1
+    [event] = [r for r in caplog.records if getattr(r, "event", None) == "epic_changes_confirmed"]
+    assert (event.revision, event.new_repository) == (2, True)
+    approvals = [r for r in caplog.records if getattr(r, "event", None) == "epic_approved"]
+    assert [r.first_approval for r in approvals][-1] is False
+
+
+def test_confirm_with_a_stale_revision_changes_nothing(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner)
+        response = confirm_changes(client, epic, revision=1)
+        after = client.get(epic_url(epic)).json()
+
+    assert response.status_code == 409 and response.json()["code"] == "technical_changed"
+    assert (after["status"], after["approved_revision"]) == ("executing", 1)
+
+
+def test_confirm_needs_pending_novelties(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert approve(client, epic).status_code == 200
+        set_epic(epic, status=EpicStatus.EXECUTING, **IDLE)
+        response = confirm_changes(client, epic, revision=1)
+
+    assert response.status_code == 409
+    assert client.get(epic_url(epic)).json()["status"] == "executing"
+
+
+@pytest.mark.parametrize("blocker", ["planning", "round", "review", "job", "product"])
+def test_confirm_is_blocked(client: TestClient, blocker: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = with_pending_decision(client, project, runner)
+        if blocker == "planning":
+            set_epic(epic, status=EpicStatus.PLANNING)
+        elif blocker == "round":
+            assert complement(client, epic).status_code == 202
+        elif blocker == "review":
+            mark_for_review(epic, "D4")
+        elif blocker == "job":
+            set_epic(epic, waiting_clone_at=datetime.now(UTC))
+        else:
+            set_epic(epic, product_review_at=datetime.now(UTC))
+        response = confirm_changes(client, epic)
+
+    assert response.status_code == 409, response.text
+    assert client.get(epic_url(epic)).json()["approved_revision"] == 1
+
+
+def test_confirm_rejects_unknown_fields(client: TestClient) -> None:
+    project = make_project(client)
+    epic = make_epic(client, project["id"])
+    assert client.post(epic_url(epic, "/technical/confirm"), json={"revision": 1, "x": 1}).status_code == 422

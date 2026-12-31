@@ -774,6 +774,8 @@ export interface Epic extends EpicSummary {
   requirement_ids: string[];
   /** Decisions removed from the epic: a card that still cites one shows it as history, with the "removida" seal. */
   removed_decision_keys: string[];
+  /** Keys of the decisions proposed after the approval and not confirmed yet (AD-509). */
+  pending_decision_keys: string[];
   cards: TaskCard[];
 }
 

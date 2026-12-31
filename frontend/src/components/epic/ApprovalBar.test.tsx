@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
 import { makeBoard, makeEpic, makeEpicRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
-import { ApprovalBar, canDecide } from './ApprovalBar';
+import { ApprovalBar, canDecide, INVALIDATES_TEXT } from './ApprovalBar';
 
 let user: ReturnType<typeof setupUser>;
 
@@ -139,5 +139,73 @@ describe('ApprovalBar with the product in review (recomeçar conversas, D6)', ()
       <ApprovalBar epic={{ ...refined, product_in_review: true }} inReview={[{ key: 'D1', comment: null }]} onSent={() => {}} />,
     );
     expect(screen.getByRole('button', { name: 'Enviar 1 para revisão' })).toBeDisabled();
+  });
+});
+
+describe('ApprovalBar after the approval (AD-509)', () => {
+  const executing = makeEpic({
+    ...refined,
+    status: 'executing',
+    approved_at: '2026-11-02T12:00:00Z',
+    approved_by: 'ana',
+    approved_revision: 1,
+    pending_decision_keys: ['D4', 'D5'],
+  });
+
+  it('confirms the novelties at the revision the user saw', async () => {
+    const confirm = vi.spyOn(api, 'confirmTechnicalChanges').mockResolvedValue(makeEpic({ status: 'preparing' }));
+    const onSent = vi.fn();
+    renderWithProviders(<ApprovalBar epic={executing} inReview={[]} onSent={onSent} />);
+    expect(screen.queryByRole('button', { name: 'Aprovar épico' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Confirmar 2 novidades' }));
+    expect(confirm).toHaveBeenCalledWith('p1', 'e1', 2);
+    await waitFor(() => expect(onSent).toHaveBeenCalled());
+  });
+
+  it('confirms from prepare_failed and singularizes one novelty', () => {
+    renderWithProviders(
+      <ApprovalBar epic={{ ...executing, status: 'prepare_failed', pending_decision_keys: ['D4'] }} inReview={[]} onSent={() => {}} />,
+    );
+    expect(screen.getByRole('button', { name: 'Confirmar 1 novidade' })).toBeEnabled();
+  });
+
+  it('adjusts only pending decisions without invalidating the approval', async () => {
+    const review = vi.spyOn(api, 'reviewTechnical').mockResolvedValue(executing);
+    const items = [
+      { key: 'D4', comment: 'Detalhar' },
+      { key: 'D5', comment: null },
+    ];
+    renderWithProviders(<ApprovalBar epic={executing} inReview={items} onSent={() => {}} />);
+    expect(screen.queryByText(INVALIDATES_TEXT)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Confirmar/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ajustar 2 decisões novas' }));
+    expect(review).toHaveBeenCalledWith('p1', 'e1', 2, items);
+  });
+
+  it.each([
+    ['an approved decision', [{ key: 'D1' }]],
+    ['an approved decision with a pending one', [{ key: 'D4' }, { key: 'D1' }]],
+  ])('sends %s to review and warns about the invalidation', (_name, items) => {
+    renderWithProviders(<ApprovalBar epic={executing} inReview={items} onSent={() => {}} />);
+    expect(screen.getByText(INVALIDATES_TEXT)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `Enviar ${items.length} para revisão` })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ajustar/ })).not.toBeInTheDocument();
+  });
+
+  it('asks to reload when the confirmation is stale, without applying anything', async () => {
+    vi.spyOn(api, 'confirmTechnicalChanges').mockRejectedValue(conflict('technical_changed'));
+    const onSent = vi.fn();
+    const { client } = renderWithProviders(<ApprovalBar epic={executing} inReview={[]} onSent={onSent} />);
+    client.setQueryData(['epic', 'p1', 'e1'], executing);
+    await user.click(screen.getByRole('button', { name: 'Confirmar 2 novidades' }));
+    expect(await screen.findByText(/O épico técnico mudou; recarregue/)).toBeInTheDocument();
+    expect(onSent).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /Recarregar/ }));
+    expect(client.getQueryState(['epic', 'p1', 'e1'])?.isInvalidated).toBe(true);
+  });
+
+  it('disables the confirmation while the product is in review', () => {
+    renderWithProviders(<ApprovalBar epic={{ ...executing, product_in_review: true }} inReview={[]} onSent={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Confirmar 2 novidades' })).toBeDisabled();
   });
 });
