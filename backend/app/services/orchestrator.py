@@ -1384,6 +1384,7 @@ class Orchestrator:
                 .where(
                     TechDecision.epic_id == epic.id,
                     TechDecision.key.in_(card.decision_keys or []),
+                    TechDecision.removed_at.is_(None),
                     TechDecision.archived_at.is_(None),
                 )
                 .order_by(TechDecision.position)
