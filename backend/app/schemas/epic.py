@@ -159,6 +159,10 @@ class EpicRead(EpicSummary):
     # The technical conversation (a `technical` discover idea) and its open round, if any.
     technical_conversation_id: uuid.UUID | None = None
     open_round: TechRoundRead | None = None
+    # A complement round is open (AD-507): blocks the completion and the epic jobs.
+    complement_open: bool = False
+    # An additive complement closed after the approval: the new decisions wait for a confirmation (AD-507).
+    pending_confirmation: bool = False
     # The most recently closed round: decisions changed in it get the "alterada nesta rodada" badge and a diff.
     last_round: TechRoundRead | None = None
     decisions: list[TechDecisionRead] = Field(default_factory=list)

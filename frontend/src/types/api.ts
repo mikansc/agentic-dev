@@ -716,6 +716,8 @@ export interface TechDecision {
   current: TechDecisionVersion;
   previous: TechDecisionVersion | null;
   versions_count: number;
+  /** Added after the approval and not confirmed yet (AD-507). */
+  pending: boolean;
 }
 
 export interface TechRound {
@@ -761,6 +763,10 @@ export interface Epic extends EpicSummary {
   source_idea_id: string | null;
   technical_conversation_id: string | null;
   open_round: TechRound | null;
+  /** A complement round is open: completion and epic jobs are blocked (AD-507). */
+  complement_open: boolean;
+  /** An additive complement closed after the approval: its new decisions wait for a confirmation (AD-507). */
+  pending_confirmation: boolean;
   /** The most recently closed round: decisions changed in it get a badge and a diff. */
   last_round: TechRound | null;
   decisions: TechDecision[];
@@ -1971,7 +1977,8 @@ export interface DiscoverAnswer {
 export type IdeaMessageAuthor = 'user' | 'agent' | 'system';
 export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope' | 'context';
 export type IdeaMessageState = 'normal' | 'interrupted' | 'failed';
-export type PrdStatus = 'generating' | 'ready' | 'failed';
+/** `empty`: a complement round closed with nothing new; the round stays open (AD-507). */
+export type PrdStatus = 'generating' | 'ready' | 'failed' | 'empty';
 
 export interface QuestionsPayload {
   questions: DiscoverQuestion[];

@@ -28,6 +28,7 @@ export function DecisionList({ epic, choiceOf, onChange }: Props) {
           epicId={epic.id}
           decision={decision}
           lastRound={epic.last_round}
+          approved={epic.approved_revision !== null}
           choice={choiceOf?.(decision.key)}
           onChange={onChange ? (change) => onChange(decision.key, change) : undefined}
         />

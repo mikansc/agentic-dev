@@ -346,6 +346,8 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     source_idea_id: null,
     technical_conversation_id: null,
     open_round: null,
+    complement_open: false,
+    pending_confirmation: false,
     last_round: null,
     decisions: [],
     requirement_ids: ['RF-01'],
@@ -691,6 +693,7 @@ export function makeTechDecision(key: string, title: string, overrides: Partial<
     },
     previous: null,
     versions_count: 1,
+    pending: false,
     ...overrides,
   };
 }

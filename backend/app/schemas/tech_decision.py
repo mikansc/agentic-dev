@@ -41,6 +41,8 @@ class TechDecisionRead(BaseModel):
     # The version before `current`, for the diff of a decision changed in the last round.
     previous: TechDecisionVersionRead | None
     versions_count: int
+    # Added after the approval and not confirmed yet (a version from a round past `approved_revision`).
+    pending: bool = False
 
 
 class TechRoundRead(BaseModel):
