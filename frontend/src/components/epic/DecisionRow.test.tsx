@@ -228,4 +228,19 @@ describe('DecisionRow approval choice (feature 029, US3)', () => {
       expect(screen.queryByText('aprovada')).not.toBeInTheDocument();
     });
   });
+
+  describe('Criar card shortcut (AD-511)', () => {
+    it('calls onCreateCard with the decision', async () => {
+      const onCreateCard = vi.fn();
+      const d = decision();
+      renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={d} onCreateCard={onCreateCard} />);
+      await user.click(screen.getByRole('button', { name: 'Criar card' }));
+      expect(onCreateCard).toHaveBeenCalledWith(d);
+    });
+
+    it('has no shortcut without onCreateCard', () => {
+      renderWithProviders(<DecisionRow projectId="p1" epicId="e1" decision={decision()} />);
+      expect(screen.queryByRole('button', { name: 'Criar card' })).not.toBeInTheDocument();
+    });
+  });
 });

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useState, type FormEvent } from 'react';
 import { boardShowsCard, queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { cardDraftScope } from './cardDraftScope';
 import { githubIssueUrlInput, parseGitHubIssueInput } from '../../services/githubIssue';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { ProjectContext } from '../layout/ProjectContext';
@@ -75,6 +76,13 @@ interface Props {
   /** Board of a new card (feature 026); ignored when editing `card`. */
   boardId?: string;
   card?: TaskCard;
+  /** Pre-fill of a new card opened from an epic decision (AD-511); a saved draft of `draftScope` wins. */
+  initialEpicId?: string;
+  initialDescription?: string;
+  /** Own draft scope, so a shortcut never reads or overwrites the plain Kanban draft of the board. */
+  draftScope?: string;
+  /** Runs after a successful save, before the dialog closes. */
+  onSaved?: (card: TaskCard) => void;
   onClose: () => void;
 }
 
@@ -82,15 +90,24 @@ interface Props {
  * Creates a card in the Backlog of `boardId`, standalone or linked to an active epic (FR-011),
  * or edits an idle Backlog card when `card` is given (FR-013). Epic cards live on any board (feature 029).
  */
-export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
+export function CardFormDialog({
+  projectId,
+  boardId,
+  card,
+  initialEpicId,
+  initialDescription,
+  draftScope: customDraftScope,
+  onSaved,
+  onClose,
+}: Props) {
   const queryClient = useQueryClient();
   const contextProject = useContext(ProjectContext)?.project;
   // New cards keep a draft; editing an existing card starts from it and never drafts (FR-021).
-  const draftScope = card ? null : `card-form:${projectId}:${boardId ?? 'none'}`;
+  const draftScope = card ? null : (customDraftScope ?? cardDraftScope(projectId, boardId));
   const draft = draftScope ? readDraft<CardDraft>(draftScope) : null;
   const [title, setTitle] = useState(card?.title ?? draft?.title ?? '');
-  const [description, setDescription] = useState(card?.description ?? draft?.description ?? '');
-  const [epicId, setEpicId] = useState(card?.epic_id ?? draft?.epic_id ?? '');
+  const [description, setDescription] = useState(card?.description ?? draft?.description ?? initialDescription ?? '');
+  const [epicId, setEpicId] = useState(card?.epic_id ?? draft?.epic_id ?? initialEpicId ?? '');
   // New cards start as Tarefa; an old draft saved without a type falls back to it too.
   const [type, setType] = useState<CardType>(card?.type ?? draft?.type ?? 'task');
   const [repositoryId, setRepositoryId] = useState(card?.repository_id ?? draft?.repository_id ?? '');
@@ -199,6 +216,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
     onSuccess: (saved) => {
       if (draftScope) clearDraft(draftScope);
       upsertBoardCard(queryClient, saved);
+      onSaved?.(saved);
       onClose();
     },
   });

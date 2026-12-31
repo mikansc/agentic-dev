@@ -1,12 +1,16 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { draftKey, writeDraft } from '../../services/preferences';
 import {
   makeBoard,
+  makeCard,
   makeEpic,
   makeEpicRepository,
+  makeEpicSummary,
   makeIdea,
   makeIdeaMessage,
   makeIdeaTurn,
@@ -774,5 +778,93 @@ describe('TechnicalTab error coordination and TECH_CLOSE retry (D4, D5)', () => 
     await user.click(within(notice).getByRole('button', { name: /tentativa principal/i }));
     expect(await screen.findByTestId('fallback-primary-logs')).toHaveTextContent('erro técnico principal');
     expect(logsSpy).toHaveBeenCalledWith('tc1', 't-fb');
+  });
+});
+
+describe('TechnicalTab Criar card shortcut (AD-511)', () => {
+  const refined = (overrides: Partial<Epic> = {}) =>
+    makeEpic({
+      technical_conversation_id: 'tc1',
+      technical_summary: 'Resumo',
+      technical_revision: 1,
+      decisions: [decision],
+      target_board_id: 'b2',
+      ...overrides,
+    });
+
+  beforeEach(() => {
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b2' })]);
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'e1', title: 'Autenticação via GitHub' })]);
+  });
+
+  it('opens the card form pre-filled with the epic and the decision, in the tab, on the target board', async () => {
+    const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard());
+    render(refined());
+    await user.click(within(screen.getByRole('listitem', { name: 'Decisão D1' })).getByRole('button', { name: 'Criar card' }));
+    expect(screen.getByRole('heading', { name: 'Novo card' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/descrição/i)).toHaveValue('Decisão D1 — OAuth do GitHub\n\n');
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByLabelText(/^épico/i)).toHaveValue('e1'));
+    await user.type(screen.getByLabelText(/título/i), 'Implementar OAuth');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
+    expect(create).toHaveBeenCalledWith(
+      'p1',
+      expect.objectContaining({ epic_id: 'e1', board_id: 'b2', title: 'Implementar OAuth' }),
+    );
+    expect(screen.queryByRole('heading', { name: 'Novo card' })).not.toBeInTheDocument();
+  });
+
+  it('uses its own draft scope, leaving the plain board draft alone', async () => {
+    writeDraft('card-form:p1:b2', { title: 'Rascunho do Kanban', description: '', epic_id: '', type: 'task' });
+    render(refined());
+    await user.click(screen.getByRole('button', { name: 'Criar card' }));
+    expect(screen.getByLabelText(/título/i)).toHaveValue('');
+    await user.type(screen.getByLabelText(/título/i), 'Meu card');
+    expect(JSON.parse(localStorage.getItem(draftKey('card-form:p1:b2')) ?? '{}')).toMatchObject({
+      title: 'Rascunho do Kanban',
+    });
+    expect(
+      JSON.parse(localStorage.getItem(draftKey('card-form:p1:b2:decision:e1:D1')) ?? '{}'),
+    ).toMatchObject({ title: 'Meu card', epic_id: 'e1' });
+  });
+
+  it('is offered with the round open too', async () => {
+    vi.spyOn(api, 'getIdea').mockResolvedValue(conversation);
+    render(refined({ open_round: round }));
+    expect(await screen.findByRole('button', { name: 'Criar card' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['completed', { status: 'completed' as const }],
+    ['archived', { archived_at: '2026-11-02T10:00:00Z', archived_by: 'admin' }],
+  ])('hides the shortcut on a %s epic', (_name, overrides) => {
+    render(refined(overrides));
+    expect(screen.getByRole('listitem', { name: 'Decisão D1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Criar card' })).not.toBeInTheDocument();
+  });
+
+  it('closes the open card form when the epic is completed meanwhile', async () => {
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
+    function Harness() {
+      const [epic, setEpic] = useState(refined());
+      return (
+        <>
+          <button type="button" onClick={() => setEpic(refined({ status: 'completed' }))}>
+            Concluir épico
+          </button>
+          <TechnicalTab epic={epic} />
+        </>
+      );
+    }
+    renderWithProviders(withProject(<Harness />, project));
+    await user.click(screen.getByRole('button', { name: 'Criar card' }));
+    expect(screen.getByRole('heading', { name: 'Novo card' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Concluir épico' }));
+    expect(screen.queryByRole('heading', { name: 'Novo card' })).not.toBeInTheDocument();
+  });
+
+  it('hides the shortcut on a pending decision', () => {
+    render(refined({ decisions: [{ ...decision, pending: true }] }));
+    expect(screen.queryByRole('button', { name: 'Criar card' })).not.toBeInTheDocument();
   });
 });

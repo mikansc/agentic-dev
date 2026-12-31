@@ -6,6 +6,7 @@ import { api, errorMessage } from '../../services/api';
 import type { DecisionDraft } from '../../hooks/useApprovalDraft';
 import {
   Badge,
+  Button,
   Disclosure,
   ErrorText,
   InsetCard,
@@ -82,6 +83,8 @@ interface Props {
   onChange?: (change: Partial<DecisionDraft>) => void;
   /** The epic holds an approval: a decision covered by it gets the "aprovada" badge (AD-507). */
   approved?: boolean;
+  /** Opens the card form for this decision (AD-511); the shortcut is hidden without it. */
+  onCreateCard?: (decision: TechDecision) => void;
 }
 
 /**
@@ -89,7 +92,7 @@ interface Props {
  * history behind disclosures. `#D<n>` anchors to it (links from the Kanban cards). With `onChange`, it also
  * takes the user's Aprovado / Revisar choice and the comment of a review (FR-013, FR-014).
  */
-export function DecisionRow({ projectId, epicId, decision, lastRound, choice, onChange, approved = false }: Props) {
+export function DecisionRow({ projectId, epicId, decision, lastRound, choice, onChange, approved = false, onCreateCard }: Props) {
   const { current, previous } = decision;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
@@ -125,6 +128,11 @@ export function DecisionRow({ projectId, epicId, decision, lastRound, choice, on
         {changedOutside && <Badge $tone="warning" $variant="outline">{outsideLabel}</Badge>}
         {!changedOutside && changedInLast && <Badge $tone="primary" $variant="outline">revisada nesta rodada</Badge>}
         {decision.review_state === 'review' && <Badge $tone="warning" $variant="outline">em revisão</Badge>}
+        {onCreateCard && (
+          <Button type="button" $variant="ghost" onClick={() => onCreateCard(decision)}>
+            Criar card
+          </Button>
+        )}
         {onChange && (
           <DecisionControl
             aria-label={`Escolha para ${decision.key}`}

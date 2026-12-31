@@ -3,17 +3,41 @@ import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { Button, ConfirmDialog, ErrorText, Markdown, Muted, Panel, Row, SectionHeader, Stack } from '../ui';
-import type { Epic, TechRound } from '../../types/api';
+import type { Epic, TechDecision, TechRound } from '../../types/api';
 import { useApprovalDraft } from '../../hooks/useApprovalDraft';
 import { ApprovalBar, canDecide } from './ApprovalBar';
 import { ComplementDialog } from './ComplementDialog';
-import { DecisionList } from './DecisionList';
+import { DecisionList, canCreateCards } from './DecisionList';
 import { PRODUCT_REVIEW_TEXT, ProductReviewNotice } from './ProductReviewNotice';
+import { CardFormDialog } from '../kanban/CardFormDialog';
+import { cardDraftScope } from '../kanban/cardDraftScope';
 import { TechnicalChat, technicalError, useConversationBusy } from './TechnicalChat';
 
 /** The technical chat can restart from an agent reply (RF-13): the epic in planning, its product not in review. */
 function canRestart(epic: Epic): boolean {
   return epic.status === 'planning' && !epic.archived_at && !epic.product_in_review;
+}
+
+/**
+ * "Criar card" on a decision (AD-511): the card form opens over the tab, pre-filled with the epic and the
+ * decision, on the epic's target board (or the default one), with a draft scope of its own.
+ */
+function useCreateCardFromDecision(epic: Epic) {
+  const queryClient = useQueryClient();
+  const [decision, setDecision] = useState<TechDecision | null>(null);
+  // Closes with the shortcut: an epic completed or archived while the form is open no longer takes cards.
+  const dialog = decision && canCreateCards(epic) && (
+    <CardFormDialog
+      projectId={epic.project_id}
+      boardId={epic.target_board_id ?? undefined}
+      initialEpicId={epic.id}
+      initialDescription={`Decisão ${decision.key} — ${decision.current.title}\n\n`}
+      draftScope={`${cardDraftScope(epic.project_id, epic.target_board_id ?? undefined)}:decision:${epic.id}:${decision.key}`}
+      onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.epic(epic.project_id, epic.id) })}
+      onClose={() => setDecision(null)}
+    />
+  );
+  return { open: setDecision, dialog };
 }
 
 function useApplyEpic(epic: Epic) {
@@ -83,6 +107,7 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
       setCancelling(false);
     },
   });
+  const createCard = useCreateCardFromDecision(epic);
   const blocked = epic.product_in_review;
   const complement = epic.open_round?.kind === 'complement';
   return (
@@ -122,9 +147,10 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
       {epic.decisions.length > 0 && (
         <Stack as="section" $gap={3} aria-label="Decisões atuais">
           <SectionHeader title="Decisões atuais" level={3} />
-          <DecisionList epic={epic} />
+          <DecisionList epic={epic} onCreateCard={createCard.open} />
         </Stack>
       )}
+      {createCard.dialog}
       {cancelling && (
         <ConfirmDialog
           title="Cancelar rodada complementar"
@@ -154,6 +180,7 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
   const deciding = canDecide(epic);
   const applyEpic = useApplyEpic(epic);
   const [complementing, setComplementing] = useState(false);
+  const createCard = useCreateCardFromDecision(epic);
   const canComplement = deciding && epic.decisions.length > 0;
   return (
     <>
@@ -170,6 +197,7 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
             epic={epic}
             choiceOf={deciding ? draft.choiceOf : undefined}
             onChange={deciding ? draft.update : undefined}
+            onCreateCard={createCard.open}
           />
         ) : (
           <Muted>Nenhuma decisão registrada.</Muted>
@@ -197,6 +225,7 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
           />
         )}
       </Stack>
+      {createCard.dialog}
       {complementing && (
         <ComplementDialog epic={epic} onClose={() => setComplementing(false)} onOpened={applyEpic} />
       )}
