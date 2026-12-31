@@ -604,6 +604,10 @@ export interface CardInput {
   github_issue_number?: number | string | null;
   /** Target repository link for the card (D7); omitted uses the board default or unique active link. */
   repository_id?: string;
+  /** Keys of the epic's active decisions the card implements; sent alone it edits only the links, in any column (AD-510). */
+  decision_keys?: string[];
+  /** Requirement IDs the epic's PRD cites. */
+  requirement_refs?: string[];
 }
 
 // ---------- epics (feature 029) ----------
@@ -766,6 +770,10 @@ export interface Epic extends EpicSummary {
   /** The most recently closed round: decisions changed in it get a badge and a diff. */
   last_round: TechRound | null;
   decisions: TechDecision[];
+  /** IDs `RF-n`, `RNF-n` and `US-n` the PRD cites: the only requirements a card may link manually. */
+  requirement_ids: string[];
+  /** Decisions removed from the epic: a card that still cites one shows it as history, with the "removida" seal. */
+  removed_decision_keys: string[];
   /** Keys of the decisions proposed after the approval and not confirmed yet (AD-509). */
   pending_decision_keys: string[];
   cards: TaskCard[];
@@ -1292,7 +1300,7 @@ export interface EpicReport {
   project: { id: string; name: string };
   prd: string;
   technical_summary: string | null;
-  decisions: { key: string; title: string; requirement_refs: string[]; cross_cutting: boolean }[];
+  decisions: { key: string; title: string; requirement_refs: string[]; cross_cutting: boolean; removed?: boolean }[];
   archive: ArchiveEvent | null;
   archive_history: ArchiveEvent[];
   run_summary: RunSummaryItem[];

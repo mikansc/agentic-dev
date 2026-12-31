@@ -11,9 +11,10 @@ function DecisionLink({ card, decision }: { card: TaskCard; decision: string }) 
 
 /**
  * What an epic card implements (feature 029, SC-002): the PRD requirements it serves and the technical
- * decisions, each linking to its row in the epic's Técnico tab.
+ * decisions, each linking to its row in the epic's Técnico tab. A decision removed from the epic stays as
+ * history, with the **removida** seal and no link (AD-510).
  */
-export function CardRefs({ card }: { card: TaskCard }) {
+export function CardRefs({ card, removedDecisionKeys = [] }: { card: TaskCard; removedDecisionKeys?: string[] }) {
   const requirements = card.requirement_refs ?? [];
   const decisions = card.epic_id ? (card.decision_keys ?? []) : [];
   if (requirements.length === 0 && decisions.length === 0) return null;
@@ -24,11 +25,17 @@ export function CardRefs({ card }: { card: TaskCard }) {
         <Badge key={ref} $variant="outline">{ref}</Badge>
       ))}
       {decisions.length > 0 && <Muted>Decisões:</Muted>}
-      {decisions.map((key) => (
-        <Badge key={key} $variant="outline">
-          <DecisionLink card={card} decision={key} />
-        </Badge>
-      ))}
+      {decisions.map((key) =>
+        removedDecisionKeys.includes(key) ? (
+          <Badge key={key} $variant="outline" $tone="neutral">
+            {key} <span>removida</span>
+          </Badge>
+        ) : (
+          <Badge key={key} $variant="outline">
+            <DecisionLink card={card} decision={key} />
+          </Badge>
+        ),
+      )}
     </Row>
   );
 }

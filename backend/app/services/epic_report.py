@@ -233,10 +233,9 @@ async def build_report(session: AsyncSession, epic_id: uuid.UUID) -> EpicReport:
         await session.scalars(
             select(TechDecision)
             .options(selectinload(TechDecision.versions))
-            .where(
-                TechDecision.epic_id == epic_id, TechDecision.removed_at.is_(None), TechDecision.archived_at.is_(None)
-            )
-            .order_by(TechDecision.position)
+            .where(TechDecision.epic_id == epic_id, TechDecision.archived_at.is_(None))
+            # Active decisions first; removed ones follow as history (AD-510).
+            .order_by(TechDecision.removed_at.is_not(None), TechDecision.position)
         )
     ).all()
 
@@ -274,6 +273,7 @@ async def build_report(session: AsyncSession, epic_id: uuid.UUID) -> EpicReport:
                 title=current[d.id].title,
                 requirement_refs=current[d.id].requirement_refs,
                 cross_cutting=current[d.id].cross_cutting,
+                removed=d.removed_at is not None,
             )
             for d in decisions
         ],

@@ -7,6 +7,7 @@ import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { ProjectContext } from '../layout/ProjectContext';
 import { Button, ErrorText, Input, Label, Modal, Notice, Row, Stack, TextArea } from '../ui';
 import { CARD_TYPE_LABELS, type CardInput, type CardType, type TaskCard } from '../../types/api';
+import { CardRefsPicker } from './CardRefsPicker';
 
 const TITLE_MAX = 300;
 
@@ -34,12 +35,25 @@ export function upsertBoardCard(client: ReturnType<typeof useQueryClient>, card:
   }
 }
 
+function sameList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
 /** Only the fields that differ from the card, so an edit never overwrites what it did not change. */
 function changes(card: TaskCard, input: CardInput): Partial<CardInput> {
   const diff: Partial<CardInput> = {};
   if (input.title !== card.title) diff.title = input.title;
   if (input.description !== card.description) diff.description = input.description;
   if (input.epic_id !== card.epic_id) diff.epic_id = input.epic_id;
+  // Another epic (or none) drops the previous links on the server, so they are compared against none.
+  const epicChanged = input.epic_id !== card.epic_id;
+  const baseline = (links: string[] | undefined) => (epicChanged ? [] : (links ?? []));
+  if (input.decision_keys !== undefined && !sameList(input.decision_keys, baseline(card.decision_keys))) {
+    diff.decision_keys = input.decision_keys;
+  }
+  if (input.requirement_refs !== undefined && !sameList(input.requirement_refs, baseline(card.requirement_refs))) {
+    diff.requirement_refs = input.requirement_refs;
+  }
   // The type only travels when it changed, so an edit never sends it back unchanged.
   if (input.type !== undefined && input.type !== card.type) diff.type = input.type;
   if (input.repository_id !== undefined && input.repository_id !== card.repository_id) {
@@ -81,6 +95,8 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const [type, setType] = useState<CardType>(card?.type ?? draft?.type ?? 'task');
   const [repositoryId, setRepositoryId] = useState(card?.repository_id ?? draft?.repository_id ?? '');
   const [issueClearedWarning, setIssueClearedWarning] = useState(false);
+  const [decisionKeys, setDecisionKeys] = useState<string[]>(card?.decision_keys ?? []);
+  const [requirementRefs, setRequirementRefs] = useState<string[]>(card?.requirement_refs ?? []);
   const [githubIssueInput, setGithubIssueInput] = useState(
     card ? (card.github_issue_number != null ? String(card.github_issue_number) : '') : (draft?.github_issue_input ?? ''),
   );
@@ -103,6 +119,11 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
     queryFn: () => api.listProjectRepositories(projectId),
     initialData: contextProject?.id === projectId ? contextProject.repositories : undefined,
   });
+  const epicDetail = useQuery({
+    queryKey: queryKeys.epic(projectId, epicId),
+    queryFn: () => api.getEpic(projectId, epicId),
+    enabled: Boolean(epicId),
+  });
   const activeRepositories = (repositories.data ?? []).filter((repo) => repo.unlinked_at == null);
   const targetBoardId = card ? card.board_id : boardId;
   const targetBoard = boards.data?.find((b) => (targetBoardId ? b.id === targetBoardId : b.is_default));
@@ -124,6 +145,17 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
   const issueError = parsedIssue.error;
   const rawIssueUrl = issueError ? null : githubIssueUrlInput(githubIssueInput);
   const githubIssuePayload: number | string | null = rawIssueUrl ?? parsedIssue.value;
+  // The epic controller card has no links; the others link only to the epic they belong to.
+  const showRefs = Boolean(epicId) && !isEpicType;
+  const originalLinks = (card?.decision_keys?.length ?? 0) + (card?.requirement_refs?.length ?? 0);
+  const epicChangeClearsLinks = Boolean(card && card.epic_id !== (epicId || null) && originalLinks > 0);
+  const handleEpicChange = (nextEpicId: string) => {
+    setEpicId(nextEpicId);
+    // Links belong to one epic: another one starts empty, and going back to the card's own epic restores them.
+    const own = Boolean(card) && nextEpicId === (card?.epic_id ?? '');
+    setDecisionKeys(own ? (card?.decision_keys ?? []) : []);
+    setRequirementRefs(own ? (card?.requirement_refs ?? []) : []);
+  };
   const handleTypeChange = (nextType: CardType) => {
     setType(nextType);
     if (nextType === 'epic' && selectedEpicInvalidForEpicType) {
@@ -146,13 +178,21 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
     type,
     epic_id: epicId || null,
     github_issue_number: githubIssuePayload,
+    ...(showRefs ? { decision_keys: decisionKeys, requirement_refs: requirementRefs } : {}),
     ...(!isEpicType && effectiveRepositoryId ? { repository_id: effectiveRepositoryId } : {}),
     ...(!card && boardId ? { board_id: boardId } : {}),
   };
 
   const save = useMutation({
     mutationFn: () => {
-      if (!card) return api.createProjectCard(projectId, input);
+      if (!card) {
+        const { decision_keys, requirement_refs, ...rest } = input;
+        return api.createProjectCard(projectId, {
+          ...rest,
+          ...(decision_keys?.length ? { decision_keys } : {}),
+          ...(requirement_refs?.length ? { requirement_refs } : {}),
+        });
+      }
       const diff = changes(card, input);
       return Object.keys(diff).length ? api.updateCard(card.id, diff) : Promise.resolve(card);
     },
@@ -191,7 +231,7 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
         </Label>
         <Label>
           Épico
-          <Input as="select" value={epicId} onChange={(e) => setEpicId(e.target.value)}>
+          <Input as="select" value={epicId} onChange={(e) => handleEpicChange(e.target.value)}>
             {isEpicType ? (
               !epicId && (
                 <option value="" disabled>
@@ -209,6 +249,23 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
           </Input>
         </Label>
         {missingValidEpic && <ErrorText>Cards do tipo Épico exigem um épico ativo selecionado.</ErrorText>}
+        {epicChangeClearsLinks && (
+          <Notice $tone="warning" role="status">
+            Os vínculos do card com decisões técnicas e requisitos do épico anterior serão removidos ao salvar.
+          </Notice>
+        )}
+        {showRefs && epicDetail.isError && (
+          <ErrorText role="alert">Não foi possível carregar as decisões e os requisitos do épico.</ErrorText>
+        )}
+        {showRefs && epicDetail.data && (
+          <CardRefsPicker
+            epic={epicDetail.data}
+            decisionKeys={decisionKeys}
+            requirementRefs={requirementRefs}
+            onDecisionKeys={setDecisionKeys}
+            onRequirementRefs={setRequirementRefs}
+          />
+        )}
         {!isEpicType && activeRepositories.length > 0 && (
           <Label>
             Repositório

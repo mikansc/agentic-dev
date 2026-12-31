@@ -728,3 +728,15 @@ class TagInUseError(ConflictError):
     """The tag is linked to agents and the deletion was not confirmed; carries the real impact."""
 
     code = "tag_in_use"
+
+
+class UnknownDecisionError(ValidationFailed):
+    """A manual card link cites a decision that is not an active, non-removed decision of the card's epic."""
+
+    code = "unknown_decision"
+
+
+class UnknownRequirementError(ValidationFailed):
+    """A manual card link cites a requirement the epic's PRD does not mention."""
+
+    code = "unknown_requirement"
