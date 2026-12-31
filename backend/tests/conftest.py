@@ -643,6 +643,18 @@ def default_board(client: TestClient, project_id: str) -> dict[str, Any]:
     return next(b for b in boards if b["is_default"])
 
 
+def edit_columns(client: TestClient, board_id: str, changes: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Saves the board's columns with `changes` (by column key) applied: role, auto_merge, auto_archive..."""
+    current = client.get(f"/api/v1/boards/{board_id}/columns").json()
+    keys = ("key", "name", "description", "auto_advance", "role", "auto_merge", "auto_archive")
+    columns = [{**{k: c[k] for k in keys}, **changes.get(c["key"], {})} for c in current["columns"]]
+    response = client.put(
+        f"/api/v1/boards/{board_id}/columns", json={"expected_version": current["columns_version"], "columns": columns}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def set_column_pipelines(
     client: TestClient,
     project_id: str,

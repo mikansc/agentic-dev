@@ -1,18 +1,19 @@
 from enum import StrEnum
 
 
-# Kanban columns are configured per board (table board_columns, ADR-0016). Every board keeps an
-# initial and a final column whose keys never change; the others are added, renamed and removed.
-INITIAL_KEY = "backlog"  # new cards land here; only here can they be edited or deleted
-FINAL_KEY = "production"  # a successful run here (or entering it without agents) archives the card
+# Kanban columns are configured per board (table board_columns, ADR-0016). Which column is the initial one and
+# which is the final one is the column's `role`, chosen by the user (issue #681): no rule reads these keys.
+# They only name the columns a NEW board starts with (the first is initial, the last is final).
+DEFAULT_INITIAL_KEY = "backlog"
+DEFAULT_FINAL_KEY = "production"
 # (key, name) of the columns every board starts with.
 DEFAULT_COLUMNS: tuple[tuple[str, str], ...] = (
-    (INITIAL_KEY, "Backlog"),
+    (DEFAULT_INITIAL_KEY, "Backlog"),
     ("todo", "To Do"),
     ("doing", "Doing"),
     ("review", "Review"),
     ("staging", "Staging"),
-    (FINAL_KEY, "Production"),
+    (DEFAULT_FINAL_KEY, "Production"),
 )
 COLUMN_KEY_MAX = 40
 COLUMN_NAME_MAX = 60

@@ -20,7 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import COLUMN_KEY_MAX, INITIAL_KEY, CardStatus, CardType, LogStream
+from app.models.enums import COLUMN_KEY_MAX, CardStatus, CardType, LogStream
 from app.models.mixins import Timestamps, UUIDPrimaryKey, utcnow
 from app.models.types import JSONType, str_enum
 
@@ -99,7 +99,7 @@ class TaskCard(UUIDPrimaryKey, Timestamps, Base):
     title: Mapped[str] = mapped_column(String(300))
     description: Mapped[str] = mapped_column(Text, default="")
     # Key of a column of the card's board (ADR-0016).
-    column: Mapped[str] = mapped_column(String(COLUMN_KEY_MAX), default=INITIAL_KEY)
+    column: Mapped[str] = mapped_column(String(COLUMN_KEY_MAX))
     position: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[CardStatus] = mapped_column(str_enum(CardStatus), default=CardStatus.IDLE)
     branch_name: Mapped[str | None] = mapped_column(String(200), default=None)

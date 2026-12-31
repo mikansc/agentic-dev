@@ -65,6 +65,7 @@ def _seed_archived(
                 board_id=board_uuid,
                 repository_id=repository_id,
                 number=number,
+                column="production",
                 title=row["title"],
                 is_archived=True,
                 archived_at=row["archived_at"],

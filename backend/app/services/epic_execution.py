@@ -29,7 +29,6 @@ from sqlalchemy.orm import selectinload
 from app.models import (
     CARD_GENERATION_TARGET,
     AgentRunStatus,
-    INITIAL_KEY,
     Agent,
     AdrCommentStatus,
     AgentRun,
@@ -51,7 +50,7 @@ from app.models import (
     TechRound,
     UsageRecord,
 )
-from app.models.enums import AgentRunOutcome
+from app.models.enums import AgentRunOutcome, ColumnRole
 from app.models.mixins import utcnow
 from app.schemas.ws_messages import (
     DispatchRepository,
@@ -985,7 +984,8 @@ async def _create_cards(
         board = await board_service.get_default_board(session, epic.project_id)
     known = {d.key for d in await _decisions(session, epic.id)}
     first = await board_service.allocate_card_numbers(session, board, len(generated))
-    position = await orchestrator._next_position(session, board.id, INITIAL_KEY)
+    initial = await board_service.initial_column(session, board.id)
+    position = await orchestrator._next_position(session, board.id, initial.key)
     cards = []
     for i, (data, repository) in enumerate(zip(generated, repositories, strict=True)):
         unknown = [k for k in data.decision_keys if k not in known]
@@ -1002,7 +1002,7 @@ async def _create_cards(
             repository_link=repository,
             title=data.title.strip(),
             description=data.description,
-            column=INITIAL_KEY,
+            column=initial.key,
             position=position + i,
             requirement_refs=list(data.requirement_refs),
             decision_keys=[k for k in data.decision_keys if k in known],
@@ -1067,10 +1067,8 @@ async def validate_epic_completion(session: AsyncSession, card: TaskCard) -> Epi
 
 async def merge_conflict_column(session: AsyncSession, card: TaskCard) -> str | None:
     """The last column with agents before the final one on the card's board, where a conflict is solved."""
-    from app.models import FINAL_KEY
-
     columns = await board_service.active_columns(session, card.board_id)
-    candidates = [c for c in columns if c.key != FINAL_KEY]
+    candidates = [c for c in columns if c.role != ColumnRole.FINAL]
     for column in reversed(candidates):
         if await board_service.get_column_steps(session, card.board_id, column.key):
             return column.key

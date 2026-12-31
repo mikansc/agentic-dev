@@ -30,6 +30,8 @@ from tests.conftest import (
     simulate_protocol,
     RUNNER_REPOS,
     AGENT,
+    default_board,
+    edit_columns,
     make_agent,
     make_project,
     put_inline_pipeline,
@@ -481,6 +483,20 @@ def test_production_with_deploy_agent_archives_on_success(client: TestClient) ->
         runner.send_json({"type": "HEARTBEAT"})
         runner.receive_json()
     assert client.get(f"/api/v1/cards/{card['id']}").json()["is_archived"] is True
+
+
+def test_final_column_without_the_archive_option_keeps_the_card_after_a_successful_run(client: TestClient) -> None:
+    project, card = setup_board(client, {"production": {"agents": [{"name": "Deployer", "command": "make deploy"}]}})
+    edit_columns(client, default_board(client, project["id"])["id"], {"production": {"auto_archive": False}})
+    with client.websocket_connect("/ws/runners") as runner:
+        register(runner, project["runner_token"])
+        client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "production"})
+        job = runner.receive_json()
+        runner.send_json({"type": "JOB_FINISHED", "task_id": card["id"], "job_id": job["job_id"], "status": "success"})
+        runner.send_json({"type": "HEARTBEAT"})
+        runner.receive_json()
+    kept = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert (kept["column"], kept["status"], kept["is_archived"]) == ("production", "success", False)
 
 
 def test_restart_releases_jobs_left_running(client: TestClient) -> None:

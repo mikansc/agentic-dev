@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from app.models.enums import DEFAULT_COLUMNS, FINAL_KEY, ProviderKind
+from app.models.enums import DEFAULT_COLUMNS, DEFAULT_FINAL_KEY, ProviderKind
 from app.schemas.model_catalog import ModelRef
 
 INSTANCE_NAME_MAX = 60
@@ -16,7 +16,7 @@ def advanceable_columns() -> list[str]:
 
     Applied by key to the columns every new board starts with (feature 026, research R17).
     """
-    return [key for key, _name in DEFAULT_COLUMNS if key != FINAL_KEY]
+    return [key for key, _name in DEFAULT_COLUMNS if key != DEFAULT_FINAL_KEY]
 
 
 class AppSettingsRead(BaseModel):

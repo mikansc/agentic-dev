@@ -46,7 +46,6 @@ from app.models import (
     DiscoverTurnStatus,
     Epic,
     EpicStatus,
-    FINAL_KEY,
     HandoffOrigin,
     IdeaKind,
     KanbanBoard,
@@ -213,12 +212,17 @@ def step_specs(
     return specs
 
 
+def is_final_column(column: BoardColumn | None) -> bool:
+    """Whether `column` is the final column of its board (by role, never by key; issue #681)."""
+    return column is not None and column.role == ColumnRole.FINAL
+
+
 def platform_notices_for(
-    card: TaskCard, steps: list[PipelineStep], job_indexes: list[int], step_index: int
+    card: TaskCard, steps: list[PipelineStep], job_indexes: list[int], step_index: int, *, in_final: bool
 ) -> list[PlatformNotice]:
     """The platform notices `step_index` receives (epic 04edd5a0, D8): the card's pending notices go to the steps of
     the job that write in the column, or to the job's first step when none writes. Independent of the manifest."""
-    if not card.platform_notices or card.column == FINAL_KEY or not job_indexes:
+    if not card.platform_notices or in_final or not job_indexes:
         return []
     writers = [i for i in job_indexes if i < len(steps) and steps[i].agent.can_write]
     if step_index not in (writers or job_indexes[:1]):
@@ -1051,7 +1055,7 @@ class Orchestrator:
         blocked by the card's agentic flag (D15): moving is an entry in a column, not a retry."""
         if card.is_archived:
             raise ConflictError("Archived cards cannot be moved")
-        await board_service.get_active_column(session, card.board_id, column)
+        target = await board_service.get_active_column(session, card.board_id, column)
         if requested_by is not None:
             await set_requester(session, card, requested_by)
         if card.column == column:
@@ -1060,7 +1064,7 @@ class Orchestrator:
                 await session.commit()
                 await self.broadcast_card(card)
             return card
-        if column == FINAL_KEY:
+        if target.role == ColumnRole.FINAL:
             await epic_execution.validate_epic_completion(session, card)
         if card.status == CardStatus.RUNNING:
             if not force:
@@ -1168,8 +1172,10 @@ class Orchestrator:
         `idle` in its column (and leaves the queue, if it was in it). Manual retry, restart and the queue
         drain pass `origin="manual"` and keep running agents (D3, D17).
         """
+        column = await board_service.find_column(session, card.board_id, card.column)
+        auto_archive = column is not None and column.role == ColumnRole.FINAL and column.auto_archive
         if card.type == CardType.EPIC:
-            if card.column == FINAL_KEY:
+            if auto_archive:
                 await self.archive_card(session, card)
             else:
                 await self._skip_automatic_execution(session, card)
@@ -1185,13 +1191,13 @@ class Orchestrator:
             await self._resume_card_job(session, card, card.resume_step_index, inherit_slot=inherit_slot)
             return
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
-        merges_into_feature = await self._merges_into_feature(session, card)
+        merges_into_feature = await self._merges_into_feature(session, card, column)
         if (steps or merges_into_feature) and origin == "auto" and not card.agentic_execution:
             await self._skip_automatic_execution(session, card)
             return
         if steps or merges_into_feature:
             await self._dispatch_card_job(session, card, steps, inherit_slot=inherit_slot, retry=retry)
-        elif card.column == FINAL_KEY:
+        elif auto_archive:
             await self.archive_card(session, card)
         else:
             if card.status in WAITING_CARD_STATUSES:
@@ -1276,7 +1282,7 @@ class Orchestrator:
         handoff = None
         # Epic 04edd5a0, D4/D11: the context is composed from the board's versions at every dispatch (Play, restart,
         # retry) driven by the agent's manifest; without any version it still runs, with no handoff.
-        if (card.merge_conflict_at is not None and card.column != FINAL_KEY) or steps:
+        if (card.merge_conflict_at is not None and not is_final_column(column)) or steps:
             handoff = await handoff_service.compose_for_dispatch(session, card, steps, start_index)
         project = await session.get(Project, card.project_id)
         assert project is not None
@@ -1354,11 +1360,13 @@ class Orchestrator:
         return epic.feature_branch if row is not None and row.has_branch else None
 
     @staticmethod
-    async def _merges_into_feature(session: AsyncSession, card: TaskCard) -> bool:
+    async def _merges_into_feature(session: AsyncSession, card: TaskCard, column: BoardColumn | None) -> bool:
         """Epic cards whose repository has the feature branch merge their PR into it on reaching the final
-        column (R9, D13)."""
+        column, when it has the merge option on (R9, D13; issue #681)."""
         if (
-            card.column != FINAL_KEY
+            column is None
+            or column.role != ColumnRole.FINAL
+            or not column.auto_merge
             or card.epic_id is None
             or card.type == CardType.EPIC
             or card.pr_merged_at is not None
@@ -1809,7 +1817,7 @@ class Orchestrator:
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
         feature_branch = await self._card_feature_branch(session, card, epic)
         actions = list(COLUMN_ACTIONS.get(card.column, []))
-        if not isolated and await self._merges_into_feature(session, card):
+        if not isolated and await self._merges_into_feature(session, card, column):
             actions.append("merge_pull_request")
         repository = await self._card_repository(session, card)
         message = JobDispatch(
@@ -1835,7 +1843,11 @@ class Orchestrator:
             epic=await self._dispatch_epic(session, card, epic, feature_branch),
             context_text=context_text,
             platform_notices=platform_notices_for(
-                card, steps, [start_index] if isolated else list(range(start_index, len(steps))), start_index
+                card,
+                steps,
+                [start_index] if isolated else list(range(start_index, len(steps))),
+                start_index,
+                in_final=is_final_column(column),
             ),
             setup_command=repository.worktree_setup_command,
         )
@@ -2964,7 +2976,10 @@ class Orchestrator:
                 job_indexes = sorted(
                     await session.scalars(select(AgentRun.step_index).where(AgentRun.job_id == run.job_id))
                 )
-                reply.platform_notices = platform_notices_for(card, column_steps, job_indexes, next_run.step_index)
+                column = await board_service.find_column(session, card.board_id, card.column)
+                reply.platform_notices = platform_notices_for(
+                    card, column_steps, job_indexes, next_run.step_index, in_final=is_final_column(column)
+                )
         reply.context_text = text
         await self.connections.send_to_runner(conn, reply)
 
@@ -2973,7 +2988,8 @@ class Orchestrator:
     ) -> handoff_service.ComposedDispatch | None:
         """The context of the step at `step_index`, composed now from the newest versions (RF-09, D4)."""
         steps = await board_service.get_column_steps(session, card.board_id, card.column)
-        if not steps and not (card.merge_conflict_at is not None and card.column != FINAL_KEY):
+        column = await board_service.find_column(session, card.board_id, card.column)
+        if not steps and not (card.merge_conflict_at is not None and not is_final_column(column)):
             return None
         return await handoff_service.compose_for_dispatch(session, card, steps, step_index)
 
@@ -3328,7 +3344,12 @@ class Orchestrator:
 
             card.status = CardStatus.SUCCESS
             _clear_pending_execution(card)
-            if card.column == FINAL_KEY:
+            if column is not None and column.role == ColumnRole.FINAL:
+                if not column.auto_archive:
+                    # The column keeps the card: it is archived by hand (issue #681).
+                    await session.commit()
+                    await self.broadcast_card(card)
+                    return
                 # Successful pipeline in the final column == deploy confirmed.
                 try:
                     await self.archive_card(session, card)
