@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { Button, ErrorText, Markdown, Muted, Panel, Row, SectionHeader, Stack } from '../ui';
+import { Button, ConfirmDialog, ErrorText, Markdown, Muted, Panel, Row, SectionHeader, Stack } from '../ui';
 import type { Epic, TechRound } from '../../types/api';
 import { useApprovalDraft } from '../../hooks/useApprovalDraft';
 import { ApprovalBar, canDecide } from './ApprovalBar';
@@ -74,7 +74,17 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
       void queryClient.invalidateQueries({ queryKey: queryKeys.idea(conversationId) });
     },
   });
+  const [cancelling, setCancelling] = useState(false);
+  const cancel = useMutation({
+    mutationFn: () => api.cancelComplement(epic.project_id, epic.id),
+    onSuccess: (next) => {
+      applyEpic(next);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.idea(conversationId) });
+      setCancelling(false);
+    },
+  });
   const blocked = epic.product_in_review;
+  const complement = epic.open_round?.kind === 'complement';
   return (
     <>
       <Stack as="section" $gap={3} aria-label="Conversa técnica">
@@ -82,9 +92,16 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
           title={roundTitle(epic.open_round?.kind)}
           level={3}
           actions={
-            <Button type="button" onClick={() => close.mutate()} disabled={blocked || busy || close.isPending}>
-              Fechar refinamento
-            </Button>
+            <Row>
+              {complement && (
+                <Button type="button" $variant="ghost" onClick={() => setCancelling(true)} disabled={blocked}>
+                  Cancelar rodada
+                </Button>
+              )}
+              <Button type="button" onClick={() => close.mutate()} disabled={blocked || busy || close.isPending}>
+                Fechar refinamento
+              </Button>
+            </Row>
           }
         />
         {epic.open_round?.kind === 'complement' && epic.open_round.objective && (
@@ -107,6 +124,21 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
           <SectionHeader title="Decisões atuais" level={3} />
           <DecisionList epic={epic} />
         </Stack>
+      )}
+      {cancelling && (
+        <ConfirmDialog
+          title="Cancelar rodada complementar"
+          message="A rodada é encerrada e arquivada sem gerar versões; as decisões e a aprovação continuam como estão. A conversa dessa rodada não poderá ser retomada."
+          confirmLabel="Cancelar rodada"
+          danger
+          pending={cancel.isPending}
+          error={cancel.error ? technicalError(cancel.error) : null}
+          onConfirm={() => cancel.mutate()}
+          onCancel={() => {
+            cancel.reset();
+            setCancelling(false);
+          }}
+        />
       )}
     </>
   );

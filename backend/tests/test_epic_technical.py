@@ -710,6 +710,138 @@ def test_closing_a_complement_round_sends_its_own_instruction(client: TestClient
     assert dispatch["message"] == TECH_COMPLEMENT_CLOSE_INSTRUCTION != TECH_CLOSE_INSTRUCTION
 
 
+def cancel_complement(client: TestClient, epic: dict[str, Any]) -> Any:
+    return client.post(epic_url(epic, "/technical/complement/cancel"))
+
+
+def round_rows(epic: dict[str, Any]) -> list[Any]:
+    from app.models import TechRound
+
+    async def work(session: AsyncSession) -> list[Any]:
+        rows = (
+            await session.scalars(
+                select(TechRound).where(TechRound.epic_id == uuid.UUID(epic["id"])).order_by(TechRound.started_at)
+            )
+        ).all()
+        return [(r.seq, r.kind.value, r.closed_at, r.cancelled_at, r.archived_at, r.scope) for r in rows]
+
+    return run_db(work)
+
+
+def version_count(epic: dict[str, Any]) -> int:
+    from app.models import TechDecisionVersion
+
+    async def work(session: AsyncSession) -> int:
+        total = await session.scalar(
+            select(func.count())
+            .select_from(TechDecisionVersion)
+            .where(TechDecisionVersion.round_id.is_not(None))
+        )
+        return int(total or 0)
+
+    return run_db(work)
+
+
+@pytest.mark.parametrize("active_turn", [True, False])
+def test_cancel_complement_archives_the_round_and_keeps_the_approval(
+    client: TestClient, active_turn: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert approve(client, epic).status_code == 200
+        set_epic(epic, status=EpicStatus.EXECUTING, job_id=None, job_queued_at=None, waiting_clone_at=None, job_action=None)
+        before = client.get(epic_url(epic)).json()
+        versions_before = version_count(epic)
+        assert complement(client, epic).status_code == 202
+        sync_runner(runner)
+        if not active_turn:
+            finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        with caplog.at_level("INFO"):
+            response = cancel_complement(client, epic)
+        sent = [m["type"] for m in sync_runner(runner)]
+        after = conversation(client, epic)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["open_round"] is None and body["status"] == "executing"
+    assert (body["approved_at"], body["approved_revision"], body["technical_revision"]) == (
+        before["approved_at"],
+        before["approved_revision"],
+        before["technical_revision"],
+    )
+    assert {d["key"]: d["review_state"] for d in body["decisions"]} == {"D1": "approved", "D2": "approved", "D3": "approved"}
+    assert version_count(epic) == versions_before
+    seq, kind, closed_at, cancelled_at, archived_at, _ = round_rows(epic)[-1]
+    assert (seq, kind) == (2, "complement")
+    assert closed_at is not None and cancelled_at is not None and archived_at is not None
+    assert after["active_turn"] is None
+    last = after["messages"][-1]
+    assert (last["author"], last["kind"], last["body"]) == ("system", "text", "Rodada complementar cancelada")
+    assert last["payload"] == {"round_seq": 2, "cancelled": True}
+    assert ("JOB_CANCEL" in sent) == active_turn
+    events = [r for r in caplog.records if getattr(r, "event", None) == "epic_complement_cancelled"]
+    assert len(events) == 1
+    assert (events[0].round_seq, events[0].had_active_turn) == (2, active_turn)
+
+
+def test_cancel_complement_restores_the_keys_in_review(client: TestClient) -> None:
+    from app.models import TechRound
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _ = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        mark_for_review(epic, "D1")
+
+        async def scope_it(session: AsyncSession) -> None:
+            row = await session.scalar(select(TechRound).where(TechRound.epic_id == uuid.UUID(epic["id"]), TechRound.seq == 2))
+            assert row is not None
+            row.scope = [{"key": "D1", "comment": "ajustar"}]
+
+        run_db(scope_it)
+        response = cancel_complement(client, epic)
+
+    assert response.status_code == 200, response.text
+    assert {d["key"]: d["review_state"] for d in response.json()["decisions"]} == {
+        "D1": "approved",
+        "D2": "approved",
+        "D3": "approved",
+    }
+
+
+def test_after_cancelling_a_complement_the_next_round_keeps_seq_and_revision_aligned(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        assert cancel_complement(client, epic).status_code == 200
+        assert complement(client, epic, "Outro objetivo").status_code == 202
+        sync_runner(runner)
+        body = close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [changed("D1", "Ajustada")]})
+
+    assert body["technical_revision"] == 2 and body["last_round"]["seq"] == 2
+    assert [(r[0], r[3] is not None, r[4] is not None) for r in round_rows(epic)] == [
+        (1, False, False),
+        (2, True, True),
+        (2, False, False),
+    ]
+
+
+@pytest.mark.parametrize("opened", ["none", "review"])
+def test_cancel_complement_only_takes_an_open_complement_round(client: TestClient, opened: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        if opened == "review":
+            assert review(client, epic, [{"key": "D1"}]).status_code == 202
+        response = cancel_complement(client, epic)
+        body = client.get(epic_url(epic)).json()
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "round_not_open"
+    assert (body["open_round"] is not None) == (opened == "review")
+
+
 # ---------- archived technical epic (recomeçar conversas, D8) ----------
 
 
@@ -1179,6 +1311,41 @@ def test_restart_from_a_closed_review_round_reverts_and_reopens_it(client: TestC
     assert body["open_round"]["kind"] == "review" and body["technical_revision"] == 3
     assert [d["key"] for d in body["decisions"]] == ["D1", "D2", "D3"]
     assert technical_rows(epic)["versions"] == [False, False, False, True, True, True]
+
+
+@pytest.mark.parametrize("suffix", ["restart", "restart-preview"])
+def test_restart_from_a_cancelled_complement_round_is_refused(client: TestClient, suffix: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        in_cancelled = agent_replies(client, epic)[-1]
+        assert cancel_complement(client, epic).status_code == 200
+        before = round_rows(epic)
+        response = (
+            client.post(restart_url(idea, in_cancelled))
+            if suffix == "restart"
+            else client.get(restart_url(idea, in_cancelled, suffix))
+        )
+        after = conversation(client, epic)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "message_not_restartable"
+    assert round_rows(epic) == before and after["active_turn"] is None
+
+
+def test_restart_still_works_in_the_round_after_a_cancelled_one(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = refined_epic(client, project, runner)
+        assert complement(client, epic).status_code == 202
+        assert cancel_complement(client, epic).status_code == 200
+        assert complement(client, epic, "Outro objetivo").status_code == 202
+        finish_discover_turn(client, idea, TEXT_REPLY, runner=runner)
+        in_next = agent_replies(client, epic)[-1]
+        response = client.get(restart_url(idea, in_next, "restart-preview"))
+    assert response.status_code == 200, response.text
 
 
 def test_restart_from_the_initial_round_reverts_every_decision(client: TestClient) -> None:

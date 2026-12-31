@@ -1708,6 +1708,19 @@ async def restart_from(
     return read
 
 
+async def interrupt_turn(session: AsyncSession, idea: DiscoverIdea, turn: DiscoverTurn) -> uuid.UUID | None:
+    """Interrupts a turn of the locked `idea` that is still running or waiting for the clone. Does not commit.
+
+    Returns the job id the caller must send to `cancel_discover_job` after committing, or None when the turn
+    was waiting for the clone: no runner has it yet (D10). Raises TurnNotRunningError for any other state."""
+    await session.refresh(turn)
+    if turn.status not in (DiscoverTurnStatus.RUNNING, DiscoverTurnStatus.WAITING_CLONE):
+        raise TurnNotRunningError("O turno não está em andamento")
+    running = turn.status == DiscoverTurnStatus.RUNNING
+    await finish_turn(session, idea, turn, DiscoverTurnStatus.CANCELLED)
+    return turn.job_id if running else None
+
+
 async def cancel_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.UUID) -> IdeaRead:
     """Interrupts the running turn at once and asks the runner to stop it; a late finish is ignored (R14).
 
@@ -1716,14 +1729,10 @@ async def cancel_turn(session: AsyncSession, idea_id: uuid.UUID, turn_id: uuid.U
     turn = await session.get(DiscoverTurn, turn_id)
     if turn is None or turn.idea_id != idea.id:
         raise NotFoundError("Turno não encontrado")
-    await session.refresh(turn)
-    if turn.status not in (DiscoverTurnStatus.RUNNING, DiscoverTurnStatus.WAITING_CLONE):
-        raise TurnNotRunningError("O turno não está em andamento")
-    running = turn.status == DiscoverTurnStatus.RUNNING
-    await finish_turn(session, idea, turn, DiscoverTurnStatus.CANCELLED)
+    job_id = await interrupt_turn(session, idea, turn)
     await session.commit()
-    if running:
-        await orchestrator().cancel_discover_job(idea.project_id, turn.job_id)
+    if job_id is not None:
+        await orchestrator().cancel_discover_job(idea.project_id, job_id)
     return await _broadcast(session, idea)
 
 
