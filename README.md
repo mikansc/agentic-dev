@@ -7,12 +7,12 @@ cards no Kanban), pipelines configuráveis de agentes e um Kanban reativo cujas 
 
 ## Metadados do repositório
 
-| Métrica | Valor (até 30/12/2026) |
+| Métrica | Valor (até 31/12/2026) |
 | --- | --- |
 | Criado em | 23/10/2026 |
-| Linhas (arquivos rastreados no Git) | 357.592 |
-| Commits | 2.809 |
-| Pull Requests | 542 |
+| Linhas (arquivos rastreados no Git) | 358.121 |
+| Commits | 2.817 |
+| Pull Requests | 552 |
 | Issues fechadas | 101 |
 
 | Diretório   | Stack                                                        |
