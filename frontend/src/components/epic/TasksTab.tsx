@@ -167,6 +167,13 @@ function CardGenerationFallback({ epic }: { epic: Epic }) {
   );
 }
 
+/** Why the epic's jobs wait: an open complement round or new decisions nobody confirmed yet (AD-507, RF-11). */
+export function complementBlockReason(epic: Epic): string | null {
+  if (epic.complement_open) return 'Há uma rodada técnica complementar aberta; feche ou cancele a rodada para continuar.';
+  if (epic.pending_confirmation) return 'Há decisões novas aguardando confirmação; confirme as novidades para continuar.';
+  return null;
+}
+
 /**
  * From the approval to the cards (feature 029, US4): the preparation steps while `preparing`, the reason and
  * "Tentar de novo" when it failed, and "Gerar cards para as mudanças" after a re-approval changed decisions.
@@ -177,6 +184,7 @@ function Preparation({ epic }: { epic: Epic }) {
   const retry = useMutation({ mutationFn: () => api.retryEpicPreparation(epic.project_id, epic.id), onSuccess: apply });
   const generate = useMutation({ mutationFn: () => api.generateEpicCards(epic.project_id, epic.id), onSuccess: apply });
   const active = !epic.archived_at;
+  const blocked = complementBlockReason(epic);
   const changesPending =
     epic.status === 'executing' &&
     epic.approved_revision !== null &&
@@ -207,11 +215,17 @@ function Preparation({ epic }: { epic: Epic }) {
         )}
         {active && (
           <Row>
-            <Button type="button" onClick={() => retry.mutate()} disabled={retry.isPending}>
+            <Button
+              type="button"
+              onClick={() => retry.mutate()}
+              disabled={retry.isPending || blocked !== null}
+              title={blocked ?? undefined}
+            >
               <RotateCcw size={14} aria-hidden /> Tentar de novo
             </Button>
           </Row>
         )}
+        {active && blocked && <Muted data-testid="complement-block-reason">{blocked}</Muted>}
         {retry.error && <ErrorText role="alert">{dispatchErrorMessage(retry.error)}</ErrorText>}
         <EpicJobLog epicId={epic.id} />
       </Stack>
@@ -222,10 +236,16 @@ function Preparation({ epic }: { epic: Epic }) {
       <Stack as="section" $gap={2} aria-label="Cards das mudanças">
         <Muted>A aprovação mais recente mudou decisões que ainda não viraram cards.</Muted>
         <Row>
-          <Button type="button" onClick={() => generate.mutate()} disabled={generate.isPending}>
+          <Button
+            type="button"
+            onClick={() => generate.mutate()}
+            disabled={generate.isPending || blocked !== null}
+            title={blocked ?? undefined}
+          >
             <Sparkles size={14} aria-hidden /> Gerar cards para as mudanças
           </Button>
         </Row>
+        {blocked && <Muted data-testid="complement-block-reason">{blocked}</Muted>}
         {generate.error && <ErrorText role="alert">{dispatchErrorMessage(generate.error)}</ErrorText>}
       </Stack>
     );
@@ -249,6 +269,7 @@ function AdrCommentPanel({ epic }: { epic: Epic }) {
     ? []
     : epic.repositories.filter((repo) => repo.adr_comment_status === 'failed');
   const publishing = epic.job_action === 'comment_adrs';
+  const blocked = complementBlockReason(epic);
 
   if (failedRepos.length === 0 && !publishing) return null;
 
@@ -257,7 +278,8 @@ function AdrCommentPanel({ epic }: { epic: Epic }) {
     !epic.archived_at &&
     (epic.status === 'executing' || epic.status === 'prepare_failed') &&
     epic.job_action === null &&
-    !publish.isPending;
+    !publish.isPending &&
+    blocked === null;
 
   return (
     <Stack as="section" $gap={2} aria-label="Comentário de ADRs no PR">
@@ -300,6 +322,7 @@ function AdrCommentPanel({ epic }: { epic: Epic }) {
                 type="button"
                 $size="sm"
                 disabled={disabled}
+                title={blocked ?? undefined}
                 onClick={() => publish.mutate(repo.repository_id)}
               >
                 <RotateCcw size={13} aria-hidden /> Publicar de novo
@@ -312,6 +335,7 @@ function AdrCommentPanel({ epic }: { epic: Epic }) {
               <Muted>
                 As ADRs continuam disponíveis em <strong>Ver ADR</strong>.
               </Muted>
+              {blocked && <Muted data-testid="complement-block-reason">{blocked}</Muted>}
             </Stack>
           </Notice>
         );

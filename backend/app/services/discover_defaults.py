@@ -156,6 +156,8 @@ TECH_CLOSE_INSTRUCTION = (
     "conceitual. Responda apenas com o envelope:\n\n" + TECH_DECISIONS_FORMAT
 )
 
+COMPLEMENT_EMPTY_TEXT = "Nenhuma decisão nova foi adicionada; continue a conversa ou cancele a rodada"
+
 TECH_COMPLEMENT_CLOSE_INSTRUCTION = (
     "O usuário encerrou esta rodada técnica complementar. Ela é aditiva: devolva as decisões novas e as "
     "existentes que o objetivo da rodada exigiu ajustar, sem reabrir as decisões aprovadas que ele não "

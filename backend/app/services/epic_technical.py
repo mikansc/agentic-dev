@@ -850,23 +850,46 @@ def _assign_keys(proposed: list[str | None], taken: set[str]) -> list[str]:
     return out
 
 
-async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: DecisionsEnvelope) -> str | None:
+@dataclass(frozen=True)
+class CloseResult:
+    """How a technical close turn ended: an error (the turn fails and the round stays open) or an outcome.
+
+    `outcome` is "additive", "altered" or "empty" for a complement round (AD-507) and None otherwise.
+    """
+
+    error: str | None = None
+    outcome: str | None = None
+
+
+COMPLEMENT_ADDITIVE = "additive"
+COMPLEMENT_ALTERED = "altered"
+COMPLEMENT_EMPTY = "empty"
+
+
+async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: DecisionsEnvelope) -> CloseResult:
     """Applies a valid `decisions` envelope to the conversation's epic and closes the open round.
 
     Returns an error when the envelope does not fit the round (the close turn then fails and the round
-    stays open); the caller commits. The round keeps the summary it closed with: a restart that reopens the
-    next round restores it (recomeçar conversas, D9).
+    stays open); an empty complement envelope is no error: the round stays open (outcome "empty"). The caller
+    commits. The round keeps the summary it closed with: a restart that reopens the next round restores it
+    (recomeçar conversas, D9).
     """
     epic = await _epic_of(session, idea)
     round_ = await open_round(session, epic.id)
     if round_ is None:
-        return "Nenhuma rodada do refinamento técnico está aberta"
+        return CloseResult("Nenhuma rodada do refinamento técnico está aberta")
+    outcome: str | None = None
     if round_.kind == TechRoundKind.INITIAL:
         error = await _apply_initial(session, epic, round_, envelope)
+    elif round_.kind == TechRoundKind.COMPLEMENT:
+        result = await _apply_complement(session, epic, round_, envelope)
+        if result.outcome == COMPLEMENT_EMPTY:
+            return result
+        error, outcome = result.error, result.outcome
     else:
         error = await _apply_review(session, epic, round_, envelope)
     if error is not None:
-        return error
+        return CloseResult(error)
     now = utcnow()
     round_.closed_at = now
     round_.summary_snapshot = epic.technical_summary
@@ -877,7 +900,102 @@ async def apply_decisions(session: AsyncSession, idea: DiscoverIdea, envelope: D
         decision.review_state = DecisionReviewState.APPROVED
         decision.review_comment = None
     await session.flush()
-    return None
+    return CloseResult(None, outcome)
+
+
+async def _approved_keys(session: AsyncSession, epic: Epic) -> set[str]:
+    """Keys of the active decisions whose current version belongs to a round the approval already covered."""
+    if epic.approved_revision is None:
+        return set()
+    seq_of = {
+        rid: seq
+        for rid, seq in (
+            await session.execute(
+                select(TechRound.id, TechRound.seq).where(TechRound.epic_id == epic.id, TechRound.archived_at.is_(None))
+            )
+        ).all()
+    }
+    return {
+        d.key
+        for d in await _current_decisions(session, epic.id)
+        if seq_of.get(_current_version(d).round_id, epic.approved_revision + 1) <= epic.approved_revision
+    }
+
+
+async def _apply_complement(
+    session: AsyncSession, epic: Epic, round_: TechRound, envelope: DecisionsEnvelope
+) -> CloseResult:
+    """Closes a complement round and classifies it against the approved decisions (AD-507, D2):
+
+    - empty envelope: nothing changes and the round stays open;
+    - it touched or removed an approved decision: the keys are flagged, the approval is dropped and the epic
+      goes back to planning;
+    - otherwise it is additive and the approval is kept.
+    """
+    removed = [key.strip().upper() for key in envelope.removed]
+    if not envelope.decisions and not removed:
+        _log_complement_closed(epic, round_, COMPLEMENT_EMPTY, 0, 0, 0)
+        return CloseResult(None, COMPLEMENT_EMPTY)
+    approved = await _approved_keys(session, epic)
+    existing = {d.key for d in await _current_decisions(session, epic.id)}
+    new_count = sum(1 for d in envelope.decisions if d.key not in existing)
+    changed = [d.key for d in envelope.decisions if d.key in approved and d.key is not None]
+    removed_approved = [key for key in removed if key in approved]
+    error = await _apply_review(session, epic, round_, envelope)
+    if error is not None:
+        return CloseResult(error)
+    touched = [*changed, *removed_approved]
+    if not touched:
+        _log_complement_closed(epic, round_, COMPLEMENT_ADDITIVE, new_count, len(envelope.decisions) - new_count, len(removed))
+        return CloseResult(None, COMPLEMENT_ADDITIVE)
+    keys = {d.key: d for d in await _all_decisions(session, epic.id)}
+    for key in touched:
+        keys[key].changed_in_round_seq = round_.seq
+    round_.changed_outside_scope = touched
+    epic.approved_at = None
+    epic.approved_by_id = None
+    epic.approved_revision = None
+    epic.status = EpicStatus.PLANNING
+    _log_complement_closed(
+        epic, round_, COMPLEMENT_ALTERED, new_count, len(envelope.decisions) - new_count, len(removed)
+    )
+    return CloseResult(None, COMPLEMENT_ALTERED)
+
+
+async def _all_decisions(session: AsyncSession, epic_id: uuid.UUID) -> list[TechDecision]:
+    return list(
+        (
+            await session.scalars(
+                select(TechDecision).where(TechDecision.epic_id == epic_id, TechDecision.archived_at.is_(None))
+            )
+        ).all()
+    )
+
+
+def _log_complement_closed(
+    epic: Epic, round_: TechRound, outcome: str, new_count: int, altered_count: int, removed_count: int
+) -> None:
+    logger.info(
+        "epic_complement_closed epic_id=%s project_id=%s round_seq=%d outcome=%s new_count=%d altered_count=%d "
+        "removed_count=%d",
+        epic.id,
+        epic.project_id,
+        round_.seq,
+        outcome,
+        new_count,
+        altered_count,
+        removed_count,
+        extra={
+            "event": "epic_complement_closed",
+            "epic_id": str(epic.id),
+            "project_id": str(epic.project_id),
+            "round_seq": round_.seq,
+            "outcome": outcome,
+            "new_count": new_count,
+            "altered_count": altered_count,
+            "removed_count": removed_count,
+        },
+    )
 
 
 async def _apply_initial(

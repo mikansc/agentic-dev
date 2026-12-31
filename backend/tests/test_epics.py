@@ -229,3 +229,21 @@ def test_create_epic_with_board_id_and_ws_events_and_no_sync(client: TestClient)
         ).status_code
         == 404
     )
+
+
+# ---------- pending confirmation flags (AD-507) ----------
+
+
+def test_pending_flags_follow_the_additive_complement_close(client: TestClient) -> None:
+    from tests.conftest import runner_online
+    from tests.test_epic_technical import approved_complement, close_with, new_decision
+
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = approved_complement(client, project, runner)
+        opened = client.get(_base(project["id"], epic)).json()
+        assert (opened["complement_open"], opened["pending_confirmation"]) == (True, False)
+        assert not any(d["pending"] for d in opened["decisions"])
+        body = close_with(client, epic, idea, runner, {"type": "decisions", "decisions": [new_decision("Nova")]})
+    assert (body["complement_open"], body["pending_confirmation"]) == (False, True)
+    assert {d["key"]: d["pending"] for d in body["decisions"]} == {"D1": False, "D2": False, "D3": False, "D4": True}

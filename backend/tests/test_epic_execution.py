@@ -1610,3 +1610,79 @@ def test_epic_finished_ignores_invalid_pr_url(
     state = repository_state(client, epic)
     assert state["feature_pr_url"] is None
     assert any("Ignoring invalid pr_url in EPIC_FINISHED" in r.message for r in caplog.records)
+
+
+# ---------- complement round pending: blocks (AD-507) ----------
+
+
+def open_complement_round(epic: dict[str, Any]) -> None:
+    """Opens a complement round on the epic directly in the database."""
+    from app.models import TechRound, TechRoundKind
+    from tests.conftest import run_db
+
+    async def work(session: Any) -> None:
+        session.add(
+            TechRound(
+                epic_id=uuid.UUID(epic["id"]),
+                kind=TechRoundKind.COMPLEMENT,
+                seq=epic["technical_revision"] + 1,
+                scope=[],
+                objective="Cobrir relatórios",
+            )
+        )
+
+    run_db(work)
+
+
+def add_pending_confirmation(epic: dict[str, Any]) -> None:
+    """The additive close of a complement: the technical revision moves past the approval."""
+    from app.models import Epic
+    from tests.conftest import run_db
+
+    async def work(session: Any) -> None:
+        row = await session.get(Epic, uuid.UUID(epic["id"]))
+        row.technical_revision += 1
+
+    run_db(work)
+
+
+@pytest.mark.parametrize("blocker", ["round_open", "pending"])
+def test_complement_pending_blocks_the_epic_actions(client: TestClient, blocker: str) -> None:
+    project = adrs_off_project(client)
+    with runner_online(client, project) as runner:
+        runner.project = project
+        epic = executing_with_failed_comment(client, runner)
+        controller = next(c for c in epic["cards"] if c["type"] == "epic")
+        for child in (c for c in epic["cards"] if c["type"] != "epic"):
+            client.post(f"/api/v1/cards/{child['id']}/move", json={"column": "production"})
+            card_finished(runner, job_dispatches(runner)[0], pr_merged=True)
+        if blocker == "round_open":
+            open_complement_round(epic)
+        else:
+            add_pending_confirmation(epic)
+        body = client.get(epic_url(epic)).json()
+        assert body["complement_open"] is (blocker == "round_open")
+        assert body["pending_confirmation"] is (blocker == "pending")
+
+        for response in (client.post(epic_url(epic, "/cards/generate")), client.post(publish_url(epic))):
+            assert response.status_code == 409 and response.json()["code"] == "epic_state", response.text
+        completion = client.post(f"/api/v1/cards/{controller['id']}/move", json={"column": "production"})
+        assert completion.status_code == 409 and completion.json()["code"] == "epic_completion_blocked"
+        assert ("complementar" in completion.json()["detail"]) == (blocker == "round_open")
+        assert dispatches(runner) == []
+        assert client.get(epic_url(epic)).json()["status"] == "executing"
+
+
+@pytest.mark.parametrize("blocker", ["round_open", "pending"])
+def test_complement_pending_blocks_retrying_the_preparation(client: TestClient, blocker: str) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, _, prepare = refine_and_approve(client, project, runner)
+        assert finish(runner, prepare, status="failed", error="git failed") == []
+        failed = client.get(epic_url(epic)).json()
+        assert failed["status"] == "prepare_failed"
+        assert failed["complement_open"] is False and failed["pending_confirmation"] is False
+        (open_complement_round if blocker == "round_open" else add_pending_confirmation)(failed)
+        response = client.post(epic_url(epic, "/prepare/retry"))
+        assert response.status_code == 409 and response.json()["code"] == "epic_state", response.text
+        assert dispatches(runner) == []

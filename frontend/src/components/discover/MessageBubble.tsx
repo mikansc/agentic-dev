@@ -73,7 +73,12 @@ export function isRestartable(message: IdeaMessage): boolean {
   return message.author === 'agent' && (message.kind === 'text' || message.kind === 'questions');
 }
 
-const PRD_TEXT: Record<PrdStatus, string> = { generating: 'Gerando PRD…', ready: 'PRD gerado', failed: 'Falha ao gerar PRD' };
+const PRD_TEXT: Record<PrdStatus, string> = {
+  generating: 'Gerando PRD…',
+  ready: 'PRD gerado',
+  failed: 'Falha ao gerar PRD',
+  empty: 'Nenhuma novidade foi gerada',
+};
 
 export function MessageBubble({
   message,
