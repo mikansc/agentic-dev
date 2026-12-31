@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { boardByPrefix, defaultBoard, useBoards } from '../../hooks/useBoards';
 import { api } from '../../services/api';
 import { apiError } from '../../test/errors';
-import { makeBoard, makeBoardColumns, makeCard, makeMe, makeProject } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeMe, makeProject } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { Board, BoardColumn, BoardColumns, TaskCard } from '../../types/api';
 import { ProjectLayout } from '../layout/ProjectLayout';
@@ -293,6 +293,7 @@ describe('MoveCardDialog + ProjectLayout / CardDrawer integration (D11, D13)', (
     vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });
     vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic());
     vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
     vi.spyOn(api, 'getCardChain').mockResolvedValue({
       card_id: 'card-1',
