@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useState, type FormEvent } from 'react';
 import { boardShowsCard, queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { cardDraftScope } from './cardDraftScope';
 import { githubIssueUrlInput, parseGitHubIssueInput } from '../../services/githubIssue';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { ProjectContext } from '../layout/ProjectContext';
@@ -88,7 +89,7 @@ export function CardFormDialog({
   const queryClient = useQueryClient();
   const contextProject = useContext(ProjectContext)?.project;
   // New cards keep a draft; editing an existing card starts from it and never drafts (FR-021).
-  const draftScope = card ? null : (customDraftScope ?? `card-form:${projectId}:${boardId ?? 'none'}`);
+  const draftScope = card ? null : (customDraftScope ?? cardDraftScope(projectId, boardId));
   const draft = draftScope ? readDraft<CardDraft>(draftScope) : null;
   const [title, setTitle] = useState(card?.title ?? draft?.title ?? '');
   const [description, setDescription] = useState(card?.description ?? draft?.description ?? initialDescription ?? '');

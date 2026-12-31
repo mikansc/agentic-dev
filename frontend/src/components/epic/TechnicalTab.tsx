@@ -7,9 +7,10 @@ import type { Epic, TechDecision, TechRound } from '../../types/api';
 import { useApprovalDraft } from '../../hooks/useApprovalDraft';
 import { ApprovalBar, canDecide } from './ApprovalBar';
 import { ComplementDialog } from './ComplementDialog';
-import { DecisionList } from './DecisionList';
+import { DecisionList, canCreateCards } from './DecisionList';
 import { PRODUCT_REVIEW_TEXT, ProductReviewNotice } from './ProductReviewNotice';
 import { CardFormDialog } from '../kanban/CardFormDialog';
+import { cardDraftScope } from '../kanban/cardDraftScope';
 import { TechnicalChat, technicalError, useConversationBusy } from './TechnicalChat';
 
 /** The technical chat can restart from an agent reply (RF-13): the epic in planning, its product not in review. */
@@ -24,13 +25,14 @@ function canRestart(epic: Epic): boolean {
 function useCreateCardFromDecision(epic: Epic) {
   const queryClient = useQueryClient();
   const [decision, setDecision] = useState<TechDecision | null>(null);
-  const dialog = decision && (
+  // Closes with the shortcut: an epic completed or archived while the form is open no longer takes cards.
+  const dialog = decision && canCreateCards(epic) && (
     <CardFormDialog
       projectId={epic.project_id}
       boardId={epic.target_board_id ?? undefined}
       initialEpicId={epic.id}
       initialDescription={`Decisão ${decision.key} — ${decision.current.title}\n\n`}
-      draftScope={`card-form:${epic.project_id}:${epic.target_board_id ?? 'none'}:decision:${epic.id}:${decision.key}`}
+      draftScope={`${cardDraftScope(epic.project_id, epic.target_board_id ?? undefined)}:decision:${epic.id}:${decision.key}`}
       onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.epic(epic.project_id, epic.id) })}
       onClose={() => setDecision(null)}
     />
