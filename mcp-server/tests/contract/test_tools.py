@@ -2108,7 +2108,7 @@ async def test_update_card_type_null_alone_is_refused_as_omitted(mcp: Client, mo
     is_error, text = await call(mcp, "update_card", {"card_id": C, "type": None})
     assert is_error
     assert text.startswith(
-        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id"
+        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true, repository_id, decision_keys ou requirement_refs"
     )
     assert mock_api.requests == []
 
@@ -2117,7 +2117,7 @@ async def test_update_card_empty_with_key_fails_before_lookup(mcp: Client, mock_
     is_error, text = await call(mcp, "update_card", {"card_id": "SPEC-7"})
     assert is_error
     assert text.startswith(
-        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true ou repository_id"
+        "validacao: informe ao menos um de title, description, type, epic_id, unlink=true, github_issue_number, clear_github_issue=true, repository_id, decision_keys ou requirement_refs"
     )
     assert mock_api.requests == []
 
