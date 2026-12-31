@@ -629,4 +629,46 @@ describe('CardFormDialog (edit)', () => {
     );
     expect(await screen.findByLabelText(/repositório/i)).toBeDisabled();
   });
+
+  it('pre-fills a new card from the shortcut props, in its own draft scope, and reports the save', async () => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'e1', title: 'Auth' })]);
+    const saved = makeCard({ title: 'T' });
+    vi.spyOn(api, 'createProjectCard').mockResolvedValue(saved);
+    const onSaved = vi.fn();
+    writeDraft('card-form:p1:b1', { title: 'Do Kanban', description: '', epic_id: '', type: 'task' });
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        boardId="b1"
+        initialEpicId="e1"
+        initialDescription="Decisão D1"
+        draftScope="card-form:p1:b1:decision:e1:D1"
+        onSaved={onSaved}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText(/título/i)).toHaveValue('');
+    expect(screen.getByLabelText(/descrição/i)).toHaveValue('Decisão D1');
+    await waitFor(() => expect(screen.getByLabelText(/épico/i)).toHaveValue('e1'));
+    await user.type(screen.getByLabelText(/título/i), 'T');
+    await user.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+    expect(localStorage.getItem(draftKey('card-form:p1:b1:decision:e1:D1'))).toBeNull();
+    expect(JSON.parse(localStorage.getItem(draftKey('card-form:p1:b1')) ?? '{}')).toMatchObject({ title: 'Do Kanban' });
+  });
+
+  it('a saved draft of the shortcut scope wins over the initial values', () => {
+    writeDraft('card-form:p1:b1:decision:e1:D1', { title: 'Meio caminho', description: 'Editada', epic_id: 'e1', type: 'task' });
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        boardId="b1"
+        initialEpicId="e1"
+        initialDescription="Decisão D1"
+        draftScope="card-form:p1:b1:decision:e1:D1"
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText(/descrição/i)).toHaveValue('Editada');
+  });
 });
