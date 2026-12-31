@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { draftKey, writeDraft } from '../../services/preferences';
-import { makeBoard, makeCard, makeEpicSummary, makeProjectRepository } from '../../test/factories';
+import { makeBoard, makeCard, makeEpic, makeEpicSummary, makeProjectRepository, makeTechDecision } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { CardFormDialog } from './CardFormDialog';
@@ -15,6 +15,7 @@ let user: ReturnType<typeof setupUser>;
 beforeEach(() => {
   vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
   vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
+  vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic());
   vi.spyOn(api, 'listEpics').mockResolvedValue([]);
   user = setupUser();
 });
@@ -628,5 +629,142 @@ describe('CardFormDialog (edit)', () => {
       />,
     );
     expect(await screen.findByLabelText(/repositório/i)).toBeDisabled();
+  });
+});
+
+describe('CardFormDialog (links to decisions and requirements, AD-510)', () => {
+  const epicWithRefs = () =>
+    makeEpic({
+      id: 'd1',
+      decisions: [makeTechDecision('D1', 'Usar OAuth'), makeTechDecision('D2', 'Sessão em cookie')],
+      requirement_ids: ['RF-01', 'US-05'],
+      removed_decision_keys: ['D7'],
+    });
+
+  beforeEach(() => {
+    vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'd1', title: 'Auth' }), makeEpicSummary({ id: 'd2', title: 'Billing' })]);
+    vi.spyOn(api, 'getEpic').mockImplementation(async (_project, epicId) =>
+      epicId === 'd1' ? epicWithRefs() : makeEpic({ id: 'd2', requirement_ids: [] }),
+    );
+  });
+
+  it('offers no links without an epic and sends the chosen ones on create', async () => {
+    const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard());
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    expect(screen.queryByText(/decisões técnicas \(opcional\)/i)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText(/título/i), 'Login');
+    await screen.findByRole('option', { name: 'Auth' });
+    await user.selectOptions(screen.getByLabelText(/épico/i), 'd1');
+    await user.click(await screen.findByRole('checkbox', { name: 'D2 · Sessão em cookie' }));
+    await user.click(screen.getByRole('checkbox', { name: 'US-05' }));
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+
+    expect(create).toHaveBeenCalledWith('p1', {
+      title: 'Login',
+      description: '',
+      type: 'task',
+      epic_id: 'd1',
+      github_issue_number: null,
+      decision_keys: ['D2'],
+      requirement_refs: ['US-05'],
+    });
+  });
+
+  it('lists only the PRD requirements and the active decisions, never the removed one', async () => {
+    renderWithProviders(<CardFormDialog projectId="p1" card={makeCard({ epic_id: 'd1' })} onClose={() => {}} />);
+
+    await screen.findByRole('checkbox', { name: 'D1 · Usar OAuth' });
+    expect(screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
+      'D1 · Usar OAuth',
+      'D2 · Sessão em cookie',
+      'RF-01',
+      'US-05',
+    ]);
+  });
+
+  it('explains the empty requirement list and still saves', async () => {
+    const create = vi.spyOn(api, 'createProjectCard').mockResolvedValue(makeCard());
+    renderWithProviders(<CardFormDialog projectId="p1" onClose={() => {}} />);
+
+    await user.type(screen.getByLabelText(/título/i), 'Sem reqs');
+    await screen.findByRole('option', { name: 'Billing' });
+    await user.selectOptions(screen.getByLabelText(/épico/i), 'd2');
+
+    expect(await screen.findByText(/nenhum requisito .* foi detectado no PRD/i)).toBeInTheDocument();
+    expect(screen.getByText(/ainda não tem decisões técnicas ativas/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(create).toHaveBeenCalledWith('p1', {
+      title: 'Sem reqs',
+      description: '',
+      type: 'task',
+      epic_id: 'd2',
+      github_issue_number: null,
+    });
+  });
+
+  it('sends only the links that changed on edit, keeping a removed decision as history until unlinked', async () => {
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard());
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        card={makeCard({ epic_id: 'd1', decision_keys: ['D1', 'D7'], requirement_refs: ['RF-01'] })}
+        onClose={() => {}}
+      />,
+    );
+
+    const removed = await screen.findByRole('checkbox', { name: 'D7' });
+    expect(removed).toBeChecked();
+    expect(screen.getByText('removida')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'D1 · Usar OAuth' })).toBeChecked();
+
+    await user.click(removed);
+    expect(screen.queryByText('removida')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(update).toHaveBeenCalledWith('card-1', { decision_keys: ['D1'] });
+  });
+
+  it('keeps citations written by the card generator and sends them back untouched', async () => {
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard());
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        card={makeCard({ epic_id: 'd1', requirement_refs: ['O usuário entra com GitHub'] })}
+        onClose={() => {}}
+      />,
+    );
+
+    await screen.findByText(/citações mantidas no card: o usuário entra com github/i);
+    await user.click(screen.getByRole('checkbox', { name: 'RF-01' }));
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    expect(update).toHaveBeenCalledWith('card-1', { requirement_refs: ['O usuário entra com GitHub', 'RF-01'] });
+  });
+
+  it('warns before saving that switching or removing the epic clears the links', async () => {
+    const update = vi.spyOn(api, 'updateCard').mockResolvedValue(makeCard());
+    renderWithProviders(
+      <CardFormDialog projectId="p1" card={makeCard({ epic_id: 'd1', decision_keys: ['D1'], requirement_refs: ['RF-01'] })} onClose={() => {}} />,
+    );
+    await screen.findByRole('checkbox', { name: 'D1 · Usar OAuth' });
+    const warning = /vínculos do card com decisões técnicas e requisitos do épico anterior serão removidos/i;
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/épico/i), 'd2');
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: /D1/ })).not.toBeInTheDocument());
+
+    await user.selectOptions(screen.getByLabelText(/épico/i), '');
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    expect(screen.queryByText(/requisitos do prd/i)).not.toBeInTheDocument();
+
+    // Back to the card's own epic: nothing is cleared and its links return.
+    await user.selectOptions(screen.getByLabelText(/épico/i), 'd1');
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: 'D1 · Usar OAuth' })).toBeChecked();
+
+    await user.selectOptions(screen.getByLabelText(/épico/i), '');
+    await user.click(screen.getByRole('button', { name: /salvar/i }));
+    // The links leave in the server's hands: only the epic travels.
+    expect(update).toHaveBeenCalledWith('card-1', { epic_id: null });
   });
 });
