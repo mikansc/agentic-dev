@@ -187,7 +187,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "aprovação é invalidada e o épico volta ao planejamento; os cards existentes não mudam. Recusado com "
             "rodada aberta (conflito/round_open) ou turno em andamento. Depois, converse com "
             "send_technical_message e feche com close_technical_refinement; consulte get_epic e get_idea "
-            f"para acompanhar. {PRODUCT_REVIEW_HINT}"
+            "para acompanhar. Ajuste focado: se os itens enviados forem apenas decisões pendentes (ainda não "
+            "aprovadas), a rodada ajusta só elas e as demais decisões ficam como estão; uma decisão fora desse "
+            "escopo é sinalizada pelo backend. Para só acrescentar novidades, use start_complementary_round. "
+            f"{PRODUCT_REVIEW_HINT}"
         ),
     )
     async def submit_technical_review(

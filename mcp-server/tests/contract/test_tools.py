@@ -2876,3 +2876,17 @@ async def test_agent_tag_descriptions_and_instructions(mcp: Client) -> None:
     assert "tag_ids" in (catalog["update_agent"].description or "")
     for name in ("list_agent_tags", "create_agent_tag", "update_agent_tag", "delete_agent_tag"):
         assert name in INSTRUCTIONS, name
+
+
+async def test_submit_technical_review_documents_the_focused_adjustment(mcp: Client) -> None:
+    description = (await tools(mcp))["submit_technical_review"].description or ""
+    assert "Ajuste focado" in description
+    assert "pendentes" in description
+    assert "start_complementary_round" in description
+
+
+async def test_server_instructions_mention_the_complementary_round_flow(mcp: Client) -> None:
+    from agentic_mcp.server import INSTRUCTIONS
+
+    for name in ("start_complementary_round", "cancel_complementary_round", "confirm_technical_changes"):
+        assert name in INSTRUCTIONS
