@@ -56,6 +56,9 @@ EPIC_TOOLS = {
     "approve_epic",
     "retry_epic_preparation",
     "generate_epic_cards_for_changes",
+    "start_complementary_round",
+    "cancel_complementary_round",
+    "confirm_technical_changes",
 }
 KANBAN_TOOLS = {
     "create_card",
@@ -342,6 +345,26 @@ EPIC_CALLS = [
         "POST",
         f"/projects/{P}/epics/{E}/technical/review",
         body={"revision": 2, "items": [{"key": "D2", "comment": "E o refresh?"}, {"key": "D5"}]},
+    ),
+    Call(
+        "start_complementary_round",
+        {"project_id": P, "epic_id": E, "objective": "Cobrir exportação"},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/complement",
+        body={"objective": "Cobrir exportação"},
+    ),
+    Call(
+        "cancel_complementary_round",
+        {"project_id": P, "epic_id": E},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/complement/cancel",
+    ),
+    Call(
+        "confirm_technical_changes",
+        {"project_id": P, "epic_id": E, "revision": 3},
+        "POST",
+        f"/projects/{P}/epics/{E}/technical/confirm",
+        body={"revision": 3},
     ),
     Call(
         "approve_epic",
@@ -1487,7 +1510,7 @@ async def test_get_pipeline_omits_legacy_handoff_flags(mcp: Client, mock_api: Mo
 
 async def test_catalog_has_84_operations(mcp: Client) -> None:
     catalog = await tools(mcp)
-    assert len(catalog) == 84
+    assert len(catalog) == 87
     assert "set_column_handoff" not in catalog
 
 

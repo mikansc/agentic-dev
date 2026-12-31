@@ -228,6 +228,57 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         mcp,
         annotations=WRITE,
         description=(
+            "Abre uma rodada complementar do épico técnico, com um objetivo obrigatório (o que acrescentar): as "
+            "decisões existentes não vão para revisão e o agente propõe só novidades. A rodada precisa ser "
+            "fechada com close_technical_refinement ou cancelada com cancel_complementary_round. Recusado com "
+            "rodada aberta (conflito/round_open), turno em andamento ou estado inválido do épico; os mesmos "
+            f"bloqueios da web chegam sem mudança. {PRODUCT_REVIEW_HINT} {TECH_POLL_HINT}"
+        ),
+    )
+    async def start_complementary_round(
+        project_id: ProjectId,
+        epic_id: EpicId,
+        objective: Annotated[str, Field(description="Objetivo da rodada complementar: o que o agente deve acrescentar.")],
+    ) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(
+            f"{_base(project_id, epic_id)}/technical/complement", json={"objective": objective}
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Cancela a rodada complementar aberta do épico técnico e o turno em andamento: a rodada é arquivada "
+            "sem versões e o que o agente já gerou nela é descartado. Confirme com o usuário antes de cancelar. "
+            "Sem rodada complementar aberta, a resposta é o conflito do backend."
+        ),
+    )
+    async def cancel_complementary_round(project_id: ProjectId, epic_id: EpicId) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(f"{_base(project_id, epic_id)}/technical/complement/cancel")
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Confirma as novidades aditivas de uma rodada complementar como uma reaprovação do épico técnico, na "
+            "revisão informada: o épico volta a preparar e os cards das novas decisões podem ser gerados com "
+            "generate_epic_cards_for_changes. Confirme com o usuário antes de confirmar. Se a revisão mudou, a "
+            "resposta é conflito/technical_changed; estado ou rodada inválidos devolvem o conflito do backend. "
+            f"{PRODUCT_REVIEW_HINT}"
+        ),
+    )
+    async def confirm_technical_changes(project_id: ProjectId, epic_id: EpicId, revision: Revision) -> dict[str, Any]:
+        result: dict[str, Any] = await client.post(
+            f"{_base(project_id, epic_id)}/technical/confirm", json={"revision": revision}
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
             "Tenta de novo a preparação de um épico aprovado que falhou (status prepare_failed, motivo em "
             "prepare_error): criar a feature branch com as ADRs, o PR draft e os cards. Em outro estado, a resposta é "
             "conflito/epic_state. A preparação roda no runner: consulte get_epic até job_state ficar nulo."
