@@ -7,7 +7,7 @@ import { logStore, taskLogKey } from '../../hooks/logStore';
 import { applyServerEvent, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { ProjectContext } from '../layout/ProjectContext';
-import { makeBoard, makeBoardColumns, makeCard, makeProject, makeProjectRepository, makeRun } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeProject, makeProjectRepository, makeRun } from '../../test/factories';
 import { apiError } from '../../test/errors';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
@@ -17,6 +17,7 @@ let user: ReturnType<typeof setupUser>;
 
 beforeEach(() => {
   vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([makeProjectRepository()]);
+  vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic());
   user = setupUser();
 });
 

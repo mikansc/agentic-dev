@@ -105,6 +105,24 @@ describe('ReportView', () => {
     expect(screen.getByRole('heading', { name: 'Histórico de arquivamento' })).toBeInTheDocument();
   });
 
+  it('marks removed decisions with the removida seal, in the decision list and in the tasks that cite them', () => {
+    const report = makeReport({
+      decisions: [
+        { key: 'D1', title: 'Sessão em cookie', requirement_refs: ['RF-01'], cross_cutting: false },
+        { key: 'D2', title: 'Token em header', requirement_refs: [], cross_cutting: true, removed: true },
+      ],
+    });
+    report.cards[0]!.decision_keys = ['D1', 'D2'];
+    renderWithProviders(<ReportView report={report} />);
+
+    const technical = screen.getByRole('region', { name: 'Épico técnico' });
+    expect(within(technical).getAllByText('removida')).toHaveLength(1);
+    expect(within(technical).getByText(/Token em header/).textContent).toContain('removida');
+    expect(within(technical).getByText(/Sessão em cookie/).textContent).not.toContain('removida');
+    const card = screen.getByRole('article', { name: 'Tarefa Tela de login' });
+    expect(within(card).getByText('Atende: RF-01, D1, D2 (removida)')).toBeInTheDocument();
+  });
+
   it('shows the snapshot effort on the run line and omits it when absent (D13)', () => {
     const report = makeReport();
     report.cards[0]!.latest_runs = [
