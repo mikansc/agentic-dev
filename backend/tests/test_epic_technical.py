@@ -1849,6 +1849,25 @@ def test_review_of_only_pending_decisions_opens_a_focused_round_and_keeps_the_ap
     assert (event.round_seq, event.after_approval, event.focused) == (3, True, True)
 
 
+def test_closing_a_focused_round_flags_an_approved_decision_outside_the_scope(client: TestClient) -> None:
+    project = make_project(client)
+    with runner_online(client, project) as runner:
+        epic, idea = with_pending_decision(client, project, runner)
+        assert review(client, epic, [{"key": "D4", "comment": "Detalhar"}], revision=2).status_code == 202
+        sync_runner(runner)
+        body = close_with(
+            client,
+            epic,
+            idea,
+            runner,
+            {"type": "decisions", "decisions": [changed("D4", "Detalhada"), changed("D1", "Mexeu fora")]},
+        )
+
+    assert body["last_round"]["kind"] == "complement" and body["last_round"]["changed_outside_scope"] == ["D1"]
+    by_key = {d["key"]: d for d in body["decisions"]}
+    assert by_key["D1"]["changed_in_round_seq"] == 3 and by_key["D4"]["changed_in_round_seq"] is None
+
+
 @pytest.mark.parametrize("keys", [["D1"], ["D4", "D1"]])
 def test_review_with_an_approved_decision_invalidates_the_approval(
     client: TestClient, keys: list[str], caplog: pytest.LogCaptureFixture
