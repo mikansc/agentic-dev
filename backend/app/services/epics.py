@@ -43,6 +43,7 @@ from app.schemas.task_card import TaskCardRead
 from app.schemas.tech_decision import TechDecisionRead, TechRoundRead
 from app.services import epic_execution, epic_repositories, epic_technical, project_repositories
 from app.services.epic_archive import broadcast_epic, ensure_active, ensure_product_not_in_review
+from app.services.epic_requirements import detect_requirement_ids
 from app.services.errors import (
     BoardNotFoundError,
     EpicStateError,
@@ -284,9 +285,26 @@ async def decisions_read(session: AsyncSession, epic_id: uuid.UUID) -> list[Tech
     return out
 
 
+async def removed_decision_keys(session: AsyncSession, epic_id: uuid.UUID) -> list[str]:
+    """Keys of the epic's decisions removed in a technical round, in order (history of card links)."""
+    return list(
+        await session.scalars(
+            select(TechDecision.key)
+            .where(
+                TechDecision.epic_id == epic_id,
+                TechDecision.removed_at.is_not(None),
+                TechDecision.archived_at.is_(None),
+            )
+            .order_by(TechDecision.position)
+        )
+    )
+
+
 # Filled by to_read from other tables, not read from the Epic row.
 _COMPUTED = {
     "decisions",
+    "requirement_ids",
+    "removed_decision_keys",
     "open_round",
     "last_round",
     "source_idea_id",
@@ -348,6 +366,8 @@ async def to_read(session: AsyncSession, epic: Epic) -> EpicRead:
             "open_round": TechRoundRead.model_validate(open_round) if open_round is not None else None,
             "last_round": TechRoundRead.model_validate(last_round) if last_round is not None else None,
             "decisions": await decisions_read(session, epic.id),
+            "requirement_ids": detect_requirement_ids(epic.prd),
+            "removed_decision_keys": await removed_decision_keys(session, epic.id),
             "cards": [TaskCardRead.model_validate(card) for card in epic.cards],
             # A failed job keeps its action (for "Tentar de novo") but is neither queued nor running.
             "job_state": epic_execution.job_state(epic),
