@@ -5,7 +5,7 @@ import type { RowItem } from '../components/settings/PhaseCardRow';
 import { nextStepUid } from '../components/settings/PipelineBox';
 import type { StepDraft } from '../components/settings/StepEditor';
 import { api, errorCode, manifestErrorMessage } from '../services/api';
-import type { BoardColumn, BoardColumns, BoardPipeline } from '../types/api';
+import type { BoardColumn, BoardColumns, BoardPipeline, ColumnRole } from '../types/api';
 import { useBoardColumns, useBoardPipeline } from './useBoards';
 import { queryKeys } from './useWebSocket';
 
@@ -26,6 +26,11 @@ export type ColumnIntent =
       name: string;
       description: string | null;
       auto_advance: boolean;
+      /** A free column may become the initial or the final one; the previous holder of the role becomes free. */
+      role?: ColumnRole;
+      /** Final column only. */
+      auto_merge?: boolean;
+      auto_archive?: boolean;
     }
   /** `toIndex` counts the free (non-fixed) columns only. */
   | { kind: 'moveColumn'; key: string; toIndex: number }
@@ -50,21 +55,40 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
         description: intent.description,
         role: 'free',
         auto_advance: intent.auto_advance,
+        auto_merge: false,
+        auto_archive: false,
         active_cards: 0,
       };
       return [...columns.slice(0, index), added, ...columns.slice(index)];
     }
-    case 'editColumn':
-      return columns.map((c) =>
-        c.key === intent.key
-          ? {
-              ...c,
-              name: intent.name,
-              description: intent.description,
-              auto_advance: c.role !== 'final' && intent.auto_advance,
-            }
-          : c,
-      );
+    case 'editColumn': {
+      const edited = columns.map((c): BoardColumn => {
+        if (c.key !== intent.key) return c;
+        const role = intent.role ?? c.role;
+        const final = role === 'final';
+        return {
+          ...c,
+          name: intent.name,
+          description: intent.description,
+          role,
+          auto_advance: !final && intent.auto_advance,
+          auto_merge: final && (intent.auto_merge ?? c.auto_merge),
+          auto_archive: final && (intent.auto_archive ?? c.auto_archive),
+        };
+      });
+      const promoted = edited.find((c) => c.key === intent.key);
+      if (!promoted || promoted.role === 'free' || columns.find((c) => c.key === intent.key)?.role === promoted.role) {
+        return edited;
+      }
+      // The board has one initial and one final column: the previous holder becomes free (and loses the final
+      // options) and the promoted column takes its place at the edge, as the row shows them.
+      const demoted = edited
+        .filter((c) => c.key !== promoted.key)
+        .map((c): BoardColumn =>
+          c.role === promoted.role ? { ...c, role: 'free', auto_merge: false, auto_archive: false } : c,
+        );
+      return promoted.role === 'initial' ? [promoted, ...demoted] : [...demoted, promoted];
+    }
     case 'moveColumn': {
       const free = columns.filter((c) => c.role === 'free');
       const from = free.findIndex((c) => c.key === intent.key);
@@ -103,6 +127,9 @@ export function toRowItem(column: BoardColumn, position: number, steps: StepDraf
     fixed: column.role !== 'free',
     agent_count: steps?.length ?? 0,
     auto_advance: column.auto_advance,
+    role: column.role,
+    auto_merge: column.auto_merge,
+    auto_archive: column.auto_archive,
   };
 }
 
@@ -145,11 +172,14 @@ export function useBoardColumnsAutosave(boardId: string) {
       const next = applyColumnIntent(confirmed.columns, intent);
       const saved = await api.putBoardColumns(boardId, {
         expected_version: confirmed.columns_version,
-        columns: next.map(({ key, name, description, auto_advance }) => ({
+        columns: next.map(({ key, name, description, auto_advance, role, auto_merge, auto_archive }) => ({
           key: before.has(key) ? key : null,
           name,
           description,
           auto_advance,
+          role,
+          auto_merge,
+          auto_archive,
         })),
       });
       await queryClient.cancelQueries({ queryKey: columnsKey });

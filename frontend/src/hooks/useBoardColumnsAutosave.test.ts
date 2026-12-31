@@ -22,6 +22,57 @@ describe('applyColumnIntent', () => {
     expect(next.at(-2)?.name).toBe('Spec');
   });
 
+  it('moves the initial role to another column, which goes to the top, and demotes the previous one', () => {
+    const next = applyColumnIntent(columns, {
+      kind: 'editColumn',
+      key: 'doing',
+      name: 'Doing',
+      description: null,
+      auto_advance: false,
+      role: 'initial',
+    });
+    expect(next.map((c) => [c.key, c.role])).toEqual([
+      ['doing', 'initial'],
+      ['backlog', 'free'],
+      ['todo', 'free'],
+      ['review', 'free'],
+      ['staging', 'free'],
+      ['production', 'final'],
+    ]);
+  });
+
+  it('moves the final role to another column and drops the options of the previous one', () => {
+    const next = applyColumnIntent(columns, {
+      kind: 'editColumn',
+      key: 'staging',
+      name: 'Staging',
+      description: null,
+      auto_advance: true,
+      role: 'final',
+      auto_merge: true,
+      auto_archive: false,
+    });
+    expect(next.map((c) => [c.key, c.role, c.auto_advance, c.auto_merge, c.auto_archive])).toEqual([
+      ['backlog', 'initial', false, false, false],
+      ['todo', 'free', false, false, false],
+      ['doing', 'free', false, false, false],
+      ['review', 'free', false, false, false],
+      ['production', 'free', false, false, false],
+      ['staging', 'final', false, true, false],
+    ]);
+  });
+
+  it('keeps the options of the final column when only its text is edited', () => {
+    const next = applyColumnIntent(columns, {
+      kind: 'editColumn',
+      key: 'production',
+      name: 'Prod',
+      description: null,
+      auto_advance: false,
+    });
+    expect(next.at(-1)).toMatchObject({ role: 'final', auto_merge: true, auto_archive: true });
+  });
+
   it('edits a column', () => {
     const next = applyColumnIntent(columns, {
       kind: 'editColumn',
@@ -125,6 +176,9 @@ describe('useBoardColumnsAutosave', () => {
       name: 'Spec',
       description: null,
       auto_advance: false,
+      role: 'free',
+      auto_merge: false,
+      auto_archive: false,
     });
   });
 });

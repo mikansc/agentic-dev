@@ -40,8 +40,10 @@ describe('BoardEditPage (feature 026)', () => {
           key: c.key ?? `c_0000000${i}`,
           name: c.name,
           description: c.description,
-          role: i === 0 ? 'initial' : i === body.columns.length - 1 ? 'final' : 'free',
+          role: c.role,
           auto_advance: c.auto_advance,
+          auto_merge: c.auto_merge,
+          auto_archive: c.auto_archive,
           active_cards: 0,
         })),
       };
@@ -88,7 +90,7 @@ describe('BoardEditPage (feature 026)', () => {
     expect(columnNames()).toEqual(['Backlog', 'To Do', 'Doing', 'Review', 'Staging', 'Production']);
     for (const key of ['backlog', 'production']) {
       const card = within(screen.getByTestId(`phase-card-${key}`));
-      expect(card.getByRole('img', { name: 'Coluna fixa' })).toBeInTheDocument();
+      expect(card.getByRole('img', { name: key === 'backlog' ? 'Coluna inicial' : 'Coluna final' })).toBeInTheDocument();
       expect(card.queryByRole('button', { name: /reordenar/i })).not.toBeInTheDocument();
       expect(card.queryByRole('button', { name: /mais ações/i })).not.toBeInTheDocument();
     }
@@ -109,6 +111,9 @@ describe('BoardEditPage (feature 026)', () => {
       name: 'Spec review',
       description: null,
       auto_advance: true,
+      role: 'free',
+      auto_merge: false,
+      auto_archive: false,
     });
     expect(body.columns.at(-1)!.key).toBe('production');
   });
@@ -152,6 +157,63 @@ describe('BoardEditPage (feature 026)', () => {
     expect(dialog.queryByLabelText('Avançar automaticamente')).not.toBeInTheDocument();
     expect(dialog.queryByRole('checkbox', { name: 'Consome handoff' })).not.toBeInTheDocument();
     expect(dialog.queryByRole('checkbox', { name: 'Produz handoff' })).not.toBeInTheDocument();
+  });
+
+  it('turns a free column into the final one: the previous final becomes free and the options are saved', async () => {
+    render();
+    const staging = within(await screen.findByTestId('phase-card-staging'));
+    await user.click(staging.getByRole('button', { name: 'Editar Staging' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar coluna' }));
+    await user.click(dialog.getByRole('radio', { name: 'Final' }));
+    expect(dialog.queryByLabelText('Avançar automaticamente')).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('switch', { name: /arquivar automaticamente/i }));
+    await user.click(dialog.getByRole('button', { name: 'Salvar' }));
+
+    await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
+    const saved = vi.mocked(api.putBoardColumns).mock.calls[0]![1].columns;
+    expect(saved.map((c) => [c.key, c.role, c.auto_merge, c.auto_archive])).toEqual([
+      ['backlog', 'initial', false, false],
+      ['todo', 'free', false, false],
+      ['doing', 'free', false, false],
+      ['review', 'free', false, false],
+      ['production', 'free', false, false],
+      ['staging', 'final', true, false],
+    ]);
+  });
+
+  it('turns a free column into the initial one, which moves to the top', async () => {
+    render();
+    const doing = within(await screen.findByTestId('phase-card-doing'));
+    await user.click(doing.getByRole('button', { name: 'Editar Doing' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar coluna' }));
+    await user.click(dialog.getByRole('radio', { name: 'Inicial' }));
+    await user.click(dialog.getByRole('button', { name: 'Salvar' }));
+
+    await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
+    const saved = vi.mocked(api.putBoardColumns).mock.calls[0]![1].columns;
+    expect(saved.map((c) => [c.key, c.role])).toEqual([
+      ['doing', 'initial'],
+      ['backlog', 'free'],
+      ['todo', 'free'],
+      ['review', 'free'],
+      ['staging', 'free'],
+      ['production', 'final'],
+    ]);
+  });
+
+  it('shows the options of the final column and saves them independently', async () => {
+    render();
+    const production = within(await screen.findByTestId('phase-card-production'));
+    await user.click(production.getByRole('button', { name: 'Editar Production' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar coluna' }));
+    expect(dialog.queryByRole('radio', { name: 'Inicial' })).not.toBeInTheDocument();
+    expect(dialog.getByRole('switch', { name: /mesclar o pr automaticamente/i })).toBeChecked();
+    await user.click(dialog.getByRole('switch', { name: /mesclar o pr automaticamente/i }));
+    await user.click(dialog.getByRole('button', { name: 'Salvar' }));
+
+    await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
+    const final = vi.mocked(api.putBoardColumns).mock.calls[0]![1].columns.at(-1)!;
+    expect([final.role, final.auto_merge, final.auto_archive]).toEqual(['final', false, true]);
   });
 
   it('no longer shows legacy handoff icons, table or PR writer offer', async () => {

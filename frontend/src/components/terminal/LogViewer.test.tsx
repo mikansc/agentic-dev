@@ -559,9 +559,51 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
     renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={() => {}} />);
-    await user.click(screen.getByRole('button', { name: /editar/i }));
+    await user.click(await screen.findByRole('button', { name: /editar/i }));
     expect(screen.getByRole('heading', { name: 'Editar card' })).toBeInTheDocument();
     expect(screen.getByLabelText(/título/i)).toHaveValue('Setup auth');
+  });
+
+  it('lets the card be edited in the board initial column, whatever its key', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'listEpics').mockResolvedValue([]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(
+      makeBoardColumns([{ role: 'free' }, { role: 'initial' }]),
+    );
+    renderWithProviders(<LogViewer card={makeCard({ column: 'todo', epic_id: null })} onClose={() => {}} />);
+
+    expect(await screen.findByRole('button', { name: /editar/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /excluir/i })).toBeInTheDocument();
+  });
+
+  it('does not offer edit in a column named backlog that is no longer the initial one', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(
+      makeBoardColumns([{ role: 'free' }, { role: 'initial' }]),
+    );
+    renderWithProviders(<LogViewer card={makeCard({ column: 'backlog', epic_id: null })} onClose={() => {}} />);
+
+    // The column select only shows once the board columns are loaded: the answer is settled from here on.
+    expect(await screen.findByRole('combobox', { name: 'Coluna' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /excluir/i })).not.toBeInTheDocument();
+  });
+
+  it('offers the manual archive in the final column, whatever its key, and not in a column named production', async () => {
+    vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
+    vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'getBoardColumns').mockResolvedValue(
+      makeBoardColumns([{}, {}, {}, {}, { role: 'final' }, { role: 'free' }]),
+    );
+    const { unmount } = renderWithProviders(<LogViewer card={makeCard({ column: 'staging' })} onClose={() => {}} />);
+    expect(await screen.findByRole('button', { name: /confirmar deploy e arquivar/i })).toBeInTheDocument();
+    unmount();
+
+    renderWithProviders(<LogViewer card={makeCard({ column: 'production' })} onClose={() => {}} />);
+    expect(await screen.findByRole('combobox', { name: 'Coluna' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /confirmar deploy e arquivar/i })).not.toBeInTheDocument();
   });
 
   it('closes only the edit form on Escape, returning the focus to the button that opened it', async () => {
@@ -570,7 +612,7 @@ describe('LogViewer', () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([]);
     const onClose = vi.fn();
     renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={onClose} />);
-    const edit = screen.getByRole('button', { name: /editar/i });
+    const edit = await screen.findByRole('button', { name: /editar/i });
     await user.click(edit);
     expect(screen.getByLabelText(/título/i)).toHaveFocus();
 
@@ -590,7 +632,7 @@ describe('LogViewer', () => {
     const onClose = vi.fn();
     renderWithProviders(<LogViewer card={makeCard({ epic_id: null })} onClose={onClose} />);
 
-    await user.click(screen.getByRole('button', { name: /excluir/i }));
+    await user.click(await screen.findByRole('button', { name: /excluir/i }));
     const dialog = screen.getByRole('heading', { name: /excluir card/i }).closest('[role="dialog"]') as HTMLElement;
     expect(within(dialog).getByText(/definitiva/i)).toBeInTheDocument();
     expect(remove).not.toHaveBeenCalled();

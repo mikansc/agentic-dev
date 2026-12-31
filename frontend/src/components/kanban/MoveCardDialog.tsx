@@ -5,24 +5,21 @@ import { useBoardColumns, useBoards } from '../../hooks/useBoards';
 import { boardCardPath } from '../../routes/paths';
 import { api, errorCode, errorMessage } from '../../services/api';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
-import {
-  FINAL_COLUMN_KEY,
-  INITIAL_COLUMN_KEY,
-  type BoardColumn,
-  type TaskCard,
-} from '../../types/api';
+import { columnWithRole } from '../../utils/boardColumns';
+import { type BoardColumn, type TaskCard } from '../../types/api';
 import { Button, ErrorText, Label, Modal, Muted, Notice, Row, Select, Stack, useToast } from '../ui';
 
 /** Columns that can receive a card from another board: every active one but the final (D7). */
 export function targetColumns(columns: BoardColumn[]): BoardColumn[] {
-  return columns.filter((column) => column.role !== 'final' && column.key !== FINAL_COLUMN_KEY);
+  return columns.filter((column) => column.role !== 'final');
 }
 
-/** Same key when the destination has it, else the Backlog, else the first eligible column (D12). */
+/** Same key when the destination has it, else its initial column, else the first eligible column (D12). */
 export function preselectColumn(columns: BoardColumn[], current: string): string {
   const eligible = targetColumns(columns);
   if (eligible.some((column) => column.key === current)) return current;
-  if (eligible.some((column) => column.key === INITIAL_COLUMN_KEY)) return INITIAL_COLUMN_KEY;
+  const initial = columnWithRole(eligible, 'initial');
+  if (initial) return initial.key;
   return eligible[0]?.key ?? '';
 }
 

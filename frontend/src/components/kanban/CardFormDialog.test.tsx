@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { draftKey, writeDraft } from '../../services/preferences';
-import { makeBoard, makeCard, makeEpicSummary, makeProjectRepository } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeEpicSummary, makeProjectRepository } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { CardFormDialog } from './CardFormDialog';
@@ -15,6 +15,7 @@ let user: ReturnType<typeof setupUser>;
 beforeEach(() => {
   vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
   vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
+  vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
   vi.spyOn(api, 'listEpics').mockResolvedValue([]);
   user = setupUser();
 });

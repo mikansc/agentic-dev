@@ -3,11 +3,12 @@ import type { AgentTagColor } from '../components/ui/badge';
 /** Key of a column of a board: a default key below, or `c_<8 hex>` for columns added later (feature 026). */
 export type ColumnKey = string;
 
-/** The columns every board starts with; their keys never change. Other columns come from the server. */
+/**
+ * The columns a NEW board starts with. Which column is the initial or the final one is the column's `role`, chosen
+ * per board: no rule reads these keys (issue #681).
+ */
 export const DEFAULT_COLUMN_KEYS = ['backlog', 'todo', 'doing', 'review', 'staging', 'production'] as const;
 export type DefaultColumnKey = (typeof DEFAULT_COLUMN_KEYS)[number];
-export const INITIAL_COLUMN_KEY = 'backlog';
-export const FINAL_COLUMN_KEY = 'production';
 
 /** Names the default columns start with (boards may rename them; the server has the current name). */
 export const DEFAULT_COLUMN_LABELS: Record<DefaultColumnKey, string> = {
@@ -48,6 +49,10 @@ export interface BoardColumn {
   description: string | null;
   role: ColumnRole;
   auto_advance: boolean;
+  /** Final column only: merge the epic card's PR on entering it. */
+  auto_merge: boolean;
+  /** Final column only: archive the card on a successful run, or on entering it without agents. */
+  auto_archive: boolean;
   active_cards: number;
 }
 

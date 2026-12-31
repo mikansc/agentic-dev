@@ -37,6 +37,8 @@ function makeColumn(overrides: Partial<BoardColumn> = {}): BoardColumn {
     description: null,
     role: 'free',
     auto_advance: false,
+    auto_merge: false,
+    auto_archive: false,
     active_cards: 0,
     ...overrides,
   };
@@ -261,7 +263,17 @@ describe('targetColumns and preselectColumn', () => {
     expect(targetColumns(columns).map((c) => c.key)).toEqual(['backlog']);
   });
 
-  it('uses the first eligible column when there is no column with the key nor a Backlog', () => {
+  it('preselects the initial column by role, whatever its key', () => {
+    const columns = [
+      makeColumn({ key: 'inbox', name: 'Entrada', role: 'initial' }),
+      makeColumn({ key: 'backlog', name: 'Backlog' }),
+      makeColumn({ key: 'done', name: 'Pronto', role: 'final' }),
+    ];
+    expect(preselectColumn(columns, 'doing')).toBe('inbox');
+    expect(targetColumns(columns).map((c) => c.key)).toEqual(['inbox', 'backlog']);
+  });
+
+  it('uses the first eligible column when there is no column with the key nor an initial one', () => {
     const columns = [makeColumn({ key: 'todo' }), makeColumn({ key: 'review' })];
     expect(preselectColumn(columns, 'doing')).toBe('todo');
   });

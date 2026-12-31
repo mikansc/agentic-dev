@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useState, type FormEvent } from 'react';
+import { useBoardColumns } from '../../hooks/useBoards';
 import { boardShowsCard, queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api, errorMessage } from '../../services/api';
+import { columnWithRole } from '../../utils/boardColumns';
 import { githubIssueUrlInput, parseGitHubIssueInput } from '../../services/githubIssue';
 import { clearDraft, readDraft, writeDraft } from '../../services/preferences';
 import { ProjectContext } from '../layout/ProjectContext';
@@ -115,7 +117,10 @@ export function CardFormDialog({ projectId, boardId, card, onClose }: Props) {
       ? ''
       : repositoryId;
   const effectiveRepositoryId = validRepositoryId || card?.repository_id || derivedDefaultRepoId;
-  const repositoryLocked = Boolean(card && card.column !== 'backlog');
+  const boardColumns = useBoardColumns(card?.board_id);
+  const initialKey = columnWithRole(boardColumns.data?.columns, 'initial')?.key;
+  // A card outside the board's initial column can no longer change repository.
+  const repositoryLocked = Boolean(card && initialKey !== undefined && card.column !== initialKey);
   const isEpicType = type === 'epic';
   const selectedEpic = epics.data?.find((epic) => epic.id === epicId);
   const selectedEpicInvalidForEpicType = Boolean(epicId && selectedEpic?.status === 'completed');

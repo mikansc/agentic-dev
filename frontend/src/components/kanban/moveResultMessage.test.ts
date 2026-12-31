@@ -5,7 +5,7 @@ import { moveResultMessage } from './moveResultMessage';
 
 const FINAL_SUFFIX = 'O card será arquivado quando a execução terminar.';
 
-const cases: Array<{ name: string; card: Partial<TaskCard>; columnName: string; message: string }> = [
+const cases: Array<{ name: string; card: Partial<TaskCard>; columnName: string; archives?: boolean; message: string }> = [
   { name: 'default: an idle card', card: { status: 'idle' }, columnName: 'Doing', message: 'DE-1 movido para Doing.' },
   { name: 'default: a finished run', card: { status: 'success' }, columnName: 'Review', message: 'DE-1 movido para Review.' },
   {
@@ -42,24 +42,28 @@ const cases: Array<{ name: string; card: Partial<TaskCard>; columnName: string; 
     name: 'running in the final column',
     card: { status: 'running', column: 'production' },
     columnName: 'Production',
+    archives: true,
     message: `DE-1 movido para Production. Agentes da coluna acionados. ${FINAL_SUFFIX}`,
   },
   {
     name: 'queued in the final column',
     card: { status: 'queued', column: 'production' },
     columnName: 'Production',
+    archives: true,
     message: `DE-1 movido para Production. Na fila: aguardando um runner online para iniciar os agentes. ${FINAL_SUFFIX}`,
   },
   {
     name: 'waiting_slot in the final column',
     card: { status: 'waiting_slot', column: 'production' },
     columnName: 'Production',
+    archives: true,
     message: `DE-1 movido para Production. Aguardando vaga para iniciar os agentes. ${FINAL_SUFFIX}`,
   },
   {
     name: 'waiting_clone in the final column',
     card: { status: 'waiting_clone', column: 'production' },
     columnName: 'Production',
+    archives: true,
     message: `DE-1 movido para Production. Aguardando o clone do repositório para iniciar os agentes. ${FINAL_SUFFIX}`,
   },
   {
@@ -75,6 +79,12 @@ const cases: Array<{ name: string; card: Partial<TaskCard>; columnName: string; 
     message: 'DE-1 movido para Production.',
   },
   {
+    name: 'running in a column named Production that does not archive has no archive note',
+    card: { status: 'running', column: 'production' },
+    columnName: 'Production',
+    message: 'DE-1 movido para Production. Agentes da coluna acionados.',
+  },
+  {
     name: 'a renamed column is named as given',
     card: { status: 'idle', column: 'c_1a2b3c4d' },
     columnName: 'Homologação',
@@ -83,8 +93,8 @@ const cases: Array<{ name: string; card: Partial<TaskCard>; columnName: string; 
 ];
 
 describe('moveResultMessage', () => {
-  it.each(cases)('$name', ({ card, columnName, message }) => {
-    expect(moveResultMessage(makeCard(card), columnName)).toEqual({ message });
+  it.each(cases)('$name', ({ card, columnName, archives, message }) => {
+    expect(moveResultMessage(makeCard(card), columnName, archives)).toEqual({ message });
   });
 
   it('tells an archived card was archived and offers Finalizados', () => {

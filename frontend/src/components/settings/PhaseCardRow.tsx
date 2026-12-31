@@ -48,6 +48,10 @@ export interface RowItem {
   fixed: boolean;
   agent_count: number;
   auto_advance?: boolean;
+  /** Board columns (issue #681): what the column is for, and the options of the final one. */
+  role?: 'initial' | 'final' | 'free';
+  auto_merge?: boolean;
+  auto_archive?: boolean;
 }
 
 /** Words of the row's items: delivery phases, or the columns of a board (feature 026). */
@@ -235,7 +239,9 @@ function FixedCard({
   onEdit,
   ...steps
 }: StepProps & Pick<CardProps, 'phase' | 'onEdit'> & { noun: RowNoun }) {
-  const fixedLabel = `${noun.one[0]!.toUpperCase()}${noun.one.slice(1)} fixa`;
+  const Noun = `${noun.one[0]!.toUpperCase()}${noun.one.slice(1)}`;
+  const fixedLabel =
+    phase.role === 'initial' ? `${Noun} inicial` : phase.role === 'final' ? `${Noun} final` : `${Noun} fixa`;
   return (
     <Card as="li" $gap={2} $padding={2} $radius="md" data-testid={`phase-card-${phase.key}`}>
       <Row $gap={1} $wrap={false} $align="center" $minWidth={0}>

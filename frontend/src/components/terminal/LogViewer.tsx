@@ -6,13 +6,13 @@ import { useBoardColumns, useBoardPipeline } from '../../hooks/useBoards';
 import { useSlotQueue } from '../../hooks/useSlotQueue';
 import { queryKeyPrefixes, queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
+import { columnWithRole, isFinalColumn } from '../../utils/boardColumns';
 import { dispatchErrorMessage } from '../projects/repositoryErrors';
 import { Button, CheckboxField, ErrorText, InlineCode, Label, Markdown, Modal, Muted, Notice, Row, Select, Tabs, useToast } from '../ui';
 import {
   CARD_TYPE_LABELS,
   columnLabel,
-  FINAL_COLUMN_KEY,
-  INITIAL_COLUMN_KEY,
+  type BoardColumn,
   type CardStatus,
   type CardType,
   type ColumnKey,
@@ -41,9 +41,9 @@ export const RETRYABLE: ReadonlySet<CardStatus> = new Set<CardStatus>(['failed',
 /** Statuses with a job about to run or running: the card can't be edited or deleted (backend answers 409). */
 const ACTIVE: ReadonlySet<CardStatus> = new Set<CardStatus>(['running', 'queued', 'waiting_slot', 'waiting_clone']);
 
-/** Edit, (un)link and delete only apply to cards waiting in the Backlog (FR-005, FR-013). */
-export function canEdit(card: TaskCard): boolean {
-  return !card.is_archived && card.column === INITIAL_COLUMN_KEY && !ACTIVE.has(card.status);
+/** Edit, (un)link and delete only apply to cards waiting in the board's initial column (FR-005, FR-013). */
+export function canEdit(card: TaskCard, columns: BoardColumn[] | undefined): boolean {
+  return !card.is_archived && columnWithRole(columns, 'initial')?.key === card.column && !ACTIVE.has(card.status);
 }
 
 /** Manual run (D12): available for any non-archived, non-epic card whose column has agents; while a
@@ -140,8 +140,9 @@ export function LogViewer({
   }, []);
   const cardMove = useCardMove({
     onMoved: (moved) => {
-      const name = columns.data?.columns.find((c) => c.key === moved.column)?.name ?? columnLabel(moved.column);
-      showToast(moveResultMessage(moved, name));
+      const target = columns.data?.columns.find((c) => c.key === moved.column);
+      const name = target?.name ?? columnLabel(moved.column);
+      showToast(moveResultMessage(moved, name, target?.role === 'final' && target.auto_archive));
       if (mounted.current) onClose();
     },
     onError: setError,
@@ -373,7 +374,7 @@ export function LogViewer({
             <ArrowRightLeft size={14} /> Mover para outro quadro
           </Button>
         )}
-        {canEdit(card) && (
+        {canEdit(card, columns.data?.columns) && (
           <>
             <Button onClick={() => setDialog('edit')}>
               <Pencil size={14} /> Editar
@@ -404,7 +405,7 @@ export function LogViewer({
             <RotateCcw size={14} /> Tentar novamente
           </Button>
         )}
-        {card.column === FINAL_COLUMN_KEY && !card.is_archived && (
+        {isFinalColumn(columns.data?.columns, card.column) && !card.is_archived && (
           <Button $variant="primary" onClick={() => action.mutate('archive')} disabled={action.isPending}>
             <Archive size={14} /> Confirmar deploy e arquivar
           </Button>
