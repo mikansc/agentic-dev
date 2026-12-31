@@ -349,6 +349,7 @@ export function makeEpic(overrides: Partial<Epic> = {}): Epic {
     pending_confirmation: false,
     last_round: null,
     decisions: [],
+    pending_decision_keys: [],
     cards: [],
     ...overrides,
   };

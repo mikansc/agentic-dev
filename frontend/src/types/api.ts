@@ -766,6 +766,8 @@ export interface Epic extends EpicSummary {
   /** The most recently closed round: decisions changed in it get a badge and a diff. */
   last_round: TechRound | null;
   decisions: TechDecision[];
+  /** Keys of the decisions proposed after the approval and not confirmed yet (AD-509). */
+  pending_decision_keys: string[];
   cards: TaskCard[];
 }
 

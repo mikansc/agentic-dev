@@ -457,6 +457,9 @@ export const api = {
   /** Cancels the open complement round and its active turn; decisions and approval stay (AD-508). */
   cancelComplement: (projectId: string, epicId: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/complement/cancel`)),
+  /** Confirms the additive novelties as a re-approval at `revision` (stale → technical_changed, AD-509). */
+  confirmTechnicalChanges: (projectId: string, epicId: string, revision: number) =>
+    data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/technical/confirm`, { revision })),
   /** Approves the technical epic at `revision`; its cards will go to `boardId`. */
   approveEpic: (projectId: string, epicId: string, revision: number, boardId: string) =>
     data<Epic>(http.post(`/projects/${projectId}/epics/${epicId}/approve`, { revision, board_id: boardId })),

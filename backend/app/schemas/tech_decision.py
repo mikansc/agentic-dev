@@ -94,3 +94,11 @@ class ApproveRequest(BaseModel):
 
     revision: int
     board_id: uuid.UUID
+
+
+class ConfirmChangesRequest(BaseModel):
+    """Confirms the additive novelties (POST technical/confirm) at the revision the user saw."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int

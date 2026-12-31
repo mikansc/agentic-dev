@@ -45,6 +45,10 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
     mutationFn: () => api.reviewTechnical(epic.project_id, epic.id, epic.technical_revision, inReview),
     onSuccess: applied,
   });
+  const confirm = useMutation({
+    mutationFn: () => api.confirmTechnicalChanges(epic.project_id, epic.id, epic.technical_revision),
+    onSuccess: applied,
+  });
   const approve = useMutation({
     mutationFn: (boardId: string) => api.approveEpic(epic.project_id, epic.id, epic.technical_revision, boardId),
     onSuccess: (next) => {
@@ -58,14 +62,22 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
   });
 
   const approved = epic.approved_at != null && epic.approved_revision === epic.technical_revision;
-  const error = review.error ?? approve.error;
+  const error = review.error ?? approve.error ?? confirm.error;
   const stale = errorCode(error) === 'technical_changed';
   const reload = () => {
     review.reset();
     approve.reset();
+    confirm.reset();
     void queryClient.invalidateQueries({ queryKey: epicKey });
   };
   const count = inReview.length;
+  // After the approval, decisions proposed since then are "pending" (AD-509): they can be confirmed together or
+  // adjusted alone without losing the approval; marking an approved one keeps the traditional review.
+  const afterApproval = epic.approved_at != null && (epic.status === 'executing' || epic.status === 'prepare_failed');
+  const pending = epic.pending_decision_keys;
+  const focused = afterApproval && count > 0 && inReview.every((item) => pending.includes(item.key));
+  const confirmable = afterApproval && count === 0 && pending.length > 0;
+  const invalidates = epic.approved_at != null && count > 0 && !focused;
   // The product conversation is reopened (D6): the server refuses both until the new PRD is confirmed.
   const blocked = epic.product_in_review;
 
@@ -76,7 +88,7 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
           Aprovado por {epic.approved_by} em {new Date(epic.approved_at).toLocaleString('pt-BR')}
         </Muted>
       )}
-      {epic.approved_at && count > 0 && !blocked && (
+      {invalidates && !blocked && (
         <Notice $tone="warning" role="status">
           {INVALIDATES_TEXT}
         </Notice>
@@ -89,7 +101,11 @@ export function ApprovalBar({ epic, inReview, onSent }: Props) {
       <Row>
         {count > 0 ? (
           <Button type="button" $variant="primary" onClick={() => review.mutate()} disabled={blocked || review.isPending}>
-            Enviar {count} para revisão
+            {focused ? `Ajustar ${count} ${count === 1 ? 'decisão nova' : 'decisões novas'}` : `Enviar ${count} para revisão`}
+          </Button>
+        ) : confirmable ? (
+          <Button type="button" $variant="primary" onClick={() => confirm.mutate()} disabled={blocked || confirm.isPending}>
+            Confirmar {pending.length} {pending.length === 1 ? 'novidade' : 'novidades'}
           </Button>
         ) : (
           <Button

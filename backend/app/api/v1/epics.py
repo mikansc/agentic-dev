@@ -18,7 +18,7 @@ from app.schemas.epic import (
     EpicUpdate,
 )
 from app.schemas.epic_report import SNAPSHOT_SCHEMAS, EpicReport
-from app.schemas.tech_decision import ApproveRequest, ComplementRequest, ReviewRequest, TechDecisionVersionRead
+from app.schemas.tech_decision import ApproveRequest, ComplementRequest, ConfirmChangesRequest, ReviewRequest, TechDecisionVersionRead
 from app.schemas.usage import EpicUsageRead
 from app.services import epic_archive as archive_service
 from app.services import epic_execution as execution_service
@@ -156,6 +156,17 @@ async def review_technical(
     epic = await _get(session, project_id, epic_id)
     await repo_access.require_dispatch_access(session, user, project_id, action="epics.review_technical")
     await technical_service.submit_review(session, epic, data.revision, data.items, user.id)
+    return await service.to_read(session, await _get(session, project_id, epic_id))
+
+
+@router.post("/projects/{project_id}/epics/{epic_id}/technical/confirm", response_model=EpicRead)
+async def confirm_technical_changes(
+    project_id: uuid.UUID, epic_id: uuid.UUID, data: ConfirmChangesRequest, session: SessionDep, user: CurrentUserDep
+) -> EpicRead:
+    """Confirms the additive novelties as a re-approval at `revision`; the epic prepares again (AD-509)."""
+    epic = await _get(session, project_id, epic_id)
+    await repo_access.require_dispatch_access(session, user, project_id, action="epics.confirm_technical_changes")
+    await service.confirm_changes(session, epic, data.revision, user)
     return await service.to_read(session, await _get(session, project_id, epic_id))
 
 
