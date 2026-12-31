@@ -796,6 +796,8 @@ describe('TechnicalTab Criar card shortcut (AD-511)', () => {
     vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
     vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b2' })]);
     vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'e1', title: 'Autenticação via GitHub' })]);
+    // The card form loads the epic's decisions and requirements for its link pickers.
+    vi.spyOn(api, 'getEpic').mockResolvedValue(refined());
   });
 
   it('opens the card form pre-filled with the epic and the decision, in the tab, on the target board', async () => {
