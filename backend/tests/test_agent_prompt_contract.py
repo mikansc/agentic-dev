@@ -29,7 +29,7 @@ AGENT_NAMES = (
 )
 # Position and flow expressions that tie a prompt to the board layout; `coluna` is forbidden on its own.
 POSITION_TERMS = (
-    r"coluna",
+    r"colunas?",
     r"etapa anterior",
     r"etapa seguinte",
     r"pr[óo]xima etapa",
@@ -38,7 +38,7 @@ POSITION_TERMS = (
     r"agente seguinte",
     r"primeira etapa",
     r"[úu]ltima etapa",
-    r"posi[çc][ãa]o",
+    r"posi[çc](?:ão|ões|ao|oes)",
 )
 
 PROMPTS = {
@@ -75,6 +75,8 @@ def test_prompt_has_entrada_and_saida_and_is_self_sufficient(key: str) -> None:
     [
         ("## Entrada\nx\n## Saída\ny", []),
         ("## Entrada\nLeia o handoff da coluna anterior.\n## Saída\ny", ["cita «coluna»"]),
+        ("## Entrada\nLeia as colunas do quadro.\n## Saída\ny", ["cita «colunas»"]),
+        ("## Entrada\nConsidere as posições dos cards.\n## Saída\ny", ["cita «posições»"]),
         ("## Entrada\nx\nO Planejador entrega o plano.\n## Saída\ny", ["cita «Planejador»"]),
         ("## Entrada\nx", ["falta a seção ## Saída"]),
         ("Sem seções.", ["falta a seção ## Entrada", "falta a seção ## Saída"]),
