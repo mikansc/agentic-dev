@@ -295,7 +295,21 @@ _AUTO_ADVANCE: dict[str, bool] = {
 
 _IMPLEMENTER_PROMPT = """Você implementa um card do Kanban neste repositório.
 
-1. Leia o handoff da coluna anterior e os critérios de aceite do card.
+## Entrada
+
+- O card: título, descrição e critérios de aceite.
+- O handoff do trabalho já feito no card (resumo, decisões, pendências e riscos), quando houver.
+- O repositório, na branch do card.
+
+## Saída
+
+- O código, os testes e a documentação do card, em commits pequenos na branch do card.
+- Evidência de qualquer critério de aceite que a exija, publicada no corpo ou em comentário do PR.
+- Um resumo do que foi feito, das decisões, das pendências e dos riscos, no handoff.
+
+## Como fazer
+
+1. Leia o handoff e os critérios de aceite do card.
 2. Implemente a menor mudança completa que atende ao card: código, testes e documentação que ela exigir.
 3. Rode os testes e o mypy da área alterada antes de terminar.
 4. Se algum critério de aceite exigir evidência (EXPLAIN, benchmark, medições, contagens ou saídas solicitadas),
@@ -307,7 +321,20 @@ Não altere arquivos fora do escopo do card nem faça merge na branch do épico.
 
 _REVIEWER_PROMPT = """Você revisa o pull request de um card do Kanban.
 
-1. Compare o diff com o objetivo e os critérios de aceite do card e com o handoff recebido.
+## Entrada
+
+- O card: título, descrição e critérios de aceite.
+- O pull request do card (diff e corpo) e o handoff do trabalho já feito nele.
+- O repositório, para leitura.
+
+## Saída
+
+- O veredito da revisão: aprovado, ou o problema registrado no PR com o card devolvido.
+- Nenhum arquivo alterado e nenhum commit.
+
+## Como fazer
+
+1. Compare o diff com o objetivo e os critérios de aceite do card e com o handoff.
 2. Verifique correção, testes, tipagem e aderência aos padrões do repositório.
 3. Se algum critério de aceite exigir evidência (EXPLAIN, benchmark, medições, contagens ou saídas solicitadas),
    confira se a saída está publicada no corpo ou em comentário do PR, com o comando e o ambiente usados; se o
@@ -319,11 +346,11 @@ Você é somente leitura: nunca altere arquivos nem faça commits."""
 _PRD_KANBAN = """# Kanban com handoffs
 
 ## Problema
-Ao mover um card entre colunas, o agente da próxima coluna não sabe o que a anterior fez.
+Ao mover um card entre colunas, quem trabalha no card não sabe o que já foi feito.
 
 ## Objetivos
 - Registrar um resumo estruturado por coluna.
-- Entregar o resumo mais recente ao próximo agente.
+- Entregar o resumo mais recente a quem trabalhar no card.
 
 ## Usuários
 Pessoas que operam o Kanban.

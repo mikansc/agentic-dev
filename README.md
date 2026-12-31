@@ -361,6 +361,12 @@ selecionados nos pipelines do projeto (**Propriedades → Pipelines**: Discover,
 de cada coluna de cada quadro (**Propriedades → Quadros Kanban**). Em cada passo dá para ligar
 "usar resposta do passo anterior", que passa a resposta final do agente anterior para o próximo.
 
+**Contrato do prompt:** todo agente é autossuficiente. O prompt tem as seções `## Entrada` (o que o agente recebe:
+card, handoff, repositório, mensagens) e `## Saída` (o que ele entrega) e não cita outro agente, coluna, posição nem
+"etapa anterior" ou "próximo agente". Os agentes dos quadros não usam `read.source = previous_step` (o valor segue no
+schema do manifesto, para os quadros fora desse contrato). A regra é travada em `backend/tests/test_agent_prompt_contract.py`
+para os presets, o Discover padrão e os agentes do seed.
+
 **Catálogo global de tags:** o botão **Gerenciar tags** do cabeçalho de **Propriedades → Agentes** (visível mesmo sem
 agentes no projeto) abre o catálogo de tags da instância, compartilhado por todos os projetos: um aviso lembra que
 renomear, recolorir ou excluir vale para todos. Cada tag mostra a cor e o uso (`N agentes · M projetos`; com um agente
