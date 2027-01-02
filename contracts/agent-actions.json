@@ -420,6 +420,21 @@
       "reason": "aprovacao"
     },
     {
+      "name": "start_complementary_round",
+      "blocked": true,
+      "reason": "aprovacao"
+    },
+    {
+      "name": "cancel_complementary_round",
+      "blocked": true,
+      "reason": "aprovacao"
+    },
+    {
+      "name": "confirm_technical_changes",
+      "blocked": true,
+      "reason": "aprovacao"
+    },
+    {
       "name": "close_idea",
       "blocked": true,
       "reason": "aprovacao"

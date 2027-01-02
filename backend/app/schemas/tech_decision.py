@@ -41,6 +41,8 @@ class TechDecisionRead(BaseModel):
     # The version before `current`, for the diff of a decision changed in the last round.
     previous: TechDecisionVersionRead | None
     versions_count: int
+    # Added after the approval and not confirmed yet (a version from a round past `approved_revision`).
+    pending: bool = False
 
 
 class TechRoundRead(BaseModel):
@@ -53,6 +55,19 @@ class TechRoundRead(BaseModel):
     changed_outside_scope: list[str]
     started_at: datetime
     closed_at: datetime | None
+    objective: str | None = None
+    cancelled_at: datetime | None = None
+
+
+COMPLEMENT_OBJECTIVE_MAX = 2000
+
+
+class ComplementRequest(BaseModel):
+    """Opens a complement round (POST technical/complement); the objective is mandatory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    objective: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=COMPLEMENT_OBJECTIVE_MAX)]
 
 
 class ReviewItem(BaseModel):
@@ -79,3 +94,11 @@ class ApproveRequest(BaseModel):
 
     revision: int
     board_id: uuid.UUID
+
+
+class ConfirmChangesRequest(BaseModel):
+    """Confirms the additive novelties (POST technical/confirm) at the revision the user saw."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int

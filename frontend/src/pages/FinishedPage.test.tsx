@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useLocation, useNavigationType } from 'react-router';
 import { api } from '../services/api';
-import { makeAppSettings, makeBoardColumns, makeCard, makeProject } from '../test/factories';
+import { makeAppSettings, makeBoardColumns, makeCard, makeEpic, makeProject } from '../test/factories';
 import { renderWithProviders, setupUser } from '../test/utils';
 import { FINISHED_SEARCH_DEBOUNCE_MS } from '../hooks/useFinishedFilters';
 import type { ArchivedCardFilters, ArchivedCardPage, Project, TaskCard } from '../types/api';
@@ -79,6 +79,7 @@ beforeEach(() => {
   vi.spyOn(api, 'getSettings').mockResolvedValue(makeAppSettings());
   vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
   vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+  vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic());
   vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
   vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
   vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });

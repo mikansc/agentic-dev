@@ -48,6 +48,7 @@ from app.models import (
     TechDecision,
     TechDecisionVersion,
     TechRound,
+    TechRoundKind,
     UsageRecord,
 )
 from app.models.enums import AgentRunOutcome, ColumnRole
@@ -125,6 +126,41 @@ def job_in_flight(epic: Epic) -> bool:
 def ensure_no_job_in_flight(epic: Epic) -> None:
     if job_in_flight(epic):
         raise EpicStateError("Já existe um job do épico em andamento; aguarde a conclusão")
+
+
+def pending_confirmation(epic: Epic) -> bool:
+    """An approved epic whose technical revision moved past the approval: a complement added decisions that
+    nobody confirmed yet (AD-507, D3)."""
+    return epic.approved_revision is not None and epic.technical_revision > epic.approved_revision
+
+
+async def complement_open(session: AsyncSession, epic: Epic) -> bool:
+    """The epic has a complement round open (AD-507)."""
+    return (
+        await session.scalar(
+            select(TechRound.id).where(
+                TechRound.epic_id == epic.id,
+                TechRound.kind == TechRoundKind.COMPLEMENT,
+                TechRound.closed_at.is_(None),
+                TechRound.archived_at.is_(None),
+            )
+        )
+        is not None
+    )
+
+
+COMPLEMENT_BLOCKED = (
+    "Há uma rodada técnica complementar aberta; feche ou cancele a rodada antes de continuar"
+)
+PENDING_BLOCKED = "Há decisões novas aguardando confirmação; confirme as novidades antes de continuar"
+
+
+async def ensure_no_complement_pending(session: AsyncSession, epic: Epic) -> None:
+    """Epic jobs wait for an open complement round and for the confirmation of what it added (AD-507, RF-11)."""
+    if await complement_open(session, epic):
+        raise EpicStateError(COMPLEMENT_BLOCKED)
+    if pending_confirmation(epic):
+        raise EpicStateError(PENDING_BLOCKED)
 
 
 def ensure_active(epic: Epic) -> None:
@@ -500,6 +536,7 @@ async def retry_preparation(session: AsyncSession, epic: Epic, requested_by: uui
     if epic.status != EpicStatus.PREPARE_FAILED:
         raise EpicStateError("Só uma preparação que falhou pode ser repetida")
     ensure_no_job_in_flight(epic)
+    await ensure_no_complement_pending(session, epic)
     row = await _next_repository(session, epic)
     if row is not None:
         await queue(session, epic, row.prepare_action, requested_by=requested_by, repository_id=row.repository_id)
@@ -515,6 +552,7 @@ async def generate_for_changes(session: AsyncSession, epic: Epic, requested_by: 
     """"Gerar cards para as mudanças": cards for the decisions changed since the last generation (FR-024)."""
     ensure_active(epic)
     ensure_no_job_in_flight(epic)
+    await ensure_no_complement_pending(session, epic)
     if (
         epic.status != EpicStatus.EXECUTING
         or epic.cards_generated_revision is None
@@ -582,6 +620,7 @@ async def publish_adr_comment(
     if epic.status not in (EpicStatus.EXECUTING, EpicStatus.PREPARE_FAILED):
         raise EpicStateError("O comentário de ADRs só pode ser publicado com o épico aprovado")
     ensure_no_job_in_flight(epic)
+    await ensure_no_complement_pending(session, epic)
     row = await epic_repositories.row_of(session, epic.id, repository_id)
     if row is None:
         raise NotFoundError("Repository not found in the epic")
@@ -1048,6 +1087,14 @@ async def validate_epic_completion(session: AsyncSession, card: TaskCard) -> Epi
     if epic.status != EpicStatus.EXECUTING:
         raise EpicCompletionBlockedError(
             f'Não é possível concluir o épico "{epic.title}" enquanto seu status for "{epic.status.value}".'
+        )
+    if await complement_open(session, epic):
+        raise EpicCompletionBlockedError(
+            f'Não é possível concluir o épico "{epic.title}": há uma rodada técnica complementar aberta.'
+        )
+    if pending_confirmation(epic):
+        raise EpicCompletionBlockedError(
+            f'Não é possível concluir o épico "{epic.title}": há decisões novas aguardando confirmação.'
         )
     active_children = await session.scalar(
         select(func.count())

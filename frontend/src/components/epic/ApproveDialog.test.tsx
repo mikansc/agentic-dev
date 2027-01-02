@@ -18,6 +18,7 @@ function decision(key: string, title: string, repositories: TechDecision['curren
     review_state: 'approved',
     review_comment: null,
     changed_in_round_seq: null,
+    pending: false,
     current: {
       version: 1,
       round_id: 'r1',

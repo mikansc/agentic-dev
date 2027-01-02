@@ -23,7 +23,9 @@ início. Depois, converse com o agente (`send_idea_message`, `answer_idea_questi
 `active_turn` ficar nulo), gere o PRD com `close_idea` e crie o épico com `confirm_idea`, que aprova o PRD. O épico técnico é refinado numa conversa do mesmo jeito: \
 `start_technical_refinement`, `send_technical_message` / `answer_technical_questions` e \
 `close_technical_refinement`, que gera o resumo e as decisões (consulte `get_epic` até `open_round` ficar nulo). \
-Decisões a rever vão para uma nova rodada com `submit_technical_review`; com todas aprovadas, `approve_epic` \
+Decisões a rever vão para uma nova rodada com `submit_technical_review` (só pendentes: ajuste focado); novidades \
+aditivas vão numa rodada complementar (`start_complementary_round`, `cancel_complementary_round`, e \
+`confirm_technical_changes` para confirmá-las; confirme com o usuário antes de cancelar ou confirmar); com todas aprovadas, `approve_epic` \
 aprova o épico e escolhe o quadro dos cards. A aprovação prepara no runner a feature branch com as ADRs, o PR \
 draft e os cards; se falhar, use `retry_epic_preparation`, e após uma reaprovação \
 `generate_epic_cards_for_changes` gera cards só para as decisões alteradas. \

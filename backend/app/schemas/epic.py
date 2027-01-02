@@ -159,9 +159,19 @@ class EpicRead(EpicSummary):
     # The technical conversation (a `technical` discover idea) and its open round, if any.
     technical_conversation_id: uuid.UUID | None = None
     open_round: TechRoundRead | None = None
+    # A complement round is open (AD-507): blocks the completion and the epic jobs.
+    complement_open: bool = False
+    # An additive complement closed after the approval: the new decisions wait for a confirmation (AD-507).
+    pending_confirmation: bool = False
     # The most recently closed round: decisions changed in it get the "alterada nesta rodada" badge and a diff.
     last_round: TechRoundRead | None = None
     decisions: list[TechDecisionRead] = Field(default_factory=list)
+    # Requirement IDs (`RF-n`, `RNF-n`, `US-n`) cited by the PRD: the only ones a card may link manually.
+    requirement_ids: list[str] = Field(default_factory=list)
+    # Keys of decisions removed from the epic: cards that still cite them show them as history only.
+    removed_decision_keys: list[str] = Field(default_factory=list)
+    # Keys of the decisions proposed after the approval and not confirmed yet (AD-509).
+    pending_decision_keys: list[str] = Field(default_factory=list)
     cards: list[TaskCardRead] = Field(default_factory=list)
 
 

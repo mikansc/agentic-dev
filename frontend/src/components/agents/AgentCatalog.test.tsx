@@ -532,7 +532,8 @@ describe('AgentCatalog', () => {
       await user.type(name, 'Auditor');
       await user.click(screen.getByRole('button', { name: /salvar agente/i }));
 
-      expect(await screen.findByRole('status')).toHaveTextContent('Nenhum agente encontrado para "revisor"');
+      // The edit dialog's tool use warning is a status too and may still be closing: find the empty list's one.
+      expect(await screen.findByText('Nenhum agente encontrado para "revisor"')).toHaveAttribute('role', 'status');
       expect(screen.getByRole('searchbox', { name: 'Buscar agentes' })).toHaveValue('revisor');
     });
 

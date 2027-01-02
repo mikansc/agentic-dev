@@ -609,6 +609,10 @@ export interface CardInput {
   github_issue_number?: number | string | null;
   /** Target repository link for the card (D7); omitted uses the board default or unique active link. */
   repository_id?: string;
+  /** Keys of the epic's active decisions the card implements; sent alone it edits only the links, in any column (AD-510). */
+  decision_keys?: string[];
+  /** Requirement IDs the epic's PRD cites. */
+  requirement_refs?: string[];
 }
 
 // ---------- epics (feature 029) ----------
@@ -717,16 +721,21 @@ export interface TechDecision {
   current: TechDecisionVersion;
   previous: TechDecisionVersion | null;
   versions_count: number;
+  /** Added after the approval and not confirmed yet (AD-507). */
+  pending: boolean;
 }
 
 export interface TechRound {
   id: string;
-  kind: 'initial' | 'review';
+  kind: 'initial' | 'review' | 'complement';
   seq: number;
   scope: { key: string; comment?: string | null }[];
   changed_outside_scope: string[];
   started_at: string;
   closed_at: string | null;
+  /** The goal of a complement round; null on the others. */
+  objective: string | null;
+  cancelled_at: string | null;
 }
 
 export interface Epic extends EpicSummary {
@@ -759,9 +768,19 @@ export interface Epic extends EpicSummary {
   source_idea_id: string | null;
   technical_conversation_id: string | null;
   open_round: TechRound | null;
+  /** A complement round is open: completion and epic jobs are blocked (AD-507). */
+  complement_open: boolean;
+  /** An additive complement closed after the approval: its new decisions wait for a confirmation (AD-507). */
+  pending_confirmation: boolean;
   /** The most recently closed round: decisions changed in it get a badge and a diff. */
   last_round: TechRound | null;
   decisions: TechDecision[];
+  /** IDs `RF-n`, `RNF-n` and `US-n` the PRD cites: the only requirements a card may link manually. */
+  requirement_ids: string[];
+  /** Decisions removed from the epic: a card that still cites one shows it as history, with the "removida" seal. */
+  removed_decision_keys: string[];
+  /** Keys of the decisions proposed after the approval and not confirmed yet (AD-509). */
+  pending_decision_keys: string[];
   cards: TaskCard[];
 }
 
@@ -1286,7 +1305,7 @@ export interface EpicReport {
   project: { id: string; name: string };
   prd: string;
   technical_summary: string | null;
-  decisions: { key: string; title: string; requirement_refs: string[]; cross_cutting: boolean }[];
+  decisions: { key: string; title: string; requirement_refs: string[]; cross_cutting: boolean; removed?: boolean }[];
   archive: ArchiveEvent | null;
   archive_history: ArchiveEvent[];
   run_summary: RunSummaryItem[];
@@ -1965,7 +1984,8 @@ export interface DiscoverAnswer {
 export type IdeaMessageAuthor = 'user' | 'agent' | 'system';
 export type IdeaMessageKind = 'text' | 'questions' | 'answers' | 'error' | 'prd_status' | 'review_scope' | 'context';
 export type IdeaMessageState = 'normal' | 'interrupted' | 'failed';
-export type PrdStatus = 'generating' | 'ready' | 'failed';
+/** `empty`: a complement round closed with nothing new; the round stays open (AD-507). */
+export type PrdStatus = 'generating' | 'ready' | 'failed' | 'empty';
 
 export interface QuestionsPayload {
   questions: DiscoverQuestion[];

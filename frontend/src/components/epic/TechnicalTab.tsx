@@ -2,17 +2,42 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { Button, ErrorText, Markdown, Muted, Panel, Row, SectionHeader, Stack } from '../ui';
-import type { Epic } from '../../types/api';
+import { Button, ConfirmDialog, ErrorText, Markdown, Muted, Panel, Row, SectionHeader, Stack } from '../ui';
+import type { Epic, TechDecision, TechRound } from '../../types/api';
 import { useApprovalDraft } from '../../hooks/useApprovalDraft';
 import { ApprovalBar, canDecide } from './ApprovalBar';
-import { DecisionList } from './DecisionList';
+import { ComplementDialog } from './ComplementDialog';
+import { DecisionList, canCreateCards } from './DecisionList';
 import { PRODUCT_REVIEW_TEXT, ProductReviewNotice } from './ProductReviewNotice';
+import { CardFormDialog } from '../kanban/CardFormDialog';
+import { cardDraftScope } from '../kanban/cardDraftScope';
 import { TechnicalChat, technicalError, useConversationBusy } from './TechnicalChat';
 
 /** The technical chat can restart from an agent reply (RF-13): the epic in planning, its product not in review. */
 function canRestart(epic: Epic): boolean {
   return epic.status === 'planning' && !epic.archived_at && !epic.product_in_review;
+}
+
+/**
+ * "Criar card" on a decision (AD-511): the card form opens over the tab, pre-filled with the epic and the
+ * decision, on the epic's target board (or the default one), with a draft scope of its own.
+ */
+function useCreateCardFromDecision(epic: Epic) {
+  const queryClient = useQueryClient();
+  const [decision, setDecision] = useState<TechDecision | null>(null);
+  // Closes with the shortcut: an epic completed or archived while the form is open no longer takes cards.
+  const dialog = decision && canCreateCards(epic) && (
+    <CardFormDialog
+      projectId={epic.project_id}
+      boardId={epic.target_board_id ?? undefined}
+      initialEpicId={epic.id}
+      initialDescription={`Decisão ${decision.key} — ${decision.current.title}\n\n`}
+      draftScope={`${cardDraftScope(epic.project_id, epic.target_board_id ?? undefined)}:decision:${epic.id}:${decision.key}`}
+      onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.epic(epic.project_id, epic.id) })}
+      onClose={() => setDecision(null)}
+    />
+  );
+  return { open: setDecision, dialog };
 }
 
 function useApplyEpic(epic: Epic) {
@@ -53,6 +78,12 @@ function StartRefinement({ epic }: { epic: Epic }) {
   );
 }
 
+function roundTitle(kind: TechRound['kind'] | undefined): string {
+  if (kind === 'review') return 'Rodada de revisão';
+  if (kind === 'complement') return 'Rodada complementar';
+  return 'Refinamento técnico';
+}
+
 /** A round is open: the chat, "Fechar refinamento" and the current decisions read-only. */
 function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: string }) {
   const queryClient = useQueryClient();
@@ -67,19 +98,42 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
       void queryClient.invalidateQueries({ queryKey: queryKeys.idea(conversationId) });
     },
   });
+  const [cancelling, setCancelling] = useState(false);
+  const cancel = useMutation({
+    mutationFn: () => api.cancelComplement(epic.project_id, epic.id),
+    onSuccess: (next) => {
+      applyEpic(next);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.idea(conversationId) });
+      setCancelling(false);
+    },
+  });
+  const createCard = useCreateCardFromDecision(epic);
   const blocked = epic.product_in_review;
+  const complement = epic.open_round?.kind === 'complement';
   return (
     <>
       <Stack as="section" $gap={3} aria-label="Conversa técnica">
         <SectionHeader
-          title={epic.open_round?.kind === 'review' ? 'Rodada de revisão' : 'Refinamento técnico'}
+          title={roundTitle(epic.open_round?.kind)}
           level={3}
           actions={
-            <Button type="button" onClick={() => close.mutate()} disabled={blocked || busy || close.isPending}>
-              Fechar refinamento
-            </Button>
+            <Row>
+              {complement && (
+                <Button type="button" $variant="ghost" onClick={() => setCancelling(true)} disabled={blocked}>
+                  Cancelar rodada
+                </Button>
+              )}
+              <Button type="button" onClick={() => close.mutate()} disabled={blocked || busy || close.isPending}>
+                Fechar refinamento
+              </Button>
+            </Row>
           }
         />
+        {epic.open_round?.kind === 'complement' && epic.open_round.objective && (
+          <Muted>
+            <strong>Objetivo:</strong> {epic.open_round.objective}
+          </Muted>
+        )}
         <TechnicalChat
           conversationId={conversationId}
           open
@@ -93,8 +147,24 @@ function OpenRound({ epic, conversationId }: { epic: Epic; conversationId: strin
       {epic.decisions.length > 0 && (
         <Stack as="section" $gap={3} aria-label="Decisões atuais">
           <SectionHeader title="Decisões atuais" level={3} />
-          <DecisionList epic={epic} />
+          <DecisionList epic={epic} onCreateCard={createCard.open} />
         </Stack>
+      )}
+      {createCard.dialog}
+      {cancelling && (
+        <ConfirmDialog
+          title="Cancelar rodada complementar"
+          message="A rodada é encerrada e arquivada sem gerar versões; as decisões e a aprovação continuam como estão. A conversa dessa rodada não poderá ser retomada."
+          confirmLabel="Cancelar rodada"
+          danger
+          pending={cancel.isPending}
+          error={cancel.error ? technicalError(cancel.error) : null}
+          onConfirm={() => cancel.mutate()}
+          onCancel={() => {
+            cancel.reset();
+            setCancelling(false);
+          }}
+        />
       )}
     </>
   );
@@ -108,6 +178,10 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
   const [showChat, setShowChat] = useState(false);
   const draft = useApprovalDraft(epic.id, epic.technical_revision);
   const deciding = canDecide(epic);
+  const applyEpic = useApplyEpic(epic);
+  const [complementing, setComplementing] = useState(false);
+  const createCard = useCreateCardFromDecision(epic);
+  const canComplement = deciding && epic.decisions.length > 0;
   return (
     <>
       {epic.technical_summary && (
@@ -123,6 +197,7 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
             epic={epic}
             choiceOf={deciding ? draft.choiceOf : undefined}
             onChange={deciding ? draft.update : undefined}
+            onCreateCard={createCard.open}
           />
         ) : (
           <Muted>Nenhuma decisão registrada.</Muted>
@@ -133,6 +208,11 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
       </Stack>
       <Stack as="section" $gap={3}>
         <Row>
+          {canComplement && (
+            <Button type="button" onClick={() => setComplementing(true)} disabled={epic.product_in_review}>
+              Nova rodada complementar
+            </Button>
+          )}
           <Button type="button" $variant="ghost" onClick={() => setShowChat((v) => !v)} aria-expanded={showChat}>
             {showChat ? 'Ocultar conversa' : 'Ver conversa'}
           </Button>
@@ -145,6 +225,10 @@ function Refined({ epic, conversationId }: { epic: Epic; conversationId: string 
           />
         )}
       </Stack>
+      {createCard.dialog}
+      {complementing && (
+        <ComplementDialog epic={epic} onClose={() => setComplementing(false)} onOpened={applyEpic} />
+      )}
     </>
   );
 }

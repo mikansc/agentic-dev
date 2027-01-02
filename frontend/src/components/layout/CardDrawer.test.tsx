@@ -4,7 +4,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { Link, Route, Routes, useNavigate } from 'react-router';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
-import { makeBoardColumns, makeCard, makeMe, makeProject } from '../../test/factories';
+import { makeBoardColumns, makeCard, makeEpic, makeMe, makeProject } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { Board } from '../kanban/Board';
@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.spyOn(api, 'getPendingClone').mockResolvedValue(null);
   vi.spyOn(api, 'getCardLogs').mockResolvedValue([]);
   vi.spyOn(api, 'getCardRuns').mockResolvedValue([]);
+  vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic());
   vi.spyOn(api, 'getSlotQueue').mockResolvedValue({ items: [] });
   vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
   vi.spyOn(api, 'getBoardPipeline').mockResolvedValue({ columns: {} });

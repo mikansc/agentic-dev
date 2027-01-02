@@ -105,6 +105,8 @@ class DecisionReport(BaseModel):
     title: str
     requirement_refs: list[str]
     cross_cutting: bool
+    # Removed from the epic in a later round: kept only as history of the cards that cite it (AD-510).
+    removed: bool = False
 
 
 class ArchiveEventRead(BaseModel):

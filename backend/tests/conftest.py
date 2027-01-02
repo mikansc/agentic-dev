@@ -990,3 +990,37 @@ def card_jobs_to_any_runner(monkeypatch: pytest.MonkeyPatch) -> None:
     a card job running on an older runner: the effort notice, the outdated-runner fallback and the v15 translation
     stay in the code for jobs already in flight when a runner is replaced, but a new card job never gets there."""
     monkeypatch.setattr("app.services.orchestrator.CARD_CONTEXT_PROTOCOL_VERSION", 0)
+
+
+def seed_decisions(epic_id: str, keys: list[str], *, removed: tuple[str, ...] = ()) -> None:
+    """Technical decisions straight in the database, titled `Decisão <key>`; keys in `removed` are marked removed."""
+    from app.models import TechDecision, TechDecisionVersion, TechRound
+    from app.models.enums import TechRoundKind
+
+    async def work(session: AsyncSession) -> None:
+        round_ = TechRound(epic_id=uuid.UUID(epic_id), kind=TechRoundKind.INITIAL, seq=1, closed_at=utcnow())
+        session.add(round_)
+        await session.flush()
+        for position, key in enumerate(keys, start=1):
+            decision = TechDecision(
+                epic_id=uuid.UUID(epic_id),
+                key=key,
+                position=position,
+                removed_at=utcnow() if key in removed else None,
+            )
+            session.add(decision)
+            await session.flush()
+            session.add(
+                TechDecisionVersion(
+                    decision_id=decision.id,
+                    version=1,
+                    round_id=round_.id,
+                    title=f"Decisão {key}",
+                    description="d",
+                    requirement_refs=[],
+                    tradeoffs="t",
+                    impacts="i",
+                )
+            )
+
+    run_db(work)
