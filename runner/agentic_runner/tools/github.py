@@ -50,7 +50,7 @@ async def _gh(repo: Path, *args: str) -> str:
 
 
 async def ensure_pull_request(
-    repo: Path, branch: str, base: str, title: str, body: str, *, draft: bool = False
+    repo: Path, branch: str, base: str, title: str, body: str = "", *, draft: bool = False
 ) -> str:
     """Returns the URL of the branch's open PR, pushing the branch and creating the PR if needed (uses `gh`).
 

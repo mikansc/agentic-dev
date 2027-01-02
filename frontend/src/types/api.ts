@@ -53,6 +53,8 @@ export interface BoardColumn {
   auto_merge: boolean;
   /** Final column only: archive the card on a successful run, or on entering it without agents. */
   auto_archive: boolean;
+  /** At most one column per board: open or reuse the card's PR before its agents run. */
+  open_pr: boolean;
   active_cards: number;
 }
 

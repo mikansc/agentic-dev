@@ -44,6 +44,11 @@ export function BoardColumnsEditor({
   const full = columns.length >= MAX_COLUMNS;
   const catalog = agents.data ?? [];
   const finalKey = columns.find((c) => c.role === 'final')?.key;
+  const openPrColumn = columns.find((c) => c.open_pr);
+  const openPrTakenBy =
+    editing && openPrColumn && (editing.mode === 'add' || openPrColumn.key !== editing.column.key)
+      ? openPrColumn.name
+      : null;
 
   const remove = (item: RowItem) => {
     const active = columns.find((c) => c.key === item.key)?.active_cards ?? 0;
@@ -116,10 +121,12 @@ export function BoardColumnsEditor({
           noun={COLUMN_NOUN}
           withAutoAdvance={editing.mode === 'add' || editing.column.key !== finalKey}
           withRole
+          withOpenPr
+          openPrTakenBy={openPrTakenBy}
           initial={editing.mode === 'edit' ? editing.column : undefined}
           otherNames={items.filter((c) => editing.mode === 'add' || c.key !== editing.column.key).map((c) => c.name)}
           onClose={() => setEditing(null)}
-          onSubmit={({ name, description, auto_advance = false, role, auto_merge, auto_archive }) => {
+          onSubmit={({ name, description, auto_advance = false, role, auto_merge, auto_archive, open_pr }) => {
             setEditing(null);
             dispatch(
               editing.mode === 'add'
@@ -129,6 +136,7 @@ export function BoardColumnsEditor({
                     name,
                     description,
                     auto_advance,
+                    open_pr,
                   }
                 : {
                     kind: 'editColumn',
@@ -139,6 +147,7 @@ export function BoardColumnsEditor({
                     role,
                     auto_merge,
                     auto_archive,
+                    open_pr,
                   },
             );
           }}

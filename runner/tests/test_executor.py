@@ -25,7 +25,7 @@ from agentic_runner.executor import (
     Executor,
     build_card_prompt as build_card_parts,
     build_discover_prompt,
-    build_pr_body,
+    card_pr_title,
     discover_repositories,
     render_command,
     render_discover_command,
@@ -748,12 +748,12 @@ async def test_writable_agent_keeps_changes_and_later_reader_sees_them(repo: Pat
     assert runs[1]["warnings"][0]["code"] == "write_attempt"
 
 
-CONTEXT = "## Handoff da coluna Doing\n\n### Resumo\nplanned-X"
+CONTEXT = "## Contexto recebido\n\n### Resumo\nplanned-X"
 
 
 async def test_the_dispatch_context_reaches_only_the_first_step(repo: Path, step_contexts: dict[int, str]) -> None:
     rec = Recorder()
-    step_contexts[1] = "## Handoff da coluna Doing\n\n### Resumo\nsecond-only"
+    step_contexts[1] = "## Contexto recebido\n\n### Resumo\nsecond-only"
     grep = 'echo "$AGENTIC_PROMPT" | grep -c "{}" || true'
     await Executor(repo.parent, rec).run_card_job(
         card_job(
@@ -769,7 +769,7 @@ async def test_the_dispatch_context_reaches_only_the_first_step(repo: Path, step
 
 
 def test_a_long_context_is_injected_without_a_cut() -> None:
-    big = "## Handoff da coluna Doing\n\n" + "x" * 150_000  # composed under the backend's own cap: the runner never cuts (D11)
+    big = "## Contexto recebido\n\n" + "x" * 150_000  # composed under the backend's own cap: the runner never cuts (D11)
     job = card_job([{"name": "A"}])
     warnings: list[dict[str, str]] = []
     parts = build_card_parts(job, job["steps"][0], big, warnings)
@@ -855,7 +855,7 @@ def _wired(repo: Path, answers: dict[int, str | None] | None = None) -> tuple[Ex
 
 
 async def test_a_step_waits_for_the_context_of_the_next_one(repo: Path, real_step_context: None) -> None:
-    executor, wire = _wired(repo, {1: "## Handoff da coluna Doing\nfrom-step-0", 2: None})
+    executor, wire = _wired(repo, {1: "## Contexto recebido\nfrom-step-0", 2: None})
     grep = 'echo "$AGENTIC_PROMPT" | grep -c "from-step-0" || true'
     await executor.run_card_job(
         card_job(
@@ -1175,11 +1175,11 @@ def test_card_prompt_puts_what_is_equal_between_runs_first() -> None:
         produce_handoff=True,
         epic={"id": "e-1", "title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": []},
     )
-    parts = build_card_parts(job, job["steps"][0], "## Handoff da coluna Doing\n\n### Resumo\nBuilt the login")
+    parts = build_card_parts(job, job["steps"][0], "## Contexto recebido\n\n### Resumo\nBuilt the login")
     assert parts.fixed.startswith("Be Dev.")
     for fixed in ("Be Dev.", WRITE_AGENT_INSTRUCTION, HANDOFF_INSTRUCTION, VERDICT_INSTRUCTION):
         assert fixed in parts.fixed and fixed not in parts.variable
-    for variable in ("## Task: Setup", "## Épico: Auth", "## Handoff da coluna", "Built the login", "Allowed skills: x"):
+    for variable in ("## Task: Setup", "## Épico: Auth", "## Contexto recebido", "Built the login", "Allowed skills: x"):
         assert variable in parts.variable and variable not in parts.fixed
     assert parts.joined() == f"{parts.fixed}\n\n{parts.variable}"
 
@@ -1760,13 +1760,15 @@ async def test_a_replayed_discover_turn_starts_again_at_the_root(
     assert targets == ["cd", "cat a.py"]
 
 
-def test_card_prompt_uses_the_column_and_board_names_when_sent() -> None:
-    """Feature 026: custom columns have keys like c_1a2b3c4d; the name reads better to the agent."""
+def test_card_prompt_does_not_expose_column_or_board_name() -> None:
+    """Issue #683: injected prompt text stays neutral and never exposes the Kanban column or board."""
     step = {"name": "Dev", "prompt": "Implement it", "skills": []}
     named = card_job([], column="c_1a2b3c4d", column_name="Spec review", board_name="Speckit")
-    assert "(Kanban column: Spec review, board: Speckit)" in build_card_prompt(named, step)
-    # Older servers only send the key.
-    assert "(Kanban column: doing)" in build_card_prompt(card_job([]), step)
+    prompt = build_card_prompt(named, step)
+    assert "Work on git branch `feature/abc-setup`." in prompt
+    assert "Kanban column" not in prompt
+    assert "Spec review" not in prompt
+    assert "Speckit" not in prompt
 
 
 
@@ -1815,7 +1817,7 @@ async def test_card_worktree_is_reused_across_columns(repo: Path) -> None:
 async def test_pull_request_is_ensured_from_the_worktree(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[Path] = []
 
-    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str) -> str:
+    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str = "") -> str:
         calls.append(path)
         return "https://example.com/pr/1"
 
@@ -2453,29 +2455,24 @@ async def test_worktree_release_and_sync_do_not_touch_the_inhibitor(repo: Path) 
     assert (inhibitor.acquired, inhibitor.released) == (0, 0)
 
 
-def test_build_pr_body_formats_closes_directive_without_duplicates() -> None:
-    assert build_pr_body("Implement auth", None) == "Implement auth"
-    assert build_pr_body("", None) == ""
-    assert build_pr_body("Implement auth\n", 123) == "Implement auth\n\nCloses #123"
-    assert build_pr_body("", 123) == "Closes #123"
-    assert build_pr_body("   \n", 123) == "Closes #123"
-    assert build_pr_body("Implement auth\n\nCloses #123", 123) == "Implement auth\n\nCloses #123"
-    assert build_pr_body("  closes #123\nDetails", 123) == "  closes #123\nDetails"
-    assert build_pr_body("Closes #1230", 123) == "Closes #1230\n\nCloses #123"
+def test_card_pr_title_uses_card_key_prefix() -> None:
+    assert card_pr_title({"card_key": "AD-515", "title": "Fix bug"}) == "[AD-515] Fix bug"
+    assert card_pr_title({"card_key": "  AD-515  ", "title": "Fix bug"}) == "[AD-515] Fix bug"
+    assert card_pr_title({"title": "Fix bug"}) == "Fix bug"
 
 
-async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
+async def test_card_actions_open_and_merge_pr_without_description_or_closes(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ensure_bodies: list[str] = []
-    merge_bodies: list[str] = []
+    ensure_calls: list[tuple[str, str]] = []
+    merge_calls: list[tuple[str, str]] = []
 
-    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str) -> str:
-        ensure_bodies.append(body)
+    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str = "") -> str:
+        ensure_calls.append((title, body))
         return "https://example.com/pr/1"
 
     async def fake_merge(path: Path, branch: str, base: str, title: str = "", body: str = "") -> str:
-        merge_bodies.append(body)
+        merge_calls.append((title, body))
         return "https://example.com/pr/1"
 
     monkeypatch.setattr("agentic_runner.executor.github.ensure_pull_request", fake_ensure)
@@ -2486,6 +2483,8 @@ async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
 
     with_issue = card_job(
         [{"name": "A", "command": "echo ok"}],
+        title="Implement auth",
+        card_key="AD-515",
         description="Original description",
         actions=["ensure_pull_request", "merge_pull_request"],
         github_issue_number=123,
@@ -2493,17 +2492,18 @@ async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
     assert "Closes #123" not in build_card_prompt(with_issue, with_issue["steps"][0])
     await executor.run_card_job(with_issue)
 
-    without_issue = card_job(
+    without_key = card_job(
         [{"name": "A", "command": "echo ok"}],
+        title="Plain task",
         description="Plain description",
         actions=["ensure_pull_request"],
         job_id="job-2",
         github_issue_number=None,
     )
-    await executor.run_card_job(without_issue)
+    await executor.run_card_job(without_key)
 
-    assert ensure_bodies == ["Original description\n\nCloses #123", "Plain description"]
-    assert merge_bodies == ["Original description\n\nCloses #123"]
+    assert ensure_calls == [("[AD-515] Implement auth", ""), ("Plain task", "")]
+    assert merge_calls == [("[AD-515] Implement auth", "")]
 
 
 def test_two_repositories_sharing_clone_share_origin_lock(repo: Path, tmp_path: Path) -> None:

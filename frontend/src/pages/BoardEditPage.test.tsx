@@ -44,6 +44,7 @@ describe('BoardEditPage (feature 026)', () => {
           auto_advance: c.auto_advance,
           auto_merge: c.auto_merge,
           auto_archive: c.auto_archive,
+          open_pr: c.open_pr ?? false,
           active_cards: 0,
         })),
       };
@@ -114,6 +115,7 @@ describe('BoardEditPage (feature 026)', () => {
       role: 'free',
       auto_merge: false,
       auto_archive: false,
+      open_pr: false,
     });
     expect(body.columns.at(-1)!.key).toBe('production');
   });
@@ -214,6 +216,17 @@ describe('BoardEditPage (feature 026)', () => {
     await waitFor(() => expect(api.putBoardColumns).toHaveBeenCalledTimes(1));
     const final = vi.mocked(api.putBoardColumns).mock.calls[0]![1].columns.at(-1)!;
     expect([final.role, final.auto_merge, final.auto_archive]).toEqual(['final', false, true]);
+  });
+
+  it('disables Abrir PR on other columns with a tooltip naming the active column', async () => {
+    render();
+    const doing = within(await screen.findByTestId('phase-card-doing'));
+    await user.click(doing.getByRole('button', { name: 'Editar Doing' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Editar coluna' }));
+    const toggle = dialog.getByRole('switch', { name: /abrir pr/i });
+    expect(toggle).toBeDisabled();
+    await user.hover(toggle);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Ativa em Review');
   });
 
   it('no longer shows legacy handoff icons, table or PR writer offer', async () => {

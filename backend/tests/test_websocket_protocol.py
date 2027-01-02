@@ -187,7 +187,7 @@ def test_runner_on_protocol_18_is_refused_with_the_update_guidance(client: TestC
         )
         detail = ws.receive_json()["detail"]
         assert detail == RUNNER_OUTDATED_DETAIL
-        assert detail.startswith("Runner desatualizado: o servidor exige o protocolo 19")
+        assert detail.startswith(f"Runner desatualizado: o servidor exige o protocolo {MIN_RUNNER_PROTOCOL_VERSION}")
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426
@@ -251,8 +251,8 @@ def test_job_dispatch_carries_the_first_steps_context_and_partial_steps() -> Non
         "steps": [step],
     }
     assert JobDispatch(**base).model_dump(mode="json")["context_text"] is None
-    dumped = JobDispatch(**base, context_text="## Handoff da coluna Doing").model_dump(mode="json")
-    assert dumped["context_text"] == "## Handoff da coluna Doing"
+    dumped = JobDispatch(**base, context_text="## Contexto recebido").model_dump(mode="json")
+    assert dumped["context_text"] == "## Contexto recebido"
     assert not {"previous_output", "produce_handoff", "handoff"} & dumped.keys()
     assert [s["step_index"] for s in dumped["steps"]] == [1]
 

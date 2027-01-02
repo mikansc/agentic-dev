@@ -25,7 +25,7 @@ from tests.conftest import ANTHROPIC_PREFIX, PROJECT_ID, Recorder, card_job, git
 HANDOFF_INSTRUCTION = build_handoff_instruction(DEFAULT_PRODUCE)
 CONTENT = {"summary": "Built the login", "decisions": ["JWT"], "pending": ["tests"], "risks": []}
 # What the backend composed and rendered for a step (epic 04edd5a0, D11): the runner only injects it.
-CONTEXT = "## Handoff da coluna Doing\n\n### Resumo\nBuilt the login\n\n### Decisões\n- JWT"
+CONTEXT = "## Contexto recebido\n\n### Resumo\nBuilt the login\n\n### Decisões\n- JWT"
 
 FAKE_HANDOFF_CLAUDE = r'''
 import json, os, subprocess, sys
@@ -544,13 +544,13 @@ async def test_non_producing_column_ignores_blocks(repo: Path) -> None:
 
 async def test_each_agent_receives_the_context_of_its_own_step(repo: Path, step_contexts: dict[int, str]) -> None:
     rec = Recorder()
-    step_contexts[1] = "## Handoff da coluna Doing\n\n### Resumo\nfor-the-second"
+    step_contexts[1] = "## Contexto recebido\n\n### Resumo\nfor-the-second"
     await Executor(repo.parent, rec).run_card_job(
         card_job(
             [
                 {"name": "A", "command": count_in_prompt("Built the login")},
                 {"name": "B", "command": count_in_prompt("for-the-second")},
-                {"name": "C", "command": count_in_prompt("Handoff da coluna")},
+                {"name": "C", "command": count_in_prompt("Contexto recebido")},
             ],
             context_text=CONTEXT,
         )

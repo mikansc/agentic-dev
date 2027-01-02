@@ -25,8 +25,8 @@ async def test_the_prompt_carries_the_card_key_and_the_linked_issue(
     assert "## Task: Setup\n\nCard: AD-500 · Issue: #664" in prompt_sent(fake, 0)
 
 
-def test_runner_speaks_protocol_25() -> None:
-    assert PROTOCOL_VERSION == 25
+def test_runner_speaks_protocol_26() -> None:
+    assert PROTOCOL_VERSION == 26
 
 
 async def test_the_issue_is_left_out_when_the_card_has_none(

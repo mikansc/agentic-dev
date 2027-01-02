@@ -17,7 +17,7 @@ def _put(client: TestClient, board_id: str, columns: list[dict[str, Any]], versi
 
 
 def _writes(columns: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    keys = ("key", "name", "description", "auto_advance", "role", "auto_merge", "auto_archive")
+    keys = ("key", "name", "description", "auto_advance", "role", "auto_merge", "auto_archive", "open_pr")
     return [{k: c[k] for k in keys} for c in columns]
 
 
@@ -170,3 +170,29 @@ def test_board_pipeline_rejects_unknown_columns(client: TestClient) -> None:
     response = client.put(f"/api/v1/boards/{board['id']}/pipeline", json=body)
     assert response.status_code == 422
     assert response.json()["errors"] == [{"loc": ["columns", "nope"], "msg": "Column not found in board"}]
+
+
+def test_open_pr_defaults_to_review_and_allows_at_most_one_column(client: TestClient) -> None:
+    _, board, columns = _setup(client)
+    assert [c["key"] for c in columns if c["open_pr"]] == ["review"]
+
+    two_open_pr = [{**c, "open_pr": True} if c["key"] == "todo" else c for c in columns]
+    response = _put(client, board["id"], two_open_pr)
+    body = response.json()
+    assert (response.status_code, body["code"]) == (422, "column_open_pr_invalid"), response.text
+    assert [e["reason"] for e in body["errors"]] == ["multiple_open_pr"]
+    assert _read(client, board["id"])["columns_version"] == 0
+
+    # Moving open_pr to a custom column (c_<hex>) works when review is turned off.
+    moved = [{**c, "open_pr": False} if c["key"] == "review" else c for c in columns]
+    moved.insert(2, {"key": None, "name": "PR Check", "description": None, "auto_advance": False, "open_pr": True})
+    saved = _put(client, board["id"], moved)
+    assert saved.status_code == 200, saved.text
+    active = [c for c in saved.json()["columns"] if c["open_pr"]]
+    assert len(active) == 1 and active[0]["key"].startswith("c_") and active[0]["name"] == "PR Check"
+
+    # Disabling open_pr everywhere is also allowed.
+    none_open = [{**c, "open_pr": False} for c in _writes(saved.json()["columns"])]
+    cleared = _put(client, board["id"], none_open)
+    assert cleared.status_code == 200, cleared.text
+    assert [c["key"] for c in cleared.json()["columns"] if c["open_pr"]] == []

@@ -140,12 +140,6 @@ logger = logging.getLogger(__name__)
 EFFORT_IGNORED_CODE = "effort_ignored"
 EFFORT_IGNORED_MESSAGE = "O runner desta máquina não suporta esforço; a etapa executou com o padrão da CLI."
 
-# Column key -> built-in runner actions executed before the column's agents. Only the default
-# columns have them: custom columns (c_<hex>) run just their agents (feature 026, research R8).
-COLUMN_ACTIONS: dict[str, list[str]] = {
-    "review": ["ensure_pull_request"],
-}
-
 RETRYABLE = {CardStatus.FAILED, CardStatus.RUNNER_DISCONNECTED, CardStatus.CANCELLED, CardStatus.QUEUED}
 # Card statuses of the project's queue: `queued` waits for a runner, `waiting_slot` for a free slot.
 QUEUE_CARD_STATUSES = (CardStatus.QUEUED, CardStatus.WAITING_SLOT)
@@ -1819,7 +1813,7 @@ class Orchestrator:
         await self._log_effort_ignored_card(session, card, job_id, count=len(ignored))
         epic = await session.get(Epic, card.epic_id) if card.epic_id is not None else None
         feature_branch = await self._card_feature_branch(session, card, epic)
-        actions = list(COLUMN_ACTIONS.get(card.column, []))
+        actions = ["ensure_pull_request"] if column is not None and column.open_pr else []
         if not isolated and await self._merges_into_feature(session, card, column):
             actions.append("merge_pull_request")
         repository = await self._card_repository(session, card)

@@ -228,7 +228,7 @@ def test_producing_column_saves_a_version_the_consumer_receives(client: TestClie
     assert review is not None
     assert review["steps"][-1]["produces"] is False
     text = _context(review)
-    assert text is not None and text.startswith("## Handoff da coluna Doing")
+    assert text is not None and text.startswith("## Contexto recebido")
     assert "Built the login" in text and "- JWT" in text
     first = _first_run(review["job_id"])
     assert first.consumed_handoff_id is not None
@@ -266,11 +266,11 @@ def test_consumer_gets_only_the_most_recent_other_column(client: TestClient) -> 
         assert doing is not None
         _finish(runner, card, doing, handoff=CONTENT)
         review = _move(client, runner, card, "review")
-        assert review is not None and "## Handoff da coluna Doing" in _context(review)
+        assert review is not None and "## Contexto recebido" in _context(review)
         _finish(runner, card, review, handoff={**CONTENT, "summary": "Reviewed"})
         staging = _move(client, runner, card, "staging")
     assert staging is not None
-    assert _context(staging).startswith("## Handoff da coluna Review")
+    assert _context(staging).startswith("## Contexto recebido")
     assert "Reviewed" in _context(staging)
 
 
@@ -286,7 +286,7 @@ def test_card_moved_back_gets_the_later_columns_handoff(client: TestClient) -> N
         _finish(runner, card, review, handoff={**CONTENT, "summary": "Needs fixes"})
         back = _move(client, runner, card, "doing")
     assert back is not None
-    assert _context(back).startswith("## Handoff da coluna Review") and "Needs fixes" in _context(back)
+    assert _context(back).startswith("## Contexto recebido") and "Needs fixes" in _context(back)
 
 
 def test_columns_without_flags_dispatch_as_before(client: TestClient) -> None:
@@ -346,7 +346,7 @@ def test_retry_after_creating_a_handoff_dispatches_it(client: TestClient) -> Non
         _human_version(client, card, "doing", CONTENT)
         assert client.post(f"/api/v1/cards/{card['id']}/retry").status_code == 200
         sent = [m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH"]
-    assert "## Handoff da coluna Doing" in _context(sent[0])
+    assert "## Contexto recebido" in _context(sent[0])
 
 
 def test_queued_card_is_checked_when_the_runner_comes_online(client: TestClient) -> None:
@@ -399,7 +399,7 @@ def test_restart_from_a_later_step_sends_the_handoff(client: TestClient) -> None
         restarted = next(m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH")
     # A restart from step N > 0 delivers the handoff too and the run records the version it received (D5).
     assert [s["step_index"] for s in restarted["steps"]] == [1]
-    assert "## Handoff da coluna Doing" in _context(restarted)
+    assert "## Contexto recebido" in _context(restarted)
     assert _first_run(restarted["job_id"]).consumed_handoff_id is not None
 
 
@@ -427,7 +427,7 @@ def test_every_run_of_a_consuming_job_records_the_context_it_received(client: Te
     assert (reply["job_id"], reply["step_index"], reply["agent_run_id"]) == (
         review["job_id"], second["step_index"], second["agent_run_id"]
     )
-    assert "## Handoff da coluna Doing" in reply["context_text"]
+    assert "## Contexto recebido" in reply["context_text"]
     runs = _job_runs(review["job_id"])
     assert [str(r.id) for r in runs] == [first["agent_run_id"], second["agent_run_id"]]
     contexts = _contexts([r.id for r in runs])
@@ -456,7 +456,7 @@ def test_restart_of_a_consumer_sends_the_newest_version(client: TestClient) -> N
         )
         assert response.status_code == 200, response.text
         restarted = next(m for m in sync_runner(runner) if m["type"] == "JOB_DISPATCH")
-    assert "## Handoff da coluna Doing" in _context(restarted) and "(nenhum)" in _context(restarted)
+    assert "## Contexto recebido" in _context(restarted) and "(nenhum)" in _context(restarted)
     assert _first_run(restarted["job_id"]).consumed_handoff_id == edited.id
 
 
@@ -683,7 +683,7 @@ def test_producing_column_normalizes_missing_handoff_via_global_model_and_auto_a
 
     review_dispatch = next(m for m in sent if m["type"] == "JOB_DISPATCH")
     assert review_dispatch["column"] == "review"
-    assert "## Handoff da coluna Doing" in _context(review_dispatch)
+    assert "## Contexto recebido" in _context(review_dispatch)
     assert expected_handoff["summary"] in _context(review_dispatch)
 
 
@@ -1011,7 +1011,7 @@ def test_play_from_a_later_step_in_a_consumer_attaches_handoff_and_records_it(cl
     assert played["status"] == "running"
     [dispatch] = sent
     assert [s["step_index"] for s in dispatch["steps"]] == [1]
-    assert "## Handoff da coluna Doing" in _context(dispatch)
+    assert "## Contexto recebido" in _context(dispatch)
     assert _first_run(dispatch["job_id"]).consumed_handoff_id is not None
 
 

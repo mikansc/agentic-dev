@@ -212,12 +212,12 @@ Mostra a versão instalada do runner, a mesma que aparece no `status` e no regis
 do metadado do pacote instalado, com `runner/pyproject.toml` como reserva (ver
 [Versionamento e release](#versionamento-e-release)).
 
-O runner fala o protocolo 25; o servidor exige no mínimo o protocolo 19, então runners abaixo disso são
-recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 19…").
+O runner fala o protocolo 26; o servidor exige no mínimo o protocolo 26, então runners abaixo disso são
+recusados no registro (close `4426`, com a mensagem "Runner desatualizado: o servidor exige o protocolo 26…").
 Atualize com `uv sync` e rode `agentic-runner setup`.
 
-**Ordem de implantação:** publique e atualize o Runner 19 em todas as máquinas antes de implantar o backend que
-sobe o mínimo para 19. Se o backend subir primeiro, todo Runner anterior é recusado até a atualização; o
+**Ordem de implantação:** publique e atualize o Runner 26 em todas as máquinas antes de implantar o backend que
+sobe o mínimo para 26. Se o backend subir primeiro, todo Runner anterior é recusado até a atualização; o
 rollback é voltar o backend para o mínimo anterior.
 
 O protocolo 19 acrescenta as referências do handoff: `handoff.refs` e `handoff_chars` em `AGENT_RUN_FINISHED`,
@@ -244,7 +244,9 @@ da coluna anterior ou o do agente anterior) e o envia pronto: em `JOB_DISPATCH.c
 `JOB_CANCEL` com `reason = "HANDOFF_INVALID"` encerra o job quando o servidor rejeita o handoff. O servidor só envia jobs
 de card a runners no protocolo 23 ou superior; atualize o runner antes de implantar o backend desta versão.
 
-O protocolo 25 acrescenta `card_key` ao `JOB_DISPATCH` de card: o runner mostra `Card: <CHAVE>` (e ` · Issue: #<N>` quando há issue vinculada) no prompt de todos os agentes. O campo é opcional; runners do protocolo 19 ao 24 continuam aceitos.
+O protocolo 25 acrescenta `card_key` ao `JOB_DISPATCH` de card: o runner mostra `Card: <CHAVE>` (e ` · Issue: #<N>` quando há issue vinculada) no prompt de todos os agentes. O campo é opcional (foi aditivo até o protocolo 26 subir o mínimo).
+
+O protocolo 26 (breaking; sobe o mínimo para 26) adota prompts neutros sem descrição de PR escrita pelo runner (`[<card_key>] <title>` como título e corpo) e a opção configurável `open_pr` por coluna. Runners abaixo do protocolo 26 são recusados no registro com close `4426`; atualize o runner antes de implantar o backend.
 
 A partir do protocolo 17, um passo de card cujo agente tem modelo de fallback tenta esse
 modelo uma única vez, na mesma vaga e no mesmo job, quando o principal falha por cota, indisponibilidade,

@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CloneRequest, CloneStatus
@@ -36,12 +37,12 @@ PROJECT_ID = uuid.uuid4()
 REQUEST_ID = uuid.uuid4()
 
 
-def test_protocol_is_22_and_the_minimum_is_19() -> None:
+def test_protocol_is_26_and_the_minimum_is_26() -> None:
     # v19 (handoff references, epic 3d19367b, D6) raised the minimum from 14: older runners are refused with 4426.
     # v20 (card actions, epic 1cc2aba3), v21 (ADR comment, epic 3d2480e6) and v22 (discover fallback, epic 3d2a411e)
     # are additive: the minimum stays 19.
-    assert RUNNER_PROTOCOL_VERSION == 25
-    assert MIN_RUNNER_PROTOCOL_VERSION == 19
+    assert RUNNER_PROTOCOL_VERSION == 26
+    assert MIN_RUNNER_PROTOCOL_VERSION == 26
 
 
 def test_clone_delete_serializes_with_and_without_optional_repo_url() -> None:
@@ -225,24 +226,29 @@ def test_registration_at_the_minimum_records_the_deletion_capability(client: Tes
         assert conn.serves(uuid.UUID(project["id"]))
 
 
-@pytest.mark.parametrize("version", [19])
-def test_runner_at_the_minimum_stays_connected_but_gets_no_card_job(client: TestClient, version: int) -> None:
-    """Card jobs need protocol 20 (epic 1cc2aba3, D8): a runner at the minimum is still accepted, but the card
-    waits in the queue with the outdated-runner notice instead of running."""
-    project = make_project(client)
-    make_chain(client, project["id"], ("Dev",))
-    card = client.post(f"/api/v1/projects/{project['id']}/cards", json={"title": "Fix login"}).json()
+@pytest.mark.parametrize("version", [19, 25])
+def test_runner_below_minimum_is_refused_on_connect(client: TestClient, version: int) -> None:
+    """Protocol 26 is the new minimum (issue #683): runners below 26 are refused on connect with 4426."""
     token = issue_token(client)["token"]
     with client.websocket_connect("/ws/runners") as ws:
-        _register(ws, token, version, ["acme/demo"])
-        assert ws.receive_json()["type"] == "WORKTREE_SYNC"
-        moved = client.post(f"/api/v1/cards/{card['id']}/move", json={"column": "doing"}).json()
-        assert moved["status"] == "queued"
-        assert "Runner desatualizado" in moved["last_error"]
-        assert sync_runner(ws) == []
+        ws.send_json(
+            {
+                "type": "RUNNER_REGISTER",
+                "token": token,
+                "runner_name": "old",
+                "protocol_version": version,
+                "repos": ["acme/demo"],
+            }
+        )
+        reply = ws.receive_json()
+        assert reply["type"] == "ERROR"
+        assert "Runner desatualizado: o servidor exige o protocolo 26" in reply["detail"]
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+        assert closed.value.code == 4426
 
 
-@pytest.mark.parametrize("version", [19])
+@pytest.mark.parametrize("version", [MIN_RUNNER_PROTOCOL_VERSION])
 def test_runner_at_the_minimum_keeps_answering_clone_requests(client: TestClient, version: int) -> None:
     project = make_project(client)
     token = issue_token(client)["token"]

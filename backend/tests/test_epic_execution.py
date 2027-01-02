@@ -1202,7 +1202,7 @@ def repository_state(client: TestClient, epic: dict[str, Any]) -> dict[str, Any]
 
 def test_protocol_21_is_additive() -> None:
     assert ADR_COMMENT_PROTOCOL_VERSION == 21
-    assert RUNNER_PROTOCOL_VERSION == 25
+    assert RUNNER_PROTOCOL_VERSION == 26
 
 
 def test_dispatch_with_adrs_on_is_the_same_as_before_and_carries_no_comment(client: TestClient) -> None:
@@ -1297,8 +1297,9 @@ def test_without_applicable_adrs_no_comment_and_no_notice(client: TestClient) ->
 
 
 def test_runner_older_than_21_does_not_block_and_the_repository_records_the_update_hint(
-    client: TestClient, caplog: pytest.LogCaptureFixture
+    client: TestClient, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("app.api.websocket.MIN_RUNNER_PROTOCOL_VERSION", 19)
     project = adrs_off_project(client)
     with client.websocket_connect("/ws/runners") as runner:
         runner.send_json(
@@ -1449,7 +1450,10 @@ def test_a_failed_publish_again_only_marks_the_comment_as_failed(client: TestCli
             assert extra.get("adr_comment_error", extra.get("error")) in state["adr_comment_error"]
 
 
-def test_publish_again_with_only_outdated_runners_fails_at_once_and_keeps_the_queue_free(client: TestClient) -> None:
+def test_publish_again_with_only_outdated_runners_fails_at_once_and_keeps_the_queue_free(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.websocket.MIN_RUNNER_PROTOCOL_VERSION", 19)
     project = adrs_off_project(client)
     with runner_online(client, project) as runner:
         runner.project = project

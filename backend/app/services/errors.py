@@ -585,6 +585,13 @@ class ColumnRolesInvalidError(ValidationFailed):
     code = "column_roles_invalid"
 
 
+class ColumnOpenPrInvalidError(ValidationFailed):
+    """More than one column of the board has `open_pr` enabled (issue #683). Each extra entry of `errors` carries
+    `reason: multiple_open_pr`."""
+
+    code = "column_open_pr_invalid"
+
+
 class ColumnNotInBoardError(ValidationFailed):
     code = "column_not_in_board"
 

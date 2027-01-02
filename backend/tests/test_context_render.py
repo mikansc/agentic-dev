@@ -26,7 +26,7 @@ HANDOFF = {
     },
 }
 
-EXPECTED = """## Handoff da coluna Em andamento
+EXPECTED = """## Contexto recebido
 
 ### Resumo
 Implementei o login
@@ -71,3 +71,11 @@ def test_render_matches_the_expected_text() -> None:
 def test_render_without_refs_has_no_references_block() -> None:
     data = {**HANDOFF, "refs": None}
     assert "Referências" not in render_handoff(DispatchHandoff.model_validate(data))
+
+
+def test_render_handoff_is_neutral_and_never_mentions_column_or_other_agent() -> None:
+    text = render_handoff(DispatchHandoff.model_validate(HANDOFF)).lower()
+    for forbidden in ("coluna", "column", "próxima coluna", "next column", "outro agente", "other agent"):
+        assert forbidden not in text, f"Texto injetado cita '{forbidden}'"
+    assert "em andamento" not in text
+    assert "doing" not in text

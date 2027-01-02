@@ -52,6 +52,8 @@ export interface RowItem {
   role?: 'initial' | 'final' | 'free';
   auto_merge?: boolean;
   auto_archive?: boolean;
+  /** Board columns (issue #683): opens/reuses the card's PR before its agents run. */
+  open_pr?: boolean;
 }
 
 /** Words of the row's items: delivery phases, or the columns of a board (feature 026). */

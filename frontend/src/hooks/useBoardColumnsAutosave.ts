@@ -19,6 +19,7 @@ export type ColumnIntent =
       name: string;
       description: string | null;
       auto_advance: boolean;
+      open_pr?: boolean;
     }
   | {
       kind: 'editColumn';
@@ -31,6 +32,7 @@ export type ColumnIntent =
       /** Final column only. */
       auto_merge?: boolean;
       auto_archive?: boolean;
+      open_pr?: boolean;
     }
   /** `toIndex` counts the free (non-fixed) columns only. */
   | { kind: 'moveColumn'; key: string; toIndex: number }
@@ -57,6 +59,7 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
         auto_advance: intent.auto_advance,
         auto_merge: false,
         auto_archive: false,
+        open_pr: intent.open_pr ?? false,
         active_cards: 0,
       };
       return [...columns.slice(0, index), added, ...columns.slice(index)];
@@ -74,6 +77,7 @@ export function applyColumnIntent(columns: BoardColumn[], intent: ColumnIntent):
           auto_advance: !final && intent.auto_advance,
           auto_merge: final && (intent.auto_merge ?? c.auto_merge),
           auto_archive: final && (intent.auto_archive ?? c.auto_archive),
+          open_pr: intent.open_pr ?? c.open_pr,
         };
       });
       const promoted = edited.find((c) => c.key === intent.key);
@@ -130,6 +134,7 @@ export function toRowItem(column: BoardColumn, position: number, steps: StepDraf
     role: column.role,
     auto_merge: column.auto_merge,
     auto_archive: column.auto_archive,
+    open_pr: column.open_pr,
   };
 }
 
@@ -172,7 +177,7 @@ export function useBoardColumnsAutosave(boardId: string) {
       const next = applyColumnIntent(confirmed.columns, intent);
       const saved = await api.putBoardColumns(boardId, {
         expected_version: confirmed.columns_version,
-        columns: next.map(({ key, name, description, auto_advance, role, auto_merge, auto_archive }) => ({
+        columns: next.map(({ key, name, description, auto_advance, role, auto_merge, auto_archive, open_pr }) => ({
           key: before.has(key) ? key : null,
           name,
           description,
@@ -180,6 +185,7 @@ export function useBoardColumnsAutosave(boardId: string) {
           role,
           auto_merge,
           auto_archive,
+          open_pr,
         })),
       });
       await queryClient.cancelQueries({ queryKey: columnsKey });

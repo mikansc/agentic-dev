@@ -179,6 +179,7 @@ describe('useBoardColumnsAutosave', () => {
       role: 'free',
       auto_merge: false,
       auto_archive: false,
+      open_pr: false,
     });
   });
 });
