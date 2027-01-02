@@ -70,8 +70,11 @@ com esses arquivos.
 Não altere arquivos, não faça commits nem push. Responda só com a URL do PR atualizado e, se algum teste ficou sem
 verificação negativa, uma segunda linha com esses arquivos.""",
     can_write=True,
-    # Epic 04edd5a0, D17: reads the card and every default field of the handoff, delivers nothing of its own.
-    context_manifest=ContextManifest(read=ContextRead(card=True, epic=False), produce=None),
+    # Epic 04edd5a0, D17; issue #684: reads the card, default handoff fields and PR extras, delivers nothing.
+    context_manifest=ContextManifest(
+        read=ContextRead(card=True, epic=False, extras=["verificacao_negativa", "como_testar"]),
+        produce=None,
+    ),
 )
 
 

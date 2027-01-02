@@ -33,7 +33,7 @@ def test_pr_writer_reads_the_card_and_every_default_field_and_produces_nothing(c
     assert manifest["produce"] is None
     assert (manifest["read"]["card"], manifest["read"]["epic"]) == (True, False)
     assert manifest["read"]["default_fields"] == ["summary", "decisions", "pending", "risks", "refs"]
-    assert manifest["read"]["extras"] == []
+    assert manifest["read"]["extras"] == ["verificacao_negativa", "como_testar"]
 
 
 def test_planner_delivers_the_plan_only_as_extras() -> None:
