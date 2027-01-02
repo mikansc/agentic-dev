@@ -150,6 +150,7 @@ export function makeBoardColumns(overrides: Partial<BoardColumn>[] = []): BoardC
       auto_advance: false,
       auto_merge: i === last,
       auto_archive: i === last,
+      open_pr: key === 'review',
       active_cards: 0,
       ...(overrides[i] ?? {}),
     })),

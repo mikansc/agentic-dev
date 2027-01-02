@@ -39,6 +39,7 @@ function makeColumn(overrides: Partial<BoardColumn> = {}): BoardColumn {
     auto_advance: false,
     auto_merge: false,
     auto_archive: false,
+    open_pr: false,
     active_cards: 0,
     ...overrides,
   };

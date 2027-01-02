@@ -136,6 +136,7 @@ describe('Board', () => {
       auto_advance: false,
       auto_merge: false,
       auto_archive: false,
+      open_pr: false,
       active_cards: 1,
     });
     vi.spyOn(api, 'getBoardColumns').mockResolvedValue(columns);

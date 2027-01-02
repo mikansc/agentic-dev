@@ -107,9 +107,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Quadros Kanban do projeto: o padrão primeiro, depois por criação. Cada quadro traz id, prefixo (usado nas "
             "chaves dos cards, ex.: SPEC-7, e aceito em board_id), nome, descrição, se é o padrão, "
-            "default_repository_id e suas colunas em ordem (key, name, role, auto_merge, auto_archive). O role diz qual "
-            "coluna é a inicial (os cards novos entram nela), qual é a final e quais são livres; auto_merge e "
-            "auto_archive valem só na final. Cards de épicos podem estar em qualquer quadro."
+            "default_repository_id e suas colunas em ordem (key, name, role, auto_merge, auto_archive, open_pr). O role diz "
+            "qual coluna é a inicial (os cards novos entram nela), qual é a final e quais são livres; auto_merge e "
+            "auto_archive valem só na final; open_pr pode estar ativo em no máximo uma coluna por quadro."
         ),
     )
     async def list_boards(project_id: ProjectId) -> dict[str, Any]:
@@ -132,6 +132,7 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                             "role": c["role"],
                             "auto_merge": c["auto_merge"],
                             "auto_archive": c["auto_archive"],
+                            "open_pr": c.get("open_pr", False),
                         }
                         for c in columns
                     ],
@@ -189,8 +190,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             "e as opções da final. Todo quadro tem exatamente uma coluna de cada papel e a mesma coluna não é as duas; "
             "as demais ficam livres. initial e final são chaves de coluna (list_boards); auto_merge liga ou desliga o "
             "merge automático do PR de um card de épico ao entrar na final e auto_archive, o arquivamento automático do "
-            "card (omitidos, mantêm o valor atual). A API recusa com column_roles_invalid o que deixar o quadro sem uma "
-            "das duas colunas."
+            "card (omitidos, mantêm o valor atual). open_pr_column define a coluna (chave) que abre o PR do card ao "
+            "entrar (opcional; string vazia desativa em todas). A API recusa com column_roles_invalid o que deixar o "
+            "quadro sem uma das duas colunas e com column_open_pr_invalid se mais de uma coluna tiver open_pr."
         ),
     )
     async def set_board_column_roles(
@@ -204,6 +206,10 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         auto_archive: Annotated[
             bool | None, Field(description="Arquivamento automático na final; omitido, mantém.")
         ] = None,
+        open_pr_column: Annotated[
+            str | None,
+            Field(description="Chave da coluna que abre o PR ao entrar; omitido, mantém; '' desativa em todas."),
+        ] = None,
     ) -> dict[str, Any]:
         if initial == final:
             raise ToolError(
@@ -215,6 +221,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         current = await client.get(f"/boards/{board}/columns")
         known = {c["key"] for c in current["columns"]}
         unknown = [key for key in (initial, final) if key not in known]
+        if open_pr_column and open_pr_column not in known:
+            unknown.append(open_pr_column)
         if unknown:
             raise ToolError(
                 "validacao",
@@ -231,6 +239,8 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                 "auto_advance": column["auto_advance"],
                 "role": role,
             }
+            if open_pr_column is not None:
+                item["open_pr"] = column["key"] == open_pr_column
             if role == "final":
                 item["auto_merge"] = column["auto_merge"] if auto_merge is None else auto_merge
                 item["auto_archive"] = column["auto_archive"] if auto_archive is None else auto_archive

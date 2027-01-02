@@ -312,7 +312,12 @@ um quadro de movimentação manual e outro para um fluxo executado por speckit. 
   **Production** final. Para trocar, edite uma coluna livre e torne-a inicial ou final (a anterior vira livre no mesmo
   save); no editor, a inicial e a final ficam sempre nas pontas da lista (a API aceita qualquer posição). A API (`PUT /boards/{id}/columns`, com `role`) recusa
   um quadro sem uma das duas ou com duas de um papel: `422` com `code: column_roles_invalid` e, em cada erro de `errors`, um
-  `reason` (`no_initial`, `multiple_initial`, `no_final`, `multiple_final`). A coluna final tem duas opções
+  `reason` (`no_initial`, `multiple_initial`, `no_final`, `multiple_final`). A opção **Abrir PR** (`open_pr`) pode
+  ficar ativa em **no máximo uma coluna por quadro** (no quadro novo e nos existentes ela começa em **Review**, e
+  pode ser movida para qualquer outra coluna, inclusive customizada): ao entrar nessa coluna, antes dos agentes, o PR
+  do card é aberto ou reaproveitado com título e corpo `[<chave>] <título>`. A API recusa uma segunda coluna com
+  `open_pr` (`422` com `code: column_open_pr_invalid` e `reason: multiple_open_pr`). Na UI, quando uma coluna já
+  está ativa, o controle **Abrir PR** das outras fica desabilitado com o tooltip "Ativa em <nome da coluna>". A coluna final tem duas opções
   independentes: **Mesclar o PR automaticamente** (`auto_merge`) e **Arquivar automaticamente** (`auto_archive`);
   ambas valem só nela (nas demais ficam desligadas) e começam ligadas nos quadros existentes e no padrão. Com o
   arquivamento desligado, o card fica na coluna final e é arquivado à mão (**Confirmar deploy e arquivar**, ou o MCP
@@ -942,7 +947,7 @@ arquivados), `get_epic`, `get_epic_report`, `list_epic_cards` (com requisitos, d
 `get_kanban_board`, `get_card`, `list_card_runs`, `get_card_chain`, `get_card_logs`, `get_card_handoff`,
 `list_agents` (com filtros opcionais `scope`, `q`, `tag_ids`, `tag_mode` e `untagged`; combinações `untagged=true` + `tag_ids` são recusadas localmente), `list_agent_tags` (catálogo global de tags com `agent_count`, `global_agent_count` e `project_count`), `get_agent` (inclui `tags`), `list_models` (ID, título, identificador, `harness`, `instructor_mode` e os níveis de esforço aceitos em
 `available_efforts` do catálogo de modelos),
-`get_pipeline`, `get_global_settings`, `list_boards` (colunas com `role`, `auto_merge` e `auto_archive`), `set_board_column_roles` (define a coluna inicial, a final e as opções da final), `list_agent_actions` (catálogo de ações do MCP, com grupos, ações e bloqueadas), `list_repo_templates` (templates de repositório com
+`get_pipeline`, `get_global_settings`, `list_boards` (colunas com `role`, `auto_merge`, `auto_archive` e `open_pr`), `set_board_column_roles` (define a coluna inicial, a final, as opções da final e `open_pr_column`), `list_agent_actions` (catálogo de ações do MCP, com grupos, ações e bloqueadas), `list_repo_templates` (templates de repositório com
 `parameters`, `project_defaults` e os caminhos dos arquivos, sem o conteúdo). As execuções devolvidas por `list_card_runs` e
 `get_card_chain` (cada passo em `latest_run`) expõem `outcome` (`success`, `error` ou `null`) e
 `outcome_reason` (o motivo do veredito de erro; `null` quando não há); execuções puladas e as anteriores à

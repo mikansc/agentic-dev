@@ -179,6 +179,7 @@ export interface BoardColumnsUpdate {
     role: ColumnRole;
     auto_merge: boolean;
     auto_archive: boolean;
+    open_pr?: boolean;
   }[];
 }
 
