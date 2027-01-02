@@ -23,7 +23,7 @@ def _finished(**extra: object) -> dict[str, object]:
     }
 
 
-def test_protocol_is_22_and_the_minimum_is_19() -> None:
+def test_protocol_is_26_and_the_minimum_is_26() -> None:
     # Feature 039 raised the minimum to 14 (FR-027); v19 (epic 3d19367b, D6) raised it again to 19.
     # v20 (card actions, epic 1cc2aba3), v21 (ADR comment, epic 3d2480e6) and v22 (discover fallback, epic 3d2a411e)
     # are additive.
