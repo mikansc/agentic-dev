@@ -83,6 +83,8 @@ board has exactly one initial and one final column and the rules read the role, 
     # entering the column; `auto_archive` archives the card on a successful run, or on entering it without agents.
     auto_merge: Mapped[bool] = mapped_column(Boolean, default=False)
     auto_archive: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Opens (or reuses) the card's PR before the column's agents; at most one column per board (issue #683).
+    open_pr: Mapped[bool] = mapped_column(Boolean, default=False)
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     board: Mapped[KanbanBoard] = relationship(back_populates="columns")

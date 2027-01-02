@@ -56,6 +56,7 @@ from app.services.errors import (
     ChainInvalidError,
     ColumnHasCardsError,
     ColumnNotInBoardError,
+    ColumnOpenPrInvalidError,
     ColumnsChangedError,
     ColumnRolesInvalidError,
     ColumnsInvalidError,
@@ -274,6 +275,7 @@ def _new_columns(auto_advance: dict[str, bool]) -> list[BoardColumn]:
                 auto_advance=role != ColumnRole.FINAL and auto_advance.get(key, False),
                 auto_merge=role == ColumnRole.FINAL,
                 auto_archive=role == ColumnRole.FINAL,
+                open_pr=key == "review",
             )
         )
     return columns
@@ -498,6 +500,22 @@ def _role_errors(roles: Sequence[ColumnRole]) -> list[dict[str, object]]:
     return errors
 
 
+def column_open_pr(item: BoardColumnWrite, current: Mapping[str, BoardColumn]) -> bool:
+    """The `open_pr` flag a submitted column ends up with: the one sent, else the current one (a new column is off)."""
+    if item.open_pr is not None:
+        return item.open_pr
+    return current[item.key].open_pr if item.key is not None and item.key in current else False
+
+
+def _open_pr_errors(open_pr_flags: Sequence[bool]) -> list[dict[str, object]]:
+    """At most one column of the board may have `open_pr` enabled (issue #683)."""
+    positions = [i for i, enabled in enumerate(open_pr_flags) if enabled]
+    return [
+        {"loc": ["columns", i, "open_pr"], "msg": "multiple_open_pr", "reason": "multiple_open_pr"}
+        for i in positions[1:]
+    ]
+
+
 async def replace_columns(session: AsyncSession, board: KanbanBoard, data: BoardColumnsUpdate) -> BoardColumnsRead:
     """Replaces the active columns, in order (R9). A free column left out is removed if it has no
     active cards: it only gets `removed_at` (R10) and loses its agents."""
@@ -512,6 +530,12 @@ async def replace_columns(session: AsyncSession, board: KanbanBoard, data: Board
     if role_errors:
         raise ColumnRolesInvalidError(
             "O quadro precisa ter exatamente uma coluna inicial e uma final", errors=role_errors
+        )
+    open_pr_flags = [column_open_pr(item, current) for item in data.columns]
+    open_pr_errors = _open_pr_errors(open_pr_flags)
+    if open_pr_errors:
+        raise ColumnOpenPrInvalidError(
+            "Apenas uma coluna do quadro pode ter Abrir PR ativo", errors=open_pr_errors
         )
     kept = {item.key for item in data.columns if item.key is not None}
     removed = [c for key, c in current.items() if key not in kept]
@@ -534,7 +558,7 @@ async def replace_columns(session: AsyncSession, board: KanbanBoard, data: Board
             )
         )
     last = len(data.columns) - 1
-    for position, (item, role) in enumerate(zip(data.columns, roles, strict=True)):
+    for position, (item, role, open_pr) in enumerate(zip(data.columns, roles, open_pr_flags, strict=True)):
         if item.key is not None:
             column = current[item.key]
         else:
@@ -552,6 +576,7 @@ async def replace_columns(session: AsyncSession, board: KanbanBoard, data: Board
         column.auto_archive = final and bool(
             item.auto_archive if item.auto_archive is not None else column.auto_archive
         )
+        column.open_pr = open_pr
     board.columns_version += 1
     await session.commit()
     await _broadcast(board.project_id)

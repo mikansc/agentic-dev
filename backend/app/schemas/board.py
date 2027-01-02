@@ -69,6 +69,7 @@ class BoardColumnRead(BaseModel):
     auto_advance: bool
     auto_merge: bool
     auto_archive: bool
+    open_pr: bool = False
     active_cards: int = 0
 
 
@@ -90,6 +91,8 @@ class BoardColumnWrite(BaseModel):
     role: ColumnRole | None = None
     auto_merge: bool | None = None
     auto_archive: bool | None = None
+    # None = keep the current value of the column (a new column starts with open_pr off). At most one per board.
+    open_pr: bool | None = None
 
 
 class BoardColumnsUpdate(BaseModel):
