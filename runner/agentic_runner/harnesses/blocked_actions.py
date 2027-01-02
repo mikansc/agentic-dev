@@ -29,6 +29,9 @@ BLOCKED_ACTIONS: tuple[str, ...] = (
     "confirm_idea",
     "discard_idea",
     "close_technical_refinement",
+    "start_complementary_round",
+    "cancel_complementary_round",
+    "confirm_technical_changes",
 )
 
 # Non-card jobs keep blocking only the irreversible three (epic 1cc2aba3, D6); Codex's `disabled_tools` takes no globs.
