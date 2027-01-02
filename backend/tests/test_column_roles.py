@@ -84,3 +84,12 @@ def test_moving_to_the_final_column_of_another_board_is_still_refused_by_role(cl
     assert refused.status_code == 422
     allowed = client.post(f"{API}/cards/{card['id']}/move", json={"board_id": other["id"], "column": "production"})
     assert allowed.status_code == 200, allowed.text
+
+
+def test_set_column_auto_advance_keeps_the_last_column_off_even_when_free(client: TestClient) -> None:
+    _, board = _new_board(client)
+    edit_columns(client, board, {"staging": {"role": "final"}, "production": {"role": "free"}})
+    response = client.put(f"{API}/boards/{board}/columns/production/auto-advance", json={"auto_advance": True})
+    assert response.status_code == 200, response.text
+    by_key = {col["key"]: col for col in response.json()["columns"]}
+    assert by_key["production"]["auto_advance"] is False

@@ -564,7 +564,9 @@ async def set_column_auto_advance(
     session: AsyncSession, board: KanbanBoard, key: str, auto_advance: bool
 ) -> BoardColumnsRead:
     column = await get_active_column(session, board.id, key)
-    column.auto_advance = auto_advance and column.role != ColumnRole.FINAL
+    columns = await active_columns(session, board.id)
+    is_last = column.position == columns[-1].position
+    column.auto_advance = auto_advance and column.role != ColumnRole.FINAL and not is_last
     board.columns_version += 1
     await session.commit()
     await _broadcast(board.project_id)
