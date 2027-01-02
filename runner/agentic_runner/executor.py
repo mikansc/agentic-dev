@@ -650,15 +650,10 @@ def render_platform_notices(notices: list[dict[str, Any]] | None) -> str:
     return "\n".join(["## Avisos da plataforma", *(f"- {t}" for t in texts)]) if texts else ""
 
 
-def build_pr_body(description: str, github_issue_number: int | None) -> str:
-    """Appends `Closes #<N>` to the card PR body when linked to an issue, without duplicating it (D3)."""
-    if github_issue_number is None:
-        return description
-    if re.search(rf"^\s*closes\s+#{github_issue_number}\b", description, re.IGNORECASE | re.MULTILINE):
-        return description
-    if not description.strip():
-        return f"Closes #{github_issue_number}"
-    return f"{description.rstrip()}\n\nCloses #{github_issue_number}"
+def card_pr_title(job: dict[str, Any]) -> str:
+    """Title (and initial body) of a card PR: `[<card_key>] <title>`, or just `<title>` without a key."""
+    key = (job.get("card_key") or "").strip()
+    return f"[{key}] {job['title']}" if key else job["title"]
 
 
 @dataclass(frozen=True)
@@ -2566,15 +2561,14 @@ class Executor:
         (final column of an epic card with a feature branch, research R9). Returns the JOB_FINISHED fields."""
         actions = job.get("actions", [])
         branch, base = job["branch_name"], job["base_branch"]
-        title = job["title"]
-        body = build_pr_body(job.get("description") or "", job.get("github_issue_number"))
+        title = card_pr_title(job)
         out: dict[str, Any] = {}
         try:
             if "ensure_pull_request" in actions:
-                out["pr_url"] = await github.ensure_pull_request(path, branch, base, title, body)
+                out["pr_url"] = await github.ensure_pull_request(path, branch, base, title)
                 await log("system", f"Pull request: {out['pr_url']}\n")
             if "merge_pull_request" in actions:
-                url = await github.merge_pull_request(path, branch, base, title, body)
+                url = await github.merge_pull_request(path, branch, base, title)
                 if url is None:
                     await log("system", f"Nada a mergear em {base}: o branch não tem commits novos\n")
                 else:

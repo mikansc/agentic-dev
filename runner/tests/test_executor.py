@@ -25,7 +25,7 @@ from agentic_runner.executor import (
     Executor,
     build_card_prompt as build_card_parts,
     build_discover_prompt,
-    build_pr_body,
+    card_pr_title,
     discover_repositories,
     render_command,
     render_discover_command,
@@ -1817,7 +1817,7 @@ async def test_card_worktree_is_reused_across_columns(repo: Path) -> None:
 async def test_pull_request_is_ensured_from_the_worktree(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[Path] = []
 
-    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str) -> str:
+    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str = "") -> str:
         calls.append(path)
         return "https://example.com/pr/1"
 
@@ -2455,29 +2455,24 @@ async def test_worktree_release_and_sync_do_not_touch_the_inhibitor(repo: Path) 
     assert (inhibitor.acquired, inhibitor.released) == (0, 0)
 
 
-def test_build_pr_body_formats_closes_directive_without_duplicates() -> None:
-    assert build_pr_body("Implement auth", None) == "Implement auth"
-    assert build_pr_body("", None) == ""
-    assert build_pr_body("Implement auth\n", 123) == "Implement auth\n\nCloses #123"
-    assert build_pr_body("", 123) == "Closes #123"
-    assert build_pr_body("   \n", 123) == "Closes #123"
-    assert build_pr_body("Implement auth\n\nCloses #123", 123) == "Implement auth\n\nCloses #123"
-    assert build_pr_body("  closes #123\nDetails", 123) == "  closes #123\nDetails"
-    assert build_pr_body("Closes #1230", 123) == "Closes #1230\n\nCloses #123"
+def test_card_pr_title_uses_card_key_prefix() -> None:
+    assert card_pr_title({"card_key": "AD-515", "title": "Fix bug"}) == "[AD-515] Fix bug"
+    assert card_pr_title({"card_key": "  AD-515  ", "title": "Fix bug"}) == "[AD-515] Fix bug"
+    assert card_pr_title({"title": "Fix bug"}) == "Fix bug"
 
 
-async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
+async def test_card_actions_open_and_merge_pr_without_description_or_closes(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ensure_bodies: list[str] = []
-    merge_bodies: list[str] = []
+    ensure_calls: list[tuple[str, str]] = []
+    merge_calls: list[tuple[str, str]] = []
 
-    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str) -> str:
-        ensure_bodies.append(body)
+    async def fake_ensure(path: Path, branch: str, base: str, title: str, body: str = "") -> str:
+        ensure_calls.append((title, body))
         return "https://example.com/pr/1"
 
     async def fake_merge(path: Path, branch: str, base: str, title: str = "", body: str = "") -> str:
-        merge_bodies.append(body)
+        merge_calls.append((title, body))
         return "https://example.com/pr/1"
 
     monkeypatch.setattr("agentic_runner.executor.github.ensure_pull_request", fake_ensure)
@@ -2488,6 +2483,8 @@ async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
 
     with_issue = card_job(
         [{"name": "A", "command": "echo ok"}],
+        title="Implement auth",
+        card_key="AD-515",
         description="Original description",
         actions=["ensure_pull_request", "merge_pull_request"],
         github_issue_number=123,
@@ -2495,17 +2492,18 @@ async def test_card_actions_pass_pr_body_with_closes_and_keep_prompt_clean(
     assert "Closes #123" not in build_card_prompt(with_issue, with_issue["steps"][0])
     await executor.run_card_job(with_issue)
 
-    without_issue = card_job(
+    without_key = card_job(
         [{"name": "A", "command": "echo ok"}],
+        title="Plain task",
         description="Plain description",
         actions=["ensure_pull_request"],
         job_id="job-2",
         github_issue_number=None,
     )
-    await executor.run_card_job(without_issue)
+    await executor.run_card_job(without_key)
 
-    assert ensure_bodies == ["Original description\n\nCloses #123", "Plain description"]
-    assert merge_bodies == ["Original description\n\nCloses #123"]
+    assert ensure_calls == [("[AD-515] Implement auth", ""), ("Plain task", "")]
+    assert merge_calls == [("[AD-515] Implement auth", "")]
 
 
 def test_two_repositories_sharing_clone_share_origin_lock(repo: Path, tmp_path: Path) -> None:
