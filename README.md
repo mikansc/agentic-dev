@@ -79,7 +79,7 @@ um `origin` de outro repositório, o job falha antes de qualquer agente com o co
 
 O runner precisa do [`gh`](https://cli.github.com/) autenticado (`gh auth login`) com permissão de **push e
 merge** no repositório: ele cria a feature branch do épico, abre e mergeia os PRs. Backend e runner sobem
-juntos: o runner fala o protocolo 25 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
+juntos: o runner fala o protocolo 26 (uma conexão por máquina, com os repositórios da raiz, os jobs ativos
 na reconexão, o modelo de fallback em cards do Kanban, geração de cards, Discover e refinamento técnico, o contexto da ideia no Discover, as referências do handoff, a seleção de ações dos passos de card e o comentário único de ADRs no PR de feature no modo desligado) e runners abaixo do protocolo 19 são recusados; jobs de card só vão para runners no protocolo 20 ou superior, o protocolo 21 é necessário para publicar ou republicar comentários de ADRs quando `write_adrs` está desligado, e o fallback em Discover/refinamento técnico requer o protocolo 22 ou superior, e o Codex como ferramenta de agente exige o protocolo 24.
 
 ### Seed para testes locais
