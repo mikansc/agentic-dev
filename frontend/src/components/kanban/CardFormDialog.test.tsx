@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../hooks/useWebSocket';
 import { api } from '../../services/api';
 import { draftKey, writeDraft } from '../../services/preferences';
-import { makeBoard, makeCard, makeEpic, makeEpicSummary, makeProjectRepository, makeTechDecision } from '../../test/factories';
+import { makeBoard, makeBoardColumns, makeCard, makeEpic, makeEpicSummary, makeProjectRepository, makeTechDecision } from '../../test/factories';
 import { renderWithProviders, setupUser } from '../../test/utils';
 import type { TaskCard } from '../../types/api';
 import { CardFormDialog } from './CardFormDialog';
@@ -15,6 +15,7 @@ let user: ReturnType<typeof setupUser>;
 beforeEach(() => {
   vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([]);
   vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard()]);
+  vi.spyOn(api, 'getBoardColumns').mockResolvedValue(makeBoardColumns());
   vi.spyOn(api, 'getEpic').mockResolvedValue(makeEpic());
   vi.spyOn(api, 'listEpics').mockResolvedValue([]);
   user = setupUser();
@@ -625,6 +626,21 @@ describe('CardFormDialog (edit)', () => {
       <CardFormDialog
         projectId="p1"
         card={makeCard({ column: 'doing', repository_id: 'r-api' })}
+        onClose={() => {}}
+      />,
+    );
+    expect(await screen.findByLabelText(/repositório/i)).toBeDisabled();
+  });
+
+  it('disables the repository selector while board columns are still loading or fail', async () => {
+    const apiRepo = makeProjectRepository({ id: 'r-api', label: 'API', repo_slug: 'acme/api', unlinked_at: null });
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([apiRepo]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b1' })]);
+    vi.spyOn(api, 'getBoardColumns').mockReturnValue(new Promise(() => {}));
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        card={makeCard({ column: 'backlog', repository_id: 'r-api' })}
         onClose={() => {}}
       />,
     );

@@ -14,6 +14,7 @@ from app.services.orchestrator import orchestrator
 from tests.conftest import (
     RUNNER_REPOS,
     default_board,
+    edit_columns,
     make_agent,
     make_project,
     runner_online,
@@ -423,6 +424,33 @@ def test_final_column_merges_into_the_feature_branch_without_finalizing_pr(clien
     current = client.get(epic_url(epic)).json()
     assert (current["status"], current["job_action"]) == ("executing", None)
     assert [pr["state"] for pr in current["feature_prs"]] == ["open"]
+
+
+def test_final_column_without_the_merge_option_does_not_merge(client: TestClient) -> None:
+    project = make_project(client)
+    edit_columns(client, default_board(client, project["id"])["id"], {"production": {"auto_merge": False}})
+    with runner_online(client, project) as runner:
+        epic, _ = executing_epic(client, project, runner)
+        card = next(c for c in epic["cards"] if c["type"] != "epic")
+        move(client, card, "production")
+        assert job_dispatches(runner) == []
+    # The archive option is independent: the card is archived although nothing was merged.
+    done = client.get(f"/api/v1/cards/{card['id']}").json()
+    assert done["is_archived"] and done["pr_merged_at"] is None
+
+
+def test_the_merge_follows_the_final_role_not_the_production_key(client: TestClient) -> None:
+    project = make_project(client)
+    board = default_board(client, project["id"])["id"]
+    edit_columns(client, board, {"staging": {"role": "final", "auto_merge": True}, "production": {"role": "free"}})
+    with runner_online(client, project) as runner:
+        epic, branch = executing_epic(client, project, runner)
+        card = next(c for c in epic["cards"] if c["type"] != "epic")
+        move(client, card, "production")
+        assert job_dispatches(runner) == []
+        move(client, card, "staging")
+        [merge] = job_dispatches(runner)
+    assert (merge["actions"], merge["base_branch"]) == (["merge_pull_request"], branch)
 
 
 def test_merge_conflict_sends_the_card_back_to_its_last_agent_column(client: TestClient) -> None:

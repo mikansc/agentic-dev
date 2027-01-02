@@ -107,7 +107,9 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
         description=(
             "Quadros Kanban do projeto: o padrão primeiro, depois por criação. Cada quadro traz id, prefixo (usado nas "
             "chaves dos cards, ex.: SPEC-7, e aceito em board_id), nome, descrição, se é o padrão, "
-            "default_repository_id e suas colunas em ordem (key, name, role). Cards de épicos podem estar em qualquer quadro."
+            "default_repository_id e suas colunas em ordem (key, name, role, auto_merge, auto_archive). O role diz qual "
+            "coluna é a inicial (os cards novos entram nela), qual é a final e quais são livres; auto_merge e "
+            "auto_archive valem só na final. Cards de épicos podem estar em qualquer quadro."
         ),
     )
     async def list_boards(project_id: ProjectId) -> dict[str, Any]:
@@ -123,7 +125,16 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
                     "description": board["description"],
                     "is_default": board["is_default"],
                     "default_repository_id": board.get("default_repository_id"),
-                    "columns": [{"key": c["key"], "name": c["name"], "role": c["role"]} for c in columns],
+                    "columns": [
+                        {
+                            "key": c["key"],
+                            "name": c["name"],
+                            "role": c["role"],
+                            "auto_merge": c["auto_merge"],
+                            "auto_archive": c["auto_archive"],
+                        }
+                        for c in columns
+                    ],
                 }
             )
         # An object, not a bare list: MCP would split a list into one content block per item.
@@ -167,5 +178,64 @@ def register(mcp: MCPServer, client: ApiClient) -> None:
             f"/boards/{board}",
             json={"default_repository_id": resolved},
             keep_null=["default_repository_id"] if clear else [],
+        )
+        return result
+
+    @tool(
+        mcp,
+        annotations=WRITE,
+        description=(
+            "Define qual coluna de um quadro Kanban (board_id; omitido, o quadro padrão) é a inicial e qual é a final, "
+            "e as opções da final. Todo quadro tem exatamente uma coluna de cada papel e a mesma coluna não é as duas; "
+            "as demais ficam livres. initial e final são chaves de coluna (list_boards); auto_merge liga ou desliga o "
+            "merge automático do PR de um card de épico ao entrar na final e auto_archive, o arquivamento automático do "
+            "card (omitidos, mantêm o valor atual). A API recusa com column_roles_invalid o que deixar o quadro sem uma "
+            "das duas colunas."
+        ),
+    )
+    async def set_board_column_roles(
+        project_id: ProjectId,
+        initial: Annotated[str, Field(description="Chave da coluna inicial: onde os cards novos entram.")],
+        final: Annotated[str, Field(description="Chave da coluna final, diferente da inicial.")],
+        board_id: BoardRef = None,
+        auto_merge: Annotated[
+            bool | None, Field(description="Merge automático do PR ao entrar na final; omitido, mantém.")
+        ] = None,
+        auto_archive: Annotated[
+            bool | None, Field(description="Arquivamento automático na final; omitido, mantém.")
+        ] = None,
+    ) -> dict[str, Any]:
+        if initial == final:
+            raise ToolError(
+                "validacao",
+                "a mesma coluna não pode ser a inicial e a final",
+                detalhes={"campos": [{"campo": "final", "regra": "diferente de initial"}]},
+            )
+        board = await resolve_board(client, project_id, board_id)
+        current = await client.get(f"/boards/{board}/columns")
+        known = {c["key"] for c in current["columns"]}
+        unknown = [key for key in (initial, final) if key not in known]
+        if unknown:
+            raise ToolError(
+                "validacao",
+                f"coluna não encontrada no quadro: {', '.join(unknown)}",
+                detalhes={"campos": [{"campo": "initial/final", "regra": "chave de uma coluna do quadro (list_boards)"}]},
+            )
+        columns = []
+        for column in current["columns"]:
+            role = "initial" if column["key"] == initial else "final" if column["key"] == final else "free"
+            item: dict[str, Any] = {
+                "key": column["key"],
+                "name": column["name"],
+                "description": column["description"],
+                "auto_advance": column["auto_advance"],
+                "role": role,
+            }
+            if role == "final":
+                item["auto_merge"] = column["auto_merge"] if auto_merge is None else auto_merge
+                item["auto_archive"] = column["auto_archive"] if auto_archive is None else auto_archive
+            columns.append(item)
+        result: dict[str, Any] = await client.put(
+            f"/boards/{board}/columns", json={"expected_version": current["columns_version"], "columns": columns}
         )
         return result

@@ -18,8 +18,9 @@ export const activeCardsMessage = (count: number) =>
 
 /**
  * The columns of a board as cards, with the look and behaviour of the former delivery phases (feature 026, FR-032):
- * title, description, agents and auto-advance, every action saved on the spot. Backlog and the final
- * column are fixed: renamable, never moved or removed.
+ * title, description, agents and auto-advance, every action saved on the spot. The initial and the final
+ * column are chosen by role (issue #681): renamable, never moved or removed; making another column initial or final
+ * demotes the previous one.
  */
 export function BoardColumnsEditor({
   projectId,
@@ -63,7 +64,7 @@ export function BoardColumnsEditor({
           description={
             <>
               Adicione, renomeie, reordene ou remova colunas e escolha os agentes de cada uma. Mover um card para a
-              coluna dispara os agentes dela. <Lock size={11} /> Backlog e a coluna final são fixas.
+              coluna dispara os agentes dela. <Lock size={11} /> A coluna inicial e a coluna final são fixas; para trocar, torne outra coluna a inicial ou a final.
             </>
           }
           actions={
@@ -114,10 +115,11 @@ export function BoardColumnsEditor({
           mode={editing.mode}
           noun={COLUMN_NOUN}
           withAutoAdvance={editing.mode === 'add' || editing.column.key !== finalKey}
+          withRole
           initial={editing.mode === 'edit' ? editing.column : undefined}
           otherNames={items.filter((c) => editing.mode === 'add' || c.key !== editing.column.key).map((c) => c.name)}
           onClose={() => setEditing(null)}
-          onSubmit={({ name, description, auto_advance = false }) => {
+          onSubmit={({ name, description, auto_advance = false, role, auto_merge, auto_archive }) => {
             setEditing(null);
             dispatch(
               editing.mode === 'add'
@@ -134,6 +136,9 @@ export function BoardColumnsEditor({
                     name,
                     description,
                     auto_advance,
+                    role,
+                    auto_merge,
+                    auto_archive,
                   },
             );
           }}

@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.current_user import CurrentUser
 from app.models import (
-    INITIAL_KEY,
     AgentRun,
     CardStatus,
     CardType,
@@ -65,12 +64,13 @@ async def ensure_card_active(session: AsyncSession, card: TaskCard) -> None:
     assert epic is not None
     ensure_active(epic)
 
-def ensure_editable(card: TaskCard) -> None:
-    """Only cards waiting in the Backlog, with no agent job running or queued, change (FR-005)."""
+async def ensure_editable(session: AsyncSession, card: TaskCard) -> None:
+    """Only cards waiting in the board's initial column, with no agent job running or queued, change (FR-005)."""
     if card.is_archived:
         raise CardNotEditableError("Archived cards cannot be edited or deleted")
-    if card.column != INITIAL_KEY:
-        raise CardNotEditableError("Only cards in Backlog can be edited or deleted")
+    initial = await board_service.initial_column(session, card.board_id)
+    if card.column != initial.key:
+        raise CardNotEditableError(f"Only cards in {initial.name} can be edited or deleted")
     if card.status in ACTIVE_CARD_STATUSES:
         raise CardNotEditableError("The card has an agent job running or queued")
 
@@ -318,6 +318,7 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
     _ensure_issue_in_repository(data.github_issue_repository, repository)
     issue_number = data.github_issue_number
     assert issue_number is None or isinstance(issue_number, int)
+    initial = await board_service.initial_column(session, board.id)
     decision_keys: list[str] = []
     requirement_refs: list[str] = []
     if data.decision_keys or data.requirement_refs:
@@ -333,8 +334,8 @@ async def create_card(session: AsyncSession, project_id: uuid.UUID, data: TaskCa
         type=data.type,
         title=data.title,
         description=data.description,
-        column=INITIAL_KEY,
-        position=await orchestrator._next_position(session, board.id, INITIAL_KEY),
+        column=initial.key,
+        position=await orchestrator._next_position(session, board.id, initial.key),
         agentic_execution=False if data.type == CardType.EPIC else data.agentic_execution,
         github_issue_number=issue_number,
         repository_id=repository.id if repository is not None else None,
@@ -374,7 +375,7 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
     if not type_only or not card.is_archived:
         await ensure_card_active(session, card)
     if not type_only:
-        ensure_editable(card)
+        await ensure_editable(session, card)
     elif data.type == CardType.EPIC:
         if card.is_archived:
             raise CardNotEditableError("Archived cards cannot be changed to epic")
@@ -449,7 +450,7 @@ async def update_card(session: AsyncSession, card: TaskCard, data: TaskCardUpdat
 async def delete_card(session: AsyncSession, card: TaskCard, user: CurrentUser) -> None:
     """Permanent: the card, its agent runs and its logs (FR-006)."""
     await ensure_card_active(session, card)
-    ensure_editable(card)
+    await ensure_editable(session, card)
     card_id, project_id, epic_id = card.id, card.project_id, card.epic_id
     # AgentRun is not an ORM child of TaskCard; delete its rows explicitly so the result does not
     # depend on the database enforcing ON DELETE CASCADE (SQLite in tests does not).

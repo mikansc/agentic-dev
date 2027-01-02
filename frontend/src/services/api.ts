@@ -10,6 +10,7 @@ import type {
   AppSettings,
   AppSettingsUpdate,
   ArchivedCardFilters,
+  ColumnRole,
   ArchivedCardPage,
   ArchivedCardQuery,
   Board,
@@ -175,6 +176,9 @@ export interface BoardColumnsUpdate {
     name: string;
     description: string | null;
     auto_advance: boolean;
+    role: ColumnRole;
+    auto_merge: boolean;
+    auto_archive: boolean;
   }[];
 }
 

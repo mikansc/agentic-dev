@@ -63,6 +63,9 @@ class KanbanBoard(UUIDPrimaryKey, Timestamps, Base):
 class BoardColumn(UUIDPrimaryKey, Timestamps, Base):
     """One column of a board. `key` never changes and is what cards, steps, runs and logs store.
 
+`role` says which column is the initial one (new cards land there), which is the final one and which are free; every
+board has exactly one initial and one final column and the rules read the role, never the key (issue #681).
+
     Removing a free column only sets `removed_at`, so archived cards keep showing its last name (R10).
     """
 
@@ -76,6 +79,10 @@ class BoardColumn(UUIDPrimaryKey, Timestamps, Base):
     position: Mapped[int] = mapped_column(Integer)
     role: Mapped[ColumnRole] = mapped_column(str_enum(ColumnRole), default=ColumnRole.FREE)
     auto_advance: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Options of the final column only (issue #681); always false elsewhere. `auto_merge` merges an epic card's PR on
+    # entering the column; `auto_archive` archives the card on a successful run, or on entering it without agents.
+    auto_merge: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_archive: Mapped[bool] = mapped_column(Boolean, default=False)
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
     board: Mapped[KanbanBoard] = relationship(back_populates="columns")

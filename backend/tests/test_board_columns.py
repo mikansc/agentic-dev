@@ -17,7 +17,8 @@ def _put(client: TestClient, board_id: str, columns: list[dict[str, Any]], versi
 
 
 def _writes(columns: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{k: c[k] for k in ("key", "name", "description", "auto_advance")} for c in columns]
+    keys = ("key", "name", "description", "auto_advance", "role", "auto_merge", "auto_archive")
+    return [{k: c[k] for k in keys} for c in columns]
 
 
 def _setup(client: TestClient) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
@@ -55,13 +56,9 @@ def test_stale_version_is_rejected(client: TestClient) -> None:
     assert (response.status_code, response.json()["code"]) == (409, "columns_changed")
 
 
-def test_fixed_columns_limits_and_names(client: TestClient) -> None:
+def test_limits_and_names(client: TestClient) -> None:
     _, board, columns = _setup(client)
     invalid = [
-        columns[1:],  # no initial column
-        columns[:-1],  # no final column
-        [columns[1], columns[0], *columns[2:]],  # initial moved
-        [*columns[:-2], columns[-1], columns[-2]],  # final moved
         [columns[0], *({"key": None, "name": f"C{i}"} for i in range(11)), columns[-1]],  # 13 columns
         [columns[0], {"key": None, "name": "backlog"}, columns[-1]],  # duplicated name (case-insensitive)
         [columns[0], {"key": "nope", "name": "X"}, columns[-1]],  # unknown key
@@ -70,10 +67,70 @@ def test_fixed_columns_limits_and_names(client: TestClient) -> None:
     for body in invalid:
         response = _put(client, board["id"], body)
         assert (response.status_code, response.json()["code"]) == (422, "columns_invalid"), body
-    # Renaming the fixed columns is allowed; the final column never auto-advances.
+    # Renaming the initial and final columns is allowed; the final column never auto-advances.
     columns[0]["name"], columns[-1]["name"], columns[-1]["auto_advance"] = "Entrada", "Prod", True
     saved = _put(client, board["id"], columns).json()["columns"]
     assert (saved[0]["name"], saved[-1]["name"], saved[-1]["auto_advance"]) == ("Entrada", "Prod", False)
+
+
+def _reasons(response: Any) -> list[str]:
+    body = response.json()
+    assert (response.status_code, body["code"]) == (422, "column_roles_invalid"), response.text
+    return [e["reason"] for e in body["errors"]]
+
+
+def test_roles_must_be_exactly_one_initial_and_one_final(client: TestClient) -> None:
+    _, board, columns = _setup(client)
+    by_key = {c["key"]: c for c in columns}
+    # Left out: the initial column, the final column.
+    assert _reasons(_put(client, board["id"], columns[1:])) == ["no_initial"]
+    assert _reasons(_put(client, board["id"], columns[:-1])) == ["no_final"]
+    # Demoted to free with no replacement.
+    demoted = [{**c, "role": "free"} if c["key"] == "backlog" else c for c in columns]
+    assert _reasons(_put(client, board["id"], demoted)) == ["no_initial"]
+    # Two of the same role.
+    two_initial = [{**c, "role": "initial"} if c["key"] == "todo" else c for c in columns]
+    assert _reasons(_put(client, board["id"], two_initial)) == ["multiple_initial"]
+    two_final = [{**c, "role": "final"} if c["key"] == "staging" else c for c in columns]
+    assert _reasons(_put(client, board["id"], two_final)) == ["multiple_final"]
+    # Nothing was saved by the rejected requests.
+    assert _read(client, board["id"])["columns_version"] == 0
+    assert by_key["backlog"]["role"] == "initial" and by_key["production"]["role"] == "final"
+
+
+def test_roles_can_move_to_other_columns_and_positions(client: TestClient) -> None:
+    _, board, columns = _setup(client)
+    swapped = [
+        {**c, "role": {"backlog": "free", "todo": "initial", "staging": "final", "production": "free"}.get(c["key"], c["role"])}
+        for c in columns
+    ]
+    saved = _put(client, board["id"], swapped).json()["columns"]
+    assert {c["key"]: c["role"] for c in saved if c["role"] != "free"} == {"todo": "initial", "staging": "final"}
+    # The options follow the final role: they turn off on production and start off on staging.
+    flags = {c["key"]: (c["auto_merge"], c["auto_archive"]) for c in saved}
+    assert flags["production"] == (False, False) and flags["staging"] == (False, False)
+    # A final column in the middle of the board never auto-advances.
+    swapped = [{**c, "auto_advance": True} for c in _writes(saved)]
+    final = next(c for c in _put(client, board["id"], swapped).json()["columns"] if c["role"] == "final")
+    assert final["auto_advance"] is False
+
+
+def test_final_options_are_independent_and_only_for_the_final_column(client: TestClient) -> None:
+    _, board, columns = _setup(client)
+    assert [(c["auto_merge"], c["auto_archive"]) for c in columns if c["role"] == "final"] == [(True, True)]
+    only_merge = [{**c, "auto_archive": False, "auto_merge": True} if c["role"] == "final" else c for c in columns]
+    saved = _put(client, board["id"], only_merge).json()["columns"]
+    assert [(c["key"], c["auto_merge"], c["auto_archive"]) for c in saved if c["auto_merge"] or c["auto_archive"]] == [
+        ("production", True, False)
+    ]
+    # Sent on a free column they are ignored.
+    ignored = [{**c, "auto_merge": True, "auto_archive": True} if c["key"] == "todo" else c for c in _writes(saved)]
+    saved = _put(client, board["id"], ignored).json()["columns"]
+    assert next(c for c in saved if c["key"] == "todo")["auto_merge"] is False
+    # Left out of the request they keep their current value.
+    kept = [{k: v for k, v in c.items() if k not in ("auto_merge", "auto_archive")} for c in columns]
+    saved = _put(client, board["id"], kept).json()["columns"]
+    assert next(c for c in saved if c["role"] == "final")["auto_merge"] is True
 
 
 def test_remove_column_with_active_cards_is_blocked(client: TestClient) -> None:

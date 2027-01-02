@@ -8,7 +8,7 @@ from sqlalchemy.orm import undefer
 
 from app.api.deps import SessionDep
 from app.core.current_user import CurrentUserDep
-from app.models import FINAL_KEY, AgentRun, AgentRunContext, AgentRunLog, Epic, KanbanBoard, TaskCard
+from app.models import AgentRun, AgentRunContext, AgentRunLog, Epic, KanbanBoard, TaskCard
 from app.schemas.agents import AgentRunRead, FallbackLogsRead, RunContextRead, RunContextSummaryRead
 from app.schemas.card_chain import CardChainRead
 from app.schemas.handoff import CardHandoffCreate, CardHandoffRead, CardHandoffsRead
@@ -366,8 +366,8 @@ async def cancel_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
 
 @router.post("/cards/{card_id}/archive", response_model=TaskCardRead)
 async def archive_card(card_id: uuid.UUID, session: SessionDep) -> TaskCard:
-    """Manual deploy confirmation for cards in Production."""
+    """Manual deploy confirmation for cards in the board's final column, whatever its auto-archive option."""
     card = await _get_active_card(session, card_id)
-    if card.column != FINAL_KEY:
+    if not await board_service.is_final(session, card.board_id, card.column):
         raise ConflictError("Only cards in the final column can be archived")
     return await orchestrator.archive_card(session, card)

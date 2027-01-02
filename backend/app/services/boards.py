@@ -1,7 +1,8 @@
 """Kanban boards of a project and their columns (feature 026, ADR-0016).
 
-A column is identified by its board and its immutable key. Every board keeps the initial column
-(`INITIAL_KEY`) first and the final column (`FINAL_KEY`) last; the others are free.
+A column is identified by its board and its immutable key. Every board has exactly one initial and one final
+column, chosen by the user through `role` (issue #681); the others are free. The final column carries the
+`auto_merge` and `auto_archive` options.
 """
 
 import secrets
@@ -13,8 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     DEFAULT_COLUMNS,
-    FINAL_KEY,
-    INITIAL_KEY,
     Agent,
     AgentRun,
     AgentRunLog,
@@ -32,6 +31,7 @@ from app.models.mixins import utcnow
 from app.schemas.agents import AgentSummary, StepRead, StepWrite
 from app.schemas.board import (
     BoardColumnRead,
+    BoardColumnWrite,
     BoardColumnsRead,
     BoardColumnsUpdate,
     BoardCreate,
@@ -57,6 +57,7 @@ from app.services.errors import (
     ColumnHasCardsError,
     ColumnNotInBoardError,
     ColumnsChangedError,
+    ColumnRolesInvalidError,
     ColumnsInvalidError,
     PrefixTakenError,
     ValidationFailed,
@@ -169,6 +170,32 @@ async def find_column(session: AsyncSession, board_id: uuid.UUID, key: str) -> B
     return await session.scalar(select(BoardColumn).where(BoardColumn.board_id == board_id, BoardColumn.key == key))
 
 
+async def role_column(session: AsyncSession, board_id: uuid.UUID, role: ColumnRole) -> BoardColumn:
+    """The active column of the board with `role`: the board has exactly one initial and one final (issue #681)."""
+    columns = [c for c in await active_columns(session, board_id) if c.role == role]
+    if len(columns) != 1:
+        reason = f"no_{role.value}" if not columns else f"multiple_{role.value}"
+        raise ColumnRolesInvalidError(
+            f"O quadro precisa ter exatamente uma coluna {role.value}",
+            errors=[{"loc": ["columns"], "msg": reason, "reason": reason}],
+        )
+    return columns[0]
+
+
+async def initial_column(session: AsyncSession, board_id: uuid.UUID) -> BoardColumn:
+    return await role_column(session, board_id, ColumnRole.INITIAL)
+
+
+async def final_column(session: AsyncSession, board_id: uuid.UUID) -> BoardColumn:
+    return await role_column(session, board_id, ColumnRole.FINAL)
+
+
+async def is_final(session: AsyncSession, board_id: uuid.UUID, key: str) -> bool:
+    """Whether `key` is the board's final column (removed columns are never final)."""
+    column = await find_column(session, board_id, key)
+    return column is not None and column.removed_at is None and column.role == ColumnRole.FINAL
+
+
 async def get_active_column(session: AsyncSession, board_id: uuid.UUID, key: str) -> BoardColumn:
     column = await find_column(session, board_id, key)
     if column is None or column.removed_at is not None:
@@ -233,6 +260,7 @@ async def allocate_card_numbers(session: AsyncSession, board: KanbanBoard, count
 
 
 def _new_columns(auto_advance: dict[str, bool]) -> list[BoardColumn]:
+    """The columns of a new board: the first is the initial one, the last is the final one, with merge and archive on."""
     last = len(DEFAULT_COLUMNS) - 1
     columns = []
     for position, (key, name) in enumerate(DEFAULT_COLUMNS):
@@ -244,6 +272,8 @@ def _new_columns(auto_advance: dict[str, bool]) -> list[BoardColumn]:
                 position=position,
                 role=role,
                 auto_advance=role != ColumnRole.FINAL and auto_advance.get(key, False),
+                auto_merge=role == ColumnRole.FINAL,
+                auto_archive=role == ColumnRole.FINAL,
             )
         )
     return columns
@@ -427,10 +457,6 @@ def _column_errors(data: BoardColumnsUpdate, current: dict[str, BoardColumn]) ->
     items = data.columns
     if not 2 <= len(items) <= MAX_COLUMNS:
         errors.append({"loc": ["columns"], "msg": f"a board has from 2 to {MAX_COLUMNS} columns"})
-    if not items or items[0].key != INITIAL_KEY:
-        errors.append({"loc": ["columns", 0], "msg": f"the initial column '{INITIAL_KEY}' must come first"})
-    if not items or items[-1].key != FINAL_KEY:
-        errors.append({"loc": ["columns", len(items) - 1], "msg": f"the final column '{FINAL_KEY}' must come last"})
     seen_keys: set[str] = set()
     seen_names: set[str] = set()
     for i, item in enumerate(items):
@@ -451,6 +477,27 @@ def _column_errors(data: BoardColumnsUpdate, current: dict[str, BoardColumn]) ->
     return errors
 
 
+def column_role(item: BoardColumnWrite, current: Mapping[str, BoardColumn]) -> ColumnRole:
+    """The role a submitted column ends up with: the one sent, else the current one (a new column is free)."""
+    if item.role is not None:
+        return item.role
+    return current[item.key].role if item.key is not None and item.key in current else ColumnRole.FREE
+
+
+def _role_errors(roles: Sequence[ColumnRole]) -> list[dict[str, object]]:
+    """Exactly one initial and one final column; a column has a single role, so it is never both (issue #681)."""
+    errors: list[dict[str, object]] = []
+    for role in (ColumnRole.INITIAL, ColumnRole.FINAL):
+        positions = [i for i, r in enumerate(roles) if r == role]
+        if not positions:
+            reason = f"no_{role.value}"
+            errors.append({"loc": ["columns"], "msg": reason, "reason": reason})
+        for i in positions[1:]:
+            reason = f"multiple_{role.value}"
+            errors.append({"loc": ["columns", i, "role"], "msg": reason, "reason": reason})
+    return errors
+
+
 async def replace_columns(session: AsyncSession, board: KanbanBoard, data: BoardColumnsUpdate) -> BoardColumnsRead:
     """Replaces the active columns, in order (R9). A free column left out is removed if it has no
     active cards: it only gets `removed_at` (R10) and loses its agents."""
@@ -460,6 +507,12 @@ async def replace_columns(session: AsyncSession, board: KanbanBoard, data: Board
     errors = _column_errors(data, current)
     if errors:
         raise ColumnsInvalidError("Colunas inválidas", errors=errors)
+    roles = [column_role(item, current) for item in data.columns]
+    role_errors = _role_errors(roles)
+    if role_errors:
+        raise ColumnRolesInvalidError(
+            "O quadro precisa ter exatamente uma coluna inicial e uma final", errors=role_errors
+        )
     kept = {item.key for item in data.columns if item.key is not None}
     removed = [c for key, c in current.items() if key not in kept]
     counts = await column_card_counts(session, board.id)
@@ -481,17 +534,24 @@ async def replace_columns(session: AsyncSession, board: KanbanBoard, data: Board
             )
         )
     last = len(data.columns) - 1
-    for position, item in enumerate(data.columns):
+    for position, (item, role) in enumerate(zip(data.columns, roles, strict=True)):
         if item.key is not None:
             column = current[item.key]
         else:
             column = BoardColumn(board_id=board.id, key=f"c_{secrets.token_hex(4)}", role=ColumnRole.FREE)
             session.add(column)
+        final = role == ColumnRole.FINAL
         column.name = item.name.strip()
         column.description = (item.description or "").strip() or None
         column.position = position
-        # The final column has no next column, so it never auto-advances.
-        column.auto_advance = item.auto_advance and position != last
+        column.role = role
+        # The final column, and whatever ends up last, has no next column to advance to.
+        column.auto_advance = item.auto_advance and not final and position != last
+        # The options belong to the final column; elsewhere they are always off.
+        column.auto_merge = final and bool(item.auto_merge if item.auto_merge is not None else column.auto_merge)
+        column.auto_archive = final and bool(
+            item.auto_archive if item.auto_archive is not None else column.auto_archive
+        )
     board.columns_version += 1
     await session.commit()
     await _broadcast(board.project_id)
@@ -504,7 +564,9 @@ async def set_column_auto_advance(
     session: AsyncSession, board: KanbanBoard, key: str, auto_advance: bool
 ) -> BoardColumnsRead:
     column = await get_active_column(session, board.id, key)
-    column.auto_advance = auto_advance and column.role != ColumnRole.FINAL
+    columns = await active_columns(session, board.id)
+    is_last = column.position == columns[-1].position
+    column.auto_advance = auto_advance and column.role != ColumnRole.FINAL and not is_last
     board.columns_version += 1
     await session.commit()
     await _broadcast(board.project_id)

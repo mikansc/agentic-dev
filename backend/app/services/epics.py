@@ -10,7 +10,6 @@ from sqlalchemy.orm import selectinload, undefer
 
 from app.core.current_user import CurrentUser
 from app.models import (
-    INITIAL_KEY,
     AgentRun,
     BoardColumn,
     CardStatus,
@@ -99,7 +98,8 @@ async def build_epic_with_card(
     epic = build_epic(session, project_id, data, approved_by)
     epic.target_board_id = board.id
     number = await board_service.allocate_card_numbers(session, board)
-    position = await orchestrator._next_position(session, board.id, INITIAL_KEY)
+    initial = await board_service.initial_column(session, board.id)
+    position = await orchestrator._next_position(session, board.id, initial.key)
     card = TaskCard(
         project_id=project_id,
         board=board,
@@ -108,7 +108,7 @@ async def build_epic_with_card(
         type=CardType.EPIC,
         title=epic.title,
         description=epic.objective,
-        column=INITIAL_KEY,
+        column=initial.key,
         position=position,
         status=CardStatus.IDLE,
         agentic_execution=False,

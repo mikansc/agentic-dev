@@ -1,5 +1,5 @@
 import { projectPath } from '../../routes/paths';
-import { FINAL_COLUMN_KEY, type TaskCard } from '../../types/api';
+import type { TaskCard } from '../../types/api';
 import type { ToastContent } from '../ui';
 
 /** Statuses of a card with a job running, queued or waiting for a slot or the clone. */
@@ -16,8 +16,9 @@ const STATUS_NOTES: Record<string, string> = {
 /**
  * The toast after a card was moved (D6), built from the card the server answered with: where it went and, when
  * the move started (or tried to start) the column's agents, how that went. An archived card links to Finalizados.
+ * `archivesOnSuccess` is true when the column is the final one with the auto-archive option on.
  */
-export function moveResultMessage(card: TaskCard, columnName: string): ToastContent {
+export function moveResultMessage(card: TaskCard, columnName: string, archivesOnSuccess = false): ToastContent {
   if (card.is_archived) {
     return {
       message: `${card.key} movido para ${columnName} e arquivado.`,
@@ -27,7 +28,7 @@ export function moveResultMessage(card: TaskCard, columnName: string): ToastCont
   const parts = [`${card.key} movido para ${columnName}.`];
   const note = STATUS_NOTES[card.status];
   if (note) parts.push(note);
-  if (ACTIVE_STATUSES.has(card.status) && card.column === FINAL_COLUMN_KEY) {
+  if (ACTIVE_STATUSES.has(card.status) && archivesOnSuccess) {
     parts.push('O card será arquivado quando a execução terminar.');
   }
   return { message: parts.join(' ') };
