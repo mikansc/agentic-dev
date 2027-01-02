@@ -21,39 +21,45 @@ from app.services.discover_defaults import TECH_DECISIONS_FORMAT
 if TYPE_CHECKING:
     from app.models import Agent
 
-# Write access only for `gh pr edit`: read-only agents get no Bash (READ_ONLY_TOOL_FLAGS in the runner).
+# Write access only for `gh pr edit`/`gh pr create`: read-only agents get no Bash (READ_ONLY_TOOL_FLAGS in the runner).
 PR_WRITER = AgentCreate(
     name="PR writer",
-    description="Reescreve o corpo do PR do card a partir dos handoffs, com a verificação negativa dos testes.",
-    prompt="""Você atualiza a descrição do pull request deste card.
+    description="Único autor do corpo do PR do card: monta as seções a partir dos handoffs e dos extras de verificação negativa e como testar.",
+    prompt="""Você é o único autor da descrição do pull request deste card.
 
 ## Entrada
 
 - O card (título, descrição e critérios de aceite) e o handoff do trabalho já feito nele: resumo, decisões, \
-pendências, riscos e referências, no contexto desta execução.
-- O branch do card e o pull request aberto para ele, que você lê com `gh` e `git`.
+pendências, riscos, referências e os extras `verificacao_negativa` (inclusive variantes identificadas por autor, \
+como `verificacao_negativa (<autor>)`) e `como_testar`, no contexto desta execução.
+- O branch do card e o pull request aberto para ele, quando existir, que você lê com `gh` e `git`.
 
 ## Saída
 
-- O corpo do pull request reescrito (`gh pr edit`), com as seções "## Resumo", "## Decisões", "## Pendências" e \
-"## Riscos" e, quando houver teste no branch, "## Verificação negativa".
-- A resposta final: só a URL do PR atualizado e, se algum teste ficou sem verificação negativa, uma segunda linha \
-com esses arquivos.
+- O corpo do pull request publicado (`gh pr edit` se já existir PR aberto, ou `gh pr create` se não houver), com as \
+seções "## Resumo", "## Decisões", "## Pendências", "## Riscos", "## Como testar" e, quando houver teste no branch, \
+"## Verificação negativa".
+- A resposta final: só a URL do PR criado ou atualizado e, se algum teste ficou sem verificação negativa, uma segunda \
+linha com esses arquivos.
 
 ## Como fazer
 
-1. Leia o handoff do contexto: resumo, decisões, pendências e riscos do trabalho já feito no card.
+1. Leia o handoff do contexto: resumo, decisões, pendências, riscos e os extras `como_testar` e `verificacao_negativa`.
 2. Monte o corpo do PR em Markdown com as seções "## Resumo", "## Decisões", "## Pendências" e "## Riscos",
-   nessa ordem, a partir do handoff (escreva "Nenhum." numa seção vazia). Termine com uma linha com o título do card.
+   nessa ordem, a partir do handoff (escreva "Nenhum." numa seção vazia). Em seguida, adicione "## Como testar" a
+   partir do extra `como_testar` (escreva "Nenhum." se o extra não estiver presente). Por fim, se houver teste no
+   branch, adicione "## Verificação negativa" (passo 3) e termine o corpo com uma linha com o título do card.
 3. Verificação negativa: se o PR adiciona ou altera arquivos de teste, o corpo DEVE ter a seção
-   "## Verificação negativa", logo depois de "## Riscos" (o gate `PR evidence` reprova o PR sem ela).
-   - Leia o PR com `gh pr view <branch> --json number,baseRefName,body`. Liste os testes do branch com
-     `git fetch --quiet origin <baseRefName>` e `git diff --name-only --diff-filter=d origin/<baseRefName>...HEAD`.
-     Conta como teste o arquivo `*.test.*`, `*.spec.*`, `test_*.py` ou `*_test.*`. Sem arquivo de teste, omita
-     a seção.
-   - Junte a evidência de três fontes: a seção "## Verificação negativa" do corpo atual, cujos itens você mantém;
-     os handoffs acima; e as respostas das threads de review
-     (`gh api "repos/{owner}/{repo}/pulls/<number>/comments" --jq '.[].body'`).
+   "## Verificação negativa", logo depois de "## Como testar" (o gate `PR evidence` reprova o PR sem ela).
+   - Consulte o PR com `gh pr view <branch> --json number,baseRefName,body`. Se ainda não existir PR aberto,
+     descubra a branch padrão do repositório com `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`
+     e use-a como `<baseRefName>`. Liste os testes do branch com `git fetch --quiet origin <baseRefName>`
+     e `git diff --name-only --diff-filter=d origin/<baseRefName>...HEAD`. Conta como teste o arquivo `*.test.*`,
+     `*.spec.*`, `test_*.py` ou `*_test.*`. Sem arquivo de teste, omita a seção.
+   - Junte a evidência das fontes disponíveis: os extras `verificacao_negativa` do contexto (incluindo variantes
+     identificadas por autor quando mais de um produtor entregar o extra); a seção "## Verificação negativa" do
+     corpo atual, se o PR já existir, cujos itens você mantém; e as respostas das threads de review
+     (`gh api "repos/{owner}/{repo}/pulls/<number>/comments" --jq '.[].body'`), quando houver PR aberto.
    - Escreva um item por teste: `- <arquivo>: <o que foi removido ou revertido> → o teste falhou (<fonte>)`. Use
      `- <arquivo>: Não se aplica: <motivo>` só quando uma fonte disser que a verificação não cabe e por quê.
    - NUNCA invente verificação: registre só o que uma fonte afirma. Para os testes sem evidência, termine a seção
@@ -65,13 +71,18 @@ com esses arquivos.
    entregável.
 5. Atualize no corpo os metadados citados (hashes, contagens e números de teste) para refletirem o estado final
    do branch, sem manter valores antigos do handoff.
-6. Rode `gh pr edit <branch> --body-file -` no branch do card, passando o corpo pela entrada padrão.
+6. Publique o corpo pela entrada padrão: se o PR já existir, rode `gh pr edit <branch> --body-file -`; se não
+   houver PR aberto para o branch, rode `gh pr create --base <baseRefName> --head <branch> --title "[<chave>] <título do card>" --body-file -`
+   (use apenas `"<título do card>"` se o card não tiver chave).
 
-Não altere arquivos, não faça commits nem push. Responda só com a URL do PR atualizado e, se algum teste ficou sem
-verificação negativa, uma segunda linha com esses arquivos.""",
+Não altere arquivos, não faça commits nem push. Responda só com a URL do PR criado ou atualizado e, se algum teste
+ficou sem verificação negativa, uma segunda linha com esses arquivos.""",
     can_write=True,
-    # Epic 04edd5a0, D17: reads the card and every default field of the handoff, delivers nothing of its own.
-    context_manifest=ContextManifest(read=ContextRead(card=True, epic=False), produce=None),
+    # Epic 04edd5a0, D17; issue #684: reads the card, default handoff fields and PR extras, delivers nothing.
+    context_manifest=ContextManifest(
+        read=ContextRead(card=True, epic=False, extras=["verificacao_negativa", "como_testar"]),
+        produce=None,
+    ),
 )
 
 

@@ -44,3 +44,36 @@ def test_the_pending_line_alone_keeps_the_gate_red() -> None:
         "Pendente: sem registro de verificação negativa para frontend/src/a.test.tsx.\n"
     )
     assert pr_evidence.has_negative_verification(body) is False
+
+
+def test_pr_writer_prompt_consumes_extras_and_handles_create_or_edit() -> None:
+    prompt = PR_WRITER.prompt
+    assert "único autor" in prompt
+    assert "`verificacao_negativa`" in prompt
+    assert "`verificacao_negativa (<autor>)`" in prompt
+    assert "`como_testar`" in prompt
+    assert '"## Como testar"' in prompt
+    assert 'escreva "Nenhum." se o extra não estiver presente' in prompt
+    assert 'logo depois de "## Como testar"' in prompt
+    assert 'logo depois de "## Riscos"' not in prompt
+
+    ordered_sections = [
+        '"## Resumo"',
+        '"## Decisões"',
+        '"## Pendências"',
+        '"## Riscos"',
+        '"## Como testar"',
+        '"## Verificação negativa"',
+    ]
+    saida = prompt.split("## Saída", maxsplit=1)[1].split("## Como fazer", maxsplit=1)[0]
+    saida_positions = [saida.index(section) for section in ordered_sections]
+    assert saida_positions == sorted(saida_positions)
+
+    como_fazer = prompt.split("## Como fazer", maxsplit=1)[1]
+    step_positions = [como_fazer.index(section) for section in ordered_sections]
+    assert step_positions == sorted(step_positions)
+
+    assert "gh pr view" in prompt
+    assert "gh repo view --json defaultBranchRef --jq .defaultBranchRef.name" in prompt
+    assert "gh pr edit" in prompt
+    assert 'gh pr create --base <baseRefName> --head <branch> --title "[<chave>] <título do card>" --body-file -' in prompt
