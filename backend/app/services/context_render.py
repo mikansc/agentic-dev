@@ -59,10 +59,10 @@ def render_refs(refs: dict[str, Any] | None) -> str | None:
 
 
 def render_handoff(handoff: DispatchHandoff) -> str:
-    """Prompt section of a consumed handoff: column name, composed content and optional references."""
+    """Prompt section of a consumed handoff: neutral heading, composed content and optional references."""
     data = handoff.model_dump(mode="json", exclude_none=True)
     content = data["content"]
-    parts = [f"## Handoff da coluna {data.get('column_name') or data['column_key']}"]
+    parts = ["## Contexto recebido"]
     for field, title in SECTIONS:
         if field == "summary":
             body = content.get("summary", "")

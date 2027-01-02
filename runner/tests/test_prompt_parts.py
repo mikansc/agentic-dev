@@ -29,7 +29,7 @@ from tests.test_executor_handoff import FakeHandoffClaude, stream_turn
 HANDOFF_INSTRUCTION = build_handoff_instruction(DEFAULT_PRODUCE)
 
 # The context the backend composed and rendered for a step (epic 04edd5a0, D11): the runner injects it as it is.
-CONTEXT = "## Handoff da coluna To Do\n\n### Resumo\nPlano pronto\n\n### Decisões\n- JWT\n\n### Riscos\n- Prazo"
+CONTEXT = "## Contexto recebido\n\n### Resumo\nPlano pronto\n\n### Decisões\n- JWT\n\n### Riscos\n- Prazo"
 EPIC = {"title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": [{"key": "D1", "title": "Tokens"}]}
 # What the epic block renders as (platform part, always sent) and (optional part, `read.epic`): epic 04edd5a0, D8.
 PR_TARGET = "Seu PR aponta para a feature branch `epic/e-1-auth`."
@@ -44,7 +44,6 @@ def frozen_build_card_prompt(
 ) -> str:
     """The prompt as the agent reads it, fixed part first (epic 1cc2aba3, D10): a frozen copy, so measuring the parts
     can never change what the agent receives."""
-    board = f", board: {job['board_name']}" if job.get("board_name") else ""
     fixed = [step.get("prompt") or f"You are {step['name']}."]
     if step.get("can_write"):
         fixed.append(WRITE_AGENT_INSTRUCTION)
@@ -60,7 +59,7 @@ def frozen_build_card_prompt(
         f"## Task: {job['title']}",
         card_line,
         job.get("description") or "",
-        f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board}).",
+        f"Work on git branch `{job['branch_name']}`.",
     ]
     if job.get("epic"):
         variable.append(PR_TARGET)
@@ -83,7 +82,7 @@ CASES: dict[str, dict[str, Any]] = {
         "context": CONTEXT,
     },
     "no description": {"specs": [{"name": "Dev"}], "extra": {"description": ""}},
-    "long context": {"specs": [{"name": "Dev"}], "context": "## Handoff da coluna To Do\n" + "x" * 150_000},
+    "long context": {"specs": [{"name": "Dev"}], "context": "## Contexto recebido\n" + "x" * 150_000},
 }
 
 
@@ -112,7 +111,7 @@ def test_parts_without_epic_nor_context_are_zero() -> None:
     assert sizes["epic"] == sizes["context"] == sizes["platform_notices"] == 0
     # Title heading, description and branch line, with no separator between them.
     assert sizes["card"] == len("## Task: Setup") + len("Do it") + len(
-        "Work on git branch `feature/abc-setup` (Kanban column: doing)."
+        "Work on git branch `feature/abc-setup`."
     )
     assert sizes["instructions"] == len(VERDICT_INSTRUCTION)
 
@@ -123,7 +122,7 @@ def test_the_card_key_line_counts_in_the_card_part_and_is_sent_even_without_the_
     step = job["steps"][0]
     sizes = sizes_of(job, step)
     assert sizes["card"] == len("## Task: Setup") + len("Card: AD-500 · Issue: #7") + len("Do it") + len(
-        "Work on git branch `feature/abc-setup` (Kanban column: doing)."
+        "Work on git branch `feature/abc-setup`."
     )
     assert build_card_prompt(job, step).joined() == frozen_build_card_prompt(job, step, None, [])
 
@@ -137,7 +136,7 @@ def test_each_part_counts_its_own_text_without_separators() -> None:
     sizes = sizes_of(job, step, CONTEXT)
     assert sizes["epic"] == len(EPIC_DETAILS)
     assert sizes["card"] == len("## Task: Setup") + len("Do it") + len(
-        "Work on git branch `feature/abc-setup` (Kanban column: doing)."
+        "Work on git branch `feature/abc-setup`."
     ) + len(PR_TARGET)
     assert sizes["context"] == len(CONTEXT)
     assert sizes["platform_notices"] == 0
@@ -270,3 +269,27 @@ def test_platform_notices_go_in_the_platform_notices_part_after_the_context() ->
     assert sizes_of(job, step, CONTEXT)["platform_notices"] == len(NOTICES_TEXT)
     assert sizes_of(job, step, CONTEXT)["context"] == len(CONTEXT)  # the notice is not part of the context text
     assert NOTICES_TEXT not in build_card_prompt(job, plain, CONTEXT).joined()
+
+
+def test_injected_prompt_text_is_neutral_and_omits_gh_pr_create() -> None:
+    """Issue #683: no platform/runner-injected text mentions column, next column, other agent or `gh pr create`."""
+    job = card_job(
+        [{"name": "Dev", "prompt": "Be Dev.", "can_write": True}],
+        column="c_1a2b3c4d",
+        column_name="Spec review",
+        board_name="Speckit",
+        produce_handoff=True,
+    )
+    step = job["steps"][0]
+    injected = "\n\n".join(
+        [
+            WRITE_AGENT_INSTRUCTION,
+            HANDOFF_INSTRUCTION,
+            VERDICT_INSTRUCTION,
+            build_card_prompt(job, step, CONTEXT).joined(),
+        ]
+    ).lower()
+    for forbidden in ("column", "coluna", "next column", "próxima coluna", "other agent", "outro agente", "gh pr create"):
+        assert forbidden not in injected, f"Texto injetado cita '{forbidden}'"
+    assert "spec review" not in injected
+    assert "speckit" not in injected

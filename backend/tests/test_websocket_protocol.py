@@ -251,8 +251,8 @@ def test_job_dispatch_carries_the_first_steps_context_and_partial_steps() -> Non
         "steps": [step],
     }
     assert JobDispatch(**base).model_dump(mode="json")["context_text"] is None
-    dumped = JobDispatch(**base, context_text="## Handoff da coluna Doing").model_dump(mode="json")
-    assert dumped["context_text"] == "## Handoff da coluna Doing"
+    dumped = JobDispatch(**base, context_text="## Contexto recebido").model_dump(mode="json")
+    assert dumped["context_text"] == "## Contexto recebido"
     assert not {"previous_output", "produce_handoff", "handoff"} & dumped.keys()
     assert [s["step_index"] for s in dumped["steps"]] == [1]
 

@@ -33,8 +33,8 @@ def test_job_dispatch_defaults_to_no_context() -> None:
 
 
 def test_job_dispatch_carries_the_first_steps_context() -> None:
-    data = _dispatch(context_text="## Handoff da coluna Doing").model_dump(mode="json")
-    assert data["context_text"] == "## Handoff da coluna Doing"
+    data = _dispatch(context_text="## Contexto recebido").model_dump(mode="json")
+    assert data["context_text"] == "## Contexto recebido"
 
 
 def test_agent_run_finished_accepts_handoff() -> None:

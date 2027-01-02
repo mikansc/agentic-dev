@@ -133,7 +133,7 @@ def build_handoff_instruction(produce: dict[str, Any] | None = None) -> str:
     fields: list[str] = spec["default_fields"]
     extras: list[dict[str, Any]] = spec["extras"]
     example: list[str] = ['"summary": "What was done, in a few sentences."']
-    lines = ["- `summary` (required text): what this column did and the result, in a few sentences."]
+    lines = ["- `summary` (required text): what was done in this step and the result, in a few sentences."]
     for name in LIST_FIELDS:
         if name in fields:
             example.append(f'"{name}": ["…"]')
@@ -147,8 +147,8 @@ def build_handoff_instruction(produce: dict[str, Any] | None = None) -> str:
         example.append('"extras": {' + ", ".join(f'"{e["key"]}": "…"' for e in extras) + "}")
     out = [
         "## Handoff",
-        "The next Kanban column will receive a summary of this column's work. End your answer with exactly one",
-        "block in this format (valid JSON; `summary` is required, the other keys are optional where noted):",
+        "End your answer with exactly one block in this format (valid JSON; `summary` is required, the other keys",
+        "are optional where noted):",
         "",
         f"<handoff>{{{', '.join(example)}}}</handoff>",
         "",
@@ -157,11 +157,11 @@ def build_handoff_instruction(produce: dict[str, Any] | None = None) -> str:
     ]
     if "refs" in fields:
         out += [
-            "- `refs` (optional): pointers for the next column, never content, snippets, diffs or logs.",
+            "- `refs` (optional): pointers to files and checks from this step, never content, snippets, diffs or logs.",
             "  - `files`: the files you changed and the files you read that matter, as paths relative to the repository",
             "    root, each with a short note (at most 200 characters) saying why it matters. Only files tracked by git",
-            "    in this repository; no directories, absolute paths or files of other repositories. Files this column",
-            "    removed or renamed are fine.",
+            "    in this repository; no directories, absolute paths or files of other repositories. Files removed or",
+            "    renamed in this step are fine.",
             "  - `checks`: the tests and lint you ran, with `name` and `result` (`passed`, `failed` or `not_run`).",
             "  Omit `refs`, or leave its lists empty, when there is nothing to point at.",
         ]
@@ -187,7 +187,7 @@ def build_handoff_instruction(produce: dict[str, Any] | None = None) -> str:
 _LIST_HELP = {
     "decisions": "the decisions you made and why.",
     "pending": "what is left to do or to review.",
-    "risks": "the risks the next column should watch.",
+    "risks": "the risks to watch.",
 }
 
 

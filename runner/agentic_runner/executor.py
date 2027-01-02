@@ -165,8 +165,8 @@ RUNNER_CONFIG_ENV = ("AGENTIC_RUNNER_TOKEN", "AGENTIC_RUNNER_HOME", "AGENTIC_SER
 WORKTREE_TMP_DIR = ".agentic-tmp"
 WRITE_AGENT_INSTRUCTION = f"""## Workspace rules
 Nobody approves permission prompts in this run: whatever falls outside these rules is denied.
-- Keep every temporary file, test output and PR body inside the worktree, under `{WORKTREE_TMP_DIR}/` (never commit it),
-  e.g. `gh pr create --body-file {WORKTREE_TMP_DIR}/pr_body.md`. Never write to `/tmp` or anywhere outside the worktree.
+- Keep every temporary file and test output inside the worktree, under `{WORKTREE_TMP_DIR}/` (never commit it).
+  Never write to `/tmp` or anywhere outside the worktree.
 - Do not read or write files outside the worktree, such as `~/.claude`.
 - Do not use `Monitor` and do not wait on background commands: run long commands (e.g. the test suite) in the
   foreground and wait for them to finish."""
@@ -706,7 +706,6 @@ def split_card_prompt_parts(
     """The card prompt as ordered `(part, text)` segments, the fixed ones and the variable ones (epic 1cc2aba3, D10):
     first the agent's prompt, the workspace rules of a write agent, the handoff instruction of the chain's last step
     and the verdict instruction; then what varies per run. An empty segment is left out."""
-    board = f", board: {job['board_name']}" if job.get("board_name") else ""
     fixed: PromptSegments = [("agent", step.get("prompt") or f"You are {step['name']}.")]
     if step.get("can_write"):
         fixed.append(("instructions", WRITE_AGENT_INSTRUCTION))
@@ -719,7 +718,7 @@ def split_card_prompt_parts(
         # Issue #664: the card's key (and linked issue) go in every agent's prompt, whatever `read.card` says.
         ("card", render_card_key_line(job)),
         ("card", job.get("description") or ""),
-        ("card", f"Work on git branch `{job['branch_name']}` (Kanban column: {column_label(job)}{board})."),
+        ("card", f"Work on git branch `{job['branch_name']}`."),
     ]
     if job.get("epic"):
         # The PR destination is a platform rule, always sent; the epic's title and decisions follow `read.epic` (D8).

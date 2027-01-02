@@ -748,12 +748,12 @@ async def test_writable_agent_keeps_changes_and_later_reader_sees_them(repo: Pat
     assert runs[1]["warnings"][0]["code"] == "write_attempt"
 
 
-CONTEXT = "## Handoff da coluna Doing\n\n### Resumo\nplanned-X"
+CONTEXT = "## Contexto recebido\n\n### Resumo\nplanned-X"
 
 
 async def test_the_dispatch_context_reaches_only_the_first_step(repo: Path, step_contexts: dict[int, str]) -> None:
     rec = Recorder()
-    step_contexts[1] = "## Handoff da coluna Doing\n\n### Resumo\nsecond-only"
+    step_contexts[1] = "## Contexto recebido\n\n### Resumo\nsecond-only"
     grep = 'echo "$AGENTIC_PROMPT" | grep -c "{}" || true'
     await Executor(repo.parent, rec).run_card_job(
         card_job(
@@ -769,7 +769,7 @@ async def test_the_dispatch_context_reaches_only_the_first_step(repo: Path, step
 
 
 def test_a_long_context_is_injected_without_a_cut() -> None:
-    big = "## Handoff da coluna Doing\n\n" + "x" * 150_000  # composed under the backend's own cap: the runner never cuts (D11)
+    big = "## Contexto recebido\n\n" + "x" * 150_000  # composed under the backend's own cap: the runner never cuts (D11)
     job = card_job([{"name": "A"}])
     warnings: list[dict[str, str]] = []
     parts = build_card_parts(job, job["steps"][0], big, warnings)
@@ -855,7 +855,7 @@ def _wired(repo: Path, answers: dict[int, str | None] | None = None) -> tuple[Ex
 
 
 async def test_a_step_waits_for_the_context_of_the_next_one(repo: Path, real_step_context: None) -> None:
-    executor, wire = _wired(repo, {1: "## Handoff da coluna Doing\nfrom-step-0", 2: None})
+    executor, wire = _wired(repo, {1: "## Contexto recebido\nfrom-step-0", 2: None})
     grep = 'echo "$AGENTIC_PROMPT" | grep -c "from-step-0" || true'
     await executor.run_card_job(
         card_job(
@@ -1175,11 +1175,11 @@ def test_card_prompt_puts_what_is_equal_between_runs_first() -> None:
         produce_handoff=True,
         epic={"id": "e-1", "title": "Auth", "feature_branch": "epic/e-1-auth", "decisions": []},
     )
-    parts = build_card_parts(job, job["steps"][0], "## Handoff da coluna Doing\n\n### Resumo\nBuilt the login")
+    parts = build_card_parts(job, job["steps"][0], "## Contexto recebido\n\n### Resumo\nBuilt the login")
     assert parts.fixed.startswith("Be Dev.")
     for fixed in ("Be Dev.", WRITE_AGENT_INSTRUCTION, HANDOFF_INSTRUCTION, VERDICT_INSTRUCTION):
         assert fixed in parts.fixed and fixed not in parts.variable
-    for variable in ("## Task: Setup", "## Épico: Auth", "## Handoff da coluna", "Built the login", "Allowed skills: x"):
+    for variable in ("## Task: Setup", "## Épico: Auth", "## Contexto recebido", "Built the login", "Allowed skills: x"):
         assert variable in parts.variable and variable not in parts.fixed
     assert parts.joined() == f"{parts.fixed}\n\n{parts.variable}"
 
@@ -1760,13 +1760,15 @@ async def test_a_replayed_discover_turn_starts_again_at_the_root(
     assert targets == ["cd", "cat a.py"]
 
 
-def test_card_prompt_uses_the_column_and_board_names_when_sent() -> None:
-    """Feature 026: custom columns have keys like c_1a2b3c4d; the name reads better to the agent."""
+def test_card_prompt_does_not_expose_column_or_board_name() -> None:
+    """Issue #683: injected prompt text stays neutral and never exposes the Kanban column or board."""
     step = {"name": "Dev", "prompt": "Implement it", "skills": []}
     named = card_job([], column="c_1a2b3c4d", column_name="Spec review", board_name="Speckit")
-    assert "(Kanban column: Spec review, board: Speckit)" in build_card_prompt(named, step)
-    # Older servers only send the key.
-    assert "(Kanban column: doing)" in build_card_prompt(card_job([]), step)
+    prompt = build_card_prompt(named, step)
+    assert "Work on git branch `feature/abc-setup`." in prompt
+    assert "Kanban column" not in prompt
+    assert "Spec review" not in prompt
+    assert "Speckit" not in prompt
 
 
 
