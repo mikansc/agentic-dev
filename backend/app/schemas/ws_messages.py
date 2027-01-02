@@ -90,7 +90,10 @@ def valid_github_pr_url(value: str | None) -> str | None:
 # `handoff_chars` leave the wire, and StepSpec carries `agent_run_id`, `context_manifest` and `produces`. A runner below
 # 23 would run the chain with the old protocol, so card jobs only go to runners at 23 or more (the card waits in the
 # queue with a notice); the global minimum stays 19.
-MIN_RUNNER_PROTOCOL_VERSION = 19
+# v26 (issue #683): neutral prompts, no runner-authored card PR description (`[<card_key>] <title>` as title and body)
+# and configurable `open_pr` column option (replacing fixed COLUMN_ACTIONS). Breaking: minimum rises to 26 so older
+# runners are refused with the upgrade message.
+MIN_RUNNER_PROTOCOL_VERSION = 26
 CARD_ACTIONS_PROTOCOL_VERSION = 20
 ADR_COMMENT_PROTOCOL_VERSION = 21
 CARD_CONTEXT_PROTOCOL_VERSION = 23
@@ -99,8 +102,8 @@ CARD_CONTEXT_PROTOCOL_VERSION = 23
 # (`HarnessSpec.min_protocol`). Additive: a runner at 19 to 23 stays connected and keeps running Claude and agy.
 #
 # v25 (issue #664): JOB_DISPATCH of a card carries `card_key` (the readable key, e.g. AD-500) so every agent's prompt
-# names the card without `get_card`. Optional and additive: a runner at 19 to 24 stays connected and ignores the field.
-RUNNER_PROTOCOL_VERSION = 25
+# names the card without `get_card`.
+RUNNER_PROTOCOL_VERSION = 26
 
 HANDOFF_INVALID = "HANDOFF_INVALID"
 

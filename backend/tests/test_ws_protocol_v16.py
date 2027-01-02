@@ -38,8 +38,8 @@ def _conn(protocol_version: int) -> RunnerConnection:
 
 
 def test_protocol_version_constants() -> None:
-    assert RUNNER_PROTOCOL_VERSION == 25
-    assert MIN_RUNNER_PROTOCOL_VERSION == 19
+    assert RUNNER_PROTOCOL_VERSION == 26
+    assert MIN_RUNNER_PROTOCOL_VERSION == 26
 
 
 def test_translate_for_runner_v16_keeps_repository_id_and_repositories() -> None:

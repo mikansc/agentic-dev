@@ -187,7 +187,7 @@ def test_runner_on_protocol_18_is_refused_with_the_update_guidance(client: TestC
         )
         detail = ws.receive_json()["detail"]
         assert detail == RUNNER_OUTDATED_DETAIL
-        assert detail.startswith("Runner desatualizado: o servidor exige o protocolo 19")
+        assert detail.startswith(f"Runner desatualizado: o servidor exige o protocolo {MIN_RUNNER_PROTOCOL_VERSION}")
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
         assert closed.value.code == 4426

@@ -1202,7 +1202,7 @@ def repository_state(client: TestClient, epic: dict[str, Any]) -> dict[str, Any]
 
 def test_protocol_21_is_additive() -> None:
     assert ADR_COMMENT_PROTOCOL_VERSION == 21
-    assert RUNNER_PROTOCOL_VERSION == 25
+    assert RUNNER_PROTOCOL_VERSION == 26
 
 
 def test_dispatch_with_adrs_on_is_the_same_as_before_and_carries_no_comment(client: TestClient) -> None:
