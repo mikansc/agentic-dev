@@ -47,12 +47,13 @@ linha com esses arquivos.
 1. Leia o handoff do contexto: resumo, decisões, pendências, riscos e os extras `como_testar` e `verificacao_negativa`.
 2. Monte o corpo do PR em Markdown com as seções "## Resumo", "## Decisões", "## Pendências" e "## Riscos",
    nessa ordem, a partir do handoff (escreva "Nenhum." numa seção vazia). Em seguida, adicione "## Como testar" a
-   partir do extra `como_testar` (escreva "Nenhum." se o extra não estiver presente). Termine com uma linha com o
-   título do card.
+   partir do extra `como_testar` (escreva "Nenhum." se o extra não estiver presente). Por fim, se houver teste no
+   branch, adicione "## Verificação negativa" (passo 3) e termine o corpo com uma linha com o título do card.
 3. Verificação negativa: se o PR adiciona ou altera arquivos de teste, o corpo DEVE ter a seção
-   "## Verificação negativa", logo depois de "## Riscos" (o gate `PR evidence` reprova o PR sem ela).
-   - Consulte o PR com `gh pr view <branch> --json number,baseRefName,body`. Se ainda não existir PR aberto, use
-     a branch padrão do repositório como base. Liste os testes do branch com `git fetch --quiet origin <baseRefName>`
+   "## Verificação negativa", logo depois de "## Como testar" (o gate `PR evidence` reprova o PR sem ela).
+   - Consulte o PR com `gh pr view <branch> --json number,baseRefName,body`. Se ainda não existir PR aberto,
+     descubra a branch padrão do repositório com `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`
+     e use-a como `<baseRefName>`. Liste os testes do branch com `git fetch --quiet origin <baseRefName>`
      e `git diff --name-only --diff-filter=d origin/<baseRefName>...HEAD`. Conta como teste o arquivo `*.test.*`,
      `*.spec.*`, `test_*.py` ou `*_test.*`. Sem arquivo de teste, omita a seção.
    - Junte a evidência das fontes disponíveis: os extras `verificacao_negativa` do contexto (incluindo variantes
@@ -71,7 +72,8 @@ linha com esses arquivos.
 5. Atualize no corpo os metadados citados (hashes, contagens e números de teste) para refletirem o estado final
    do branch, sem manter valores antigos do handoff.
 6. Publique o corpo pela entrada padrão: se o PR já existir, rode `gh pr edit <branch> --body-file -`; se não
-   houver PR aberto para o branch, rode `gh pr create --head <branch> --title "<título do card>" --body-file -`.
+   houver PR aberto para o branch, rode `gh pr create --base <baseRefName> --head <branch> --title "[<chave>] <título do card>" --body-file -`
+   (use apenas `"<título do card>"` se o card não tiver chave).
 
 Não altere arquivos, não faça commits nem push. Responda só com a URL do PR criado ou atualizado e, se algum teste
 ficou sem verificação negativa, uma segunda linha com esses arquivos.""",
