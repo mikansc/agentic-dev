@@ -632,6 +632,21 @@ describe('CardFormDialog (edit)', () => {
     expect(await screen.findByLabelText(/repositório/i)).toBeDisabled();
   });
 
+  it('disables the repository selector while board columns are still loading or fail', async () => {
+    const apiRepo = makeProjectRepository({ id: 'r-api', label: 'API', repo_slug: 'acme/api', unlinked_at: null });
+    vi.spyOn(api, 'listProjectRepositories').mockResolvedValue([apiRepo]);
+    vi.spyOn(api, 'listBoards').mockResolvedValue([makeBoard({ id: 'b1' })]);
+    vi.spyOn(api, 'getBoardColumns').mockReturnValue(new Promise(() => {}));
+    renderWithProviders(
+      <CardFormDialog
+        projectId="p1"
+        card={makeCard({ column: 'backlog', repository_id: 'r-api' })}
+        onClose={() => {}}
+      />,
+    );
+    expect(await screen.findByLabelText(/repositório/i)).toBeDisabled();
+  });
+
   it('pre-fills a new card from the shortcut props, in its own draft scope, and reports the save', async () => {
     vi.spyOn(api, 'listEpics').mockResolvedValue([makeEpicSummary({ id: 'e1', title: 'Auth' })]);
     const saved = makeCard({ title: 'T' });

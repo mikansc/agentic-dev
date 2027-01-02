@@ -157,8 +157,8 @@ export function CardFormDialog({
   const effectiveRepositoryId = validRepositoryId || card?.repository_id || derivedDefaultRepoId;
   const boardColumns = useBoardColumns(card?.board_id);
   const initialKey = columnWithRole(boardColumns.data?.columns, 'initial')?.key;
-  // A card outside the board's initial column can no longer change repository.
-  const repositoryLocked = Boolean(card && initialKey !== undefined && card.column !== initialKey);
+  // A card outside the board's initial column (or while columns are unavailable) can no longer change repository.
+  const repositoryLocked = Boolean(card && (initialKey === undefined || card.column !== initialKey));
   const isEpicType = type === 'epic';
   const selectedEpic = epics.data?.find((epic) => epic.id === epicId);
   const selectedEpicInvalidForEpicType = Boolean(epicId && selectedEpic?.status === 'completed');
