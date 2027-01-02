@@ -44,3 +44,15 @@ def test_the_pending_line_alone_keeps_the_gate_red() -> None:
         "Pendente: sem registro de verificação negativa para frontend/src/a.test.tsx.\n"
     )
     assert pr_evidence.has_negative_verification(body) is False
+
+
+def test_pr_writer_prompt_consumes_extras_and_handles_create_or_edit() -> None:
+    prompt = PR_WRITER.prompt
+    assert "único autor" in prompt
+    assert "`verificacao_negativa`" in prompt
+    assert "`verificacao_negativa (<autor>)`" in prompt
+    assert "`como_testar`" in prompt
+    assert '"## Como testar"' in prompt
+    assert "gh pr view" in prompt
+    assert "gh pr edit" in prompt
+    assert "gh pr create" in prompt
